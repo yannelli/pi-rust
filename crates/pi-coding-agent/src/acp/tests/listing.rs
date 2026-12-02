@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 use super::{Env, FakeBackend, FakeClient, FakeConfig, FakeFactory, run_after, settle};
 use crate::acp::listing::list_pi_sessions;
 use crate::acp::settings::sessions_root;
-use crate::acp::store::SessionStore;
+use crate::acp::store::{SessionStore, default_session_map_path, session_map_path};
+use crate::config::home_dir;
 
 fn write_session(path: &Path, entries: &[Value]) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -274,6 +275,42 @@ fn other_processes_never_read_a_half_written_session_map() {
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .collect();
     assert_eq!(names, ["session-map.json"], "no temporary file is left");
+}
+
+#[test]
+fn pi_processes_that_share_the_session_map_keep_each_others_sessions() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("pi-acp/session-map.json");
+    // Each store stands for another pi process with its own lock.
+    let writers: Vec<_> = (0..8)
+        .map(|writer| {
+            let path = path.clone();
+            std::thread::spawn(move || {
+                let store = SessionStore::new(path);
+                for n in 0..15 {
+                    store.upsert(&format!("s{writer}-{n}"), "/cwd", "/cwd/s.jsonl");
+                }
+                store.delete(&format!("s{writer}-0"));
+            })
+        })
+        .collect();
+    writers.into_iter().for_each(|writer| writer.join().unwrap());
+    let store = SessionStore::new(path.clone());
+    let missing: Vec<String> = (0..8)
+        .flat_map(|writer| (1..15).map(move |n| format!("s{writer}-{n}")))
+        .filter(|id| store.get(id).is_none())
+        .collect();
+    assert!(missing.is_empty(), "lost sessions: {missing:?}");
+    assert!((0..8).all(|writer| store.get(&format!("s{writer}-0")).is_none()));
+    assert!(!path.with_file_name("session-map.json.lock").exists(), "the lock is released");
+}
+
+#[test]
+fn pi_acp_session_map_moves_the_session_map() {
+    assert_eq!(session_map_path(None), default_session_map_path());
+    assert_eq!(session_map_path(Some("")), default_session_map_path());
+    assert_eq!(session_map_path(Some("/maps/rust.json")), PathBuf::from("/maps/rust.json"));
+    assert_eq!(session_map_path(Some("~/maps/rust.json")), home_dir().join("maps/rust.json"));
 }
 
 #[tokio::test]
