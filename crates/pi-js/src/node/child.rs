@@ -289,8 +289,10 @@ fn kill(id: u64, signal: &str) -> Result<bool, JsError> {
     }
     #[cfg(windows)]
     {
-        let _ = signal;
         let _ = pid;
+        if matches!(signal, "0" | "SIG0") {
+            return Ok(true);
+        }
         state.with_resource(id, |child: &mut ChildState| child.kill.send(()).is_ok())
     }
     #[cfg(not(windows))]
