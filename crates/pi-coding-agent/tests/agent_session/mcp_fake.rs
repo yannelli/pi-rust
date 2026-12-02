@@ -97,6 +97,19 @@ impl Fake {
                     let JsonRpcMessage::Request { id, method, params } = message else { continue };
                     let (fake, server) = (fake.clone(), server.clone());
                     tokio::spawn(async move {
+                        let rpc_error =
+                            match params.as_ref().filter(|p| method == "tools/call" && p["name"] == "search") {
+                                Some(p) if p["arguments"]["query"] == "structured-error" => {
+                                    Some(Some(json!({"code": "fixture_busy"})))
+                                }
+                                Some(p) if p["arguments"]["query"] == "plain-error" => Some(None),
+                                _ => None,
+                            };
+                        if let Some(data) = rpc_error {
+                            let error = JsonRpcErrorObject { code: -32001, message: "request refused".into(), data };
+                            let _ = server.send(&JsonRpcMessage::Response { id, result: Err(error) }).await;
+                            return;
+                        }
                         if let Some(result) = fake.respond(&method, params.unwrap_or_default()).await {
                             let _ = server.send(&JsonRpcMessage::result(id, result)).await;
                         }

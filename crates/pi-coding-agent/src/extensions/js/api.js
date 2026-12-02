@@ -523,12 +523,16 @@ export function createExtensionAPI(extension, runtime, cwd, eventBus) {
 			assertActive();
 			return call("mcp.list");
 		},
-		// pi-rust only. Errors carry the JSON-RPC `code` of the native protocol method `mcp.callTool`.
+		// pi-rust only. Errors carry the native protocol code and optional MCP error data.
 		async callMcpTool(server, tool, args, options) {
 			assertActive();
 			const settings = { timeout: options?.timeout ?? null, signal: signalId(options?.signal) ?? null };
 			const reply = await callAsync("mcp.callTool", server, tool, args ?? null, settings);
-			if (reply.error !== undefined) throw Object.assign(new Error(reply.error), { code: reply.code });
+			if (reply.error !== undefined) {
+				const error = Object.assign(new Error(reply.error), { code: reply.code });
+				if (reply.data !== undefined) error.data = reply.data;
+				throw error;
+			}
 			return reply.result;
 		},
 		registerVirtualModel(model) {

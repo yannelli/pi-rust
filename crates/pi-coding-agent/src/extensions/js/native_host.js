@@ -347,7 +347,7 @@ export function hostMethods(state) {
 			try {
 				return toJson(await pi.callMcpTool(p.server, p.tool, p.args, { timeout: p.timeout, signal }));
 			} catch (error) {
-				throw typeof error?.code === "number" ? rpcError(error.code, error.message) : error;
+				throw typeof error?.code === "number" ? rpcError(error.code, error.message, error.data) : error;
 			}
 		},
 		"pi.call": (p) => piCall(state, p),

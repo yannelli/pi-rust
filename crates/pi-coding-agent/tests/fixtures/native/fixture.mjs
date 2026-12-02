@@ -77,7 +77,7 @@ const textOf = (content) => (Array.isArray(content) ? content.map((block) => blo
 
 const answer = (method, params) => request(method, params).then(
 	(result) => ({ result }),
-	(error) => ({ error: error.message, code: error.code }),
+	(error) => ({ error: error.message, code: error.code, data: error.data }),
 );
 
 async function initialize(params) {
@@ -241,7 +241,9 @@ async function runCommand({ name, args, ctx }) {
 		const search = await answer("mcp.callTool", { server: "docs", tool: "search", args: { query: "n" } });
 		const fail = await answer("mcp.callTool", { server: "docs", tool: "fail" });
 		const unknown = await answer("mcp.callTool", { server: "nope", tool: "search" });
-		await append("native-mcp", { search, fail, unknown });
+		const structuredError = await answer("mcp.callTool", { server: "docs", tool: "search", args: { query: "structured-error" } });
+		const plainError = await answer("mcp.callTool", { server: "docs", tool: "search", args: { query: "plain-error" } });
+		await append("native-mcp", { search, fail, unknown, structuredError, plainError });
 	} else if (name === "native-mcp-wait") {
 		const timeout = await answer("mcp.callTool", { server: "docs", tool: "search", args: {}, timeout: 50 });
 		const id = nextId;
@@ -346,7 +348,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
 	else {
 		const waiter = pending.get(message.id);
 		pending.delete(message.id);
-		if (message.error) waiter?.reject(Object.assign(new Error(message.error.message), { code: message.error.code }));
+		if (message.error) waiter?.reject(Object.assign(new Error(message.error.message), { code: message.error.code, data: message.error.data }));
 		else waiter?.resolve(message.result);
 	}
 }).on("close", exit);

@@ -540,9 +540,9 @@ The part ids:
   - `-32004` for a server that is disabled, failed, or needs a sign-in, and when MCP support is off
   - `-32005` when `timeout` expires
   - `-32800` after `$/cancelRequest`
-  - `-32603` when the server fails the request
+  - `-32603` when the server fails the request; if the MCP JSON-RPC error includes `data`, pi forwards it unchanged in `error.data`
 - Upstream pi has no such method. pi-rust 0.12.1 and older answer `-32601`.
-- In JavaScript and TypeScript extensions, `pi.callMcpTool(server, tool, args?, { timeout?, signal? })` returns the same object. Its errors have the code as `error.code`.
+- In JavaScript and TypeScript extensions, `pi.callMcpTool(server, tool, args?, { timeout?, signal? })` returns the same object. Its errors have the code as `error.code` and optional MCP error data as `error.data`.
 
 ### Providers
 

@@ -75,6 +75,11 @@ async fn native_mcp_call_tool_answers_results_and_error_codes() {
     assert_eq!(data["search"], json!({ "result": search }));
     assert_eq!(data["fail"]["result"]["isError"], true);
     assert_eq!(data["unknown"], json!({ "error": "Unknown MCP server \"nope\"", "code": -32602 }));
+    assert_eq!(
+        data["structuredError"],
+        json!({ "error": "request refused", "code": -32603, "data": { "code": "fixture_busy" } })
+    );
+    assert_eq!(data["plainError"], json!({ "error": "request refused", "code": -32603 }));
 }
 
 #[tokio::test(flavor = "multi_thread")]
