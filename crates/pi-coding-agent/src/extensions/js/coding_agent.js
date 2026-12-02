@@ -43,11 +43,14 @@ export {
 export { truncateToVisualLines } from "../pi-coding-agent/src/modes/interactive/components/visual-truncate.ts";
 export { withFileMutationQueue } from "../pi-coding-agent/src/core/tools/file-mutation-queue.ts";
 export * from "./coding_unsupported.js";
+export { createCodemodeExtension, createMcpExtension, createToolSearchExtension } from "./builtin_extensions.js";
 export { parseArgs } from "./cli_args.js";
 export * from "./coding_utils.js";
 export * from "./compaction_utils.js";
 export { createAgentSession } from "./sdk_session.js";
+export { DefaultPackageManager } from "./sdk_packages.js";
 export { DefaultResourceLoader, ModelRegistry, ModelRuntime } from "./sdk_resources.js";
+export { createExtensionRuntime, readStoredCredential, resolveCliModel } from "./sdk_runtime.js";
 export { InMemorySettingsStorage, SessionManager, SettingsManager } from "./sdk_storage.js";
 export {
 	buildContextEntries,
@@ -98,7 +101,10 @@ const config = call("config.info");
 
 export const CONFIG_DIR_NAME = config.configDirName;
 export const APP_NAME = config.appName;
-export const VERSION = config.version;
+// The upstream pi version this port has parity with, so extension version checks compare against
+// upstream releases. `PI_RUST_VERSION` is the pi-rust release; upstream has no such export.
+export const VERSION = config.upstreamVersion;
+export const PI_RUST_VERSION = config.version;
 export const CURRENT_SESSION_VERSION = 3;
 export const VIRTUAL_MODEL_STATE_ENTRY = "pi.virtual-model-state";
 export const DEFAULT_COMPACTION_SETTINGS = { enabled: true, reserveTokens: 16384, keepRecentTokens: 20000 };

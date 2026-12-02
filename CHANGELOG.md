@@ -2,6 +2,89 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.40] - 2026-11-25
+
+### Added
+
+- **coding-agent:** report the upstream pi version as VERSION and add PI_RUST_VERSION ([6aabaac](https://github.com/yannelli/pi-rust/commit/6aabaacb8b241ee751ee8ccf3ae67655d9b49411))
+- **schema,agent:** coerce and explain tool arguments like pi-schema ([feeaaf8](https://github.com/yannelli/pi-rust/commit/feeaaf811caa5cf9906b16b27857b90c8aefedc5))
+- **coding-agent:** let ctx.ui.custom() overlays report blocked program status (upstream 7f47a2ed0) ([2772e83](https://github.com/yannelli/pi-rust/commit/2772e835ea27e97b46650b0874c9d57215b91afb))
+- **sdk:** run customTools, built-in extension factories, and DefaultPackageManager ([216e89a](https://github.com/yannelli/pi-rust/commit/216e89aa3b9597dec7fb2859a458f5b322640e5d))
+- **extensions:** register upstream Provider objects with auth, streaming, and model refresh ([4eca56b](https://github.com/yannelli/pi-rust/commit/4eca56be92e4d58eeb5b958652ae351c08e578e2))
+- **js:** add crypto.X509Certificate and tls getPeerX509Certificate ([b1aacda](https://github.com/yannelli/pi-rust/commit/b1aacda42925621cdf5a1d4f7e75e457e2b92c1b))
+- **js:** implement Web Crypto SubtleCrypto on QuickJS ([e32b156](https://github.com/yannelli/pi-rust/commit/e32b1563375066df6dff95902206486b25ea9434))
+
+### Fixed
+
+- **extensions:** run prepareLoadout hooks before each request, outside the session locks ([f2dff4a](https://github.com/yannelli/pi-rust/commit/f2dff4a4740fd200f42856a52218b5523a5168d7))
+- **coding-agent:** keep tool preview text readable across terminal themes (upstream 562da75f9) ([81b34e1](https://github.com/yannelli/pi-rust/commit/81b34e1abbded4a17af8bbaa0f8b917c72ac69ad))
+- **coding-agent:** keep restored MCP tools when an extension hides only its own tool (upstream 3345c2925) ([4a4fa0e](https://github.com/yannelli/pi-rust/commit/4a4fa0ede600687dc4bfc20b011e609235a04b0e))
+- **coding-agent:** report pi.events handler errors like other extension errors (upstream 18e99051b) ([62865ec](https://github.com/yannelli/pi-rust/commit/62865ecb9be6a1d0dc8fb6bf560adae135a97e3c))
+- **coding-agent:** report signal-terminated pi.exec commands as failed (upstream a83b75a07) ([6ca05e0](https://github.com/yannelli/pi-rust/commit/6ca05e061d584fe610f4e5f15a28cfffa65eafa6))
+- **coding-agent,tui:** stop temp file write failures from crashing pi (upstream 943a99e3c) ([21cfec1](https://github.com/yannelli/pi-rust/commit/21cfec153795baf3d6e1b031d2705988b20338d0))
+- **coding-agent:** report blocked status for startup dialogs and add blockedKind (upstream 27a40ea2a, upstream 642a705e1) ([ae825b1](https://github.com/yannelli/pi-rust/commit/ae825b1d0d4c6bb8ddc8c302fc3d76fc80700ccf))
+- **coding-agent:** remove all extension overlays on /reload and session switch (upstream 80d4d3c86) ([10b944d](https://github.com/yannelli/pi-rust/commit/10b944dfd1d6bb059a98ec007b88562e33cd35eb))
+- **js:** load files that start with a hashbang or contain raw NUL characters ([d61974b](https://github.com/yannelli/pi-rust/commit/d61974b5e70ec0de487a9b959e6eebbdffecfec0))
+- **js:** settle dynamic imports of a module that waited for top-level await ([fbaffbf](https://github.com/yannelli/pi-rust/commit/fbaffbfb6e1d42cdbd038bdf84f3bc9b69c1d442))
+
+## [0.12.39] - 2026-11-24
+
+### Fixed
+
+- **auth:** save a token refresh that a replaced session started before exit ([992f448](https://github.com/yannelli/pi-rust/commit/992f44824f61e9763dab3aa7436d9d8aa24a5c98))
+
+## [0.12.38] - 2026-11-24
+
+### Fixed
+
+- **catalog:** leave an expiring OAuth login alone during a model refresh ([63b03ad](https://github.com/yannelli/pi-rust/commit/63b03adf49850b25cef08a368d88638ec00f0a11))
+- **auth:** wait for an OAuth refresh in progress before exit (upstream b2cb62923) ([6ddf2b0](https://github.com/yannelli/pi-rust/commit/6ddf2b0d63a4d010d00447432cf31bc9e647845a))
+
+## [0.12.37] - 2026-11-24
+
+### Added
+
+- **ai:** fast mode for openai, xai, claude fable 5.2, and cursor claude models ([b229937](https://github.com/yannelli/pi-rust/commit/b2299373c036defe95f2f4f890aaf70b9e4cf16a))
+
+## [0.12.36] - 2026-11-23
+
+### Added
+
+- **mermaid:** render Gantt charts and git graphs ([59cf181](https://github.com/yannelli/pi-rust/commit/59cf181ae0a0eff75aab40a48af3b1cfdbb08769))
+
+## [0.12.35] - 2026-11-23
+
+### Fixed
+
+- **ai:** retry "request rate increased too quickly" errors (upstream 0888fd79a) ([157e3da](https://github.com/yannelli/pi-rust/commit/157e3da8fbb87547937f007a6cfddaa4e2fcb1c2))
+- **ai:** retry more temporary provider failures (upstream a00a5048d) ([0da46b5](https://github.com/yannelli/pi-rust/commit/0da46b5817dab8f00d22739edbf7e217b36dbebb))
+- **ai:** retry gateway provider-unavailable and partial-response errors (upstream 25190b72c) ([52e8b08](https://github.com/yannelli/pi-rust/commit/52e8b082429a9aeb7d0558d03d1987f512e5695c))
+- **ai:** retry Cloudflare 525 errors (upstream fb62c069b) ([809e29d](https://github.com/yannelli/pi-rust/commit/809e29d8c88e1ecad1b5892ad72ac6978b5dff62))
+- **ai:** recover from the Codex websocket 60-minute connection limit (upstream bb1a2b354) ([3273013](https://github.com/yannelli/pi-rust/commit/327301364e0ce4ec0ef9978d9128ea3dd84f8c46))
+- **ai:** retry provider errors that report only a Node socket error code (upstream 4699b5b26) ([8890d07](https://github.com/yannelli/pi-rust/commit/8890d0710f53ae632c5f8f054d344a00bbadd51d))
+- **ai:** retry provider errors reading "Connection closed." (upstream 9b88b94e2) ([bca8bbd](https://github.com/yannelli/pi-rust/commit/bca8bbd74b869fe50b393e07b91e0023a8826a13))
+- **ai:** retry streams cut short after the reply had begun (upstream 566344046) ([8921848](https://github.com/yannelli/pi-rust/commit/89218486401e1c8122f932d905e90474eaf68042))
+
+## [0.12.34] - 2026-11-23
+
+### Fixed
+
+- **ai:** keep the cause when a response stream breaks off ([bda3d45](https://github.com/yannelli/pi-rust/commit/bda3d4596de406197fdf35f9182163d4037afc12))
+- **ai:** retry Codex WebSocket connections dropped mid-reply ([ea9eb57](https://github.com/yannelli/pi-rust/commit/ea9eb5738893c00113d56f7a4b9f3262cf354bfc))
+- **ai:** retry dropped connections and cut response streams ([27b4e44](https://github.com/yannelli/pi-rust/commit/27b4e444054a7c9f36f3ca21d3283634897ea030))
+
+## [0.12.33] - 2026-11-23
+
+### Fixed
+
+- **shell:** run shell commands in a new session without pi's terminal ([6546c4c](https://github.com/yannelli/pi-rust/commit/6546c4cb4ba064d915d17c48f06efa8d72c8fd08))
+
+## [0.12.32] - 2026-11-23
+
+### Fixed
+
+- **mcp:** accept server names with spaces and other characters ([1484e9e](https://github.com/yannelli/pi-rust/commit/1484e9e58d26e07e3171b0ac71d0f68accb4222f))
+
 ## [0.12.31] - 2026-11-23
 
 ### Changed

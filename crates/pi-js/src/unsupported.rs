@@ -23,8 +23,8 @@ pub const UNSUPPORTED_APIS: &[&str] = &[
      imports and rejects only when used (an even or zero modulus, an exponent that is even or outside 3 to \
      2^33-1, a public key modulus over 16384 bits, d >= n, or p = q) fail at import with \
      ERR_OSSL_UNSUPPORTED, DSA sizes other than 1024/160, 2048/224, 2048/256, and 3072/256, private key \
-     encryption with ciphers other than AES-CBC and 3DES-CBC (or PBES1), webcrypto.subtle except digest, \
-     setFips",
+     encryption with ciphers other than AES-CBC and 3DES-CBC (or PBES1), structuredClone and postMessage of \
+     a CryptoKey (DataCloneError) or a KeyObject (a plain object), and setFips",
     "child_process: stdio entries that are Unix socket or pipe streams, descriptors 0 to 2 at an index above \
      2, and on Windows sockets and anything but 'ignore' above index 2; sending handles other than TCP \
      net.Socket and net.Server objects over IPC (ERR_INVALID_HANDLE_TYPE), such as Unix socket or pipe \
@@ -89,8 +89,11 @@ pub const DIFFERENCES: &[&str] = &[
      empty. The resolver refreshes system \
      settings and hosts in the background. Windows uses adapter metrics alone when the route table is \
      unavailable and accepts only SystemRoot and windir variables in the registry hosts path",
+    "crypto: X509Certificate reports 'wrong tag' for most malformed DER in a PEM block, where OpenSSL can \
+     name a more specific ASN.1 error; verify returns false for SHA-224 and SHA-3 signatures and for RSA-PSS \
+     with an MGF1 digest other than the signature digest; postMessage does not clone X509Certificate objects",
     "tls: servers emit secureConnection but no connection event before the handshake; getCertificate \
-     returns null and getX509Certificate and getPeerX509Certificate return undefined; ciphers, ecdhCurve, \
+     returns null and getX509Certificate returns undefined; ciphers, ecdhCurve, \
      and other OpenSSL tuning options are ignored; a session Buffer is an opaque handle that works only in \
      this process, as rustls cannot serialize sessions; SNICallback gets the server as `this` and also \
      runs for handshakes that resume a session",

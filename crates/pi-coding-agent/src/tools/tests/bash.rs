@@ -36,10 +36,23 @@ async fn nonzero_exit_is_error_result_with_output() {
 #[tokio::test]
 async fn timeout_kills_and_reports() {
     let dir = tempfile::tempdir().unwrap();
-    let started = Instant::now();
-    let err = run("bash", dir.path(), json!({ "command": "echo before; sleep 10", "timeout": 0.5 })).await.unwrap_err();
-    assert!(started.elapsed() < Duration::from_secs(5));
-    assert_eq!(err.to_string(), "before\n\n\nCommand timed out after 0.5 seconds");
+    let marker = dir.path().join("started");
+    // Git Bash on a loaded Windows runner can take seconds to start. `started` proves the echo
+    // ran, so its output must be in the error; without it the shell was too slow, so try longer.
+    for timeout in [0.5, 5.0, 30.0] {
+        let _ = std::fs::remove_file(&marker);
+        let args = json!({ "command": "echo before; : > started; sleep 60", "timeout": timeout });
+        let started = Instant::now();
+        let err = run("bash", dir.path(), args).await.unwrap_err().to_string();
+        assert!(started.elapsed() < Duration::from_secs_f64(timeout + 5.0), "{:?}", started.elapsed());
+        let status = format!("Command timed out after {timeout} seconds");
+        if marker.exists() {
+            assert_eq!(err, format!("before\n\n\n{status}"));
+            break;
+        }
+        assert!(err.ends_with(&status), "{err}");
+        assert!(timeout < 30.0, "bash did not run its first command within 30 seconds");
+    }
     let err = run("bash", dir.path(), json!({ "command": "true", "timeout": -1 })).await.unwrap_err();
     assert!(err.to_string().starts_with("Invalid timeout"));
 }
@@ -80,17 +93,20 @@ async fn cancellation_kills_process_group() {
     let tool = create_tool("bash", dir.path()).unwrap();
     let cancel = CancellationToken::new();
     let (trigger, pid_file) = (cancel.clone(), dir.path().join("child.pid"));
+    let cancelled_at = Arc::new(Mutex::new(None));
+    let mark = cancelled_at.clone();
     tokio::spawn(async move {
         // Cancel once the background child exists, however slowly the shell starts.
         while !std::fs::read_to_string(&pid_file).is_ok_and(|pid| pid.ends_with('\n')) {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+        *mark.lock().unwrap() = Some(Instant::now());
         trigger.cancel();
     });
     let args = json!({ "command": "sleep 30 & echo $! > child.pid; wait" });
-    let started = Instant::now();
     let err = tool.execute("c", args, cancel, super::noop()).await.unwrap_err();
-    assert!(started.elapsed() < Duration::from_secs(5));
+    let cancelled_at = cancelled_at.lock().unwrap().expect("cancelled");
+    assert!(cancelled_at.elapsed() < Duration::from_secs(5));
     assert_eq!(err.to_string(), "Command aborted");
 
     let pid = std::fs::read_to_string(dir.path().join("child.pid")).unwrap();
