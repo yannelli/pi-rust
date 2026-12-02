@@ -40,6 +40,32 @@ export default { twice: twice(Color.Red), legacy, answer: data.answer, same: via
 }
 
 #[tokio::test]
+async fn imports_json_without_an_import_attribute() {
+    let (_dir, root) = tempdir();
+    write(&root, "lib/table.json", "{ \"anchors\": [\"a\", \"b\"] }\n");
+    write(&root, "pkg/node_modules/dep/data.json", "{ \"dep\": true }\n");
+    write(&root, "pkg/node_modules/dep/package.json", "{ \"name\": \"dep\", \"version\": \"1.0.0\" }\n");
+    write(
+        &root,
+        "pkg/main.ts",
+        r#"import table from "../lib/table.json";
+import typed from "../lib/table.json" with { type: "json" };
+import dep from "dep/data.json";
+const dynamic = await import("../lib/table.json");
+const required = require("../lib/table.json");
+export default { anchors: table.anchors, same: table === typed && dynamic.default === table, dep, required: required.anchors };
+"#,
+    );
+    let Some((runtime, capture)) = node_runtime(&root) else { return };
+    let main = runtime.import_default("./pkg/main.ts").await.unwrap();
+    assert_eq!(
+        main.to_json().await.unwrap(),
+        json!({ "anchors": ["a", "b"], "same": true, "dep": { "dep": true }, "required": ["a", "b"] })
+    );
+    assert_eq!(capture.stderr(), "");
+}
+
+#[tokio::test]
 async fn virtual_modules_and_registered_sources() {
     let (_dir, root) = tempdir();
     let Some((runtime, _capture)) = node_runtime(&root) else { return };

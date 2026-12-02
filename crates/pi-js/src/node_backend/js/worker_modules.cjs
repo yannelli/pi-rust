@@ -20,6 +20,12 @@ function isBuiltin(specifier) {
   return specifier.startsWith("node:") || Module.isBuiltin(specifier);
 }
 
+// Node needs `with { type: "json" }` to import a JSON file; upstream pi loads JSON without it.
+function withJsonType(result, context) {
+  if (context.importAttributes?.type !== undefined || !/^file:.*\.json(?:[?#]|$)/.test(result.url)) return result;
+  return { ...result, importAttributes: { ...context.importAttributes, type: "json" } };
+}
+
 function install({ ask, answer, hooksPort, config }) {
   const resolveRust = (specifier, parent, kind) => ask({ t: "resolve", specifier, parent, kind });
   const loadRust = (filename) => answer(ask({ t: "load", path: filename }));
@@ -30,12 +36,15 @@ function install({ ask, answer, hooksPort, config }) {
         if (isBuiltin(specifier)) return nextResolve(specifier, context);
         const kind = context.conditions?.includes("require") ? "require" : "import";
         const reply = resolveRust(plain(specifier), parentPath(context.parentURL), kind);
-        if (reply.ok) return { url: reply.ok.url, shortCircuit: true };
+        const typed = (result) => (kind === "import" ? withJsonType(result, context) : result);
+        if (reply.ok) return typed({ url: reply.ok.url, shortCircuit: true });
+        let next;
         try {
-          return nextResolve(specifier, context);
+          next = nextResolve(specifier, context);
         } catch {
           return answer(reply);
         }
+        return typed(next);
       },
       load(url, context, nextLoad) {
         if (!url.startsWith("file:") || url.endsWith(".node")) return nextLoad(url, context);

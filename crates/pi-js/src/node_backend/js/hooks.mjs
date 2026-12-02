@@ -33,6 +33,12 @@ function toError(error) {
   return result;
 }
 
+// Node needs `with { type: "json" }` to import a JSON file; upstream pi loads JSON without it.
+function withJsonType(result, context) {
+  if (context.importAttributes?.type !== undefined || !/^file:.*\.json(?:[?#]|$)/.test(result.url)) return result;
+  return { ...result, importAttributes: { ...context.importAttributes, type: "json" } };
+}
+
 function parentPath(parentURL) {
   if (!parentURL || parentURL.startsWith(ownDir) || !parentURL.startsWith("file:")) return null;
   return fileURLToPath(parentURL);
@@ -42,12 +48,14 @@ export async function resolve(specifier, context, nextResolve) {
   if (specifier.startsWith("node:") || isBuiltin(specifier)) return nextResolve(specifier, context);
   const plain = specifier.startsWith("file:") ? fileURLToPath(specifier) : specifier;
   const reply = await ask({ t: "resolve", specifier: plain, parent: parentPath(context.parentURL), kind: "import" });
-  if (reply.ok) return { url: reply.ok.url, shortCircuit: true };
+  if (reply.ok) return withJsonType({ url: reply.ok.url, shortCircuit: true }, context);
+  let next;
   try {
-    return await nextResolve(specifier, context);
+    next = await nextResolve(specifier, context);
   } catch {
     throw toError(reply.err);
   }
+  return withJsonType(next, context);
 }
 
 export async function load(url, context, nextLoad) {
