@@ -27,6 +27,7 @@ use crate::interactive_components::{ExternalEditorResult, edit_in_external_edito
 pub(super) struct UiMirror {
     pub editor_text: Mutex<String>,
     pub tools_expanded: AtomicBool,
+    pub fullscreen: AtomicBool,
     pub size: Mutex<(u16, u16)>,
     pub git_branch: Mutex<Option<String>>,
     pub statuses: Mutex<BTreeMap<String, String>>,
@@ -414,6 +415,10 @@ impl ExtensionUi for TuiExtensionUi {
 
     fn terminal_size(&self) -> (u16, u16) {
         *lock(&self.mirror.size)
+    }
+
+    fn tui_mode(&self) -> &'static str {
+        if self.mirror.fullscreen.load(Ordering::SeqCst) { "fullscreen" } else { "regular" }
     }
 
     fn footer_data(&self, kind: &str) -> Value {

@@ -279,6 +279,7 @@ impl InteractiveMode {
         }
         let expanded = self.state.borrow().tool_output_expanded;
         mirror.tools_expanded.store(expanded, std::sync::atomic::Ordering::SeqCst);
+        mirror.fullscreen.store(self.tui().is_viewport(), std::sync::atomic::Ordering::SeqCst);
         let (columns, rows) = {
             let terminal = self.terminal.borrow();
             (terminal.columns(), terminal.rows())

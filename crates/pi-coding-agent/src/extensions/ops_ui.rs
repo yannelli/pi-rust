@@ -92,6 +92,7 @@ pub(crate) fn sync(runner: &ExtensionRunner, name: &str, args: &Args) -> Result<
             let (columns, rows) = ui.terminal_size();
             json!([columns, rows])
         }
+        "tuiMode" => json!(ui.tui_mode()),
         "footer" => ui.footer_data(&args.str(1)?),
         "onBranchChange" => {
             let key = args.u64(1);
