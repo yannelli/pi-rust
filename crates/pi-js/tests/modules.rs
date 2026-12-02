@@ -109,6 +109,44 @@ async fn supports_dynamic_import_and_top_level_await() {
 }
 
 #[tokio::test]
+async fn loads_files_with_a_hashbang_or_raw_nul_characters() {
+    let (_dir, root) = tempdir();
+    write(&root, "cjs.js", "#!/usr/bin/env node\nexports.kind = 'cjs';\n");
+    write(&root, "esm.mjs", "#!/usr/bin/env node\nexport const kind = 'esm';\n");
+    write(&root, "typed.ts", "#!/usr/bin/env node\nexport const kind: string = 'ts';\n");
+    write(&root, "line.mjs", "#!/usr/bin/env node\nexport const stack = new Error('x').stack;\n");
+    write(
+        &root,
+        "nul.mjs",
+        "export const s = \"a\0b\";\nexport const t = `x\0y`;\nexport const e = \"\\\0\";\nexport const r = /\0/.test(String.fromCharCode(0));\n",
+    );
+    write(
+        &root,
+        "main.mjs",
+        r#"
+import { createRequire } from "node:module";
+import { kind } from "./esm.mjs";
+import { kind as ts } from "./typed.ts";
+import * as nul from "./nul.mjs";
+import { stack } from "./line.mjs";
+const require = createRequire(import.meta.url);
+export const result = {
+  cjs: require("./cjs.js").kind, esm: kind, ts, s: [nul.s.length, nul.s.charCodeAt(1)],
+  t: [nul.t.length, nul.t.charCodeAt(1)], e: [nul.e.length, nul.e.charCodeAt(0)], r: nul.r,
+  line: /line\.mjs:2:/.test(stack),
+};
+"#,
+    );
+    let (runtime, _capture) = runtime(&root);
+    let namespace = runtime.import("./main.mjs").await.unwrap();
+    // Node 22.23.5 prints the same object.
+    assert_eq!(
+        namespace.get("result").await.unwrap().into_json(),
+        json!({ "cjs": "cjs", "esm": "esm", "ts": "ts", "s": [3, 0], "t": [3, 0], "e": [1, 0], "r": true, "line": true })
+    );
+}
+
+#[tokio::test]
 async fn loads_virtual_modules_and_aliases() {
     let (_dir, root) = tempdir();
     let (runtime, _capture) = runtime(&root);
@@ -203,4 +241,25 @@ async fn registered_source_files_load_with_relative_imports() {
     let imported =
         run_cjs(&runtime, &root, &format!("const m = await import({cjs_dir} + '/index.js'); return m.inc(1);")).await;
     assert_eq!(imported, json!(2));
+}
+
+// `mid.mjs` waits only for its top-level-await dependency. Once it has run, a dynamic import of a
+// module that imports it settles (vendored QuickJS patch, see `[patch.crates-io]`).
+#[tokio::test]
+async fn a_module_that_waited_for_top_level_await_can_be_imported_again() {
+    let (_dir, root) = tempdir();
+    write(&root, "leaf.mjs", "export const leaf = 1;\n");
+    write(&root, "tla.mjs", "const mod = await import('./leaf.mjs');\nexport const value = mod.leaf;\n");
+    write(&root, "mid.mjs", "import { value } from './tla.mjs';\nexport const mid = value;\n");
+    write(&root, "three.mjs", "import { mid } from './mid.mjs';\nexport const three = mid + 2;\n");
+    write(
+        &root,
+        "main.mjs",
+        "const { mid } = await import('./mid.mjs');\nconst { three } = await import('./three.mjs');\nexport const out = [mid, three];\n",
+    );
+    let (runtime, _capture) = runtime(&root);
+    let import = runtime.import("./main.mjs");
+    let namespace =
+        tokio::time::timeout(std::time::Duration::from_secs(20), import).await.expect("import settles").unwrap();
+    assert_eq!(namespace.get("out").await.unwrap().into_json(), json!([1, 3]));
 }

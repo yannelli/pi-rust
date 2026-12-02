@@ -110,7 +110,7 @@ pub(crate) fn sync(runner: &ExtensionRunner, op: &str, args: &Args) -> Result<Ho
             lock(&runner.signals).insert(id, token);
             json!(id)
         }
-        "oauth.notify" => super::provider::oauth_notify(runner, args)?,
+        "oauth.notify" => super::login_bridge::oauth_notify(runner, args)?,
         "signal.abort" => {
             if let Some(token) = lock(&runner.signals).remove(&args.u64(0)) {
                 token.cancel();
@@ -156,6 +156,7 @@ pub(crate) fn sync(runner: &ExtensionRunner, op: &str, args: &Args) -> Result<Ho
             "appName": APP_NAME,
             "configDirName": CONFIG_DIR_NAME,
             "version": env!("CARGO_PKG_VERSION"),
+            "upstreamVersion": pi_ai::UPSTREAM_PI_VERSION,
             "agentDir": runner.agent_dir().display().to_string(),
             "packageDir": std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.display().to_string())),
             "loadMode": runner.load_mode().map(|mode| json!({"mode": mode.as_str(), "hasUI": mode.has_ui()})),
@@ -203,6 +204,9 @@ pub(crate) fn sync(runner: &ExtensionRunner, op: &str, args: &Args) -> Result<Ho
         "provider.register" => {
             runner.register_provider(&args.str(0)?, args.json(1), &args.str(2)?).map_err(error)?;
             Value::Null
+        }
+        "provider.registerNative" | "provider.nativeModels" | "provider.deviceId" => {
+            super::native_provider::sync(runner, &op["provider.".len()..], args)?
         }
         "provider.unregister" => {
             runner.unregister_provider(&args.str(0)?);

@@ -359,6 +359,10 @@
     {
       "item": "51ba3ab5b",
       "reason": "Removes the AbortSignal listener that retryAssistantCall's backoff sleep left behind. pi-rust has no listener to remove: cancellable_sleep in crates/pi-ai/src/retry.rs waits in tokio::select! on the CancellationToken and drops the wait when the sleep ends."
+    },
+    {
+      "item": "c7a5f2e78",
+      "reason": "Docs only: one sentence of docs/extensions.md on when after_provider_response fires. pi-rust does not ship that file."
     }
   ],
   "cliFlags": [
@@ -622,6 +626,12 @@
     {
       "item": "pi-schema",
       "reason": "The TypeBox-compatible JSON Schema validator shared by pi-ai and pi-chord (checks, defaults, cleaning). Upstream uses the typebox npm package and has no package for this."
+    }
+  ],
+  "moduleExports": [
+    {
+      "item": "@earendil-works/pi-coding-agent: PI_RUST_VERSION",
+      "reason": "pi-rust extension: the pi-rust release, for extensions written for pi-rust. `VERSION` reports the upstream pi version this port has parity with, so version checks written against upstream releases pass."
     }
   ]
 }
