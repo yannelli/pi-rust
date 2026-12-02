@@ -59,7 +59,8 @@ mod imp {
     pub(crate) fn get_priority(pid: i32) -> io::Result<i32> {
         // getpriority may return -1 on success, so errno tells failures apart.
         reset_errno();
-        let value = unsafe { libc::getpriority(libc::PRIO_PROCESS, pid as libc::id_t) };
+        let who = pid as libc::id_t;
+        let value = unsafe { libc::getpriority(libc::PRIO_PROCESS, who as _) };
         let error = io::Error::last_os_error();
         if value == -1 && error.raw_os_error().is_some_and(|code| code != 0) {
             return Err(error);
@@ -104,7 +105,8 @@ mod imp {
     }
 
     pub(crate) fn set_priority(pid: i32, priority: i32) -> io::Result<()> {
-        if unsafe { libc::setpriority(libc::PRIO_PROCESS, pid as libc::id_t, priority) } != 0 {
+        let who = pid as libc::id_t;
+        if unsafe { libc::setpriority(libc::PRIO_PROCESS, who as _, priority) } != 0 {
             return Err(io::Error::last_os_error());
         }
         Ok(())
@@ -414,9 +416,9 @@ pub(crate) fn name_info(address: std::net::SocketAddr) -> Result<(String, String
             raw.as_ptr().cast(),
             raw.len(),
             host.as_mut_ptr().cast(),
-            host.len() as libc::socklen_t,
+            host.len() as _,
             service.as_mut_ptr().cast(),
-            service.len() as libc::socklen_t,
+            service.len() as _,
             libc::NI_NAMEREQD,
         )
     };
