@@ -24,7 +24,7 @@ Each editor session runs a pi session in its project directory. pi saves it in `
 - One connection can run several sessions, as Zed does for the threads of a project. A new or loaded session leaves the others open and running. pi-acp and earlier versions of pi closed them, which aborted their runs.
 - When more than 8 sessions of a connection are open, pi closes the idle ones the client used least recently. A session with a prompt or a run stays open.
 - `session/close` (`sessionCapabilities.close`) cancels the session's prompt and frees the session. Zed sends it when it closes a thread. A later request reopens a closed session from its file, without client MCP servers until `session/load`.
-- `~/.pi/pi-acp/session-map.json` maps ACP session ids to session files. All pi processes in ACP mode share it. pi replaces it through a temporary file, so no process reads a half-written map.
+- `~/.pi/pi-acp/session-map.json` maps ACP session ids to session files. All pi processes in ACP mode share it. pi replaces it through a temporary file, so no process reads a half-written map. While pi changes the map, it holds the `session-map.json.lock` directory, so pi processes do not drop each other's sessions. pi-acp writes the same file without a lock and can drop sessions that pi records. To give pi its own map, set `PI_ACP_SESSION_MAP`.
 - pi writes a session file when the session gets its first message. `session/load` of a session that never got a prompt starts the file with the session id and the `cwd` of the request, so the session keeps its id.
 
 ## Prompts
@@ -132,6 +132,7 @@ Paseo 0.14 and later send an `http` server named `paseo` with an `Authorization`
 
 - To hide the startup information block, set `quietStartup: true` in the pi settings.
 - To accept embedded file contents in prompts, set `PI_ACP_ENABLE_EMBEDDED_CONTEXT=true`.
+- To keep the session map in another file, set `PI_ACP_SESSION_MAP` to its path, for example `~/.pi/agent/acp-session-map.json`. Sessions recorded only in the earlier map then do not load by their ACP session id.
 
 If no models are configured, the editor offers to start pi in a terminal, where you can log in.
 

@@ -83,7 +83,7 @@ impl AcpModeOptions {
             sessions_root: settings::sessions_root(&agent_dir, session_dir.as_deref()),
             agent_dir,
             home: home_dir(),
-            session_map_path: store::default_session_map_path(),
+            session_map_path: store::session_map_path(std::env::var(store::SESSION_MAP_ENV).ok().as_deref()),
             embedded_context: embedded_context_enabled(std::env::var("PI_ACP_ENABLE_EMBEDDED_CONTEXT").ok().as_deref()),
             terminal_launch: auth::default_launch(),
             version: env!("CARGO_PKG_VERSION").to_string(),

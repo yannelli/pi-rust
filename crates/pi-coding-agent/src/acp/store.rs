@@ -5,11 +5,14 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
+use pi_ai::auth::store_lock::{FileLock, SYNC_STALE};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::agent_session::lock;
+use crate::config::expand_tilde;
 use crate::resources::brand::CONFIG_DIR_NAME;
 use crate::session::ids::iso_timestamp;
 use crate::session::{CURRENT_SESSION_VERSION, SessionHeader};
@@ -80,6 +83,17 @@ pub fn default_session_map_path() -> PathBuf {
     crate::config::home_dir().join(CONFIG_DIR_NAME).join("pi-acp").join("session-map.json")
 }
 
+/// The variable that moves the session map, for example away from the one pi-acp writes.
+pub const SESSION_MAP_ENV: &str = "PI_ACP_SESSION_MAP";
+
+/// `configured` (the value of [`SESSION_MAP_ENV`]) with `~` expanded, or the default path.
+pub fn session_map_path(configured: Option<&str>) -> PathBuf {
+    configured.filter(|path| !path.is_empty()).map(expand_tilde).unwrap_or_else(default_session_map_path)
+}
+
+/// How long a change waits for another pi process to release the map.
+const MAP_LOCK_WAIT: Duration = Duration::from_secs(2);
+
 /// The map file, read and rewritten on every change.
 pub struct SessionStore {
     path: PathBuf,
@@ -118,6 +132,27 @@ impl SessionStore {
         }
     }
 
+    /// The `<map>.lock` directory (as `proper-lockfile` takes it), so that pi processes that share
+    /// the map do not drop each other's changes. Without it after [`MAP_LOCK_WAIT`], the change
+    /// is written anyway.
+    fn lock_map(&self) -> Option<FileLock> {
+        let deadline = Instant::now() + MAP_LOCK_WAIT;
+        loop {
+            match FileLock::try_acquire(&self.path, SYNC_STALE) {
+                Ok(Some(held)) => return Some(held),
+                Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+                Ok(None) => {
+                    eprintln!("Warning: {} is locked by another process", self.path.display());
+                    return None;
+                }
+                Err(error) => {
+                    eprintln!("Warning: could not lock {}: {error}", self.path.display());
+                    return None;
+                }
+            }
+        }
+    }
+
     pub fn get(&self, session_id: &str) -> Option<StoredSession> {
         self.load().get(session_id).and_then(|entry| serde_json::from_value(entry.clone()).ok())
     }
@@ -125,6 +160,7 @@ impl SessionStore {
     /// Record a session with the current time as `updatedAt`.
     pub fn upsert(&self, session_id: &str, cwd: &str, session_file: &str) {
         let _guard = lock(&self.write);
+        let _map = self.lock_map();
         let mut sessions = self.load();
         let entry = StoredSession {
             session_id: session_id.into(),
@@ -138,6 +174,7 @@ impl SessionStore {
 
     pub fn delete(&self, session_id: &str) {
         let _guard = lock(&self.write);
+        let _map = self.lock_map();
         let mut sessions = self.load();
         if sessions.remove(session_id).is_some() {
             self.save(sessions);
