@@ -2,6 +2,37 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.41] - 2026-12-02
+
+### Added
+
+- **extensions:** give component factories tui.mode ([5fad814](https://github.com/yannelli/pi-rust/commit/5fad8148d422516071a65e9367959858544dd53c))
+- **acp:** set the session map path with PI_ACP_SESSION_MAP and lock it while writing ([f6c2785](https://github.com/yannelli/pi-rust/commit/f6c2785293969b99bc3c331c3709f1e2d4c6a9c3))
+
+### Changed
+
+- **env:** validate UTF-8 by blocks with rules that their lead bytes allow ([e5ab0d8](https://github.com/yannelli/pi-rust/commit/e5ab0d859b8e4facd07c7306bae22d70a8d72520))
+- **env:** decide blocks with f5..ff bytes without the 4-byte rules ([549a373](https://github.com/yannelli/pi-rust/commit/549a3733a5f472fe6a0e344f19439d849d16de7f))
+- **env:** validate without vector code through a 32-bit shift DFA ([895a7c4](https://github.com/yannelli/pi-rust/commit/895a7c4774c545d61c569ab847442c1b6c9320d3))
+- **env:** check windowed exec output with the chosen UTF-8 validator ([7ab6562](https://github.com/yannelli/pi-rust/commit/7ab65628e89182ffe4e8a19956ee8f5f7927992a))
+- **env:** validate long UTF-8 input with a vector kernel when it beats std ([88e4e09](https://github.com/yannelli/pi-rust/commit/88e4e09e3d7b8a35ddabee698bfc31a2ff2f7962))
+- **env:** accept valid exec output payloads with str::from_utf8 on the host ([a1813e9](https://github.com/yannelli/pi-rust/commit/a1813e977ddb2a8a60b10031ec83428d24182ad3))
+- **env:** send exec output without a window as raw bytes ([eafca19](https://github.com/yannelli/pi-rust/commit/eafca194ffcb018459fe6aa53eda8e0882bce227))
+- **env:** keep daemon exec output as bytes through the output window ([fc6c05e](https://github.com/yannelli/pi-rust/commit/fc6c05e4d6cf59083d17ed981a5258f80980b148))
+- **env:** measure line scan blocks without a selection edge whole ([18baecb](https://github.com/yannelli/pi-rust/commit/18baecbda94c3f1e79d0e484b38102b4299d6808))
+- **env:** count output newlines a word at a time ([c7d48dd](https://github.com/yannelli/pi-rust/commit/c7d48ddf937fad1112dc0d7adc58185376fb1539))
+
+### Fixed
+
+- **ai:** keep a lock that another process takes while pi checks it for staleness ([7cdd9cf](https://github.com/yannelli/pi-rust/commit/7cdd9cf84635821e16b8c04d901f6ec8a3576091))
+- **js:** build on FreeBSD by letting libc infer argument types (#322) ([569aeb0](https://github.com/yannelli/pi-rust/commit/569aeb0b2fedef6a918dea6ef697af8b31280d84))
+- **packages:** retry the marketplace lock while Windows deletes the old one ([e3d83d3](https://github.com/yannelli/pi-rust/commit/e3d83d3365a958e8a7599587211481d16476f227))
+- **js:** treat signal 0 as a liveness check on Windows ([7f57966](https://github.com/yannelli/pi-rust/commit/7f57966903014bc9d5d07b8bd7f389e0fc311678))
+- **js:** import JSON files without an import attribute on the Node backend ([89b2f71](https://github.com/yannelli/pi-rust/commit/89b2f71c18ea176a28aa297aed8b318dbe33400d))
+- **tui:** keep /clear out of the follow-up queue ([1ee4f27](https://github.com/yannelli/pi-rust/commit/1ee4f278ab11f0384315f98466262d6982ee290e))
+- **tui:** let an extension's /clear replace the built-in one ([ecf8e05](https://github.com/yannelli/pi-rust/commit/ecf8e052923f33df072a08244f09bb1ed1ba7c79))
+- **tui:** restore the /clear command ([f1a80db](https://github.com/yannelli/pi-rust/commit/f1a80db9f64c4588d466ec4b354281e62140bfe1))
+
 ## [0.12.40] - 2026-11-25
 
 ### Added
