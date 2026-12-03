@@ -42,6 +42,9 @@ function tuiHandle(target) {
 		get rows() {
 			return call("ui.terminalSize", target)[1];
 		},
+		get mode() {
+			return call("ui.tuiMode", target);
+		},
 	};
 }
 

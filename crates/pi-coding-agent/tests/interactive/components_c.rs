@@ -2,6 +2,7 @@
 //! runs the external editor with the TUI stopped, and the others read real host sessions and settings.
 
 use crate::interactive::harness::{Options, Ui, local, start};
+use pi_coding_agent::settings::schema::TuiMode;
 
 const EXTENSION: &str = r#"import { createAgentSession, ExtensionEditorComponent, FooterComponent, ModelRuntime, ModelSelectorComponent, SettingsManager, SettingsSelectorComponent } from "@earendil-works/pi-coding-agent";
 
@@ -133,6 +134,28 @@ async fn settings_selector_component_writes_through_settings_manager() {
         ui.send("\r").await;
         ui.send("\x1b").await;
         ui.wait_for("autocompact false").await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn footer_factories_get_the_tui_mode() {
+    local(async {
+        let extension = r#"export default function (pi) {
+	pi.on("session_start", (_event, ctx) => {
+		ctx.ui.setFooter((tui) => ({ render: () => [`FOOTER mode=${tui.mode}`], invalidate() {} }));
+	});
+}
+"#;
+        for (tui_mode, expected) in
+            [(TuiMode::Regular, "FOOTER mode=regular"), (TuiMode::Fullscreen, "FOOTER mode=fullscreen")]
+        {
+            let files = vec![(".pi/extensions/mode.ts", extension)];
+            let ui = start(Options { tui_mode, files, ..Options::default() }).await;
+            ui.wait_for(expected).await;
+            ui.submit("/quit").await;
+            ui.wait_until("exit", |ui| ui.mode.is_exited()).await;
+        }
     })
     .await;
 }

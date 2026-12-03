@@ -311,6 +311,11 @@ pub trait ExtensionUi: Send + Sync {
         (80, 24)
     }
 
+    /// Upstream `tui.mode`: `"regular"` or `"fullscreen"`.
+    fn tui_mode(&self) -> &'static str {
+        "regular"
+    }
+
     /// Footer data for extension footers: `gitBranch`, `statuses`, `providerCount`, and the
     /// pi-rust `sessionStats` and `runState`.
     fn footer_data(&self, _kind: &str) -> Value {
