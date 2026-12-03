@@ -13,6 +13,9 @@ static LOCK: Mutex<()> = Mutex::new(());
 pub(crate) const LOCK_TIMEOUT: Duration = Duration::from_secs(15);
 const STALE_AFTER: Duration = Duration::from_secs(180);
 const MAX_BACKOFF: Duration = Duration::from_millis(250);
+/// Retries of a Windows delete-pending denial, capped apart from the wait for another holder so a
+/// real permission error fails fast.
+const MAX_PENDING_DELETE_RETRIES: u32 = 5;
 
 /// Held while installing or pruning; deletes the lock file on drop.
 pub(crate) struct InstallLock {
@@ -41,6 +44,7 @@ pub(crate) fn acquire(root: &Path, timeout: Duration) -> anyhow::Result<InstallL
     let path = lock_path(root);
     let deadline = Instant::now() + timeout;
     let mut delay = Duration::from_millis(10);
+    let mut pending_deletes = 0;
     loop {
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut file) => {
@@ -48,6 +52,11 @@ pub(crate) fn acquire(root: &Path, timeout: Duration) -> anyhow::Result<InstallL
                 write!(file, "{} {}", std::process::id(), unix_ms(SystemTime::now()))
                     .with_context(|| format!("Could not write {}", lock.path.display()))?;
                 return Ok(lock);
+            }
+            Err(error) if is_pending_delete(&error) && pending_deletes < MAX_PENDING_DELETE_RETRIES => {
+                pending_deletes += 1;
+                std::thread::sleep(delay);
+                delay = (delay * 2).min(MAX_BACKOFF);
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 if remove_if_stale(&path) {
@@ -65,6 +74,12 @@ pub(crate) fn acquire(root: &Path, timeout: Duration) -> anyhow::Result<InstallL
             Err(error) => return Err(error).with_context(|| format!("Could not create {}", path.display())),
         }
     }
+}
+
+/// Windows denies creating a file that another holder just deleted while a handle to it is still
+/// open, so that error means the lock is being released.
+fn is_pending_delete(error: &std::io::Error) -> bool {
+    cfg!(windows) && error.kind() == std::io::ErrorKind::PermissionDenied
 }
 
 /// Remove the lock file when it is stale and unchanged since it was read.
