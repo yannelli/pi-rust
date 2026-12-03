@@ -142,9 +142,9 @@ async fn settings_selector_component_writes_through_settings_manager() {
 async fn footer_factories_get_the_tui_mode() {
     local(async {
         let extension = r#"export default function (pi) {
-	pi.on("session_start", (_event, ctx) => {
+	pi.registerCommand("mode-footer", { handler: async (_args, ctx) => {
 		ctx.ui.setFooter((tui) => ({ render: () => [`FOOTER mode=${tui.mode}`], invalidate() {} }));
-	});
+	} });
 }
 "#;
         for (tui_mode, expected) in
@@ -152,6 +152,7 @@ async fn footer_factories_get_the_tui_mode() {
         {
             let files = vec![(".pi/extensions/mode.ts", extension)];
             let ui = start(Options { tui_mode, files, ..Options::default() }).await;
+            ui.submit("/mode-footer").await;
             ui.wait_for(expected).await;
             ui.submit("/quit").await;
             ui.wait_until("exit", |ui| ui.mode.is_exited()).await;
