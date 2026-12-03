@@ -32,11 +32,13 @@ pub fn lock_dir(file: &Path) -> PathBuf {
     file.with_file_name(name)
 }
 
-fn is_stale(dir: &Path, stale: Duration) -> bool {
+/// Whether the lock directory is older than `stale`; `None` when its holder has removed it.
+fn is_stale(dir: &Path, stale: Duration) -> Option<bool> {
     let modified = std::fs::metadata(dir).and_then(|metadata| metadata.modified());
     match modified {
-        Ok(modified) => SystemTime::now().duration_since(modified).is_ok_and(|age| age > stale),
-        Err(error) => error.kind() == ErrorKind::NotFound,
+        Ok(modified) => Some(SystemTime::now().duration_since(modified).is_ok_and(|age| age > stale)),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(_) => Some(false),
     }
 }
 
@@ -83,16 +85,21 @@ impl FileLock {
         match std::fs::create_dir(&dir) {
             Ok(()) => Ok(Attempt::Acquired(Self { dir, keepalive: None })),
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-                if is_stale(&dir, stale) {
-                    let _ = std::fs::remove_dir(&dir);
-                    return match std::fs::create_dir(&dir) {
-                        Ok(()) => Ok(Attempt::Acquired(Self { dir, keepalive: None })),
-                        Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(Attempt::Held),
-                        Err(error) if is_pending_delete(&error) => Ok(Attempt::PendingDelete(error)),
-                        Err(error) => Err(error),
-                    };
+                // As in proper-lockfile, a lock released since `create_dir` is not removed: another
+                // process may have taken it again.
+                match is_stale(&dir, stale) {
+                    Some(false) => return Ok(Attempt::Held),
+                    Some(true) => {
+                        let _ = std::fs::remove_dir(&dir);
+                    }
+                    None => {}
                 }
-                Ok(Attempt::Held)
+                match std::fs::create_dir(&dir) {
+                    Ok(()) => Ok(Attempt::Acquired(Self { dir, keepalive: None })),
+                    Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(Attempt::Held),
+                    Err(error) if is_pending_delete(&error) => Ok(Attempt::PendingDelete(error)),
+                    Err(error) => Err(error),
+                }
             }
             Err(error) if is_pending_delete(&error) => Ok(Attempt::PendingDelete(error)),
             Err(error) => Err(error),
