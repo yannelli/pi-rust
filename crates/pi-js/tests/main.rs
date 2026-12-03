@@ -35,6 +35,7 @@ mod node_json_parse;
 mod node_legacy_mods;
 mod node_listener_inheritance;
 mod node_net;
+mod node_process_kill;
 mod node_readline;
 mod node_repl;
 mod node_sqlite;

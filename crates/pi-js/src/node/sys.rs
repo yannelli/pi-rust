@@ -1,4 +1,4 @@
-//! System calls libuv makes for Node: resource usage, process priority, and network
+//! System calls libuv makes for Node: resource usage, process priority, signals, and network
 //! interfaces, through libc on Unix and windows-sys on Windows.
 #![allow(unsafe_code)]
 
@@ -195,7 +195,9 @@ mod imp {
     use std::io;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_BUFFER_OVERFLOW, FILETIME, HANDLE};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, ERROR_ACCESS_DENIED, ERROR_BUFFER_OVERFLOW, FILETIME, HANDLE, STILL_ACTIVE,
+    };
     use windows_sys::Win32::NetworkManagement::IpHelper::{
         GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses,
         IP_ADAPTER_ADDRESSES_LH,
@@ -204,10 +206,10 @@ mod imp {
     use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN, SOCKADDR_IN6};
     use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
     use windows_sys::Win32::System::Threading::{
-        ABOVE_NORMAL_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, GetPriorityClass,
-        GetProcessIoCounters, GetProcessTimes, HIGH_PRIORITY_CLASS, IDLE_PRIORITY_CLASS, IO_COUNTERS,
+        ABOVE_NORMAL_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, GetExitCodeProcess,
+        GetPriorityClass, GetProcessIoCounters, GetProcessTimes, HIGH_PRIORITY_CLASS, IDLE_PRIORITY_CLASS, IO_COUNTERS,
         NORMAL_PRIORITY_CLASS, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION,
-        REALTIME_PRIORITY_CLASS, SetPriorityClass,
+        PROCESS_TERMINATE, REALTIME_PRIORITY_CLASS, SetPriorityClass, TerminateProcess,
     };
 
     use super::{InterfaceAddress, ResourceUsage};
@@ -284,6 +286,38 @@ mod imp {
             unsafe { CloseHandle(handle) };
         }
         if ok { Ok(()) } else { Err(error) }
+    }
+
+    /// libuv's `uv_kill`: signal 0 checks that the process is alive, TERM, KILL, INT and QUIT
+    /// terminate it, and other signals are not supported.
+    pub(crate) fn kill(pid: i32, signal: &str) -> Result<(), &'static str> {
+        let probe = signal == "0";
+        if !probe && !matches!(signal, "TERM" | "KILL" | "INT" | "QUIT") {
+            return Err("ENOSYS");
+        }
+        let (handle, owned) = match open(pid, PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION) {
+            Ok(opened) => opened,
+            Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => return Err("EPERM"),
+            Err(_) => return Err("ESRCH"),
+        };
+        let exited = || {
+            let mut status = 0;
+            let read = unsafe { GetExitCodeProcess(handle, &mut status) } != 0;
+            read && status != STILL_ACTIVE as u32
+        };
+        let result = if probe {
+            if exited() { Err("ESRCH") } else { Ok(()) }
+        } else if unsafe { TerminateProcess(handle, 1) } != 0 {
+            Ok(())
+        } else if exited() {
+            Err("ESRCH")
+        } else {
+            Err("EPERM")
+        };
+        if owned {
+            unsafe { CloseHandle(handle) };
+        }
+        result
     }
 
     /// libuv's console modes: raw keeps only window input; normal echoes and edits lines.
@@ -395,6 +429,12 @@ pub(crate) fn set_priority(pid: i32, priority: i32) -> io::Result<()> {
 
 pub(crate) fn network_interfaces() -> io::Result<Vec<InterfaceAddress>> {
     imp::network_interfaces()
+}
+
+/// `process.kill` on Windows, or the Node error code it fails with.
+#[cfg(windows)]
+pub(crate) fn kill(pid: i32, signal: &str) -> Result<(), &'static str> {
+    imp::kill(pid, signal)
 }
 
 pub(crate) fn set_raw_mode(raw: bool) -> io::Result<()> {
