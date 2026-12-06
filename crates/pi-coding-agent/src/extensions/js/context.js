@@ -5,10 +5,10 @@ import { call, callAsync, errorMessage, optional, registerCallback, releaseCallb
 import { rustOAuth } from "./provider_oauth.js";
 import { createUiContext } from "./ui.js";
 
-// pi-rust: the entries of this runtime's own session (target 0), and the same objects by id.
-// `getEntries()` copies only the ones appended since its last call, and all of them again when
-// Rust reports a new generation.
-let ownEntries = { generation: null, entries: [], byId: new Map() };
+// pi-rust: the entries of this runtime's own session (target 0), the same objects by id, and the
+// `parentId` each one held when it arrived. `getEntries()` copies only the ones appended since its
+// last call, and all of them again when Rust reports a new generation.
+let ownEntries = { generation: null, entries: [], byId: new Map(), parents: new Map(), leaf: null };
 // Message objects that `message_end` handlers saw, by the id of their entry: as upstream's entry,
 // the copied entry holds the object. Weak, since only code that keeps the object can compare it.
 const endedMessages = new Map();
@@ -39,14 +39,42 @@ function ownSessionEntries() {
 	const { generation, entries } = ownEntries;
 	const added = call("session.read", 0, "entriesSince", generation, entries.length);
 	if (added.generation !== generation || added.start !== entries.length) {
-		ownEntries = { generation: added.generation, entries: [], byId: new Map() };
+		ownEntries = { generation: added.generation, entries: [], byId: new Map(), parents: new Map(), leaf: null };
 	}
 	for (const entry of added.entries) {
 		const own = withEndedMessage(entry);
 		ownEntries.entries.push(own);
 		ownEntries.byId.set(own.id, own);
+		ownEntries.parents.set(own.id, own.parentId ?? null);
+		ownEntries.leaf = own.id;
 	}
 	return ownEntries.entries;
+}
+
+// The leaf id as a string, taken when the entry arrived: only an append moves the leaf, and
+// reading it off the entry object would let a handler that rewrites `entry.id` empty the path.
+function ownLeafId() {
+	return ownEntries.leaf;
+}
+
+/**
+ * pi-rust: the entries from the root to `fromId` (the leaf by default) of this runtime's own
+ * session, walked over the cached entries instead of asking Rust for the whole path. A missing id
+ * yields no path, and a cycle stops after one more entry than the session holds, as Rust does. The
+ * parents are the ones each entry arrived with, so a handler rewriting `parentId` changes neither
+ * later paths nor this cache.
+ */
+function ownBranch(fromId) {
+	ownSessionEntries();
+	const { entries, byId, parents } = ownEntries;
+	const path = [];
+	let id = fromId ?? ownLeafId();
+	while (id !== null && byId.has(id)) {
+		path.push(byId.get(id));
+		if (path.length > entries.length) break;
+		id = parents.get(id) ?? null;
+	}
+	return path.reverse();
 }
 
 /**
@@ -88,7 +116,7 @@ export function createSessionManagerView(target, assertActive) {
 		getLeafEntry: () => read("getLeafEntry"),
 		getEntry: (id) => read("getEntry", id),
 		getLabel: (id) => read("getLabel", id),
-		getBranch: (fromId) => read("getBranch", fromId ?? null) ?? [],
+		getBranch: (fromId) => (target === 0 ? ownBranch(fromId ?? null) : (read("getBranch", fromId ?? null) ?? [])),
 		buildContextEntries: () => read("buildContextEntries") ?? [],
 		buildSessionProjection: () => read("buildSessionProjection"),
 		buildSessionContext: () => read("buildSessionContext"),
