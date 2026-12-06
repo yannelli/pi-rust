@@ -8,7 +8,7 @@ import { createUiContext } from "./ui.js";
 // pi-rust: the entries of this runtime's own session (target 0), the same objects by id, and the
 // `parentId` each one held when it arrived. `getEntries()` copies only the ones appended since its
 // last call, and all of them again when Rust reports a new generation.
-let ownEntries = { generation: null, entries: [], byId: new Map(), parents: new Map(), leaf: null };
+let ownEntries = { generation: null, entries: [], byId: new Map(), parents: new Map() };
 // Message objects that `message_end` handlers saw, by the id of their entry: as upstream's entry,
 // the copied entry holds the object. Weak, since only code that keeps the object can compare it.
 const endedMessages = new Map();
@@ -39,22 +39,22 @@ function ownSessionEntries() {
 	const { generation, entries } = ownEntries;
 	const added = call("session.read", 0, "entriesSince", generation, entries.length);
 	if (added.generation !== generation || added.start !== entries.length) {
-		ownEntries = { generation: added.generation, entries: [], byId: new Map(), parents: new Map(), leaf: null };
+		ownEntries = { generation: added.generation, entries: [], byId: new Map(), parents: new Map() };
 	}
 	for (const entry of added.entries) {
 		const own = withEndedMessage(entry);
 		ownEntries.entries.push(own);
 		ownEntries.byId.set(own.id, own);
 		ownEntries.parents.set(own.id, own.parentId ?? null);
-		ownEntries.leaf = own.id;
 	}
 	return ownEntries.entries;
 }
 
-// The leaf id as a string, taken when the entry arrived: only an append moves the leaf, and
-// reading it off the entry object would let a handler that rewrites `entry.id` empty the path.
+// The leaf id as a string, read from Rust on every call: `branch()` and `reset_leaf()` move the
+// leaf without appending an entry, so the cached entries cannot show it. Reading the string, not
+// the entry object, keeps a handler that rewrites `entry.id` from changing the path.
 function ownLeafId() {
-	return ownEntries.leaf;
+	return optional(call("session.read", 0, "getLeafId")) ?? null;
 }
 
 /**

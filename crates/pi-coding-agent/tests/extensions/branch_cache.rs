@@ -96,7 +96,8 @@ fn ids(value: &Value) -> Vec<String> {
 /// Each read is compared with the path Rust builds from its own index after the same mutation.
 #[tokio::test(flavor = "multi_thread")]
 async fn branch_reads_match_rust_through_mutations() {
-    let _watchdog = Watchdog::start("branch_cache::branch_reads_match_rust_through_mutations", Duration::from_secs(120));
+    let _watchdog =
+        Watchdog::start("branch_cache::branch_reads_match_rust_through_mutations", Duration::from_secs(120));
     let h = harness(Setup {
         files: vec![("branch.ts", BRANCH_PROBE.to_string())],
         load: vec!["branch.ts"],
@@ -159,10 +160,8 @@ async fn branch_reads_match_rust_through_mutations() {
 /// object cannot turn later paths into a different tree.
 #[tokio::test(flavor = "multi_thread")]
 async fn rewriting_a_shared_entry_cannot_corrupt_the_path() {
-    let _watchdog = Watchdog::start(
-        "branch_cache::rewriting_a_shared_entry_cannot_corrupt_the_path",
-        Duration::from_secs(120),
-    );
+    let _watchdog =
+        Watchdog::start("branch_cache::rewriting_a_shared_entry_cannot_corrupt_the_path", Duration::from_secs(120));
     let h = harness(Setup {
         files: vec![("branch.ts", BRANCH_PROBE.to_string())],
         load: vec!["branch.ts"],
@@ -181,12 +180,59 @@ async fn rewriting_a_shared_entry_cannot_corrupt_the_path() {
     assert_eq!(ids(&probe["after"]), rust_branch_at_probe(&manager), "and it is still the path Rust builds");
 }
 
+/// `branch()` and `reset_leaf()` move the leaf without appending an entry, so the cached entries
+/// cannot show it: the path has to follow Rust's leaf, not the last entry read.
+#[tokio::test(flavor = "multi_thread")]
+async fn leaf_moves_without_an_append_follow_rust() {
+    let _watchdog = Watchdog::start("branch_cache::leaf_moves_without_an_append_follow_rust", Duration::from_secs(120));
+    let h = harness(Setup {
+        files: vec![("branch.ts", BRANCH_PROBE.to_string())],
+        load: vec!["branch.ts"],
+        responses: vec![FauxResponse::text("done")],
+        ..Setup::default()
+    })
+    .await;
+    h.session.prompt("go", Vec::new()).await.unwrap();
+    h.session.prompt("/snapshot", Vec::new()).await.unwrap();
+
+    let _watchdog = &_watchdog;
+    let full = {
+        let mut manager = h.session.session_manager();
+        let full = rust_branch_at_probe(&manager);
+        assert!(full.len() > 2, "a branch to move inside: {full:?}");
+        let target = full[1].clone();
+        _watchdog.stage("branch to an earlier entry");
+        manager.branch(&target).unwrap();
+        full
+    };
+    h.session.prompt("/snapshot", Vec::new()).await.unwrap();
+    let moved = {
+        let manager = h.session.session_manager();
+        let probe = probe(&manager);
+        assert_eq!(ids(&probe["full"]), full[..2].to_vec(), "the path ends at the new leaf: {probe}");
+        assert_eq!(ids(&probe["full"]), rust_branch_at_probe(&manager), "and it matches Rust");
+        full[1].clone()
+    };
+    assert_eq!(moved, full[1]);
+
+    _watchdog.stage("reset leaf");
+    h.session.session_manager().reset_leaf();
+    h.session.prompt("/snapshot", Vec::new()).await.unwrap();
+    let reset = {
+        let manager = h.session.session_manager();
+        let probe = probe(&manager);
+        assert_eq!(ids(&probe["full"]), Vec::<String>::new(), "a reset leaf has no path: {probe}");
+        assert_eq!(probe["leaf"], serde_json::Value::Null, "and Rust reports no leaf: {probe}");
+        ids(&probe["full"])
+    };
+    assert!(reset.is_empty());
+}
+
 /// The leaf is remembered as a string, so a handler that rewrites the shared entries' ids cannot
 /// make the default branch read start from an id the index no longer holds.
 #[tokio::test(flavor = "multi_thread")]
 async fn rewriting_a_shared_id_keeps_the_leaf() {
-    let _watchdog =
-        Watchdog::start("branch_cache::rewriting_a_shared_id_keeps_the_leaf", Duration::from_secs(120));
+    let _watchdog = Watchdog::start("branch_cache::rewriting_a_shared_id_keeps_the_leaf", Duration::from_secs(120));
     let h = harness(Setup {
         files: vec![("branch.ts", BRANCH_PROBE.to_string())],
         load: vec!["branch.ts"],
