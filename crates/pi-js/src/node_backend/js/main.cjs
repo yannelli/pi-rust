@@ -95,16 +95,19 @@ function start(config) {
   });
 }
 
-let buffered = "";
+let buffered = [];
 socket.setEncoding("utf8");
 socket.on("data", (chunk) => {
-  buffered += chunk;
+  let start = 0;
   let newline;
-  while ((newline = buffered.indexOf("\n")) >= 0) {
-    const line = buffered.slice(0, newline);
-    buffered = buffered.slice(newline + 1);
+  while ((newline = chunk.indexOf("\n", start)) >= 0) {
+    buffered.push(chunk.slice(start, newline));
+    const line = buffered.join("");
+    buffered = [];
     if (line.trim()) onRust(JSON.parse(line));
+    start = newline + 1;
   }
+  if (start < chunk.length) buffered.push(chunk.slice(start));
 });
 socket.on("end", () => process.exit(0));
 socket.on("close", () => process.exit(0));
