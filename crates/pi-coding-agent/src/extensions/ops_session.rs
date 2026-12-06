@@ -15,7 +15,7 @@ use crate::agent_session::{AgentSession, ModelRuntime, lock};
 use crate::session::SessionManager;
 
 fn entry_json(entry: &crate::session::Entry) -> Value {
-    serde_json::to_value(entry.raw()).unwrap_or(Value::Null)
+    Value::Object(entry.raw().clone())
 }
 
 fn tree_json(manager: &SessionManager) -> Value {
