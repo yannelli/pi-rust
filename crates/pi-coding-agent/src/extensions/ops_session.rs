@@ -44,7 +44,9 @@ fn entries_since(manager: &SessionManager, args: &Args) -> Value {
     let current = args.json(2).as_u64() == Some(manager.generation()) && held <= entries.len();
     let start = if current { held } else { 0 };
     let added: Vec<Value> = entries[start..].iter().map(entry_json).collect();
-    json!({"generation": manager.generation(), "start": start, "entries": added})
+    // The leaf travels with the entries: a branch read must see both from the same borrow, or an
+    // append landing between two reads leaves the leaf pointing at an entry the reader lacks.
+    json!({"generation": manager.generation(), "start": start, "entries": added, "leaf": manager.leaf_id()})
 }
 
 /// `ctx.sessionManager` methods (upstream `ReadonlySessionManager`); method arguments start at 2.
