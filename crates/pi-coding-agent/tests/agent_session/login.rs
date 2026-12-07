@@ -150,3 +150,14 @@ async fn providers_configured_outside_pi_are_ambient_login_options() {
     runtime.register_provider_auth("outside-cloud", None);
     assert!(runtime.find_login_providers("outside-cloud").await.is_empty());
 }
+
+#[tokio::test]
+async fn llama_cpp_offers_a_login_option() {
+    let h = harness(Options::default()).await;
+    let runtime = h.session.model_runtime().clone();
+    let llama = runtime.find_login_providers("llama.cpp").await;
+    assert_eq!(llama.len(), 1, "llama.cpp missing from login providers");
+    assert_eq!((llama[0].auth_type, llama[0].ambient), (AuthType::ApiKey, false));
+    runtime.set_llama_enabled(false).await;
+    assert!(runtime.find_login_providers("llama.cpp").await.is_empty(), "disabled provider still offered");
+}
