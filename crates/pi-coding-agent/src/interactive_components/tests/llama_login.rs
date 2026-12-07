@@ -58,6 +58,7 @@ async fn llama_login_prompts_for_url_and_key_then_stores_the_server() {
             credential_env: Arc::new(|_: &str| None::<String>),
         };
         let runtime = Arc::new(ModelRuntime::create(options).await);
+        runtime.set_llama_enabled(true).await;
         let harness =
             Harness::new(100, 30, |tui| LoginDialog::new(tui, "llama.cpp", |_, _: Option<&str>| {}, None, None));
         let result: Rc<RefCell<Option<AuthResult<Credential>>>> = Rc::default();

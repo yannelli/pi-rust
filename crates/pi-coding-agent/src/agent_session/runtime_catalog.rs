@@ -20,7 +20,10 @@ use crate::catalog::{
     CatalogConfig, CatalogRefresher, DynamicCatalog, MODEL_REFRESH_TIMEOUT, ModelsStore, RefreshOptions, RefreshResult,
     ResolverCredentials, build_registry, builtin_catalogs, refresh_with_timeout,
 };
-use crate::llama::{LLAMA_PROVIDER_ID, LlamaCatalogSync, LlamaProvider, check_llama_auth, resolve_llama_auth};
+use crate::llama::{
+    ENV_LLAMA_BASE_URL, LLAMA_PROVIDER_ID, LlamaCatalogSync, LlamaProvider, check_llama_auth, login_llama,
+    resolve_llama_auth,
+};
 
 mod cached_store;
 
@@ -81,6 +84,19 @@ impl ProviderAuth for LlamaAuth {
 
     async fn resolve(&self, stored: Option<&Credential>) -> Result<Option<ResolvedAuth>, String> {
         resolve_llama_auth(api_key(stored), &process_env)
+    }
+
+    fn has_login(&self) -> bool {
+        true
+    }
+
+    async fn login(
+        &self,
+        interaction: &dyn AuthInteraction,
+        cancel: CancellationToken,
+    ) -> AuthResult<ApiKeyCredential> {
+        let env_url = process_env(ENV_LLAMA_BASE_URL);
+        login_llama(interaction, env_url.as_deref(), None, &cancel).await
     }
 }
 

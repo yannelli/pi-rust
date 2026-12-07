@@ -73,8 +73,14 @@ impl ModelRuntime {
     }
 
     fn supports_api_key_login(&self, id: &str) -> bool {
-        if self.is_native_provider(id) {
-            return self.provider_auth(id).is_some_and(|auth| auth.has_login());
+        // A registered `ProviderAuth` with an interactive login serves any provider, native or not.
+        if let Some(auth) = self.provider_auth(id) {
+            if auth.has_login() {
+                return true;
+            }
+            if self.is_native_provider(id) {
+                return false;
+            }
         }
         !api_key_env_vars(id).is_empty()
             || super::login_flows::has_custom_api_key_login(id)
@@ -93,9 +99,7 @@ impl ModelRuntime {
             let oauth = self.resolver().oauth(&id);
             let api_key = self.supports_api_key_login(&id);
             let native = self.native_api_key_auth(&id);
-            let ambient = !api_key
-                && id != crate::llama::LLAMA_PROVIDER_ID
-                && native.unwrap_or_else(|| self.provider_auth(&id).is_some());
+            let ambient = !api_key && native.unwrap_or_else(|| self.provider_auth(&id).is_some());
             if oauth.is_none() && !api_key && !ambient {
                 continue;
             }
@@ -195,7 +199,7 @@ impl ModelRuntime {
                 if !self.supports_api_key_login(provider) {
                     return Err(AuthError::other(format!("{name} does not support api_key login")));
                 }
-                if let Some(auth) = self.provider_auth(provider).filter(|_| self.is_native_provider(provider)) {
+                if let Some(auth) = self.provider_auth(provider).filter(|auth| auth.has_login()) {
                     let credential = auth.login(interaction, cancel.clone()).await?;
                     return self.store_login(provider, Credential::ApiKey(credential), &cancel).await;
                 }
