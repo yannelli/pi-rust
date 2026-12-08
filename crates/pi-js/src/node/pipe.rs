@@ -279,7 +279,7 @@ pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     set_fn(&object, "readStdinSync", |ctx: Ctx<'js>, length: Opt<usize>| {
         read_stdin_sync(&ctx, length.0).and_then(|bytes| bytes_to_js(&ctx, bytes))
     })?;
-    set_fn(&object, "stdinIsTTY", || std::io::IsTerminal::is_terminal(&std::io::stdin()))?;
+    set_fn(&object, "stdinIsTTY", crate::runtime::stdin_is_tty)?;
     set_fn(&object, "setRawMode", |ctx: Ctx<'js>, raw: bool| {
         super::sys::set_raw_mode(raw).map_err(|error| throw(&ctx, &super::os::system_error(&error, "uv_tty_set_mode")))
     })?;

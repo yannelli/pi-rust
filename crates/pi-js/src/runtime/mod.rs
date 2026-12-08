@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock, mpsc};
+use std::sync::{Arc, OnceLock, RwLock, mpsc};
 use std::thread::JoinHandle;
 
 use rquickjs::{Ctx, Function, Value};
@@ -222,6 +222,7 @@ impl JsRuntime {
             .stack_size(THREAD_STACK_BYTES)
             .spawn(move || thread_main(thread_shared, thread_sender, receiver, setup, ready_sender))?;
         crate::node::prime_system_dns();
+        stdin_is_tty();
         let started = ready.recv().unwrap_or_else(|_| Err(JsError::new("the JavaScript thread exited during startup")));
         let runtime = Self { handle: JsHandle::new(sender, shared), thread: Some(thread), owned_tokio };
         started.map(|()| runtime)
@@ -287,6 +288,14 @@ fn thread_main(
     drop(receiver);
     drop(context);
     drop(runtime);
+}
+
+/// Whether stdin is a terminal, decided once per process: pi never rebinds fd 0 after startup, so
+/// the answer is fixed for the life of the process. On Windows, probing a piped stdin waits while
+/// another thread blocks reading it (the RPC reader), so the probe must not run lazily.
+pub(crate) fn stdin_is_tty() -> bool {
+    static STDIN_IS_TTY: OnceLock<bool> = OnceLock::new();
+    *STDIN_IS_TTY.get_or_init(|| std::io::stdin().is_terminal())
 }
 
 /// Hand an uncaught value to `process` listeners, then to the configured callback.
