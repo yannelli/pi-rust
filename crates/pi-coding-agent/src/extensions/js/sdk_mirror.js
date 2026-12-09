@@ -27,10 +27,27 @@ export const dataOf = (object) => Object.fromEntries(Object.entries(object).filt
 const mirrors = new Map();
 const forward = (kind, payload) => callAsync("inline.forward", kind, payload);
 
+const isRecord = (value) => value !== null && typeof value === "object" && PLAIN.has(Object.getPrototypeOf(value)) && !Array.isArray(value);
+
+/** Copies a handler's edits back: getters without a setter stay, and objects keep their identity. */
+function writeBack(event, edited) {
+	for (const [key, value] of Object.entries(edited ?? {})) {
+		const descriptor = Object.getOwnPropertyDescriptor(event, key);
+		if (descriptor?.get && !descriptor.set) continue;
+		const current = event[key];
+		if (!isRecord(current) || !isRecord(value)) {
+			event[key] = value;
+			continue;
+		}
+		for (const name of Object.keys(current)) if (!Object.hasOwn(value, name)) delete current[name];
+		Object.assign(current, value);
+	}
+}
+
 async function onEvent(index, id, event) {
 	const { signal, ...data } = event;
 	const reply = await forward("handler", { index, id, event: data, signal: signalId(signal) });
-	for (const [key, value] of Object.entries(reply?.event ?? {})) event[key] = value;
+	writeBack(event, reply?.event);
 	return optional(reply?.value ?? null);
 }
 

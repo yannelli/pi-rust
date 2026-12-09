@@ -138,6 +138,32 @@ async fn factories_and_files_serve_one_child_session_per_reload() {
     assert_eq!(h.provider.requests().len(), 2);
 }
 
+const PROMPT_HOOKS: &str = r#"
+    const append = { name: 'append', factory: (pi) => pi.on('before_agent_start', (event) => {
+      event.systemPromptOptions.appendSystemPrompt = 'APPEND-MARK';
+    }) };
+    const boundary = { name: 'boundary', factory: (pi) => pi.on('before_agent_start', (event) => (
+      { systemPrompt: `${event.systemPrompt}\nBOUNDARY-MARK` }
+    )) };
+    const loader = new DefaultResourceLoader({ cwd: ctx.cwd, agentDir, noExtensions: true,
+      extensionFactories: [append, boundary] });
+    await loader.reload();
+    const { session } = await child(loader);
+    await session.prompt('hello');
+    session.dispose();
+"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn factory_before_agent_start_edits_reach_the_child_system_prompt() {
+    let body = [UNTIL, PROMPT_HOOKS].concat();
+    let (h, _root, _data) = run(&body, |h, _root| h.provider.push(FauxResponse::text("done"))).await;
+    let requests = h.provider.requests();
+    assert_eq!(requests.len(), 1);
+    let system = pi_ai::transcript::flatten_context(&requests[0]).system_prompt.unwrap_or_default();
+    assert!(system.contains("APPEND-MARK"), "{system}");
+    assert!(system.ends_with("BOUNDARY-MARK"), "{system}");
+}
+
 const LIFECYCLE: &str = r#"
     let captured, firstApi;
     let [failedCalls, calls, hostCalls] = [0, 0, 0];
