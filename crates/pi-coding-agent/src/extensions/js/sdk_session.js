@@ -14,6 +14,10 @@ function checkOptions(options, supported, prefix) {
 	}
 }
 
+// Upstream reads a disposed session as it was; these keep their values from disposal.
+const KEPT_AFTER_DISPOSE = ["sessionId", "sessionFile", "sessionName", "messages", "model", "thinkingLevel",
+	"systemPrompt", "lastAssistantText", "sessionStats"];
+
 function resourceOptions(loader) {
 	if (!loader) return {};
 	if (typeof loader._sdkOptions === "function") {
@@ -69,10 +73,12 @@ export async function createAgentSession(options = {}) {
 	let disposed = false;
 	let events;
 	let onError;
+	let kept;
 	const assertActive = () => {
 		if (disposed) throw new Error("AgentSession has been disposed");
 	};
 	const read = (member) => {
+		if (disposed && Object.hasOwn(kept, member)) return kept[member];
 		assertActive();
 		return optional(call("sdk.read", result.id, member));
 	};
@@ -194,6 +200,7 @@ export async function createAgentSession(options = {}) {
 		},
 		dispose() {
 			if (disposed) return;
+			kept = Object.fromEntries(KEPT_AFTER_DISPOSE.map((member) => [member, read(member)]));
 			call("sdk.dispose", result.id);
 			disposed = true;
 			listeners.length = 0;

@@ -329,3 +329,24 @@ async fn custom_storage_receives_only_explicitly_persisted_controls() {
     assert_eq!(data["errors"], 0);
     assert!(h.provider.requests().is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_disposed_session_keeps_its_identity_and_transcript() {
+    let body = r#"
+  const session = await child(ctx);
+  await session.prompt('hello');
+  const read = () => ({ id: session.sessionId, file: session.sessionFile ?? null, model: session.model.id,
+    messages: session.messages.length, text: session.getLastAssistantText() });
+  const before = read();
+  session.dispose();
+  const after = read();
+  const refused = [];
+  try { session.isStreaming; } catch (error) { refused.push(error.message); }
+  try { await session.prompt('again'); } catch (error) { refused.push(error.message); }
+  pi.appendEntry('result', { before, after, refused });
+"#;
+    let (_h, data) = run("disposed", body, vec![FauxResponse::text("child answer")]).await;
+    assert_eq!(data["before"]["text"], "child answer");
+    assert_eq!(data["after"], data["before"]);
+    assert_eq!(data["refused"], json!(["AgentSession has been disposed", "AgentSession has been disposed"]));
+}
