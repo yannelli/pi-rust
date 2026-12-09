@@ -94,7 +94,8 @@ export async function createAgentSession(options = {}) {
 		releaseCallback(events);
 		events = undefined;
 	};
-	const session = new Proxy({
+	// Members pi-rust does not support are absent, so `typeof` and `?.` probes work as on older pi.
+	const session = {
 		sessionManager,
 		settingsManager,
 		get messages() { return read("messages"); },
@@ -193,13 +194,7 @@ export async function createAgentSession(options = {}) {
 			binding?.release();
 			customTools.release();
 		},
-	}, {
-		get(target, property, receiver) {
-			if (property === "then" || typeof property === "symbol") return undefined;
-			if (property in target) return Reflect.get(target, property, receiver);
-			unsupported(`AgentSession.${property}`);
-		},
-	});
+	};
 	const extensionsResult = binding ? loader.getExtensions() : {
 		extensions: [], errors: [],
 		get runtime() { unsupported("createAgentSession.extensionsResult.runtime"); },

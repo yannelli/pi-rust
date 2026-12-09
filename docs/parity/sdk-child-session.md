@@ -1,6 +1,6 @@
 # SDK child session controls
 
-Created: 2026-11-01. Last updated: 2026-11-24.
+Created: 2026-11-01. Last updated: 2026-12-09.
 
 This file records which members of the SDK `AgentSession` that `createAgentSession` returns run in pi-rust, compared with upstream `packages/coding-agent/src/core/agent-session.ts` at `35dfa757378bd7a8570670e99c2687bdd1039a06`.
 
@@ -41,9 +41,10 @@ This file records which members of the SDK `AgentSession` that `createAgentSessi
 - `new DefaultPackageManager({ cwd, agentDir, settingsManager, builtinExtensions })` runs each method on the Rust package manager (`extensions/ops_sdk_packages.rs`): `resolve` (with `onMissing`), `resolveExtensionSources`, `install`, `installAndPersist`, `remove`, `removeAndPersist`, `update`, `checkForAvailableUpdates`, `listConfiguredPackages`, `getInstalledPath`, `addSourceToSettings`, `removeSourceFromSettings`, `setProgressCallback`, and the private `parseSource`. The settings manager must be a pi-rust `SettingsManager`; `commandOutput` is ignored. `parseSource` also returns the pi-rust source types `url` and `marketplace`.
 - `createExtensionRuntime`, `readStoredCredential`, and `resolveCliModel` are upstream code. `resolveCliModel` resolves in Rust over a pi-rust `ModelRuntime`; another runtime object throws `ERR_PI_UNSUPPORTED`.
 
-These members still throw `ERR_PI_UNSUPPORTED`:
+These members are absent, so they read as `undefined` and `typeof` or `?.` probes skip them, as on older pi versions:
 
 - `agent`, which needs a JavaScript `Agent` backed by Rust.
 - `sendCustomMessage`, `sendUserMessage`, `executeBash` (needs `onChunk` and `operations` callbacks), `recordBashResult`, `navigateTree`, `reload`, `cacheWarmingStatus`.
 - `promptTemplates`, `resourceLoader`, `bindExtensions`, `extensionRunner`, `hasExtensionHandlers`, `createReplacedSessionContext`, `getToolDefinition`, `summarizeForBugReport`.
-- The `createAgentSession` option `sessionStartEvent`, and `extensionsResult.runtime`.
+
+The `createAgentSession` option `sessionStartEvent` and `extensionsResult.runtime` throw `ERR_PI_UNSUPPORTED`.
