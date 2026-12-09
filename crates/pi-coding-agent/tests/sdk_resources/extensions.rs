@@ -247,3 +247,41 @@ async fn child_sessions_see_the_loader_trust_and_stored_overrides() {
     assert_eq!(data["systemPrompt"], refused);
     assert!(h.provider.requests().is_empty());
 }
+
+const BIND: &str = r#"
+    const seen = { starts: [], ends: [], reports: [] };
+    const tracker = { name: 'tracker', factory: (pi) => {
+      pi.on('session_start', (event, ctx) => {
+        seen.starts.push([event.reason, ctx.mode, ctx.sessionManager.getSessionId()]);
+      });
+      pi.on('agent_end', (_event, ctx) => { seen.ends.push(ctx.sessionManager.getSessionId()); });
+    } };
+    const failing = { name: 'failing', factory: (pi) => pi.on('session_start', () => { throw new Error('start failed'); }) };
+    const loader = new DefaultResourceLoader({ cwd: ctx.cwd, agentDir, noExtensions: true,
+      extensionFactories: [tracker, failing] });
+    await loader.reload();
+    const { session } = await createAgentSession({ model: ctx.model, resourceLoader: loader,
+      sessionManager: SessionManager.inMemory(ctx.cwd), sessionStartEvent: { type: 'session_start', reason: 'resume' },
+      settingsManager: SettingsManager.inMemory({ retry: { enabled: false }, compaction: { enabled: false } }) });
+    result.beforeBind = seen.starts.length;
+    await session.bindExtensions({ mode: 'print', onError: (report) => seen.reports.push([report.extensionPath, report.event, report.error]) });
+    result.reportsAtBind = seen.reports.length;
+    await session.prompt('hello');
+    result.sessionId = session.sessionId;
+    result.badOption = await fail(() => session.bindExtensions({ uiContext: {} }));
+    session.dispose();
+    Object.assign(result, seen);
+"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bind_extensions_starts_a_child_session_with_its_start_event() {
+    let (h, _root, data) = run(BIND, |h, _root| h.provider.push(FauxResponse::text("done"))).await;
+    let id = data["sessionId"].as_str().unwrap();
+    assert_eq!(data["beforeBind"], 0, "createAgentSession emits no session_start");
+    assert_eq!(data["starts"], json!([["resume", "print", id]]));
+    assert_eq!(data["reportsAtBind"], 1, "onError reports arrive before bindExtensions resolves");
+    assert_eq!(data["reports"], json!([["<inline:failing>", "session_start", "start failed"]]));
+    assert_eq!(data["ends"], json!([id]));
+    assert_eq!(data["badOption"], "AgentSession.bindExtensions.uiContext is not supported in pi-rust");
+    assert_eq!(h.provider.requests().len(), 1);
+}

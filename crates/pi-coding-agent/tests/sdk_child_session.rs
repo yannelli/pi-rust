@@ -181,14 +181,14 @@ async fn deferred_members_are_absent() {
     let body = r#"
   const session = await child(ctx);
   const members = ['agent', 'getToolDefinition', 'navigateTree', 'executeBash', 'sendUserMessage',
-    'sendCustomMessage', 'cacheWarmingStatus', 'reload', 'extensionRunner', 'bindExtensions'];
+    'sendCustomMessage', 'cacheWarmingStatus', 'reload', 'extensionRunner'];
   const types = members.map((member) => [member, typeof session[member]]);
   const queued = session.agent?.hasQueuedMessages?.() === true;
   session.dispose();
   pi.appendEntry('result', { types, queued });
 "#;
     let (_h, data) = run("deferred", body, Vec::new()).await;
-    assert_eq!(data["types"].as_array().unwrap().len(), 10);
+    assert_eq!(data["types"].as_array().unwrap().len(), 9);
     for pair in data["types"].as_array().unwrap() {
         assert_eq!(pair[1], "undefined", "{pair}");
     }

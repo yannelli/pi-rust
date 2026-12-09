@@ -102,6 +102,7 @@ pub(crate) async fn create(runner: &Arc<ExtensionRunner>, options: Value) -> Res
     create.tools = tools;
     create.exclude_tools = exclude_tools;
     create.no_tools = no_tools;
+    create.session_start_event = Some(options["sessionStartEvent"].clone()).filter(|event| !event.is_null());
     let created = create_agent_session(create).await.map_err(error)?;
     let id = runner.next_id();
     lock(&runner.targets).insert(target, Arc::downgrade(&created.session));

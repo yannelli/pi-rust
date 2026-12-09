@@ -28,14 +28,9 @@ function resourceOptions(loader) {
 	return { systemPrompt: loader.getSystemPrompt?.() ?? "", appendSystemPrompt: loader.getAppendSystemPrompt?.() ?? [] };
 }
 
-// Upstream options pi-rust does not support. Upstream ignores keys it does not define, such as the
-// `modelRegistry` that extensions pass for older pi versions.
-const UNSUPPORTED_OPTIONS = ["sessionStartEvent"];
-
+// Upstream ignores option keys it does not define, such as the `modelRegistry` that extensions pass
+// for older pi versions.
 export async function createAgentSession(options = {}) {
-	for (const key of UNSUPPORTED_OPTIONS) {
-		if (options[key] !== undefined) unsupported(`createAgentSession.${key}`);
-	}
 	const modelRuntimeId = options.modelRuntime?._sdkRuntimeId;
 	if (options.modelRuntime && typeof modelRuntimeId !== "number") unsupported("createAgentSession.modelRuntime");
 	if (options.tools?.some((tool) => typeof tool !== "string")) unsupported("createAgentSession.tools.definition");
@@ -63,6 +58,7 @@ export async function createAgentSession(options = {}) {
 			tools: options.tools, excludeTools: options.excludeTools, noTools: options.noTools,
 			customTools: customTools.descriptors, sessionManagerId: sessionManager._sdkId,
 			settingsManagerId: settingsManager._sdkId, resources, modelRuntimeId,
+			sessionStartEvent: options.sessionStartEvent,
 		});
 	} catch (error) {
 		customTools.release();
@@ -72,6 +68,7 @@ export async function createAgentSession(options = {}) {
 	const listeners = [];
 	let disposed = false;
 	let events;
+	let onError;
 	const assertActive = () => {
 		if (disposed) throw new Error("AgentSession has been disposed");
 	};
@@ -161,6 +158,16 @@ export async function createAgentSession(options = {}) {
 		followUp(text, images, queueOptions = {}) { return run("followUp", text, images ?? null, queueOptions); },
 		clearQueue: () => control("clearQueue"),
 		async abort() { await run("abort"); },
+		async bindExtensions(bindings = {}) {
+			checkOptions(bindings, ["mode", "onError"], "AgentSession.bindExtensions");
+			if (bindings.onError !== undefined && typeof bindings.onError !== "function") {
+				throw new TypeError("AgentSession.bindExtensions onError must be a function");
+			}
+			assertActive();
+			if (onError !== undefined) releaseCallback(onError);
+			onError = bindings.onError ? registerCallback((report) => bindings.onError(report)) : undefined;
+			await run("bindExtensions", bindings.mode ?? "print", onError ?? null);
+		},
 		async waitForIdle() { await run("waitForIdle"); },
 		async setModel(model, modelOptions) { await run("setModel", model, persist(modelOptions)); },
 		async cycleModel(direction = "forward", modelOptions) { return control("cycleModel", direction, persist(modelOptions)); },
@@ -191,6 +198,7 @@ export async function createAgentSession(options = {}) {
 			disposed = true;
 			listeners.length = 0;
 			stopEvents();
+			if (onError !== undefined) releaseCallback(onError);
 			binding?.release();
 			customTools.release();
 		},

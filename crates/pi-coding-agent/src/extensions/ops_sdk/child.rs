@@ -13,10 +13,11 @@ use tokio::task::JoinHandle;
 
 use super::SdkState;
 use crate::agent_session::{AgentSession, PromptOptions, StreamingBehavior, compaction_result_json, lock};
+use crate::extension_ui::ExtensionMode;
 use crate::extensions::ops::{Args, error};
 use crate::extensions::ops_sdk_create::scoped_models;
 use crate::extensions::ops_session::{scoped_models_json, tool_info_json};
-use crate::extensions::runner::ExtensionRunner;
+use crate::extensions::runner::{ExtensionBindings, ExtensionError, ExtensionErrorFn, ExtensionRunner};
 
 enum Delivery {
     Event(Value),
@@ -78,6 +79,74 @@ pub(super) fn unsubscribe(sdk: &SdkState, id: u64, session: Option<&AgentSession
     if let Some(subscription) = removed {
         subscription.stop(session);
     }
+}
+
+/// Passes the extension errors of a child to its `bindExtensions` `onError` callback, in order.
+pub(crate) struct ErrorRelay {
+    sender: mpsc::UnboundedSender<Delivery>,
+    task: JoinHandle<()>,
+}
+
+impl ErrorRelay {
+    pub(super) fn stop(self) {
+        self.task.abort();
+    }
+}
+
+fn relay_errors(host: JsRef, key: u64) -> (ErrorRelay, ExtensionErrorFn) {
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let task = tokio::spawn(async move {
+        while let Some(delivery) = receiver.recv().await {
+            match delivery {
+                Delivery::Event(report) => {
+                    let _ = host.call_method("invokeCallback", vec![json!(key).into(), report.into()]).await;
+                }
+                Delivery::Flush(reply) => {
+                    let _ = reply.send(None);
+                }
+            }
+        }
+    });
+    let reports = sender.clone();
+    let on_error: ExtensionErrorFn = Arc::new(move |failure: &ExtensionError| {
+        let mut report =
+            json!({"extensionPath": failure.extension_path, "event": failure.event, "error": failure.error});
+        if let Some(stack) = &failure.stack {
+            report["stack"] = json!(stack);
+        }
+        let _ = reports.send(Delivery::Event(report));
+    });
+    (ErrorRelay { sender, task }, on_error)
+}
+
+/// `bindExtensions({ mode, onError })`: emit `session_start` and the startup events of the child's
+/// extensions. The `onError` reports raised meanwhile reach JavaScript before it resolves.
+async fn bind_extensions(runner: &ExtensionRunner, session: &AgentSession, args: &Args) -> Result<Value, JsError> {
+    let mode = match args.str(1)?.as_str() {
+        "tui" => ExtensionMode::Tui,
+        "rpc" => ExtensionMode::Rpc,
+        "json" => ExtensionMode::Json,
+        "print" => ExtensionMode::Print,
+        other => return Err(error(format!("Invalid extension mode: {other}"))),
+    };
+    let mut bindings = ExtensionBindings { mode, ..ExtensionBindings::default() };
+    let mut flush = None;
+    if let Some(key) = args.json(2).as_u64() {
+        let (relay, on_error) = relay_errors(runner.host().clone(), key);
+        bindings.on_error = Some(on_error);
+        flush = Some(relay.sender.clone());
+        if let Some(previous) = lock(&runner.sdk.error_relays).insert(args.u64(0), relay) {
+            previous.stop();
+        }
+    }
+    session.bind_extension_handlers(bindings).await;
+    if let Some(sender) = flush {
+        let (reply, answer) = oneshot::channel();
+        if sender.send(Delivery::Flush(reply)).is_ok() {
+            let _ = answer.await;
+        }
+    }
+    Ok(Value::Null)
 }
 
 /// Wait until the events emitted so far reached JavaScript; fail with a listener error.
@@ -285,6 +354,7 @@ pub(super) async fn run(runner: &ExtensionRunner, name: &str, args: &Args) -> Re
             session.abort().await;
             Value::Null
         }
+        "bindExtensions" => bind_extensions(runner, &session, args).await?,
         _ => return Err(JsError::unsupported(&format!("AgentSession.{name}"))),
     })
 }
