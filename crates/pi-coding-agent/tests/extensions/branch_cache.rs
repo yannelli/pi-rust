@@ -3,7 +3,7 @@
 
 use pi_ai::providers::faux::FauxResponse;
 use pi_coding_agent::session::{NewSessionOptions, SessionManager};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::time::Duration;
 
 use crate::extensions::harness::{Setup, harness};
@@ -53,6 +53,13 @@ const extension = (pi) => {
 				length: before.length,
 				sameObjects: after.length === before.length && after.every((entry, index) => entry === before[index]),
 			});
+		},
+	});
+	pi.registerCommand("walk", {
+		handler: async (args, ctx) => {
+			const walk = (from) => ctx.sessionManager.getBranch(from).map((entry) => [entry.id, entry.parentId ?? null]);
+			const froms = JSON.parse(args);
+			pi.appendEntry("branch-probe", { leaf: walk(), from: froms.map(walk) });
 		},
 	});
 };
@@ -248,4 +255,55 @@ async fn rewriting_a_shared_id_keeps_the_leaf() {
     let probe = probe(&manager);
     assert_eq!(probe["sameObjects"], true, "the path survives id rewrites: {probe}");
     assert!(probe["length"].as_u64().unwrap_or(0) > 0, "the branch is not empty: {probe}");
+}
+
+/// Duplicate ids, a dangling parent, and a cycle, loaded from a file: the walk keeps the last
+/// entry of an id and stops where Rust stops.
+#[tokio::test(flavor = "multi_thread")]
+async fn malformed_trees_match_rust() {
+    let _watchdog = Watchdog::start("branch_cache::malformed_trees_match_rust", Duration::from_secs(120));
+    let h = harness(Setup {
+        files: vec![("branch.ts", BRANCH_PROBE.to_string())],
+        load: vec!["branch.ts"],
+        ..Setup::default()
+    })
+    .await;
+    // The first read caches the session the harness started with, so the switch must replace it.
+    h.session.prompt("/walk []", Vec::new()).await.unwrap();
+
+    let header = json!({"type": "session", "version": 3, "id": "malformed",
+        "timestamp": "2026-01-01T00:00:00.000Z", "cwd": h.cwd.display().to_string()});
+    let entry = |id: &str, parent: Option<&str>| {
+        json!({"type": "custom", "customType": "node", "id": id, "parentId": parent,
+            "timestamp": "2026-01-01T00:00:01.000Z"})
+    };
+    let lines = [
+        header,
+        entry("a", None),
+        entry("b", Some("a")),
+        entry("b", Some("missing")),
+        entry("c", Some("b")),
+        entry("loop1", Some("loop2")),
+        entry("loop2", Some("loop1")),
+    ];
+    let file = h.cwd.join("malformed.jsonl");
+    std::fs::write(&file, lines.iter().map(|line| format!("{line}\n")).collect::<String>()).unwrap();
+
+    let froms = ["c", "b", "a", "loop1", "missing", ""];
+    let walk = |manager: &SessionManager, from: Option<&str>| {
+        let path = manager.get_branch(from).into_iter().map(|entry| json!([entry.id(), entry.parent_id()]));
+        Value::Array(path.collect())
+    };
+    let expected = {
+        let mut manager = h.session.session_manager();
+        manager.set_session_file(&file).unwrap();
+        let from: Vec<Value> = froms.iter().map(|from| walk(&manager, Some(from))).collect();
+        json!({"leaf": walk(&manager, None), "from": from})
+    };
+    assert_eq!(expected["leaf"].as_array().map(Vec::len), Some(7), "a cycle stops after one more entry than the 6");
+    assert_eq!(expected["from"][0], json!([["b", "missing"], ["c", "b"]]), "the last `b` wins");
+
+    _watchdog.stage("walk");
+    h.session.prompt(&format!("/walk {}", json!(froms)), Vec::new()).await.unwrap();
+    assert_eq!(probe(&h.session.session_manager()), expected);
 }
