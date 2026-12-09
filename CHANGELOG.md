@@ -2,6 +2,28 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.42] - 2026-12-09
+
+### Added
+
+- **sdk:** bindExtensions and sessionStartEvent for child sessions ([9c724b3](https://github.com/yannelli/pi-rust/commit/9c724b3dcc73543aa0ec87ee1115e323899ab458))
+
+### Changed
+
+- **extensions:** cache the own-session branch instead of re-reading it ([8d195fe](https://github.com/yannelli/pi-rust/commit/8d195fe463f6b2e1412b60436ed153479c7c2ca8))
+- **extensions:** wrap the stored entry instead of re-serializing it ([38d81eb](https://github.com/yannelli/pi-rust/commit/38d81eb6bba85255e9b11b89a9f8d0ce8c011e13))
+
+### Fixed
+
+- **sdk:** keep before_agent_start edits from factory handlers ([f831d4a](https://github.com/yannelli/pi-rust/commit/f831d4a09f1598fddedeb6319a46b7a1c3cb97b5))
+- **sdk:** leave unsupported AgentSession members undefined ([d2d0fc5](https://github.com/yannelli/pi-rust/commit/d2d0fc59b9923a77d2d305e1f74920530dbf3e8a))
+- **js:** report EPERM and EINVAL from process.kill on Unix ([a04c60b](https://github.com/yannelli/pi-rust/commit/a04c60b4dc578995d15b9d91521ca4fc8f76e435))
+- **extensions:** take the leaf from the same read as the entries ([97be3e1](https://github.com/yannelli/pi-rust/commit/97be3e183d6076cc67b1821f09d888d3eae77d21))
+- **extensions:** read the leaf from Rust on each branch read ([f6e70a3](https://github.com/yannelli/pi-rust/commit/f6e70a3d402938e986abc4ad3bff9ea9b006997e))
+- **node-backend:** accumulate frames in an array instead of rescanning ([3e67c8a](https://github.com/yannelli/pi-rust/commit/3e67c8a1d2cbe5cc6ef23281432e255e8bba2499))
+- **js:** cache stdin TTY before the RPC reader takes the handle ([e0d591b](https://github.com/yannelli/pi-rust/commit/e0d591bb368794b7517c8fe65308a206ac1e048c))
+- **llama:** use upstream default server URL ([1366440](https://github.com/yannelli/pi-rust/commit/1366440251bc3ffb5d33127e775dfacdf5b04f65))
+
 ## [0.12.41] - 2026-12-02
 
 ### Added
