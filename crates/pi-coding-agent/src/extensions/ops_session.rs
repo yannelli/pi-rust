@@ -15,7 +15,7 @@ use crate::agent_session::{AgentSession, ModelRuntime, lock};
 use crate::session::SessionManager;
 
 fn entry_json(entry: &crate::session::Entry) -> Value {
-    serde_json::to_value(entry.raw()).unwrap_or(Value::Null)
+    Value::Object(entry.raw().clone())
 }
 
 fn tree_json(manager: &SessionManager) -> Value {
@@ -38,13 +38,14 @@ fn read_session(session: &AgentSession, method: &str, args: &Args) -> Result<Val
 
 /// pi-rust `entriesSince(generation, count)`: the entries after the first `count`, which the
 /// caller holds from `generation`, or all of them (`start` 0) when the entries were replaced.
+/// The leaf comes in the same read, so it never names an entry the caller lacks.
 fn entries_since(manager: &SessionManager, args: &Args) -> Value {
     let entries = manager.entries();
     let held = usize::try_from(args.u64(3)).unwrap_or(usize::MAX);
     let current = args.json(2).as_u64() == Some(manager.generation()) && held <= entries.len();
     let start = if current { held } else { 0 };
     let added: Vec<Value> = entries[start..].iter().map(entry_json).collect();
-    json!({"generation": manager.generation(), "start": start, "entries": added})
+    json!({"generation": manager.generation(), "start": start, "entries": added, "leaf": manager.leaf_id()})
 }
 
 /// `ctx.sessionManager` methods (upstream `ReadonlySessionManager`); method arguments start at 2.
@@ -458,12 +459,16 @@ mod tests {
         let mut manager = SessionManager::in_memory(std::path::Path::new("/work"));
         let first = manager.append_custom_entry("a", None).unwrap();
         let (all, ids) = since(&manager, &Value::Null, 0);
-        assert_eq!((all["start"].clone(), ids), (json!(0), vec![first]));
+        assert_eq!((all["start"].clone(), ids), (json!(0), vec![first.clone()]));
         let generation = all["generation"].clone();
         assert_eq!(since(&manager, &generation, 1).1, Vec::<String>::new());
         let second = manager.append_custom_entry("b", None).unwrap();
         let (added, ids) = since(&manager, &generation, 1);
+        assert_eq!(added["leaf"], json!(second));
         assert_eq!((added["start"].clone(), ids), (json!(1), vec![second]));
+        // A leaf move appends nothing, but the next read reports it.
+        manager.branch(&first).unwrap();
+        assert_eq!(since(&manager, &generation, 2).0["leaf"], json!(first));
 
         manager.new_session(NewSessionOptions::default()).unwrap();
         let third = manager.append_custom_entry("c", None).unwrap();

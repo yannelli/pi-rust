@@ -5,10 +5,10 @@ import { call, callAsync, errorMessage, optional, registerCallback, releaseCallb
 import { rustOAuth } from "./provider_oauth.js";
 import { createUiContext } from "./ui.js";
 
-// pi-rust: the entries of this runtime's own session (target 0), and the same objects by id.
-// `getEntries()` copies only the ones appended since its last call, and all of them again when
-// Rust reports a new generation.
-let ownEntries = { generation: null, entries: [], byId: new Map() };
+// pi-rust: the entries of this runtime's own session (target 0), the same objects by id, and the
+// `parentId` each one held when it arrived. `getEntries()` copies only the ones appended since its
+// last call, and all of them again when Rust reports a new generation.
+let ownEntries = { generation: null, entries: [], byId: new Map(), parents: new Map(), leaf: null };
 // Message objects that `message_end` handlers saw, by the id of their entry: as upstream's entry,
 // the copied entry holds the object. Weak, since only code that keeps the object can compare it.
 const endedMessages = new Map();
@@ -39,14 +39,35 @@ function ownSessionEntries() {
 	const { generation, entries } = ownEntries;
 	const added = call("session.read", 0, "entriesSince", generation, entries.length);
 	if (added.generation !== generation || added.start !== entries.length) {
-		ownEntries = { generation: added.generation, entries: [], byId: new Map() };
+		ownEntries = { generation: added.generation, entries: [], byId: new Map(), parents: new Map(), leaf: null };
 	}
 	for (const entry of added.entries) {
 		const own = withEndedMessage(entry);
 		ownEntries.entries.push(own);
 		ownEntries.byId.set(own.id, own);
+		ownEntries.parents.set(own.id, own.parentId ?? null);
 	}
+	// Leaf moves do not append, so the leaf comes with the entries rather than from them.
+	ownEntries.leaf = added.leaf ?? null;
 	return ownEntries.entries;
+}
+
+/**
+ * pi-rust: `getBranch(fromId)` of this runtime's own session over the cached entries. It walks
+ * the ids and parents as they arrived, so rewriting a returned entry cannot change the path, and
+ * stops as `SessionManager::get_branch` does.
+ */
+function ownBranch(fromId) {
+	ownSessionEntries();
+	const { entries, byId, parents, leaf } = ownEntries;
+	const path = [];
+	let id = fromId ?? leaf;
+	while (id !== null && byId.has(id)) {
+		path.push(byId.get(id));
+		if (path.length > entries.length) break;
+		id = parents.get(id) ?? null;
+	}
+	return path.reverse();
 }
 
 /**
@@ -88,7 +109,7 @@ export function createSessionManagerView(target, assertActive) {
 		getLeafEntry: () => read("getLeafEntry"),
 		getEntry: (id) => read("getEntry", id),
 		getLabel: (id) => read("getLabel", id),
-		getBranch: (fromId) => read("getBranch", fromId ?? null) ?? [],
+		getBranch: (fromId) => (target === 0 ? ownBranch(fromId ?? null) : (read("getBranch", fromId ?? null) ?? [])),
 		buildContextEntries: () => read("buildContextEntries") ?? [],
 		buildSessionProjection: () => read("buildSessionProjection"),
 		buildSessionContext: () => read("buildSessionContext"),

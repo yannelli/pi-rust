@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use common::*;
 use node_common::*;
+use pi_js::HostFunction;
 use serde_json::json;
 
 async fn within<T>(future: impl std::future::Future<Output = T>) -> T {
@@ -26,6 +27,26 @@ async fn raw_writes_to_stdout_do_not_break_calls() {
     assert_eq!(within(runtime.eval("1 + 1")).await.unwrap().into_json(), json!(2));
     within(wait_for(|| capture.stdout().contains("garbage") && capture.stdout().contains("direct{"))).await;
     within(wait_for(|| capture.stderr().contains("oops"))).await;
+}
+
+#[tokio::test]
+async fn large_host_replies_preserve_content_and_following_frames() {
+    let (_dir, root) = tempdir();
+    let Some((runtime, _capture)) = node_runtime(&root) else { return };
+    let text = "😀é\n\"\\".repeat(500_000);
+    let expected = text.clone();
+    runtime.register_host_function("large", HostFunction::sync(move |_| Ok(json!(text).into())));
+    runtime.register_host_function("later", HostFunction::asynchronous(|_| async { Ok(json!("after 😀").into()) }));
+    let value = within(runtime.eval(
+        r#"(async () => {
+  const host = (await import("pi:host")).default;
+  const text = host.call("large");
+  return [text.length, text === "😀é\n\"\\".repeat(500000), await host.call("later")];
+})()"#,
+    ))
+    .await
+    .unwrap();
+    assert_eq!(value.into_json(), json!([expected.encode_utf16().count(), true, "after 😀"]));
 }
 
 #[tokio::test]
