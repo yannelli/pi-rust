@@ -40,3 +40,25 @@ async fn signal_zero_checks_that_a_process_is_alive_without_ending_it() {
     );
     assert!(capture.uncaught.lock().unwrap().is_empty());
 }
+
+/// A live process of another user fails with EPERM, as Node reports, not ESRCH.
+#[cfg(unix)]
+#[tokio::test]
+async fn kill_reports_eperm_and_einval_like_node() {
+    const PROBE: &str = r#"
+const fs = require("node:fs");
+const code = (run) => { try { run(); return "ok"; } catch (error) { return [error.code, error.syscall]; } };
+let owner = 0;
+try { owner = fs.statSync("/proc/1").uid; } catch {}
+const foreign = process.getuid() === 0 || owner === process.getuid() ? "skipped" : code(() => process.kill(1, 0));
+return { foreign, invalid: code(() => process.kill(process.pid, 999)) };
+"#;
+    let (_dir, root) = tempdir();
+    let (runtime, capture) = runtime(&root);
+    let actual = run_cjs_within(&runtime, &root, PROBE, 20).await;
+    assert_eq!(actual["invalid"], serde_json::json!(["EINVAL", "kill"]));
+    if actual["foreign"] != "skipped" {
+        assert_eq!(actual["foreign"], serde_json::json!(["EPERM", "kill"]));
+    }
+    assert!(capture.uncaught.lock().unwrap().is_empty());
+}

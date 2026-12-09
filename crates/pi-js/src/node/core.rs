@@ -176,24 +176,8 @@ fn exit(code: i32) {
 
 pub(crate) fn kill(pid: i64, signal: &str) -> Result<bool, JsError> {
     let signal = signal.strip_prefix("SIG").unwrap_or(signal);
-    #[cfg(unix)]
-    {
-        let status = std::process::Command::new("kill")
-            .arg(format!("-{signal}"))
-            .arg(pid.to_string())
-            .stderr(std::process::Stdio::null())
-            .status();
-        match status {
-            Ok(status) if status.success() => Ok(true),
-            Ok(_) => Err(kill_error("ESRCH")),
-            Err(error) => Err(JsError::from_io(&error, "kill", None)),
-        }
-    }
-    #[cfg(windows)]
-    {
-        let pid = i32::try_from(pid).map_err(|_| kill_error("ESRCH"))?;
-        super::sys::kill(pid, signal).map(|()| true).map_err(kill_error)
-    }
+    let pid = i32::try_from(pid).map_err(|_| kill_error("ESRCH"))?;
+    super::sys::kill(pid, signal).map(|()| true).map_err(kill_error)
 }
 
 fn kill_error(code: &str) -> JsError {

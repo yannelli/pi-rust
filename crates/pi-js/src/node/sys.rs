@@ -112,6 +112,62 @@ mod imp {
         Ok(())
     }
 
+    /// libuv's `uv_kill`: `kill(2)` with a signal name such as `TERM`, or a number such as `0`.
+    pub(crate) fn kill(pid: i32, signal: &str) -> Result<(), &'static str> {
+        let number = signal.parse().ok().or_else(|| signal_number(signal)).ok_or("EINVAL")?;
+        if unsafe { libc::kill(pid, number) } == 0 {
+            return Ok(());
+        }
+        Err(match io::Error::last_os_error().raw_os_error() {
+            Some(libc::EPERM) => "EPERM",
+            Some(libc::EINVAL) => "EINVAL",
+            _ => "ESRCH",
+        })
+    }
+
+    fn signal_number(name: &str) -> Option<libc::c_int> {
+        Some(match name {
+            "HUP" => libc::SIGHUP,
+            "INT" => libc::SIGINT,
+            "QUIT" => libc::SIGQUIT,
+            "ILL" => libc::SIGILL,
+            "TRAP" => libc::SIGTRAP,
+            "ABRT" | "IOT" => libc::SIGABRT,
+            "BUS" => libc::SIGBUS,
+            "FPE" => libc::SIGFPE,
+            "KILL" => libc::SIGKILL,
+            "USR1" => libc::SIGUSR1,
+            "SEGV" => libc::SIGSEGV,
+            "USR2" => libc::SIGUSR2,
+            "PIPE" => libc::SIGPIPE,
+            "ALRM" => libc::SIGALRM,
+            "TERM" => libc::SIGTERM,
+            "CHLD" => libc::SIGCHLD,
+            "CONT" => libc::SIGCONT,
+            "STOP" => libc::SIGSTOP,
+            "TSTP" => libc::SIGTSTP,
+            "TTIN" => libc::SIGTTIN,
+            "TTOU" => libc::SIGTTOU,
+            "URG" => libc::SIGURG,
+            "XCPU" => libc::SIGXCPU,
+            "XFSZ" => libc::SIGXFSZ,
+            "VTALRM" => libc::SIGVTALRM,
+            "PROF" => libc::SIGPROF,
+            "WINCH" => libc::SIGWINCH,
+            "IO" => libc::SIGIO,
+            "SYS" => libc::SIGSYS,
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            "POLL" => libc::SIGIO,
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            "STKFLT" => libc::SIGSTKFLT,
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            "PWR" => libc::SIGPWR,
+            #[cfg(target_vendor = "apple")]
+            "INFO" => libc::SIGINFO,
+            _ => return None,
+        })
+    }
+
     unsafe fn ip_of(address: *const libc::sockaddr) -> Option<(IpAddr, u32)> {
         if address.is_null() {
             return None;
@@ -433,8 +489,7 @@ pub(crate) fn network_interfaces() -> io::Result<Vec<InterfaceAddress>> {
     imp::network_interfaces()
 }
 
-/// `process.kill` on Windows, or the Node error code it fails with.
-#[cfg(windows)]
+/// `process.kill`, or the Node error code it fails with.
 pub(crate) fn kill(pid: i32, signal: &str) -> Result<(), &'static str> {
     imp::kill(pid, signal)
 }
