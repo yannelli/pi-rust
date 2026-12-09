@@ -125,6 +125,65 @@ async fn drives_a_session_and_saves_it() {
     assert!(roles.contains(&"user") && roles.contains(&"assistant"), "{roles:?}");
 }
 
+/// Load `source` as the only extension under QuickJS, then switch to a synthetic session in another
+/// directory. Wall time is bounded by `Proc`: a blocked replacement never answers.
+async fn switches_to_a_session_in_another_directory(root: &Path, source: &str) {
+    setup(root, "http://127.0.0.1:9/v1");
+    let work = root.join("work");
+    let other = root.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let extension = work.join("extension.js");
+    std::fs::write(&extension, source).unwrap();
+    let target = root.join("synthetic.jsonl");
+    let session = pi_coding_agent::session::SessionManager::in_memory(&other);
+    std::fs::write(&target, session.to_jsonl()).unwrap();
+    let extension = extension.to_str().unwrap();
+    let args =
+        ["-ne", "--no-session", "--extension-runtime", "quickjs", "--extension", extension, "--model", "mock-model"];
+    let mut pi = Proc::spawn(root, &args);
+    pi.send(json!({"id": "s0", "type": "get_state"})).await;
+    assert_eq!(pi.response("s0").await["success"], true);
+    // The replacement runtime loads while the RPC reader waits on stdin.
+    pi.send(json!({"id": "s1", "type": "switch_session", "sessionPath": target})).await;
+    let response = pi.response("s1").await;
+    assert_eq!(response["success"], true, "{response}");
+    assert_eq!(response["data"]["cancelled"], false);
+    pi.send(json!({"id": "s2", "type": "get_state"})).await;
+    assert_eq!(pi.response("s2").await["data"]["sessionFile"], json!(target));
+    let (code, _, stderr) = pi.close().await;
+    assert_eq!(code, Some(0), "{stderr}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn switches_session_after_quickjs_dynamic_import() {
+    let root = tempfile::tempdir().unwrap();
+    // Importing pi-coding-agent evaluates the `node:process` facade, which reads `process.stdin`.
+    switches_to_a_session_in_another_directory(
+        root.path(),
+        r#"
+const { getAgentDir } = await import("@earendil-works/pi-coding-agent");
+if (typeof getAgentDir !== "function") throw new Error("getAgentDir missing");
+export default function () {}
+"#,
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn switches_session_after_quickjs_node_process_import() {
+    let root = tempfile::tempdir().unwrap();
+    // The facade of `node:process` destructures every key, which reads `process.stdin`.
+    switches_to_a_session_in_another_directory(
+        root.path(),
+        r#"
+import process from "node:process";
+if (process.stdin.fd !== 0) throw new Error("stdin.fd");
+export default function () {}
+"#,
+    )
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn frames_records_strictly_through_the_binary() {
     let root = tempfile::tempdir().unwrap();
