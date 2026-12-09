@@ -17,7 +17,8 @@ use crate::catalog::refresh::{DynamicCatalog, Persist, RefreshContext, RefreshCr
 use crate::catalog::store::{ModelsStoreEntry, model_type};
 
 pub const LLAMA_PROVIDER_ID: &str = "llama.cpp";
-pub const DEFAULT_LLAMA_SERVER_URL: &str = "http://127.0.0.1:8080";
+/// The upstream pi built-in default (`extensions/llama/provider.ts`).
+pub const DEFAULT_LLAMA_SERVER_URL: &str = "http://127.0.0.1:9931";
 const DEFAULT_CONTEXT_WINDOW: u64 = 128_000;
 
 /// Loaded and sleeping models; unloaded presets too when router autoload can load them.

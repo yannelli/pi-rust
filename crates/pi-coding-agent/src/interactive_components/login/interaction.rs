@@ -11,7 +11,6 @@ use tokio_util::sync::CancellationToken;
 
 use super::{DeviceCodeInfo, LoginDialog};
 use crate::agent_session::ModelRuntime;
-use crate::llama::{ENV_LLAMA_BASE_URL, LLAMA_PROVIDER_ID, login_llama};
 
 /// Upstream `RADIUS_LOGIN_INTRO`, shown under Radius select prompts.
 pub const RADIUS_LOGIN_INTRO: &str = "Radius is a service crafted for Pi by the builders of Pi, Earendil Works";
@@ -120,8 +119,9 @@ pub fn dialog_interaction(dialog: &Rc<RefCell<LoginDialog>>) -> DialogInteractio
 }
 
 /// Logs in to `provider_id` through the dialog (upstream `loginProvider`) and stores the
-/// credential: OAuth flows and API keys through [`ModelRuntime::login`], and the llama.cpp
-/// server URL login for `llama.cpp`. The dialog's cancel key aborts the flow.
+/// credential through [`ModelRuntime::login`], which runs OAuth flows, the provider's
+/// `ProviderAuth` login (such as the llama.cpp server URL dialog), or the API key prompt.
+/// The dialog's cancel key aborts the flow.
 pub async fn run_dialog_login(
     dialog: &Rc<RefCell<LoginDialog>>,
     runtime: &ModelRuntime,
@@ -131,18 +131,5 @@ pub async fn run_dialog_login(
 ) -> AuthResult<Credential> {
     let interaction = dialog_interaction(dialog);
     let cancel = dialog.borrow().cancel_token();
-    if provider_id == LLAMA_PROVIDER_ID && auth_type == AuthType::ApiKey {
-        let env_url = std::env::var(ENV_LLAMA_BASE_URL).ok();
-        let credential = tokio::select! {
-            result = login_llama(&interaction, env_url.as_deref(), None, &cancel) => result?,
-            () = cancel.cancelled() => return Err(AuthError::Cancelled),
-        };
-        let credential = Credential::ApiKey(credential);
-        let stored = credential.clone();
-        let update: pi_ai::auth::UpdateFn = Box::new(move |_| Box::pin(async move { Ok(Some(stored)) }));
-        runtime.credential_store().update(provider_id, update).await?;
-        runtime.refresh_configured_providers().await;
-        return Ok(credential);
-    }
     runtime.login(provider_id, auth_type, &interaction, options, cancel).await
 }
