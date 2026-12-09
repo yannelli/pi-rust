@@ -285,3 +285,39 @@ async fn bind_extensions_starts_a_child_session_with_its_start_event() {
     assert_eq!(data["badOption"], "AgentSession.bindExtensions.uiContext is not supported in pi-rust");
     assert_eq!(h.provider.requests().len(), 1);
 }
+
+const RUNNER: &str = r#"
+    const seen = [];
+    const closer = { name: 'closer', factory: (pi) => {
+      pi.on('session_shutdown', (event, ctx) => { seen.push([event.reason, ctx.sessionManager.getSessionId()]); });
+      pi.on('session_before_switch', () => ({ cancel: true }));
+    } };
+    const loader = new DefaultResourceLoader({ cwd: ctx.cwd, agentDir, noExtensions: true, extensionFactories: [closer] });
+    await loader.reload();
+    const { session } = await child(loader);
+    await session.bindExtensions({ mode: 'print' });
+    const runner = session.extensionRunner;
+    result.has = [runner.hasHandlers('session_shutdown'), runner.hasHandlers('agent_end'),
+      session.hasExtensionHandlers('session_shutdown')];
+    result.before = (await runner.emit({ type: 'session_before_switch', reason: 'new' })) ?? null;
+    result.emitted = (await runner.emit({ type: 'session_shutdown', reason: 'quit' })) ?? null;
+    result.sessionId = session.sessionId;
+    session.dispose();
+    result.seen = seen;
+    const { session: bare } = await child();
+    result.bare = [bare.extensionRunner.hasHandlers('session_shutdown'),
+      (await bare.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' })) ?? null];
+    bare.dispose();
+"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn extension_runner_emits_to_the_extensions_of_a_child_session() {
+    let body = [UNTIL, RUNNER].concat();
+    let (h, _root, data) = run(&body, |_, _| {}).await;
+    assert_eq!(data["has"], json!([true, false, true]));
+    assert_eq!(data["before"], json!({"cancel": true}));
+    assert_eq!(data["emitted"], Value::Null);
+    assert_eq!(data["seen"], json!([["quit", data["sessionId"]]]));
+    assert_eq!(data["bare"], json!([false, null]));
+    assert!(h.provider.requests().is_empty());
+}

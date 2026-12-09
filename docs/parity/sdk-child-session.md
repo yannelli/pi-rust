@@ -32,6 +32,7 @@ This file records which members of the SDK `AgentSession` that `createAgentSessi
 | `getActiveToolNames`, `getCallableToolNames`, `getAllTools`, `setActiveToolsByName` | Work. `getAllTools` entries have no `reachesTools`. |
 | `state` | Returns `systemPrompt`, `model`, `thinkingLevel`, `tools`, `messages`, `isStreaming`, `streamingMessage`, `pendingToolCalls` (a `Set`), and `errorMessage`. `tools` holds tool infos without `execute`; each read is a new copy. |
 | `subscribe` | Works for the whole session. |
+| `extensionRunner.hasHandlers`, `extensionRunner.emit`, `hasExtensionHandlers` | Work on the extensions that `bindExtensions` binds; without them, `hasHandlers` is `false` and `emit` does nothing. `emit` resolves to what `session_before_*` handlers returned. The runner has no other members. `dispose` does not emit `session_shutdown`, as upstream, so an owner that wants it calls `emit` first. |
 | `bindExtensions` with `mode` and `onError` | Works. Emits `session_start` once, with the `createAgentSession` option `sessionStartEvent` (default `startup`), as upstream; `createAgentSession` alone emits nothing. `onError` reports raised during the bind arrive before it resolves. Other bindings, such as `uiContext`, throw `ERR_PI_UNSUPPORTED`. |
 | `scopedModels`, `setScopedModels`, and the `createAgentSession` option `scopedModels` | Work on the native scope: `cycleModel` uses it with its thinking levels, and `setModel` with `{ persist: true }` adds the model to a non-empty scope and to `enabledModels`. The scope does not choose the initial model, as upstream. Each read is a new copy, where upstream returns the stored array. A value that is not an array of `{ model, thinkingLevel? }` with a valid level throws an `Error` and keeps the scope; upstream stores it unchecked. |
 
@@ -47,6 +48,6 @@ These members are absent, so they read as `undefined` and `typeof` or `?.` probe
 
 - `agent`, which needs a JavaScript `Agent` backed by Rust.
 - `sendCustomMessage`, `sendUserMessage`, `executeBash` (needs `onChunk` and `operations` callbacks), `recordBashResult`, `navigateTree`, `reload`, `cacheWarmingStatus`.
-- `promptTemplates`, `resourceLoader`, `extensionRunner`, `hasExtensionHandlers`, `createReplacedSessionContext`, `getToolDefinition`, `summarizeForBugReport`.
+- `promptTemplates`, `resourceLoader`, `createReplacedSessionContext`, `getToolDefinition`, `summarizeForBugReport`.
 
 `extensionsResult.runtime` throws `ERR_PI_UNSUPPORTED`.

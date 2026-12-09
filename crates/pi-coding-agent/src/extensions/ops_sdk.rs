@@ -175,9 +175,8 @@ pub(crate) async fn run(runner: Arc<ExtensionRunner>, name: &str, args: Args) ->
             .await
             .map_err(error)?
         }
-        "prompt" | "steer" | "followUp" | "waitForIdle" | "setModel" | "compact" | "abort" | "bindExtensions" => {
-            child::run(&runner, name, &args).await?
-        }
+        "prompt" | "steer" | "followUp" | "waitForIdle" | "setModel" | "compact" | "abort" | "bindExtensions"
+        | "emitExtensionEvent" => child::run(&runner, name, &args).await?,
         _ => return Err(JsError::unsupported(&format!("AgentSession.{name}"))),
     };
     Ok(HostValue::Json(value))

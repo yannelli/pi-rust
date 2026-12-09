@@ -138,6 +138,12 @@ export async function createAgentSession(options = {}) {
 		getCallableToolNames: () => read("callableToolNames"),
 		getAllTools: () => read("allTools"),
 		modelRuntime: options.modelRuntime ?? hostRuntime(),
+		hasExtensionHandlers: (eventType) => control("hasExtensionHandlers", eventType),
+		// The runner of the extensions `bindExtensions` binds; these two members only.
+		extensionRunner: {
+			hasHandlers: (eventType) => control("hasExtensionHandlers", eventType),
+			emit: (event) => run("emitExtensionEvent", event),
+		},
 		subscribe(listener) {
 			assertActive();
 			if (typeof listener !== "function") throw new TypeError("Expected a session event listener");

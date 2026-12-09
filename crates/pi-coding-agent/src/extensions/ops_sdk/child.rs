@@ -287,6 +287,10 @@ pub(super) fn control(runner: &ExtensionRunner, session: &Arc<AgentSession>, arg
             let (steering, follow_up) = session.clear_queue();
             json!({"steering": steering, "followUp": follow_up})
         }
+        "hasExtensionHandlers" => {
+            let event = args.str(2)?;
+            json!(session.extension_runner().is_some_and(|runner| runner.has_handlers(&event)))
+        }
         "cycleThinkingLevel" => json!(session.cycle_thinking_level(args.bool(2))),
         "cycleModel" => json!(session.cycle_model(args.str(2)? == "backward", args.bool(3)).map(|result| {
             json!({"model": result.model, "thinkingLevel": result.thinking_level, "isScoped": result.is_scoped})
@@ -355,6 +359,11 @@ pub(super) async fn run(runner: &ExtensionRunner, name: &str, args: &Args) -> Re
             Value::Null
         }
         "bindExtensions" => bind_extensions(runner, &session, args).await?,
+        // `extensionRunner.emit`: what `session_before_*` handlers returned.
+        "emitExtensionEvent" => match session.extension_runner() {
+            Some(extensions) => extensions.emit(args.json(1)).await,
+            None => Value::Null,
+        },
         _ => return Err(JsError::unsupported(&format!("AgentSession.{name}"))),
     })
 }
