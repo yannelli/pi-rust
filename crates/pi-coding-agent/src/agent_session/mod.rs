@@ -153,6 +153,8 @@ pub struct AgentSession {
     idle: watch::Sender<bool>,
     pub(crate) tools: Mutex<tools::ToolState>,
     pub(crate) tool_authorizer: Mutex<Option<pi_agent::BeforeToolCallFn>>,
+    /// The SDK `agent.beforeToolCall` of a child session, before the extension `tool_call` handlers.
+    pub(crate) sdk_before_tool_call: Mutex<Option<pi_agent::BeforeToolCallFn>>,
     pub(crate) builtins: Mutex<builtins::BuiltinState>,
     /// The auth-wrapped stream function, shared by session and summarization requests.
     stream_fn: StreamFn,

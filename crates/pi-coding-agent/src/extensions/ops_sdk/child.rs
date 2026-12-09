@@ -4,6 +4,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use futures::FutureExt;
+use pi_agent::{BeforeToolCallFn, BeforeToolCallResult};
 use pi_ai::{ContentBlock, ThinkingLevel};
 use pi_js::{JsError, JsRef};
 use serde::de::DeserializeOwned;
@@ -149,6 +151,41 @@ async fn bind_extensions(runner: &ExtensionRunner, session: &AgentSession, args:
     Ok(Value::Null)
 }
 
+/// `agent.beforeToolCall`: the JavaScript callback `key` answers `{ block, reason, terminate, args }`
+/// for each call. A thrown error blocks the call with its message.
+fn before_tool_call(host: JsRef, key: u64) -> BeforeToolCallFn {
+    Arc::new(move |call, _cancel| {
+        let host = host.clone();
+        // The serde tags of the message and content enums.
+        let (mut tool_call, mut message) = (json!(call.tool_call), json!(call.assistant_message));
+        tool_call["type"] = json!("toolCall");
+        message["role"] = json!("assistant");
+        let context = json!({"toolCall": tool_call, "args": call.args, "assistantMessage": message});
+        let args = call.args.clone();
+        async move {
+            let reply = match host.call_method("invokeCallback", vec![json!(key).into(), context.into()]).await {
+                Ok(reply) => reply.into_json(),
+                Err(failure) => {
+                    return Some(BeforeToolCallResult {
+                        block: true,
+                        reason: Some(failure.message),
+                        ..Default::default()
+                    });
+                }
+            };
+            let edited = reply.get("args").filter(|edited| **edited != args).cloned();
+            let block = reply["block"].as_bool().unwrap_or(false);
+            (block || edited.is_some()).then(|| BeforeToolCallResult {
+                block,
+                reason: reply["reason"].as_str().map(str::to_owned),
+                terminate: reply["terminate"].as_bool().unwrap_or(false),
+                args: edited,
+            })
+        }
+        .boxed()
+    })
+}
+
 /// Wait until the events emitted so far reached JavaScript; fail with a listener error.
 async fn flush(sdk: &SdkState, id: u64) -> Result<(), JsError> {
     let sender = lock(&sdk.subscriptions).get(&id).map(|subscription| subscription.sender.clone());
@@ -286,6 +323,20 @@ pub(super) fn control(runner: &ExtensionRunner, session: &Arc<AgentSession>, arg
         "clearQueue" => {
             let (steering, follow_up) = session.clear_queue();
             json!({"steering": steering, "followUp": follow_up})
+        }
+        "setBeforeToolCall" => {
+            let gate = args.json(2).as_u64().map(|key| before_tool_call(runner.host().clone(), key));
+            *lock(&session.sdk_before_tool_call) = gate;
+            Value::Null
+        }
+        "toolDefinition" => {
+            let name = args.str(2)?;
+            let info = session.all_tools().into_iter().find(|info| info.name == name);
+            let mut definition = info.as_ref().map_or(Value::Null, tool_info_json);
+            if info.is_some() && session.tool(&name).is_some_and(|tool| !tool.default_active()) {
+                definition["defaultActive"] = json!(false);
+            }
+            definition
         }
         "hasExtensionHandlers" => {
             let event = args.str(2)?;

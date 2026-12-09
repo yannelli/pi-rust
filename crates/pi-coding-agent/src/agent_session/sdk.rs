@@ -244,6 +244,7 @@ pub async fn create_agent_session(options: CreateAgentSessionOptions) -> anyhow:
             idle,
             tools: Mutex::new(tools),
             tool_authorizer: Mutex::new(None),
+            sdk_before_tool_call: Mutex::new(None),
             builtins: Mutex::new(builtins),
             stream_fn,
             model_selected: AtomicBool::new(model.is_some()),

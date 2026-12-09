@@ -180,19 +180,17 @@ async fn model_and_thinking_controls_save_only_with_persist() {
 async fn deferred_members_are_absent() {
     let body = r#"
   const session = await child(ctx);
-  const members = ['agent', 'getToolDefinition', 'navigateTree', 'executeBash', 'sendUserMessage',
-    'sendCustomMessage', 'cacheWarmingStatus', 'reload'];
+  const members = ['navigateTree', 'executeBash', 'sendUserMessage', 'sendCustomMessage', 'cacheWarmingStatus',
+    'reload'];
   const types = members.map((member) => [member, typeof session[member]]);
-  const queued = session.agent?.hasQueuedMessages?.() === true;
   session.dispose();
-  pi.appendEntry('result', { types, queued });
+  pi.appendEntry('result', { types });
 "#;
     let (_h, data) = run("deferred", body, Vec::new()).await;
-    assert_eq!(data["types"].as_array().unwrap().len(), 8);
+    assert_eq!(data["types"].as_array().unwrap().len(), 6);
     for pair in data["types"].as_array().unwrap() {
         assert_eq!(pair[1], "undefined", "{pair}");
     }
-    assert_eq!(data["queued"], false);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

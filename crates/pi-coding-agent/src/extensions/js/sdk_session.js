@@ -73,6 +73,7 @@ export async function createAgentSession(options = {}) {
 	let disposed = false;
 	let events;
 	let onError;
+	let gate;
 	let kept;
 	const assertActive = () => {
 		if (disposed) throw new Error("AgentSession has been disposed");
@@ -96,6 +97,26 @@ export async function createAgentSession(options = {}) {
 		if (!disposed) call("sdk.control", result.id, "unsubscribe");
 		releaseCallback(events);
 		events = undefined;
+	};
+	// Upstream `Agent` members a session owner sets or reads; `streamFunction` stays unset.
+	const agent = {
+		get beforeToolCall() { return gate?.hook; },
+		set beforeToolCall(hook) {
+			assertActive();
+			if (hook != null && typeof hook !== "function") throw new TypeError("Agent.beforeToolCall must be a function");
+			const previous = gate;
+			gate = hook ? { hook, key: registerCallback(async (call) => {
+				const context = { ...call, get context() {
+					const state = read("state");
+					return { systemPrompt: state.systemPrompt, messages: state.messages, tools: state.tools };
+				} };
+				const answer = await hook(context);
+				return { block: answer?.block === true, reason: answer?.reason, terminate: answer?.terminate === true, args: context.args };
+			}) } : undefined;
+			control("setBeforeToolCall", gate?.key ?? null);
+			if (previous) releaseCallback(previous.key);
+		},
+		hasQueuedMessages: () => read("pendingMessageCount") > 0,
 	};
 	// Members pi-rust does not support are absent, so `typeof` and `?.` probes work as on older pi.
 	const session = {
@@ -137,6 +158,8 @@ export async function createAgentSession(options = {}) {
 		getActiveToolNames: () => read("activeToolNames"),
 		getCallableToolNames: () => read("callableToolNames"),
 		getAllTools: () => read("allTools"),
+		getToolDefinition: (name) => control("toolDefinition", name),
+		agent,
 		modelRuntime: options.modelRuntime ?? hostRuntime(),
 		hasExtensionHandlers: (eventType) => control("hasExtensionHandlers", eventType),
 		// The runner of the extensions `bindExtensions` binds; these two members only.
@@ -215,6 +238,7 @@ export async function createAgentSession(options = {}) {
 			listeners.length = 0;
 			stopEvents();
 			if (onError !== undefined) releaseCallback(onError);
+			if (gate !== undefined) releaseCallback(gate.key);
 			binding?.release();
 			customTools.release();
 		},

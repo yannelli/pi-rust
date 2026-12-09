@@ -7,8 +7,9 @@ use std::sync::{Arc, Weak};
 use futures::FutureExt;
 use pi_agent::transcript::hide_tool_declarations;
 use pi_agent::{
-    AfterToolCallFn, AgentContext, AgentHooks, AgentLoopTurnUpdate, AgentTurnDecision, BeforeToolCallFn,
-    CallableToolsFn, ConvertToLlmFn, FinishTurnFn, PrepareNextTurnFn, PrepareRequestFn, TransformContextFn,
+    AfterToolCallFn, AgentContext, AgentHooks, AgentLoopTurnUpdate, AgentTurnDecision, BeforeToolCall,
+    BeforeToolCallFn, BeforeToolCallResult, CallableToolsFn, ConvertToLlmFn, FinishTurnFn, PrepareNextTurnFn,
+    PrepareRequestFn, TransformContextFn,
 };
 use pi_ai::Message;
 
@@ -156,13 +157,33 @@ fn force_system_prompt(messages: Vec<Message>, forced: String) -> Vec<Message> {
     std::iter::once(Message::System(head)).chain(rest).collect()
 }
 
-/// A call waits for the MCP servers it needs (upstream MCP `tool_call` handler).
+/// The SDK `agent.beforeToolCall` decides a call first; nested calls skip it, as upstream.
+/// A call then waits for the MCP servers it needs (upstream MCP `tool_call` handler).
 /// Extension `tool_call` handlers run after the wait and may block or edit the call.
 fn before_tool_call_hook(weak: Weak<AgentSession>) -> BeforeToolCallFn {
     Arc::new(move |call, cancel| {
         let weak = weak.clone();
         async move {
             let session = weak.upgrade()?;
+            let gate = lock(&session.sdk_before_tool_call).clone().filter(|_| call.parent_tool_call_id.is_none());
+            let gated = match gate {
+                Some(gate) => gate(BeforeToolCall { ..call }, cancel.clone()).await,
+                None => None,
+            };
+            if gated.as_ref().is_some_and(|gated| gated.block) {
+                return gated;
+            }
+            let gated_args = gated.and_then(|gated| gated.args);
+            let call = BeforeToolCall { args: gated_args.as_ref().unwrap_or(call.args), ..call };
+            // Arguments the gate changed apply when later hooks leave them.
+            let edited = |result: Option<BeforeToolCallResult>| match (&gated_args, result) {
+                (Some(args), None) => Some(BeforeToolCallResult { args: Some(args.clone()), ..Default::default() }),
+                (Some(args), Some(mut result)) if result.args.is_none() => {
+                    result.args = Some(args.clone());
+                    Some(result)
+                }
+                (_, result) => result,
+            };
             if let Some(manager) = session.mcp_manager() {
                 let name = &call.tool_call.name;
                 // Outside the tools lock: an extension's `reachesTools` runs JavaScript.
@@ -179,15 +200,15 @@ fn before_tool_call_hook(weak: Weak<AgentSession>) -> BeforeToolCallFn {
             let authorize = lock(&session.tool_authorizer).clone();
             if let Some(authorize) = authorize {
                 let args = result.as_ref().and_then(|result| result.args.as_ref()).unwrap_or(call.args);
-                let checked = pi_agent::BeforeToolCall { args, ..call };
+                let checked = BeforeToolCall { args, ..call };
                 if let Some(denied) = authorize(checked, cancel).await {
                     if denied.block {
                         session.emit_tool_call_blocked(&call, args, denied.reason.as_deref(), "permission", None);
                     }
-                    return Some(denied);
+                    return edited(Some(denied));
                 }
             }
-            result
+            edited(result)
         }
         .boxed()
     })
