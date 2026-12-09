@@ -138,8 +138,13 @@ impl AgentSession {
     /// Bind the mode's UI and handlers, then emit `session_start`, report MCP servers nothing
     /// connects, and add resources from `resources_discover` (upstream `bindExtensions`).
     pub async fn bind_extensions(&self, bindings: ExtensionBindings) {
-        *lock(&self.extensions.bindings) = Some(bindings.clone());
         crate::acp_client::host::set_ui(bindings.ui.clone(), bindings.mode);
+        self.bind_extension_handlers(bindings).await;
+    }
+
+    /// [`Self::bind_extensions`] that leaves the ACP host's UI alone, for SDK child sessions.
+    pub(crate) async fn bind_extension_handlers(&self, bindings: ExtensionBindings) {
+        *lock(&self.extensions.bindings) = Some(bindings.clone());
         let Some(runner) = self.extension_runner() else { return };
         runner.set_bindings(bindings);
         if self.extensions.started.swap(true, std::sync::atomic::Ordering::SeqCst) {

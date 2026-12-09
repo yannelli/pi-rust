@@ -25,12 +25,16 @@ pub(crate) struct SdkState {
     pub storage: Mutex<StorageState>,
     pub children: Mutex<HashMap<u64, ChildSession>>,
     subscriptions: Mutex<HashMap<u64, child::Subscription>>,
+    error_relays: Mutex<HashMap<u64, child::ErrorRelay>>,
 }
 
 impl SdkState {
     pub fn shutdown(&self) {
         for (_, subscription) in lock(&self.subscriptions).drain() {
             subscription.stop(None);
+        }
+        for (_, relay) in lock(&self.error_relays).drain() {
+            relay.stop();
         }
         let children: Vec<_> = lock(&self.children).drain().map(|(_, child)| child).collect();
         for child in children {
@@ -120,6 +124,9 @@ pub(crate) fn sync(runner: &ExtensionRunner, name: &str, args: &Args) -> Result<
             if let Some(child) = removed {
                 lock(&runner.targets).remove(&child.target);
                 child::unsubscribe(&runner.sdk, args.u64(0), Some(&child.session));
+                if let Some(relay) = lock(&runner.sdk.error_relays).remove(&args.u64(0)) {
+                    relay.stop();
+                }
                 child.session.dispose();
                 lock(&runner.sdk.storage).detach_child(child.manager_id, &child.session);
             }
@@ -168,7 +175,7 @@ pub(crate) async fn run(runner: Arc<ExtensionRunner>, name: &str, args: Args) ->
             .await
             .map_err(error)?
         }
-        "prompt" | "steer" | "followUp" | "waitForIdle" | "setModel" | "compact" | "abort" => {
+        "prompt" | "steer" | "followUp" | "waitForIdle" | "setModel" | "compact" | "abort" | "bindExtensions" => {
             child::run(&runner, name, &args).await?
         }
         _ => return Err(JsError::unsupported(&format!("AgentSession.{name}"))),
