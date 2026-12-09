@@ -38,6 +38,7 @@ impl SdkState {
         }
         let children: Vec<_> = lock(&self.children).drain().map(|(_, child)| child).collect();
         for child in children {
+            *lock(&child.session.sdk_before_tool_call) = None;
             child.session.dispose();
             lock(&self.storage).detach_child(child.manager_id, &child.session);
         }
@@ -127,6 +128,7 @@ pub(crate) fn sync(runner: &ExtensionRunner, name: &str, args: &Args) -> Result<
                 if let Some(relay) = lock(&runner.sdk.error_relays).remove(&args.u64(0)) {
                     relay.stop();
                 }
+                *lock(&child.session.sdk_before_tool_call) = None;
                 child.session.dispose();
                 lock(&runner.sdk.storage).detach_child(child.manager_id, &child.session);
             }

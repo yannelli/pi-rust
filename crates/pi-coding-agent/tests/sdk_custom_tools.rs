@@ -159,3 +159,69 @@ async fn custom_tool_errors_reach_the_model_and_invalid_entries_throw() {
         "TypeError: Each createAgentSession.customTools entry needs a name and an execute function"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn agent_before_tool_call_decides_top_level_calls_first() {
+    let body = r#"
+  const seen = [];
+  const tool = (name, options = {}) => ({ name, label: name, description: `Run ${name}`,
+    parameters: { type: 'object', properties: { text: { type: 'string' } } }, ...options,
+    async execute(_id, params, _signal, _onUpdate, toolCtx) {
+      seen.push([name, params.text]);
+      if (name === 'outer') await toolCtx.executeTool('denied', { text: 'nested' });
+      return text(`${name}: ${params.text}`);
+    } });
+  const { session } = await createAgentSession({ model: ctx.model,
+    tools: ['allowed', 'denied', 'edited', 'thrown', 'outer', 'hidden'],
+    customTools: ['allowed', 'denied', 'edited', 'thrown', 'outer'].map((name) => tool(name))
+      .concat(tool('hidden', { defaultActive: false })),
+    sessionManager: SessionManager.inMemory(ctx.cwd), settingsManager: settings() });
+  const initial = session.agent.beforeToolCall ?? null;
+  const gated = [];
+  const hook = async (context) => {
+    const { toolCall, args, assistantMessage } = context;
+    gated.push([toolCall.type, toolCall.name, args.text, assistantMessage.role, context.context.messages.length > 0]);
+    if (toolCall.name === 'denied') return { block: true, reason: 'not in scope' };
+    if (toolCall.name === 'thrown') throw new Error('gate failed');
+    if (toolCall.name === 'edited') args.text = 'changed';
+    return undefined;
+  };
+  session.agent.beforeToolCall = hook;
+  const same = session.agent.beforeToolCall === hook;
+  const definition = (name) => {
+    const found = session.getToolDefinition(name);
+    return found ? [found.name, found.defaultActive ?? 'unset'] : null;
+  };
+  const definitions = ['allowed', 'hidden', 'missing'].map(definition);
+  await session.prompt('use the tools');
+  const queued = session.agent.hasQueuedMessages();
+  session.agent.beforeToolCall = undefined;
+  pi.appendEntry('result', { initial, same, gated, seen, definitions, queued,
+    cleared: session.agent.beforeToolCall ?? null, messages: session.messages });
+  session.dispose();
+"#;
+    let calls = [
+        ("c1", "allowed", json!({"text": "a"})),
+        ("c2", "denied", json!({"text": "b"})),
+        ("c3", "edited", json!({"text": "c"})),
+        ("c4", "thrown", json!({"text": "d"})),
+        ("c5", "outer", json!({"text": "e"})),
+    ];
+    let responses = vec![FauxResponse::tool_calls(&calls), FauxResponse::text("done")];
+    let (_h, data) = run(body, responses).await;
+    assert_eq!(data["initial"], Value::Null);
+    assert_eq!(data["same"], true);
+    let names: Vec<&str> = calls.iter().map(|(_, name, _)| *name).collect();
+    let gated: Vec<Value> = data["gated"].as_array().unwrap().iter().map(|call| call[1].clone()).collect();
+    assert_eq!(gated, names, "nested calls skip the gate: {data}");
+    assert_eq!(data["gated"][0], json!(["toolCall", "allowed", "a", "assistant", true]));
+    let seen = json!([["allowed", "a"], ["edited", "changed"], ["outer", "e"], ["denied", "nested"]]);
+    assert_eq!(data["seen"], seen);
+    let denied = tool_result(&data["messages"], "denied");
+    assert_eq!((denied["isError"].clone(), denied["content"][0]["text"].clone()), (json!(true), json!("not in scope")));
+    let thrown = tool_result(&data["messages"], "thrown");
+    assert_eq!(thrown["isError"], true);
+    assert!(thrown["content"][0]["text"].as_str().unwrap().contains("gate failed"), "{thrown}");
+    assert_eq!(data["definitions"], json!([["allowed", "unset"], ["hidden", false], null]));
+    assert_eq!((data["queued"].clone(), data["cleared"].clone()), (json!(false), Value::Null));
+}

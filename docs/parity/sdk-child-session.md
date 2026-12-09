@@ -32,6 +32,9 @@ This file records which members of the SDK `AgentSession` that `createAgentSessi
 | `getActiveToolNames`, `getCallableToolNames`, `getAllTools`, `setActiveToolsByName` | Work. `getAllTools` entries have no `reachesTools`. |
 | `state` | Returns `systemPrompt`, `model`, `thinkingLevel`, `tools`, `messages`, `isStreaming`, `streamingMessage`, `pendingToolCalls` (a `Set`), and `errorMessage`. `tools` holds tool infos without `execute`; each read is a new copy. |
 | `subscribe` | Works for the whole session. |
+| `agent.beforeToolCall` | Works as a getter and setter. The hook gets `{ toolCall, args, assistantMessage, context }` and decides each top-level call before the extension `tool_call` handlers; calls a tool makes through `ctx.executeTool` skip it, as upstream. `{ block: true, reason }` blocks the call, a thrown error blocks it with the error message, and changes to `args` apply. Upstream installs the session's `tool_call` handlers as the initial hook; pi-rust runs them after the hook, so the getter returns `undefined` until a hook is set and clearing the hook keeps the handlers. The hook gets no abort `signal`. |
+| `agent.hasQueuedMessages` | Works. Other `Agent` members are absent; `streamFunction` reads `undefined`, and setting it or `steer` changes nothing. |
+| `getToolDefinition` | Returns the `getAllTools` entry of the name, with `defaultActive: false` when the tool sets it, or `undefined`. It has no `execute` or renderers. |
 | `extensionRunner.hasHandlers`, `extensionRunner.emit`, `hasExtensionHandlers` | Work on the extensions that `bindExtensions` binds; without them, `hasHandlers` is `false` and `emit` does nothing. `emit` resolves to what `session_before_*` handlers returned. The runner has no other members. `dispose` does not emit `session_shutdown`, as upstream, so an owner that wants it calls `emit` first. |
 | `bindExtensions` with `mode` and `onError` | Works. Emits `session_start` once, with the `createAgentSession` option `sessionStartEvent` (default `startup`), as upstream; `createAgentSession` alone emits nothing. `onError` reports raised during the bind arrive before it resolves. Other bindings, such as `uiContext`, throw `ERR_PI_UNSUPPORTED`. |
 | `scopedModels`, `setScopedModels`, and the `createAgentSession` option `scopedModels` | Work on the native scope: `cycleModel` uses it with its thinking levels, and `setModel` with `{ persist: true }` adds the model to a non-empty scope and to `enabledModels`. The scope does not choose the initial model, as upstream. Each read is a new copy, where upstream returns the stored array. A value that is not an array of `{ model, thinkingLevel? }` with a valid level throws an `Error` and keeps the scope; upstream stores it unchecked. |
@@ -46,8 +49,7 @@ This file records which members of the SDK `AgentSession` that `createAgentSessi
 
 These members are absent, so they read as `undefined` and `typeof` or `?.` probes skip them, as on older pi versions:
 
-- `agent`, which needs a JavaScript `Agent` backed by Rust.
 - `sendCustomMessage`, `sendUserMessage`, `executeBash` (needs `onChunk` and `operations` callbacks), `recordBashResult`, `navigateTree`, `reload`, `cacheWarmingStatus`.
-- `promptTemplates`, `resourceLoader`, `createReplacedSessionContext`, `getToolDefinition`, `summarizeForBugReport`.
+- `promptTemplates`, `resourceLoader`, `createReplacedSessionContext`, `summarizeForBugReport`.
 
 `extensionsResult.runtime` throws `ERR_PI_UNSUPPORTED`.
