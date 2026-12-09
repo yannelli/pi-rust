@@ -200,7 +200,10 @@ export async function createAgentSession(options = {}) {
 		},
 		dispose() {
 			if (disposed) return;
-			kept = Object.fromEntries(KEPT_AFTER_DISPOSE.map((member) => [member, read(member)]));
+			kept = {};
+			for (const member of KEPT_AFTER_DISPOSE) {
+				try { kept[member] = read(member); } catch {} // The runner may have dropped the session already.
+			}
 			call("sdk.dispose", result.id);
 			disposed = true;
 			listeners.length = 0;
