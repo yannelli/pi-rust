@@ -47,31 +47,21 @@ function ownSessionEntries() {
 		ownEntries.byId.set(own.id, own);
 		ownEntries.parents.set(own.id, own.parentId ?? null);
 	}
-	// From the same borrow as the entries: `branch()` and `reset_leaf()` move the leaf without
-	// appending, so it cannot be derived from the entries, and a second read could straddle an
-	// append and point past the cached ones.
+	// Leaf moves do not append, so the leaf comes with the entries rather than from them.
 	ownEntries.leaf = added.leaf ?? null;
 	return ownEntries.entries;
 }
 
-// The leaf id as a string, from the same `entriesSince` response as the cached entries. Reading
-// the string, not the entry object, keeps a handler that rewrites `entry.id` from changing the path.
-function ownLeafId() {
-	return ownEntries.leaf;
-}
-
 /**
- * pi-rust: the entries from the root to `fromId` (the leaf by default) of this runtime's own
- * session, walked over the cached entries instead of asking Rust for the whole path. A missing id
- * yields no path, and a cycle stops after one more entry than the session holds, as Rust does. The
- * parents are the ones each entry arrived with, so a handler rewriting `parentId` changes neither
- * later paths nor this cache.
+ * pi-rust: `getBranch(fromId)` of this runtime's own session over the cached entries. It walks
+ * the ids and parents as they arrived, so rewriting a returned entry cannot change the path, and
+ * stops as `SessionManager::get_branch` does.
  */
 function ownBranch(fromId) {
 	ownSessionEntries();
-	const { entries, byId, parents } = ownEntries;
+	const { entries, byId, parents, leaf } = ownEntries;
 	const path = [];
-	let id = fromId ?? ownLeafId();
+	let id = fromId ?? leaf;
 	while (id !== null && byId.has(id)) {
 		path.push(byId.get(id));
 		if (path.length > entries.length) break;
