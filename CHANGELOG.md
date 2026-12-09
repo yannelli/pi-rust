@@ -2,6 +2,18 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.43] - 2026-12-09
+
+### Added
+
+- **sdk:** add agent.beforeToolCall and getToolDefinition to child sessions ([d7f53a4](https://github.com/yannelli/pi-rust/commit/d7f53a4f4e62d9a8d2b18a2e7af483fb89bf0588))
+- **sdk:** add extensionRunner hasHandlers and emit to child sessions ([153f567](https://github.com/yannelli/pi-rust/commit/153f567d4813c011e4da5277177664310fb5f7c9))
+
+### Fixed
+
+- **sdk:** skip members a dropped child session cannot read at dispose ([4eee09a](https://github.com/yannelli/pi-rust/commit/4eee09a20762084f27e64240c611192ddb8d999a))
+- **sdk:** keep identity and transcript reads after a child session is disposed ([52b1f80](https://github.com/yannelli/pi-rust/commit/52b1f80774293d83fe4f02f7ad5e5d9bb188b97b))
+
 ## [0.12.42] - 2026-12-09
 
 ### Added
