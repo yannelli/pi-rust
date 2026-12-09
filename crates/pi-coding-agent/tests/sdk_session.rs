@@ -82,16 +82,12 @@ async fn child_session_streams_events_and_updates_its_manager() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn child_session_reports_unsupported_options_and_members() {
+async fn child_session_reports_unsupported_options() {
     let source = r#"
 import { createAgentSession, SessionManager } from '@earendil-works/pi-coding-agent';
 export default pi => pi.registerCommand('unsupported-sdk', { handler: async (_args, ctx) => {
   try { await createAgentSession({ modelRuntime: {} }); }
   catch (error) { pi.appendEntry('option-error', { code: error.code, message: error.message }); }
-  const { session } = await createAgentSession({ model: ctx.model, tools: [], sessionManager: SessionManager.inMemory(ctx.cwd) });
-  try { session.getToolDefinition('read'); }
-  catch (error) { pi.appendEntry('member-error', { code: error.code, message: error.message }); }
-  session.dispose();
 }});
 "#;
     let h = harness(Setup { files: vec![("sdk.ts", source.into())], load: vec!["sdk.ts"], ..Setup::default() }).await;
@@ -99,13 +95,9 @@ export default pi => pi.registerCommand('unsupported-sdk', { handler: async (_ar
     h.session.prompt("/unsupported-sdk", Vec::new()).await.unwrap();
     assert!(h.errors().is_empty(), "{:?}", h.errors());
     let entries = h.entries();
-    for (kind, member) in
-        [("option-error", "createAgentSession.modelRuntime"), ("member-error", "AgentSession.getToolDefinition")]
-    {
-        let data = &entries.iter().find(|entry| entry["customType"] == kind).unwrap()["data"];
-        assert_eq!(data["code"], "ERR_PI_UNSUPPORTED");
-        assert!(data["message"].as_str().unwrap().contains(member));
-    }
+    let data = &entries.iter().find(|entry| entry["customType"] == "option-error").unwrap()["data"];
+    assert_eq!(data["code"], "ERR_PI_UNSUPPORTED");
+    assert!(data["message"].as_str().unwrap().contains("createAgentSession.modelRuntime"));
     assert!(h.provider.requests().is_empty());
 }
 

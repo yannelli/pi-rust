@@ -177,22 +177,22 @@ async fn model_and_thinking_controls_save_only_with_persist() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn deferred_members_stay_unsupported() {
+async fn deferred_members_are_absent() {
     let body = r#"
   const session = await child(ctx);
   const members = ['agent', 'getToolDefinition', 'navigateTree', 'executeBash', 'sendUserMessage',
-    'sendCustomMessage', 'cacheWarmingStatus', 'reload', 'extensionRunner'];
-  const errors = members.map((member) => {
-    try { session[member]; return [member, null]; } catch (error) { return [member, error.code]; }
-  });
+    'sendCustomMessage', 'cacheWarmingStatus', 'reload', 'extensionRunner', 'bindExtensions'];
+  const types = members.map((member) => [member, typeof session[member]]);
+  const queued = session.agent?.hasQueuedMessages?.() === true;
   session.dispose();
-  pi.appendEntry('result', { errors });
+  pi.appendEntry('result', { types, queued });
 "#;
     let (_h, data) = run("deferred", body, Vec::new()).await;
-    assert_eq!(data["errors"].as_array().unwrap().len(), 9);
-    for pair in data["errors"].as_array().unwrap() {
-        assert_eq!(pair[1], "ERR_PI_UNSUPPORTED", "{pair}");
+    assert_eq!(data["types"].as_array().unwrap().len(), 10);
+    for pair in data["types"].as_array().unwrap() {
+        assert_eq!(pair[1], "undefined", "{pair}");
     }
+    assert_eq!(data["queued"], false);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
