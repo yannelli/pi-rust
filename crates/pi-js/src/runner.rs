@@ -10,10 +10,50 @@ use crate::{JsError, OutputStream, StdOutput};
 /// Set in a child's environment when the parent wants it to run JavaScript like `node`.
 pub const FORK_ENV: &str = "PI_JS_FORK";
 
-/// Run the Node-style command line when this process is such a child; `None` otherwise.
+/// Run the Node-style command line when this process is such a child; `None` otherwise. A child
+/// whose arguments name no script on disk (such as pi's own `--mode rpc`) runs as the host binary.
 pub fn child_main() -> Option<i32> {
     std::env::var_os(FORK_ENV)?;
-    Some(run_node_cli(std::env::args().skip(1).collect()))
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
+    if runs_host(&parse(args.clone()), &cwd) {
+        return Some(run_host(&args));
+    }
+    Some(run_node_cli(args))
+}
+
+/// Whether a command line is for the host binary rather than `node`: options, no code to evaluate,
+/// and a script that is neither on disk nor named like a module.
+fn runs_host(cli: &NodeCli, cwd: &std::path::Path) -> bool {
+    const MODULE_EXTENSIONS: [&str; 8] = ["js", "mjs", "cjs", "ts", "mts", "cts", "json", "node"];
+    let Some(script) = cli.script.as_deref().filter(|script| *script != "-") else { return false };
+    let path = std::path::Path::new(script);
+    let module_like = path.extension().is_some_and(|ext| MODULE_EXTENSIONS.iter().any(|known| ext == *known));
+    !cli.exec_argv.is_empty() && cli.eval.is_none() && !module_like && !cwd.join(path).exists()
+}
+
+fn run_host(args: &[String]) -> i32 {
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(error) => return fail_host(&error),
+    };
+    let mut command = std::process::Command::new(exe);
+    command.args(args).env_remove(FORK_ENV);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        fail_host(&command.exec())
+    }
+    #[cfg(not(unix))]
+    match command.status() {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(error) => fail_host(&error),
+    }
+}
+
+fn fail_host(error: &std::io::Error) -> i32 {
+    crate::OutputSink::write(&StdOutput, OutputStream::Stderr, format!("{error}\n").as_bytes());
+    1
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -149,5 +189,20 @@ mod tests {
         assert_eq!((eval.eval, eval.args), (Some(("1 + 1".into(), true)), args(&["a"])));
         let inline = parse(args(&["--eval=x()", "--", "b"]));
         assert_eq!((inline.eval, inline.args), (Some(("x()".into(), false)), args(&["b"])));
+    }
+
+    #[test]
+    fn pi_command_lines_run_the_host() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("worker"), "").unwrap();
+        let host = |list: &[&str]| runs_host(&parse(args(list)), dir.path());
+        assert!(host(&["--no-session", "--mode", "rpc", "--extension", "boot.js"]));
+        assert!(host(&["--mode", "json", "-p", "task"]));
+        assert!(!host(&["worker", "x"]));
+        assert!(!host(&["missing.js"]));
+        assert!(!host(&["missing", "--mode", "rpc"]));
+        assert!(!host(&["-e", "1"]));
+        assert!(!host(&["-"]));
+        assert!(!host(&["--no-warnings"]));
     }
 }

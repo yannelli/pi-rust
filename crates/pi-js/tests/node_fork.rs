@@ -62,7 +62,7 @@ async fn fork_cases() {
         &runtime,
         &root,
         r#"
-const { fork, spawn, execFileSync } = require("child_process");
+const { fork, spawn, spawnSync, execFileSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 const script = path.join(__dirname, "child.js");
@@ -124,6 +124,8 @@ fs.writeFileSync(path.join(__dirname, "stage"), "const reversed = execFileSync(p
 const reversed = execFileSync(process.execPath, [script, "stdin-sync"], { input: "pi-js", timeout: 60000 }).toString();
 fs.writeFileSync(path.join(__dirname, "stage"), "const printed = execFileSync(process.execPath, [-p, [1 + 2, ");
 const printed = execFileSync(process.execPath, ["-p", "[1 + 2, process.argv.length, typeof require]", "extra"], { timeout: 60000 }).toString();
+// Not a script on disk, so the child runs as the host binary, which exits 97 under the guard.
+const host = spawnSync(process.execPath, ["--mode", "rpc"], { timeout: 60000 }).status;
 
 const err = (fn) => { try { fn(); return "no error"; } catch (e) { return e.code; } };
 const probe = fork(script, ["advanced"]);
@@ -135,7 +137,7 @@ await new Promise((resolve) => probe.on("close", resolve));
 return {
   sent, replies, closed, events, afterSend, disconnectError, exitMessages, exitOrder,
   back: [back.map instanceof Map, back.map.get(1).deep[0] === 1n, back.map.get(1).deep.length, back.date instanceof Date && back.date.getTime(), [...back.set], Number.isNaN(back.nan), Buffer.isBuffer(back.buf) && back.buf.toString(), back.self === back],
-  silentOut, silentCode, readerOut, reversed, printed, errors, connected: child.connected,
+  silentOut, silentCode, readerOut, reversed, printed, host, errors, connected: child.connected,
 };
 "#,
     )
@@ -161,6 +163,7 @@ return {
     assert_eq!(actual["readerOut"], "ABC DEF|undefined");
     assert_eq!(actual["reversed"], "sj-ip");
     assert_eq!(actual["printed"], "[ 3, 2, 'function' ]\n");
+    assert_eq!(actual["host"], 97);
     assert_eq!(
         actual["errors"],
         json!([
