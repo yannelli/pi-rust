@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.44] - 2026-12-09
+
+### Fixed
+
+- **acp:** wait past the stale period for the session map lock ([ef24b33](https://github.com/yannelli/pi-rust/commit/ef24b33d63a31ed12356f340448dd0f8abcf29fd))
+
 ## [0.12.43] - 2026-12-09
 
 ### Added
