@@ -2,6 +2,14 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.45] - 2026-12-10
+
+### Fixed
+
+- **pi-js:** read and close inherited descriptors through fs like node ([531b161](https://github.com/yannelli/pi-rust/commit/531b1611e4393cfca8c0066e478632477440de9e))
+- **extensions:** keep ctx.model the same object until the model changes ([34086cb](https://github.com/yannelli/pi-rust/commit/34086cb1ca1b1261f03357c40c3d24aeaaf52282))
+- **pi-js:** run the host binary when a self-spawn is not a node command line ([b518bfc](https://github.com/yannelli/pi-rust/commit/b518bfc1c42163791b846a314e77e8837e465e8e))
+
 ## [0.12.44] - 2026-12-09
 
 ### Fixed
