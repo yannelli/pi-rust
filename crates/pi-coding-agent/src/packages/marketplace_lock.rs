@@ -143,6 +143,8 @@ mod tests {
         assert!(error.to_string().contains("Another pi process"), "{error}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), held);
 
+        // Timed from before the spawn, so a thread that runs early or late cannot shorten the wait.
+        let started = Instant::now();
         let releaser = {
             let path = path.clone();
             std::thread::spawn(move || {
@@ -150,7 +152,6 @@ mod tests {
                 std::fs::remove_file(path).unwrap();
             })
         };
-        let started = Instant::now();
         let lock = acquire(dir.path(), Duration::from_secs(5)).unwrap();
         assert!(started.elapsed() >= Duration::from_millis(90));
         releaser.join().unwrap();
@@ -165,8 +166,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().to_path_buf();
         let first = acquire(&root, LOCK_TIMEOUT).unwrap();
+        // Timed from before the spawn, so a thread that runs early or late cannot shorten the wait.
+        let started = Instant::now();
         let waiter = std::thread::spawn(move || {
-            let started = Instant::now();
             let _second = acquire(&root, LOCK_TIMEOUT).unwrap();
             started.elapsed()
         });
