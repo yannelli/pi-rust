@@ -20,6 +20,7 @@ mod http;
 mod http2;
 mod http2_settings;
 mod http2_stream;
+pub(crate) mod inherited;
 mod net;
 mod net_connect;
 mod net_server;

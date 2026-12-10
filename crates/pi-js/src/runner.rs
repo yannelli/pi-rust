@@ -12,7 +12,9 @@ pub const FORK_ENV: &str = "PI_JS_FORK";
 
 /// Run the Node-style command line when this process is such a child; `None` otherwise. A child
 /// whose arguments name no script on disk (such as pi's own `--mode rpc`) runs as the host binary.
+/// Also takes over the descriptors the process inherited above stderr, for `fs` calls on them.
 pub fn child_main() -> Option<i32> {
+    crate::node::inherited::capture();
     std::env::var_os(FORK_ENV)?;
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());

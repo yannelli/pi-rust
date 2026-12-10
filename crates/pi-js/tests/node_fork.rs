@@ -34,6 +34,11 @@ if (mode === "echo") {
   spawnSync(process.execPath, [__filename, "inherit-sync"], { stdio: "inherit" });
   spawn(process.execPath, [__filename, "inherit-leaf"], { stdio: "inherit" });
   process.on("message", () => process.exit(0));
+} else if (mode === "descriptors") {
+  // Close the write end while still running, so the parent's 'end' comes from closeSync.
+  fs.writeFileSync(4, fs.readFileSync(3, "utf8").toUpperCase());
+  fs.closeSync(4);
+  setInterval(() => {}, 1000);
 } else if (mode === "inherit-sync") {
   process.stdout.write("sync\n");
 } else if (mode === "inherit-leaf") {
@@ -177,6 +182,33 @@ return {
     assert_eq!(actual["connected"], false);
     assert_eq!(capture.stderr(), "");
     inherit_case(&runtime, &root).await;
+    if cfg!(unix) {
+        descriptor_case(&runtime, &root).await;
+    }
+}
+
+/// The child reads and closes descriptors it inherited, as a Node child would.
+async fn descriptor_case(runtime: &pi_js::JsRuntime, root: &std::path::Path) {
+    let actual = run_cjs_within(
+        runtime,
+        root,
+        r#"
+const { spawn } = require("child_process");
+const fs = require("fs");
+const path = require("path");
+fs.writeFileSync(path.join(__dirname, "stage"), "descriptors: wait for the end of fd 4");
+const child = spawn(process.execPath, [path.join(__dirname, "child.js"), "descriptors"], { stdio: ["ignore", "ignore", "inherit", "pipe", "pipe"] });
+child.stdio[3].end("bootstrap");
+let out = "";
+child.stdio[4].on("data", (chunk) => (out += chunk));
+await new Promise((resolve) => child.stdio[4].on("end", resolve));
+child.kill();
+return out;
+"#,
+        120,
+    )
+    .await;
+    assert_eq!(actual, "BOOTSTRAP");
 }
 
 /// The leaf gets its input and writes its output after the middle process exits, so both must

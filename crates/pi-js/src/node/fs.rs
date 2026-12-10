@@ -27,7 +27,7 @@ pub(crate) struct FileTable {
 
 impl Default for FileTable {
     fn default() -> Self {
-        Self { next: AtomicU64::new(3), files: Mutex::default() }
+        Self { next: AtomicU64::new(super::inherited::first_free()), files: Mutex::default() }
     }
 }
 
@@ -39,16 +39,21 @@ impl FileTable {
     }
 
     pub(super) fn get(&self, fd: u64, syscall: &str) -> Result<Arc<Mutex<File>>, JsError> {
-        let files = self.files.lock().unwrap_or_else(|poison| poison.into_inner());
-        files.get(&fd).cloned().ok_or_else(|| {
+        let mut files = self.files.lock().unwrap_or_else(|poison| poison.into_inner());
+        if let Some(file) = files.get(&fd) {
+            return Ok(file.clone());
+        }
+        let file = super::inherited::take(fd).ok_or_else(|| {
             JsError::new(format!("EBADF: bad file descriptor, {syscall}"))
                 .with_code("EBADF")
                 .with_data("syscall", syscall)
-        })
+        })?;
+        Ok(files.entry(fd).or_insert(Arc::new(Mutex::new(file))).clone())
     }
 
     fn remove(&self, fd: u64) -> bool {
         self.files.lock().unwrap_or_else(|poison| poison.into_inner()).remove(&fd).is_some()
+            || super::inherited::take(fd).is_some()
     }
 }
 
