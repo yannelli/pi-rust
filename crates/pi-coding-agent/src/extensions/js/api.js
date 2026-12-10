@@ -8,6 +8,7 @@ import { constants as osConstants } from "node:os";
 import { StringDecoder } from "node:string_decoder";
 import { call, callAsync, signalId } from "./bridge.js";
 import { waitForChildProcess } from "./child_wait.js";
+import { sessionModel } from "./context.js";
 import { nativeProviderId, nativeRuntime } from "./native_provider.js";
 
 export function createEventBus() {
@@ -469,7 +470,10 @@ export function createExtensionAPI(extension, runtime, cwd, eventBus) {
 			assertActive();
 			if (!runtime.bound) return Promise.reject(new Error("Extension runtime not initialized"));
 			runtime.markChanged(true);
-			return callAsync("action.setModel", runtime.target, model);
+			return callAsync("action.setModel", runtime.target, model).then((selected) => {
+				if (selected) sessionModel(runtime.target, model);
+				return selected;
+			});
 		},
 		getThinkingLevel() {
 			assertActive();

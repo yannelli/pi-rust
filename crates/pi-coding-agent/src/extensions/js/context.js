@@ -168,6 +168,24 @@ export function createModelRegistry(target, makeStream, group = "models", assert
 
 const TARGET = Symbol("pi-rust context target");
 
+// Upstream hands out the session's own model object, so reads compare equal until it changes.
+const models = new Map();
+
+/** The model of session `target`, the same object while it is unchanged; `chosen` from setModel becomes it. */
+export function sessionModel(target, chosen) {
+	const current = optional(call("ctx.model", target));
+	if (current == null) {
+		models.delete(target);
+		return current;
+	}
+	const key = JSON.stringify(current);
+	if (chosen !== undefined) models.set(target, { key, model: chosen });
+	const kept = models.get(target);
+	if (kept?.key === key) return kept.model;
+	models.set(target, { key, model: current });
+	return current;
+}
+
 /** The session target of a context from this module; 0, this runtime's own session, for other values. */
 export const contextTarget = (ctx) => ctx?.[TARGET] ?? 0;
 
@@ -205,7 +223,8 @@ export function createContext(runner, target = 0) {
 			return runner.modelRegistryFor(target);
 		},
 		get model() {
-			return read("ctx.model");
+			active();
+			return sessionModel(target);
 		},
 		get scopedModels() {
 			return read("ctx.scopedModels") ?? [];

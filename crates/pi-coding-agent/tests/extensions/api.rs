@@ -94,6 +94,25 @@ async fn api_methods_reach_the_session() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn ctx_model_stays_the_same_object_until_it_changes() {
+    let source = r#"export default function (pi) {
+	pi.registerCommand("models", { handler: async (_args, ctx) => {
+		const first = ctx.model;
+		const same = ctx.model === first;
+		const chosen = ctx.modelRegistry.find("local", "other");
+		const selected = await pi.setModel(chosen);
+		ctx.ui.notify(`${same} ${selected} ${ctx.model === chosen} ${ctx.model !== first} ${ctx.model.id}`);
+	} });
+}
+"#;
+    let h =
+        harness(Setup { files: vec![("models.ts", source.into())], load: vec!["models.ts"], ..Setup::default() }).await;
+    h.session.prompt("/models", Vec::new()).await.unwrap();
+    assert_eq!(h.errors(), Vec::<String>::new());
+    assert_eq!(h.ui.calls(), ["notify(info): true true true true other"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn exec_reports_why_a_command_could_not_start() {
     let source = r#"export default function (pi) {
 	pi.registerCommand("missing", { handler: async (_args, ctx) => {
