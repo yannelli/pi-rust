@@ -147,13 +147,20 @@ async fn streams_a_tool_call_partial_as_appends_at_its_argument_paths() {
     // The call is set whole only when a member appears (at most once per argument); growing strings are appends.
     let block_sets = on_message.iter().filter(|(kind, path)| kind != "a" && path.len() == 2).count();
     assert!(block_sets <= 2, "{block_sets}");
-    // The committed partials carry only the parsed arguments, never the raw argument text.
-    for partial in partials.lock().unwrap().iter() {
-        for block in partial["content"].as_array().unwrap() {
-            let mut keys: Vec<&str> = block.as_object().unwrap().keys().map(String::as_str).collect();
-            keys.sort();
-            assert_eq!(keys, ["arguments", "id", "name", "type"]);
-        }
+    // The committed partials carry only the parsed arguments, never the raw argument text. A slow
+    // runner can also commit a partial of the closing text answer, which has no call.
+    let calls: Vec<Value> = partials
+        .lock()
+        .unwrap()
+        .iter()
+        .flat_map(|partial| partial["content"].as_array().unwrap().clone())
+        .filter(|block| block["type"] == "toolCall")
+        .collect();
+    assert!(!calls.is_empty());
+    for block in calls {
+        let mut keys: Vec<&str> = block.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort();
+        assert_eq!(keys, ["arguments", "id", "name", "type"]);
     }
     harness.close(&ctx()).await.unwrap();
 }
