@@ -48,6 +48,10 @@ static HTTP_413: LazyLock<Regex> = LazyLock::new(|| {
         .expect("valid 413 pattern")
 });
 
+/// OpenCode Go sends its request body-size limit as HTTP 400.
+static DECODED_BODY_EXCEEDS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)decoded body exceeds \d+ bytes").expect("valid decoded-body pattern"));
+
 /// Cerebras answers an oversized request with a bare `400 (no body)`; the bare `413` form is
 /// covered by [`HTTP_413`].
 fn is_cerebras_bodyless_overflow(error: &str) -> bool {
@@ -67,6 +71,7 @@ pub fn is_context_overflow(message: &AssistantMessage, context_window: Option<u6
         let lower = error.to_lowercase();
         if !NON_OVERFLOW_FRAGMENTS.iter().any(|fragment| lower.contains(fragment))
             && (OVERFLOW_FRAGMENTS.iter().any(|fragment| lower.contains(fragment))
+                || DECODED_BODY_EXCEEDS.is_match(error)
                 || HTTP_413.is_match(error)
                 || (message.provider == "cerebras" && is_cerebras_bodyless_overflow(&lower)))
         {
@@ -140,6 +145,21 @@ mod tests {
         assert!(is_context_overflow(&cerebras, None));
         cerebras.error_message = Some("413 (no body)".into());
         assert!(is_context_overflow(&cerebras, None));
+    }
+
+    #[test]
+    fn detects_opencode_go_decoded_body_overflow() {
+        // OpenCode Go reports its 48 MiB request-body cap as HTTP 400. The "Upstream request
+        // failed" prefix also matches a transient retry pattern, so overflow must recognise it
+        // to compact instead of resending the same oversized request.
+        let mut message = failed(
+            r#"400: {"param":null,"type":"invalid_request_error","code":"invalid_request_error","message":"Upstream request failed: [invalid_request_error] decoded body exceeds 50331648 bytes (request_id: gw-ede9672ddf8c-33635dd)"}"#,
+        );
+        message.provider = "opencode-go".into();
+        assert!(is_context_overflow(&message, Some(1_000_000)));
+        // The pattern requires a byte count: "decoded body exceeds <digits> bytes".
+        assert!(!is_context_overflow(&failed("decoded body exceeds many bytes"), None));
+        assert!(!is_context_overflow(&failed("decoded body exceeds 50331648"), None));
     }
 
     #[test]
