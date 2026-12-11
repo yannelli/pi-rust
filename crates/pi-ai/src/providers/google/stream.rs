@@ -29,6 +29,7 @@ pub(crate) fn map_stop_reason(reason: &str) -> Result<StopReason, String> {
         | "OTHER"
         | "LANGUAGE"
         | "MALFORMED_FUNCTION_CALL"
+        | "MALFORMED_RESPONSE"
         | "UNEXPECTED_TOOL_CALL"
         | "TOO_MANY_TOOL_CALLS"
         | "NO_IMAGE" => Ok(StopReason::Error),

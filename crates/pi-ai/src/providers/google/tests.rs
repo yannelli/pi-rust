@@ -150,7 +150,15 @@ async fn safety_and_malformed_finish_reasons_are_errors_with_raw_reason() {
         assert_eq!(message.stop_reason, StopReason::Error);
         assert_eq!(message.raw_stop_reason.as_deref(), Some(reason));
         assert_eq!(message.error_message, Some(format!("Provider stopped with: {reason}")));
+        assert!(!crate::retry::is_retryable_assistant_error(&message));
     }
+    let server = MockHttp::start(vec![Reply::sse(vec![finish("MALFORMED_RESPONSE")])]).await;
+    let stream = GoogleGenerativeAI.stream(&model(&server.base_url, "gemini-2.5-flash"), &context(), options());
+    let (_, message) = collect(stream).await;
+    assert_eq!(message.stop_reason, StopReason::Error);
+    assert_eq!(message.raw_stop_reason.as_deref(), Some("MALFORMED_RESPONSE"));
+    assert_eq!(message.error_message.as_deref(), Some("Provider stopped with: MALFORMED_RESPONSE"));
+    assert!(crate::retry::is_retryable_assistant_error(&message));
     let server = MockHttp::start(vec![Reply::sse(vec![parts(json!([{"text": "cut"}]))])]).await;
     let stream = GoogleGenerativeAI.stream(&model(&server.base_url, "gemini-2.5-flash"), &context(), options());
     let (_, message) = collect(stream).await;
