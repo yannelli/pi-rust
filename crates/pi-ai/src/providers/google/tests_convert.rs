@@ -102,6 +102,22 @@ fn gemini3_keeps_tool_call_ids_and_only_valid_same_model_signatures() {
 }
 
 #[test]
+fn gemini3_preserves_url_safe_tool_call_signatures() {
+    // Upstream #12637: Gemini-compatible hosts may return URL-safe base64 signatures.
+    let target = model("google-generative-ai", "google", "gemini-3-pro-preview", false);
+    let underscore = "AY89a18tFAnVDb0ig_7rIyoV";
+    let hyphen = "AY89a18tFAnVDb0ig-7rIyoV";
+    let history = vec![
+        assistant(&target, vec![call("call_1", Some(underscore)), call("call_2", Some(hyphen))]),
+        result("call_1", vec![ContentBlock::text("hi")]),
+        result("call_2", vec![ContentBlock::text("files")]),
+    ];
+    let turn = model_turn(&contents(&target, history));
+    assert_eq!(turn["parts"][0]["thoughtSignature"], underscore);
+    assert_eq!(turn["parts"][1]["thoughtSignature"], hyphen);
+}
+
+#[test]
 fn image_tool_results_nest_for_gemini3_and_split_for_older_models() {
     let history = |target: &Model| {
         vec![

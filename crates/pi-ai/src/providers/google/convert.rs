@@ -34,11 +34,14 @@ pub(crate) fn supports_strict_tool_sampling(model_id: &str) -> bool {
     gemini_major_version(model_id).is_some_and(|major| major >= 3)
 }
 
-/// Thought signatures are base64 (`TYPE_BYTES`); only same-model ones are replayed.
+/// Thought signatures are base64 (`TYPE_BYTES`); the proto3 JSON mapping also accepts URL-safe
+/// base64, which some Gemini-compatible hosts return. Only same-model ones are replayed.
 fn resolve_signature(same_model: bool, signature: Option<&str>) -> Option<&str> {
     let signature = signature.filter(|_| same_model)?;
-    let valid_chars =
-        signature.trim_end_matches('=').chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/');
+    let valid_chars = signature
+        .trim_end_matches('=')
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/' || c == '-' || c == '_');
     let padding = signature.len() - signature.trim_end_matches('=').len();
     (!signature.is_empty() && signature.len() % 4 == 0 && padding <= 2 && valid_chars && padding < signature.len())
         .then_some(signature)
