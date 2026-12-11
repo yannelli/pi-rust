@@ -242,6 +242,19 @@ fn retries_more_temporary_provider_failures() {
 }
 
 #[test]
+fn retries_bedrock_throttling_only_at_message_start() {
+    // Bedrock token throttling was not retried while request throttling was (upstream #12573).
+    for text in [
+        "Throttling error: Too many tokens, please wait before trying again.",
+        "Throttling error: Too many requests, please wait before trying again.",
+    ] {
+        assert!(is_retryable_assistant_error(&error_message(text)), "{text}");
+    }
+    // The Bedrock throttle prefix must start the message.
+    assert!(!is_retryable_assistant_error(&error_message("Validation error: unexpected Throttling error: prefix")));
+}
+
+#[test]
 fn keeps_the_chatgpt_business_workspace_usage_limit_non_retryable() {
     let text = r#"OpenAI API error (429): {"code":"subscription_sharing_workplace_individual_usage_limit_exceeded","message":"Usage limit reached."}"#;
     assert!(!is_retryable_assistant_error(&error_message(text)));
