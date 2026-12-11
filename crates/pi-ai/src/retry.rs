@@ -223,6 +223,8 @@ const RETRYABLE_PATTERNS: &[&str] = &[
     "admission ceiling",
     "rate.?limit",
     "too many requests",
+    // Bedrock `formatBedrockError` prefix for ThrottlingException; anchored to the message start.
+    "^throttling error:",
     // OpenAI 429 `slow_down` (Codex) and Alibaba Qwen throttling.
     "rate increased too quickly",
     // Status codes must not be part of a longer word or number, e.g. a request id or byte count.
