@@ -226,6 +226,8 @@ fn retries_more_temporary_provider_failures() {
         "waited 73.4s in queue, reaching this model's admission ceiling of 60s; retry after the hinted delay",
         r#"{"type":"error","error":{"details":null,"type":"api_error","message":"Unable to complete this request right now. Please try again."},"request_id":"req_011CgfE1bTgPTDsor4TsApFv"}"#,
         "Provider finish_reason: error",
+        // Transient Gemini malformed-response stops on the native Google adapters.
+        "Provider stopped with: MALFORMED_RESPONSE",
         "Provider returned an empty response",
         "Upstream error from Relace: The model stopped before completing the response.",
     ] {
@@ -235,6 +237,9 @@ fn retries_more_temporary_provider_failures() {
         "The operation was aborted",
         r#"{"type":"error","error":{"type":"invalid_request_error","message":"messages: at least one message is required"}}"#,
         "Provider finish_reason: content_filter",
+        // Non-transient native Google finish reasons.
+        "Provider stopped with: MALFORMED_FUNCTION_CALL",
+        "Provider stopped with: SAFETY",
         r#"{"type":"error","error":{"type":"api_error","message":"Monthly quota exceeded"}}"#,
     ] {
         assert!(!is_retryable_assistant_error(&error_message(text)), "{text}");

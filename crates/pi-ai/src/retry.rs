@@ -278,6 +278,8 @@ const RETRYABLE_PATTERNS: &[&str] = &[
     "http2 request did not get a response",
     // OpenRouter ends a stream with `finish_reason: "error"` when its provider fails mid-stream.
     "provider finish_reason: error",
+    // Gemini's transient `MALFORMED_RESPONSE` stop on the native Google adapters.
+    "provider stopped with: malformed_response",
     "returned an empty response",
     "stopped before completing the response",
     // Codex CLI mid-stream disconnect, relayed by proxies that wrap the Codex CLI.
