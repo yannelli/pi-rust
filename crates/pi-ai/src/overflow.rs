@@ -11,7 +11,6 @@ const OVERFLOW_FRAGMENTS: &[&str] = &[
     "prompt is too long",
     "prompt too long",
     "prompt exceeds max length",
-    "request_too_large",
     "input is too long for requested model",
     "exceeds the context window",
     "context window exceeded",
@@ -48,7 +47,12 @@ static HTTP_413: LazyLock<Regex> = LazyLock::new(|| {
         .expect("valid 413 pattern")
 });
 
-/// OpenCode Go sends its request body-size limit as HTTP 400.
+/// Anthropic request size error code, matched only as a complete identifier so longer names containing it do not count. The regex crate has no lookaround, so the boundaries are matched as characters.
+static REQUEST_TOO_LARGE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:^|[^a-z0-9_])request_too_large(?:[^a-z0-9_]|$)").expect("valid request_too_large pattern")
+});
+
+/// OpenCode Go sends its request body size limit as HTTP 400.
 static DECODED_BODY_EXCEEDS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)decoded body exceeds \d+ bytes").expect("valid decoded-body pattern"));
 
@@ -71,6 +75,7 @@ pub fn is_context_overflow(message: &AssistantMessage, context_window: Option<u6
         let lower = error.to_lowercase();
         if !NON_OVERFLOW_FRAGMENTS.iter().any(|fragment| lower.contains(fragment))
             && (OVERFLOW_FRAGMENTS.iter().any(|fragment| lower.contains(fragment))
+                || REQUEST_TOO_LARGE.is_match(error)
                 || DECODED_BODY_EXCEEDS.is_match(error)
                 || HTTP_413.is_match(error)
                 || (message.provider == "cerebras" && is_cerebras_bodyless_overflow(&lower)))
@@ -170,11 +175,36 @@ mod tests {
             "Provider HTTP 413: failed to parse request",
             "Provider HTTP 413",
             r#"413 {"error":{"message":"failed to parse request","code":""}}"#,
+            r#"413: {"code":"plugin_request_too_large","message":"request too large"}"#,
             "413",
             "413 status code (no body)",
         ] {
             assert!(is_context_overflow(&failed(error), Some(1_000_000)), "{error}");
             assert!(is_context_overflow(&failed(error), None), "{error}");
+        }
+    }
+
+    #[test]
+    fn detects_complete_request_too_large_codes() {
+        for error in [
+            "request_too_large",
+            r#"400 {"error":{"type":"request_too_large","message":"Request exceeds the maximum size"}}"#,
+            "Anthropic error: REQUEST_TOO_LARGE",
+        ] {
+            assert!(is_context_overflow(&failed(error), None), "{error}");
+        }
+    }
+
+    #[test]
+    fn ignores_request_too_large_inside_longer_identifiers() {
+        for error in [
+            r#"400 {"code":"plugin_request_too_large","message":"plugin input rejected"}"#,
+            "400 invalid_request_error: my_plugin_request_too_large_flag was set",
+            "Unknown error code xrequest_too_large",
+            "Unknown error code request_too_large2",
+            "Unknown error code request_too_large_flag",
+        ] {
+            assert!(!is_context_overflow(&failed(error), Some(200_000)), "{error}");
         }
     }
 
