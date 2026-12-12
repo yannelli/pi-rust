@@ -58,7 +58,7 @@ impl ApiProvider for OpenAIResponses {
                 "openrouter" => overrides.push(("x-session-id", session.clone())),
                 format => {
                     if format == "openai" {
-                        overrides.push(("session_id", session.clone()));
+                        overrides.push(("session-id", session.clone()));
                     }
                     overrides.push(("x-client-request-id", session.clone()));
                 }
