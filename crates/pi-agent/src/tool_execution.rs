@@ -63,6 +63,7 @@ fn error_outcome(call: &ToolCall, text: impl Into<String>, terminate: bool) -> A
 /// Run one call through the same steps as a model-issued call: argument preparation, schema
 /// validation, `before_tool_call`, execution, and `after_tool_call`. Emits no events and adds no
 /// messages. Unknown tools, validation errors, blocked calls, and failures come back as errors.
+/// An already cancelled token returns `Operation aborted` before the tool lookup and before the hooks run.
 pub async fn run_tool_call(call: ToolCall, options: RunToolCallOptions<'_>) -> AgentToolCallOutcome {
     let RunToolCallOptions { tools, assistant_message, context, parent_tool_call_id, cancel, .. } = options;
     let before = options.before_tool_call;
@@ -217,9 +218,6 @@ async fn run_batch(
             emit_end(&outcome, emit).await;
             messages.push(emit_result(&outcome, Some(runner), emit).await);
             outcomes.push(outcome);
-            if cancel.is_cancelled() {
-                break;
-            }
         }
     } else {
         let mut prepared = Vec::new();
@@ -231,9 +229,6 @@ async fn run_batch(
                 emit_end(outcome, emit).await;
             }
             prepared.push(preparation);
-            if cancel.is_cancelled() {
-                break;
-            }
         }
         let runs = prepared.into_iter().map(|preparation| async move {
             match preparation {
@@ -270,6 +265,10 @@ async fn prepare(
     clock: &AbortClock,
 ) -> Prepared {
     let immediate = |text: String, terminate: bool| Prepared::Immediate(error_outcome(call, text, terminate));
+    // Once aborted, skip preparation and the hooks. Callers still record this result, so no call is left without one.
+    if cancel.is_cancelled() {
+        return immediate("Operation aborted".into(), false);
+    }
     let Some(tool) = tools.iter().find(|tool| tool.name() == call.name) else {
         return immediate(format!("Tool {} not found", call.name), false);
     };
