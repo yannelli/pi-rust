@@ -24,7 +24,7 @@ export const BUILTIN_PROVIDERS = [
 	{"id":"moonshotai-cn","name":"Moonshot AI CN","baseUrl":"https://api.moonshot.cn/v1","apiKey":"Moonshot AI API key"},
 	{"id":"nvidia","name":"NVIDIA","baseUrl":"https://integrate.api.nvidia.com/v1","apiKey":"NVIDIA API key"},
 	{"id":"openai","name":"OpenAI","baseUrl":"https://api.openai.com/v1","apiKey":"OpenAI API key","oauth":{"name":"OpenAI (ChatGPT subscription)","isSubscription":true,"loginLabel":"Sign in with ChatGPT"}},
-	{"id":"openai-codex","name":"OpenAI Codex (legacy)","baseUrl":"https://chatgpt.com/backend-api","oauth":{"name":"OpenAI (ChatGPT Plus/Pro)","isSubscription":true}},
+	{"id":"openai-codex","name":"OpenAI Codex","baseUrl":"https://chatgpt.com/backend-api","oauth":{"name":"OpenAI (ChatGPT Plus/Pro)","isSubscription":true}},
 	{"id":"opencode","name":"OpenCode Zen","apiKey":"OpenCode API key"},
 	{"id":"opencode-go","name":"OpenCode Go","apiKey":"OpenCode API key"},
 	{"id":"openrouter","name":"OpenRouter","baseUrl":"https://openrouter.ai/api/v1","apiKey":"OpenRouter API key","oauth":{"name":"OpenRouter OAuth","loginLabel":"Sign in with OpenRouter"}},
