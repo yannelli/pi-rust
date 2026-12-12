@@ -66,14 +66,14 @@ async fn udp_server(handler: Handler) -> (SocketAddr, Arc<AtomicUsize>) {
     serve_udp(UdpSocket::bind("127.0.0.1:0").await.unwrap(), handler)
 }
 
-/// [`udp_server`] plus a TCP listener on the same port. A free UDP port can be taken for TCP,
-/// so this tries new ports until both bind, like `bindPair` in `dns_server.cjs`.
+/// [`udp_server`] plus a TCP listener on the same port. TCP picks the port, since on Windows a
+/// free UDP port can sit in a TCP range Hyper-V reserves. Like `bindPair` in `dns_server.cjs`.
 async fn udp_and_tcp_server(handler: Handler) -> (SocketAddr, Arc<AtomicUsize>, TcpListener) {
     let mut attempt = 0;
     loop {
-        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        match TcpListener::bind(socket.local_addr().unwrap()).await {
-            Ok(listener) => {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        match UdpSocket::bind(listener.local_addr().unwrap()).await {
+            Ok(socket) => {
                 let (address, hits) = serve_udp(socket, handler);
                 return (address, hits, listener);
             }
