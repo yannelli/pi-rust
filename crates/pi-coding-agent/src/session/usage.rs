@@ -39,7 +39,7 @@ pub use pi_agent::combine_usage;
 /// Usage an entry adds to session totals, with its breakdown key: assistant messages and
 /// `usage` entries by `provider/model`, tool results and summaries under `Tools/summaries`.
 pub fn entry_usage(entry: &Entry) -> Option<(String, &Usage)> {
-    match entry.data() {
+    match entry.metadata_view()? {
         EntryData::Message(Message::Assistant(assistant)) => {
             let model = assistant.response_model.as_deref().unwrap_or(&assistant.model);
             Some((format!("{}/{model}", assistant.provider), &assistant.usage))
@@ -117,11 +117,13 @@ impl SessionManager {
             ..SessionStats::default()
         };
         for entry in self.entries() {
-            if let Some(message) = entry.message() {
+            if entry.is_message_role("toolResult") {
+                stats.total_messages += 1;
+                stats.tool_results += 1;
+            } else if let Some(message) = entry.message() {
                 stats.total_messages += 1;
                 match message {
                     Message::User(_) => stats.user_messages += 1,
-                    Message::ToolResult(_) => stats.tool_results += 1,
                     Message::Assistant(assistant) => {
                         stats.assistant_messages += 1;
                         stats.tool_calls += assistant.tool_calls().count();

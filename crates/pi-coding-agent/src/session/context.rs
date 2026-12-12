@@ -192,14 +192,14 @@ fn project_entry(entry: &Entry, edit: Option<&Entry>) -> Vec<Message> {
 
 /// Model and thinking level from the whole path, as upstream `getSessionContextSettings`.
 pub fn context_settings(path: &[&Entry]) -> (Option<(String, String)>, Option<ThinkingLevel>) {
-    let model = path.iter().rev().find_map(|entry| match entry.data() {
+    let model = path.iter().rev().find_map(|entry| match entry.metadata_view()? {
         EntryData::ModelChange { provider, model_id } => Some((provider.clone(), model_id.clone())),
         EntryData::Message(Message::Assistant(assistant)) => {
             Some((assistant.provider.clone(), assistant.model.clone()))
         }
         _ => None,
     });
-    let thinking_level = path.iter().rev().find_map(|entry| match entry.data() {
+    let thinking_level = path.iter().rev().find_map(|entry| match entry.metadata_view()? {
         EntryData::ThinkingLevelChange { thinking_level } => thinking_level.parse().ok(),
         _ => None,
     });

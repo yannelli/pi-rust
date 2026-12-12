@@ -301,7 +301,15 @@ impl SessionManager {
         self.entries = file_entries
             .into_iter()
             .filter(|entry| entry.get("type").and_then(Value::as_str) != Some("session"))
-            .map(Entry::from_raw)
+            .map(
+                if !migrated
+                    && self.header.get("version").and_then(Value::as_u64) == Some(u64::from(CURRENT_SESSION_VERSION))
+                {
+                    Entry::from_loaded
+                } else {
+                    Entry::from_raw
+                },
+            )
             .collect();
         self.generation = next_generation();
         self.build_index();
@@ -318,7 +326,9 @@ impl SessionManager {
         for (index, entry) in self.entries.iter().enumerate() {
             self.by_id.insert(entry.id().to_string(), index);
             self.leaf = Some(entry.id().to_string());
-            if let EntryData::Label { target_id, label } = entry.data() {
+            if entry.kind() == "label"
+                && let EntryData::Label { target_id, label } = entry.data()
+            {
                 match label.as_deref().filter(|label| !label.is_empty()) {
                     Some(label) => {
                         self.labels.insert(target_id.clone(), (label.to_string(), entry.timestamp().to_string()));
@@ -474,6 +484,7 @@ impl SessionManager {
         self.entries
             .iter()
             .rev()
+            .filter(|entry| entry.kind() == "session_info")
             .find_map(|entry| match entry.data() {
                 EntryData::SessionInfo { name } => Some(name.as_deref().map(str::trim).unwrap_or_default().to_string()),
                 _ => None,

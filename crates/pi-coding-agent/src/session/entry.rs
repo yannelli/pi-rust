@@ -211,14 +211,21 @@ pub fn parse_message_lenient(value: &Value) -> Option<Message> {
 }
 
 /// One session entry: base fields, a typed view, and the stored JSON object.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Entry {
     kind: String,
     id: String,
     parent_id: Option<String>,
     timestamp: String,
-    data: EntryData,
+    data: std::sync::OnceLock<EntryData>,
     raw: FileEntry,
+}
+
+impl PartialEq for Entry {
+    fn eq(&self, other: &Self) -> bool {
+        // All other fields are derived from this immutable object.
+        self.raw == other.raw
+    }
 }
 
 fn string_field(raw: &FileEntry, key: &str) -> Option<String> {
@@ -235,9 +242,31 @@ impl Entry {
             parent_id: string_field(&raw, "parentId"),
             timestamp: string_field(&raw, "timestamp").unwrap_or_default(),
             kind,
-            data,
+            data: data.into(),
             raw,
         }
+    }
+
+    pub(super) fn from_loaded(raw: FileEntry) -> Self {
+        let mut entry = Self::from_raw(raw);
+        // Only discard a validated view that round-trips without normalization or unknown fields.
+        if let Some(EntryData::Message(message @ Message::ToolResult(result))) = entry.data.get()
+            && result.usage.is_none()
+            && result.details.is_none()
+            && result.nested_calls.is_none()
+            && matches!(result.content.as_slice(), [pi_ai::ContentBlock::Text { text_signature: None, .. }])
+            && entry.raw.len() == 5
+            && ["type", "id", "parentId", "timestamp", "message"].iter().all(|key| entry.raw.contains_key(*key))
+            && serde_json::to_value(message).ok().as_ref() == entry.raw.get("message")
+        {
+            entry.data.take();
+        }
+        entry
+    }
+
+    /// An absent view is a validated tool result with no usage or other session metadata.
+    pub(crate) fn metadata_view(&self) -> Option<&EntryData> {
+        self.data.get()
     }
 
     /// Build an entry from `(key, value)` pairs in write order; `None` values are left out.
@@ -266,7 +295,7 @@ impl Entry {
     }
 
     pub fn data(&self) -> &EntryData {
-        &self.data
+        self.data.get_or_init(|| parse_data(&self.kind, &self.raw))
     }
 
     /// The stored JSON object, in file key order.
@@ -280,21 +309,21 @@ impl Entry {
 
     /// The stored message of a `message` entry.
     pub fn message(&self) -> Option<&Message> {
-        match &self.data {
+        match self.data() {
             EntryData::Message(message) => Some(message),
             _ => None,
         }
     }
 
     pub fn compaction(&self) -> Option<&CompactionEntry> {
-        match &self.data {
+        match self.metadata_view()? {
             EntryData::Compaction(compaction) => Some(compaction),
             _ => None,
         }
     }
 
     pub fn branch_summary(&self) -> Option<&BranchSummaryEntry> {
-        match &self.data {
+        match self.metadata_view()? {
             EntryData::BranchSummary(summary) => Some(summary),
             _ => None,
         }
@@ -302,7 +331,11 @@ impl Entry {
 
     /// Whether this is a message entry whose message has `role`.
     pub fn is_message_role(&self, role: &str) -> bool {
-        self.message().is_some_and(|message| message.role() == role)
+        match self.metadata_view() {
+            None => role == "toolResult",
+            Some(EntryData::Message(message)) => message.role() == role,
+            _ => false,
+        }
     }
 
     /// A copy with `key` set (or removed for `None`), keeping its position in the object.
@@ -390,3 +423,6 @@ mod tests {
         assert!(matches!(user, Message::User(user) if user.content.text().is_empty()));
     }
 }
+
+#[cfg(test)]
+mod loaded_tests;
