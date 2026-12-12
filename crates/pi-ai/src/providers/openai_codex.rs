@@ -189,11 +189,13 @@ async fn execute(
     sse::request(&prepared, &mut events, builder, options).await
 }
 
+/// `max_output_tokens` only limits the new response, and the context clamp changes it as input grows. OpenAI applies a changed limit to a continued response, so the continuation check ignores it.
 fn without_input(body: &Value) -> Value {
     let mut body = body.clone();
     if let Some(object) = body.as_object_mut() {
         object.remove("input");
         object.remove("previous_response_id");
+        object.remove("max_output_tokens");
     }
     body
 }
