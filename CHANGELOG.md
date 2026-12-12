@@ -2,6 +2,17 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.47] - 2026-12-11
+
+### Fixed
+
+- **agent:** answer every tool call when a batch is aborted (upstream 4438c58ba) ([c0842cc](https://github.com/yannelli/pi-rust/commit/c0842ccff78f3551744425d6b2b69cc5884141e2))
+- **ai:** send session-id instead of session_id on OpenAI Responses (upstream c5d397835) ([c33f1a8](https://github.com/yannelli/pi-rust/commit/c33f1a839fc4bdbcddd75d8074cc225e6d9e3588))
+- **ai:** remove legacy marker from OpenAI Codex provider name (upstream 36142c1c7) ([988bc47](https://github.com/yannelli/pi-rust/commit/988bc47bfe4957d70e9f5bff9a4b537271253c41))
+- **ai:** keep Codex WebSocket continuation when max output tokens change (upstream b9aae3596) ([bc4b0c3](https://github.com/yannelli/pi-rust/commit/bc4b0c38e64818bc4fc8645638d6d28b81c2fba7))
+- **ai:** match request_too_large only as a complete identifier (upstream 32c7f6d7b) ([0a3fe5c](https://github.com/yannelli/pi-rust/commit/0a3fe5cbd7cded139d2a0498e60c455576cf48a0))
+- **ai:** retry upstream SSE stream failed gateway errors (upstream e67240c1f) ([6aace0e](https://github.com/yannelli/pi-rust/commit/6aace0e5a872aa1f427cb101cb68ff2c937f3edd))
+
 ## [0.12.46] - 2026-12-11
 
 ### Fixed
