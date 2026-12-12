@@ -236,6 +236,29 @@ async fn websocket_cached_mode_sends_only_input_deltas_on_a_reused_socket() {
     assert_eq!(stats.last_previous_response_id.as_deref(), Some("resp_1"));
 }
 
+#[test]
+fn continuation_ignores_a_changed_max_output_tokens_limit() {
+    let continuation = Continuation {
+        last_request_body: json!({
+            "input": [{"role": "user", "content": [{"type": "input_text", "text": "first"}]}],
+            "max_output_tokens": 1000,
+        }),
+        last_response_id: "resp_1".into(),
+        last_response_items: Vec::new(),
+    };
+    let body = json!({
+        "input": [
+            {"role": "user", "content": [{"type": "input_text", "text": "first"}]},
+            {"role": "user", "content": [{"type": "input_text", "text": "second"}]},
+        ],
+        "max_output_tokens": 10,
+    });
+    let next = continuation_body(&continuation, &body).expect("continuation kept when only the output limit changes");
+    assert_eq!(next["previous_response_id"], "resp_1");
+    assert_eq!(next["max_output_tokens"], 10);
+    assert_eq!(next["input"], json!([{"role": "user", "content": [{"type": "input_text", "text": "second"}]}]));
+}
+
 #[tokio::test]
 async fn reconnects_once_when_the_connection_limit_is_reached() {
     let server = Server::start(
