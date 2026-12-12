@@ -363,6 +363,10 @@
     {
       "item": "c7a5f2e78",
       "reason": "Docs only: one sentence of docs/extensions.md on when after_provider_response fires. pi-rust does not ship that file."
+    },
+    {
+      "item": "d4464a67e",
+      "reason": "Does not apply: the Rust StreamOptions type has no fetch option, and BedrockConverseStream sends through its own signed reqwest client. No provider in this port accepts an injected fetch function and the extension host forwards none, so there is no option for the Bedrock adapter to reject."
     }
   ],
   "cliFlags": [
