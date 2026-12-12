@@ -60,6 +60,59 @@ async fn extensions_run_with_the_client_as_their_ui() {
     rpc.finish().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn replacing_from_an_extension_releases_its_session_but_keeps_error_delivery() {
+    use pi_coding_agent::extensions::runner::ExtensionError;
+    use std::sync::Arc;
+
+    let options = RpcModeOptions { extension_host: Some(ExtensionRpcHost::shared()), handle_signals: false };
+    let mut rpc = start_with(Options::default(), options, |h, _| {
+        let dir = h.agent_dir.join("extensions");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("replace.ts"),
+            r#"export default function(pi) {
+            pi.registerCommand('replace', {handler: async (_, ctx) => {
+                const original = ctx.sessionManager.getSessionId();
+                await ctx.newSession({withSession: async next => {
+                    if (next.sessionManager.getSessionId() !== original) next.ui.notify('replacement ready');
+                }});
+            }});
+        }"#,
+        )
+        .unwrap();
+    })
+    .await;
+    rpc.data(json!({"id":"commands","type":"get_commands"})).await;
+    let (session, runner, report) = {
+        let session = rpc.runtime.session();
+        let runner = session.extension_runner().unwrap();
+        (Arc::downgrade(&session), Arc::downgrade(&runner), runner.bindings().on_error.unwrap())
+    };
+    rpc.send(json!({"id":"replace","type":"prompt","message":"/replace"})).await;
+    notified(&rpc, "replacement ready").await;
+    assert_eq!(rpc.response("replace").await["success"], true);
+    report(&ExtensionError {
+        extension_path: "fixture".into(),
+        event: "late".into(),
+        error: "old callback".into(),
+        stack: None,
+    });
+    let error = rpc.wait_for(|v| v["type"] == "extension_error" && v["event"] == "late").await;
+    assert_eq!(
+        error,
+        json!({"type":"extension_error","extensionPath":"fixture","event":"late","error":"old callback"})
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while session.strong_count() != 0 || runner.strong_count() != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the completed command and its error callback must not own the replaced session or runner");
+    assert_eq!(rpc.finish().await, 0);
+}
+
 const DISCOVER: &str = r#"export default function (pi) {
 	pi.on("resources_discover", async () => {
 		await new Promise((resolve) => setTimeout(resolve, 300));

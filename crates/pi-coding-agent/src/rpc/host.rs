@@ -59,7 +59,7 @@ pub struct RpcExtensionBinding {
     /// The UI for `ctx.ui`.
     pub ui: Arc<RpcExtensionUi>,
     pub shutdown: RpcShutdownHandle,
-    output: RpcOutput,
+    pub(crate) output: RpcOutput,
 }
 
 impl RpcExtensionBinding {
@@ -80,7 +80,13 @@ impl RpcExtensionBinding {
 
     /// Report a failed extension handler to the client.
     pub fn report_error(&self, error: &ExtensionErrorRecord) {
-        self.output.send(&json!({
+        self.output.report_error(error);
+    }
+}
+
+impl RpcOutput {
+    pub(crate) fn report_error(&self, error: &ExtensionErrorRecord) {
+        self.send(&json!({
             "type": "extension_error",
             "extensionPath": error.extension_path,
             "event": error.event,
