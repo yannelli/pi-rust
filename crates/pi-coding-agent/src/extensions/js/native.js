@@ -2,7 +2,7 @@
 // stdio, and this factory maps the protocol onto the `pi` API it receives.
 import { spawn } from "node:child_process";
 import { call } from "./bridge.js";
-import { footerJson, hostMethods, needsCtx } from "./native_host.js";
+import { CUSTOM_MESSAGE_IDS, footerJson, hostMethods, needsCtx } from "./native_host.js";
 import { autocompleteFactory, createRegistrar } from "./native_register.js";
 import { createPeer, readLines, rpcError } from "./native_rpc.js";
 import { createSurfaces } from "./native_ui.js";
@@ -15,7 +15,7 @@ const KILL_MS = 2000;
 const CTX_WAIT_MS = 30000;
 const POLL_MS = 250;
 /** Optional protocol parts this host speaks, sent in `initialize` as `features`. */
-const FEATURES = ["toolRenderers", "render.spinner", "render.refresh", "ui.getTheme", "theme_changed", "ui.working", "ui.chatStyle", "contextEntries", "toolResultExpander", "providerAuth", "contextEvents", "compactionInstructions"];
+const FEATURES = ["toolRenderers", "render.spinner", "render.refresh", "ui.getTheme", "theme_changed", "ui.working", "ui.chatStyle", "contextEntries", "toolResultExpander", "providerAuth", "contextEvents", "compactionInstructions", CUSTOM_MESSAGE_IDS];
 /** What `footer_changed` and `theme_changed` subscribers watch: the reader and the notification. */
 const WATCHED = {
 	footer: { read: () => footerJson(), notify: (value) => ["footer.changed", { footer: value }] },

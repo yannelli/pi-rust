@@ -125,6 +125,7 @@ export function createSessionManagerView(target, assertActive) {
 		buildSessionContext: () => read("buildSessionContext"),
 		getHeader: () => read("getHeader") ?? null,
 		getEntries: () => (target === 0 ? ownSessionEntries().slice() : (read("getEntries") ?? [])),
+		findCustomMessageIds: (customType, ids) => read("findCustomMessageIds", customType, ids),
 		getTree: () => linkTree(read("getTree")),
 		getSessionName: () => read("getSessionName"),
 	};

@@ -443,6 +443,40 @@ impl SessionManager {
         &self.entries
     }
 
+    /// Matches the stored discriminator and `details.id` across the whole session, even off the current branch.
+    pub(crate) fn find_custom_message_ids<'a>(
+        &self,
+        custom_type: &str,
+        ids: impl IntoIterator<Item = &'a str>,
+    ) -> Vec<String> {
+        let mut missing = std::collections::HashSet::new();
+        for id in ids {
+            missing.insert(id);
+        }
+        let mut found = Vec::new();
+        if missing.is_empty() {
+            return found;
+        }
+        for entry in self.entries() {
+            if entry.kind() != "custom_message" {
+                continue;
+            }
+            let raw = entry.raw();
+            if raw.get("customType").and_then(Value::as_str) != Some(custom_type) {
+                continue;
+            }
+            if let Some(id) = raw.get("details").and_then(|details| details.get("id")).and_then(Value::as_str)
+                && missing.remove(id)
+            {
+                found.push(id.to_owned());
+                if missing.is_empty() {
+                    break;
+                }
+            }
+        }
+        found
+    }
+
     pub fn entry_count(&self) -> usize {
         self.entries.len()
     }

@@ -52,7 +52,7 @@ const registrations = {
 		"native-ask", "native-panel", "native-llm", "native-crash", "native-theme", "native-write", "native-probe",
 		"native-ctx", "native-find", "native-usage", "native-input", "native-exec", "native-exec-cap", "native-settle", "native-llm-headers", "native-log",
 		"native-settings", "native-oauth", "native-auth", "native-login", "native-card", "native-order", "native-restyle", "native-render-count", "native-usage-slot",
-		"native-mcp", "native-mcp-wait", "native-expander",
+		"native-mcp", "native-mcp-wait", "native-expander", "native-message-ids",
 	].map((name) => ({ name })),
 	flags: [{ name: "native-flag", type: "string", default: "off" }],
 	events: [
@@ -222,6 +222,15 @@ async function runCommand({ name, args, ctx }) {
 		await append("native-expander", { bad: bad.code });
 	} else if (name === "native-probe") {
 		await request("session.appendEntry", { customType: "native-probe", data: initProbe });
+	} else if (name === "native-message-ids") {
+		const method = "session.findCustomMessageIds";
+		const params = JSON.parse(args);
+		await append(name, {
+			advertised: (initProbe.features ?? []).includes(method),
+			found: await request(method, params),
+			empty: await request(method, { ...params, ids: [] }),
+			invalid: (await answer(method, { ...params, ids: [42] })).error !== undefined,
+		});
 	} else if (name === "native-settings") {
 		await settingsCommand();
 	} else if (name === "native-oauth") {
