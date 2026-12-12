@@ -128,6 +128,7 @@ fn classifies_retryable_assistant_errors() {
         "Unable to forward upstream stream",
         "upstream_stream_read_error: stream was interrupted",
         "HTTP/2 stream failed",
+        "upstream_error: upstream SSE stream failed",
         "request to https://oauth2.googleapis.com/token failed, reason: ",
         "stream disconnected before completion: stream closed before response.completed",
         "503",
