@@ -194,7 +194,8 @@ async fn request_body_converts_history_tools_and_reasoning() {
     let (_, message) = collect(OpenAIResponses.stream(&model, &context, options)).await;
     assert_eq!(message.stop_reason, StopReason::Stop);
     let request = server.request().await;
-    assert_eq!(request.headers["session_id"], "s1");
+    assert_eq!(request.headers["session-id"], "s1");
+    assert!(!request.headers.contains_key("session_id"));
     let body = request.body;
     assert_eq!((body["store"].as_bool(), body["max_output_tokens"].as_u64()), (Some(false), Some(4096)));
     assert_eq!(body["prompt_cache_key"], "s1");
