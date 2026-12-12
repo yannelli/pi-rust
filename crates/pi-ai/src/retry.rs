@@ -245,6 +245,8 @@ const RETRYABLE_PATTERNS: &[&str] = &[
     "upstream_stream_read_error",
     "stream was interrupted",
     "http/?2 stream failed",
+    // Gateway wording such as "upstream_error: upstream SSE stream failed".
+    "upstream.?sse.?stream.?failed",
     "network.?error",
     "connection.?error",
     "connection.?refused",
