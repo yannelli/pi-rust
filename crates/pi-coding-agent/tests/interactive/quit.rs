@@ -37,6 +37,11 @@ fn saved_session(ui: &Ui) -> String {
     std::fs::read_to_string(file).unwrap()
 }
 
+/// The session file so far; empty until its first entry is written.
+fn session_so_far(ui: &Ui) -> String {
+    ui.session().session_file().and_then(|file| std::fs::read_to_string(file).ok()).unwrap_or_default()
+}
+
 /// The session file still parses line by line after quitting.
 fn assert_session_readable(ui: &Ui, text: &str) {
     let saved = saved_session(ui);
@@ -100,7 +105,7 @@ async fn quit_finishes_while_an_extension_tool_ignores_abort() {
             start(Options { responses, files: vec![(".pi/extensions/stall.ts", HANGING_TOOL)], ..Options::default() })
                 .await;
         ui.submit("run it").await;
-        ui.wait_until("tool started", |ui| saved_session(ui).contains("stall-started")).await;
+        ui.wait_until("tool started", |ui| session_so_far(ui).contains("stall-started")).await;
         ui.send("\x04").await;
         ui.wait_until("exit", |ui| ui.mode.is_exited()).await;
         assert_session_readable(&ui, "stall-started");
