@@ -46,10 +46,14 @@ fn gpt_6_1_terra_supports_off_but_not_minimal_with_official_metadata() {
 }
 
 #[test]
-fn gpt_6_2_rejects_off_and_minimal_with_official_metadata() {
+fn gpt_6_2_and_6_3_reject_off_and_minimal_with_official_metadata() {
     let levels = [Low, Medium, High, Xhigh, Max];
-    let models = [("gpt-6.2-astra", (8.0, 40.0, 0.4, 10.0), 272_000), ("gpt-6.2-sol", (2.0, 10.0, 0.1, 2.5), 500_000)];
-    for (id, (input, output, cache_read, cache_write), codex_context_window) in models {
+    let models = [
+        ("gpt-6.2-astra", (8.0, 40.0, 0.4, 10.0), 272_000, 1_050_000),
+        ("gpt-6.2-sol", (2.0, 10.0, 0.1, 2.5), 500_000, 1_050_000),
+        ("gpt-6.3-astra", (8.0, 40.0, 0.4, 10.0), 272_000, 272_000),
+    ];
+    for (id, (input, output, cache_read, cache_write), codex_context_window, azure_context_window) in models {
         for provider in ["openai", "azure", "openai-codex"] {
             let model = find(provider, id, "chat");
             let expected =
@@ -69,7 +73,7 @@ fn gpt_6_2_rejects_off_and_minimal_with_official_metadata() {
             );
             let context_window = match provider {
                 "openai-codex" => codex_context_window,
-                "azure" => 1_050_000,
+                "azure" => azure_context_window,
                 _ => 272_000,
             };
             assert_eq!((model.context_window, model.max_tokens), (context_window, 128_000), "{provider}/{id}");

@@ -164,7 +164,7 @@ async fn codex_lists_the_accounts_visible_models() {
     assert_eq!((models[2].name.as_str(), models[2].api.as_str()), ("GPT-6.2 Sol", "openai-codex-responses"));
     assert_eq!(models[2].compat, Some(json!({"flag": "gpt-6.1-sol"})), "copied from the closest model");
     let request = &server.requests()[0];
-    assert_eq!(request.path, "/codex/models?client_version=0.166.0");
+    assert_eq!(request.path, "/codex/models?client_version=0.177.4");
     assert_eq!(request.headers["authorization"], format!("Bearer {token}"));
     assert_eq!(
         (request.headers["chatgpt-account-id"].as_str(), request.headers["originator"].as_str()),

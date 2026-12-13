@@ -10,17 +10,17 @@ use serde_json::Value;
 
 /// Upstream model counts per provider file: (provider, chat, image, classifier).
 const COUNTS: [(&str, usize, usize, usize); 42] = [
-    ("amazon-bedrock", 200, 0, 0),
+    ("amazon-bedrock", 203, 0, 0),
     ("ant-ling", 3, 0, 0),
     ("anthropic", 18, 0, 0),
-    ("azure", 48, 0, 0),
+    ("azure", 49, 0, 0),
     ("baseten", 14, 0, 0),
     ("cerebras", 2, 0, 0),
-    ("cloudflare-ai-gateway", 60, 0, 0),
+    ("cloudflare-ai-gateway", 61, 0, 0),
     ("cloudflare-workers-ai", 19, 0, 5),
     ("deepseek", 2, 0, 0),
     ("fireworks", 29, 0, 0),
-    ("github-copilot", 28, 0, 0),
+    ("github-copilot", 29, 0, 0),
     ("google-vertex", 13, 0, 0),
     ("google", 23, 0, 0),
     ("groq", 7, 0, 0),
@@ -33,18 +33,18 @@ const COUNTS: [(&str, usize, usize, usize); 42] = [
     ("moonshotai-cn", 6, 0, 0),
     ("moonshotai", 6, 0, 0),
     ("nvidia", 21, 0, 0),
-    ("openai-codex", 10, 0, 0),
-    ("openai", 47, 0, 1),
+    ("openai-codex", 11, 0, 0),
+    ("openai", 48, 0, 1),
     ("opencode-go", 30, 0, 0),
-    ("opencode", 82, 0, 2),
-    ("openrouter", 402, 66, 33),
+    ("opencode", 83, 0, 2),
+    ("openrouter", 404, 66, 33),
     ("qwen-token-plan-cn", 21, 0, 0),
     ("qwen-token-plan-individual", 9, 0, 0),
     ("qwen-token-plan", 21, 0, 0),
-    ("radius", 32, 0, 0),
+    ("radius", 33, 0, 0),
     ("together", 15, 0, 0),
     ("typesafe", 0, 0, 1),
-    ("vercel-ai-gateway", 310, 0, 15),
+    ("vercel-ai-gateway", 312, 0, 15),
     ("xai", 4, 0, 0),
     ("xiaomi-token-plan-ams", 2, 0, 0),
     ("xiaomi-token-plan-cn", 2, 0, 0),
@@ -118,8 +118,8 @@ fn totals_per_type_match_upstream() {
     for model in upstream_models() {
         totals[type_index(model.model_type.as_deref().expect("every bundled model declares its type"))] += 1;
     }
-    assert_eq!(totals, [1634, 66, 57]);
-    assert_eq!(upstream_models().len(), 1757);
+    assert_eq!(totals, [1648, 66, 57]);
+    assert_eq!(upstream_models().len(), 1771);
     assert_eq!(bundled_counts().len(), 42);
 }
 
