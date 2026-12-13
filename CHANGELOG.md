@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.50] - 2026-12-13
+
+### Fixed
+
+- **ai:** send strict on GitHub Copilot Responses tools (upstream e5c01ca6c) ([dfefd2f](https://github.com/yannelli/pi-rust/commit/dfefd2fb11c4020d4125330018fe6e80dbd2f703))
+
 ## [0.12.49] - 2026-12-13
 
 ### Fixed
