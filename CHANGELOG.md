@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.48] - 2026-12-12
+
+### Added
+
+- **ai:** add GPT-6.3 Astra (upstream 03808d77c) ([a1fe028](https://github.com/yannelli/pi-rust/commit/a1fe028c63af6deb822369f0072764bf11801d98))
+
 ## [0.12.47] - 2026-12-11
 
 ### Fixed
