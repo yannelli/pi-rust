@@ -464,6 +464,29 @@ async fn grammar_and_strict_tools_use_constrained_sampling() {
     assert_eq!(message.error_message.as_deref(), Some(expected));
 }
 
+/// Copilot treats a Responses tool without `strict` as strict and fills omitted optional
+/// arguments with "" or invented values (upstream #12286).
+#[tokio::test]
+async fn catalog_responses_models_send_strict_explicitly() {
+    let copilot = crate::models::builtin_models().iter().filter(|model| model.provider == "github-copilot");
+    let mut models: Vec<_> = copilot.filter(|model| model.api == API).cloned().collect();
+    assert!(models.len() > 10, "{} Copilot Responses models", models.len());
+    let cloudflare = crate::models::builtin_models()
+        .iter()
+        .find(|model| model.provider == "cloudflare-ai-gateway" && model.id == "gpt-5.6-sol" && model.api == API);
+    models.push(cloudflare.expect("cloudflare-ai-gateway/gpt-5.6-sol").clone());
+    let context = Context { tools: vec![tool("plain")], messages: vec![Message::user("x")], ..Context::default() };
+    for model in models {
+        let model = crate::types::Model { base_url: UNREACHABLE.into(), ..model };
+        let payload = capture_payload(&OpenAIResponses, &model, &context, options()).await;
+        // Models with `additional_tools` declare tools in an input item instead of `tools`.
+        let additional = payload["input"].as_array().unwrap().iter().find(|item| item["type"] == "additional_tools");
+        let declared = additional.map_or(&payload["tools"][0], |item| &item["tools"][0]);
+        assert_eq!(declared["name"], "plain", "{}/{}", model.provider, model.id);
+        assert_eq!(declared["strict"], false, "{}/{}", model.provider, model.id);
+    }
+}
+
 #[tokio::test]
 async fn grammar_tool_calls_stream_into_their_input_property() {
     let parameters = json!({"type": "object", "properties": {"sql": {"type": "string"}}, "required": ["sql"]});
