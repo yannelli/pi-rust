@@ -53,6 +53,27 @@ export default function (pi) {
 "#;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn custom_editor_completes_slash_commands() {
+    local(async {
+        let extension = r#"import { CustomEditor } from "@earendil-works/pi-coding-agent";
+export default function (pi) {
+    pi.on("session_start", (_event, ctx) => {
+        ctx.ui.setEditorComponent((...args) => new class extends CustomEditor {
+            renderTopBorder() { return "CUSTOM-EDITOR"; }
+        }(...args));
+    });
+}"#;
+        let ui = start(Options { files: vec![(".pi/extensions/editor.ts", extension)], ..Options::default() }).await;
+        ui.wait_for("CUSTOM-EDITOR").await;
+        ui.send("/sett").await;
+        ui.wait_for("Open settings menu").await;
+        ui.send("\t").await;
+        ui.wait_until("command applied", |ui| ui.screen().contains("/settings")).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn extension_autocomplete_custom_and_overlay_handles() {
     local(async {
         let ui = start(Options { files: vec![(".pi/extensions/gaps.ts", EXTENSION)], ..Options::default() }).await;

@@ -89,6 +89,7 @@ function attachEditor(editor, target) {
 	const send = (kind, value) => call("ui.editorEvent", target, kind, value ?? null);
 	editor.onSubmit = (text) => send("submit", text);
 	editor.onChange = (text) => send("change", text);
+	editor.setAutocompleteProvider?.(baseAutocomplete(target));
 	if (editor.actionHandlers instanceof Map) {
 		editor.onEscape ??= () => send("escape");
 		editor.onCtrlD ??= () => send("ctrlD");
