@@ -121,6 +121,7 @@ fn fast_mode_follows_each_vendor_api() {
     assert!(!fast("anthropic-messages", "anthropic", claude, "claude-haiku-5-5"));
     assert!(!fast("anthropic-messages", "openrouter", "https://openrouter.ai/api", "claude-opus-5-5"));
     let openai = "https://api.openai.com/v1";
+    assert!(fast("openai-responses", "openai", openai, "gpt-6.3-astra"));
     assert!(fast("openai-responses", "openai", openai, "gpt-6.2-sol"));
     assert!(!fast("openai-responses", "openai", openai, "gpt-5-nano"));
     assert!(!fast("openai-responses", "github-copilot", "https://api.githubcopilot.com", "gpt-6.2-sol"));

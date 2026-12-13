@@ -9,8 +9,8 @@ use crate::providers::openai_codex::{DEFAULT_CODEX_BASE_URL, chatgpt_account_id}
 use crate::types::Model;
 
 /// The backend lists only the models of this client version, so pi sends a Codex CLI release
-/// (2026-10-29) in place of its own version.
-const CODEX_CLIENT_VERSION: &str = "0.166.0";
+/// (2026-12-12) in place of its own version.
+const CODEX_CLIENT_VERSION: &str = "0.177.4";
 
 /// `{base}/codex/models`, accepting bases that already end in `/codex` or `/codex/responses`.
 fn models_url(base_url: &str) -> String {

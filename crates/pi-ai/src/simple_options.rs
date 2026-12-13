@@ -93,8 +93,9 @@ const ANTHROPIC_FAST_MODELS: [&str; 5] =
     ["claude-fable-5-2", "claude-mythos-5-2", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8"];
 
 /// OpenAI API models with a Fast price (`service_tier: "priority"`), from the pricing page on
-/// 2026-11-24.
-const OPENAI_FAST_MODELS: [&str; 23] = [
+/// 2026-12-12.
+const OPENAI_FAST_MODELS: [&str; 24] = [
+    "gpt-6.3-astra",
     "gpt-6.2-astra",
     "gpt-6.2-sol",
     "gpt-6.1-sol",
