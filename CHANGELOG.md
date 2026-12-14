@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.52] - 2026-12-14
+
+### Added
+
+- **mcp:** support the 2026-07-28 stateless revision (upstream 981a5ee96) ([17537e7](https://github.com/yannelli/pi-rust/commit/17537e7d60e8302d0d7ec8d2af6a02f8a7d94f6f))
+
 ## [0.12.51] - 2026-12-14
 
 ### Fixed
