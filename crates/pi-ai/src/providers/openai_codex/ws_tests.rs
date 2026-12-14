@@ -264,18 +264,11 @@ async fn keeps_sending_input_deltas_in_websocket_cached_mode_when_the_thinking_l
 
     let bodies: Vec<Value> = server.seen(|seen| seen.bodies.iter().map(|(_, body)| body.clone()).collect());
     let reasoning: Vec<Value> = bodies.iter().map(|body| body["reasoning"].clone()).collect();
-    assert_eq!(reasoning, vec![json!({"effort": "medium", "summary": "auto"}); 3]);
+    assert_eq!(reasoning, vec![json!({"effort": "low", "summary": "auto"}); 3]);
     let previous: Vec<Option<&str>> = bodies.iter().map(|body| body["previous_response_id"].as_str()).collect();
     assert_eq!(previous, [None, Some("resp_1"), Some("resp_2")]);
     let inputs: Vec<Vec<String>> = bodies.iter().map(summarize_input).collect();
-    assert_eq!(
-        inputs,
-        [
-            vec!["user", "configuration_update:low"],
-            vec!["user", "configuration_update:high"],
-            vec!["user", "configuration_update:high"],
-        ]
-    );
+    assert_eq!(inputs, [vec!["user"], vec!["user", "configuration_update:high"], vec!["user"]]);
     let stats = websocket_debug_stats(session).unwrap();
     assert_eq!((stats.full_context_requests, stats.delta_requests), (1, 2));
 }

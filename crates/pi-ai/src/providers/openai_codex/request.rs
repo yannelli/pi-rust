@@ -10,7 +10,7 @@ use crate::identity::identity_headers;
 use crate::provider_options::ReasoningSummary;
 use crate::providers::common::compat_bool;
 use crate::providers::constrained_sampling::{ResponsesToolOptions, convert_responses_tools};
-use crate::providers::openai_responses::{ConvertOptions, convert_messages, responses_tool_support};
+use crate::providers::openai_responses::{ConvertOptions, ConvertedInput, convert_input, responses_tool_support};
 use crate::registry::{CacheRetention, StreamOptions};
 use crate::simple_options::{
     clamp_max_tokens_to_context, clamp_openai_prompt_cache_key, clamp_thinking_level, supports_fast,
@@ -23,8 +23,6 @@ const JWT_CLAIM_PATH: &str = "https://api.openai.com/auth";
 pub(super) const OPENAI_BETA_RESPONSES_WEBSOCKETS: &str = "responses_websockets=2026-02-06";
 /// The Responses API rejects `max_output_tokens` below 16.
 const MIN_OUTPUT_TOKENS: u64 = 16;
-/// Fixed `reasoning.effort` while `configuration_update` items carry the thinking level.
-const CONFIGURATION_UPDATE_REQUEST_EFFORT: &str = "medium";
 
 /// `{base}/codex/responses`, accepting bases that already end in `/codex` or the full path.
 pub(super) fn resolve_codex_url(base_url: &str) -> String {
@@ -208,14 +206,15 @@ pub(super) fn configuration_update_effort(model: &Model, options: &StreamOptions
     resolve_reasoning_effort(model, requested_effort(model, options)?)
 }
 
-/// Responses input items for a resolved transcript, the leading system prompt included.
+/// Responses input items for a resolved transcript, the leading system prompt included, and the
+/// request-level effort when `configuration_update` items carry the thinking level.
 pub(super) fn codex_input(
     model: &Model,
     messages: &[Message],
     compat: Compat,
     grammar: &BTreeMap<String, String>,
     configuration_update_effort: Option<String>,
-) -> Result<Vec<Value>, String> {
+) -> Result<ConvertedInput, String> {
     let options = ConvertOptions {
         supports_mid_convo_system_messages: compat.supports_mid_convo_system_messages,
         supports_additional_tools: compat.supports_additional_tools,
@@ -223,9 +222,12 @@ pub(super) fn codex_input(
         grammar_tool_input_properties: grammar.clone(),
         tool_options: compat.tool_options(),
         configuration_update_effort,
+        // On the Codex backend, medium plus a high update can reason less than request-level high
+        // (upstream #12361), so the request pins the initial effort and items carry later changes.
+        effort_baseline_initial: true,
         ..ConvertOptions::default()
     };
-    convert_messages(model, messages, &options)
+    convert_input(model, messages, &options)
 }
 
 /// The Codex body for a resolved transcript (leading system message first, sent as the first input item).
@@ -238,7 +240,8 @@ pub(super) fn build_body(
 ) -> Result<Value, String> {
     let compat = Compat::resolve(model);
     let update_effort = configuration_update_effort(model, options);
-    let input = codex_input(model, messages, compat, grammar, update_effort.clone())?;
+    let ConvertedInput { items: input, request_effort_baseline } =
+        codex_input(model, messages, compat, grammar, update_effort.clone())?;
     let mut body = Map::new();
     body.insert("model".into(), json!(model.id));
     body.insert("store".into(), json!(false));
@@ -273,7 +276,7 @@ pub(super) fn build_body(
         body.insert("tools".into(), Value::Array(convert_responses_tools(&tools, compat.tool_options())?));
     }
     let effort = requested_effort(model, options).and_then(|level| match update_effort {
-        Some(_) => Some(CONFIGURATION_UPDATE_REQUEST_EFFORT.to_string()),
+        Some(effort) => Some(request_effort_baseline.unwrap_or(effort)),
         None => resolve_reasoning_effort(model, level),
     });
     if let Some(effort) = effort {
@@ -330,24 +333,14 @@ mod summary_tests {
     }
 
     #[test]
-    fn sends_max_as_reasoning_effort_for_gpt_5_6_sol() {
+    fn sends_max_as_the_initial_reasoning_effort() {
         let options = StreamOptions { reasoning: Some(ThinkingLevel::Max), ..Default::default() };
         let messages = [Message::user("Hello")];
-        let body = build_body(catalog_model("gpt-5.6-sol"), &messages, &options, None, &BTreeMap::new()).unwrap();
-        assert_eq!(body["reasoning"], json!({"effort": "max", "summary": "auto"}));
-        assert_eq!(body["input"].as_array().unwrap().len(), 1);
-    }
-
-    #[test]
-    fn sends_max_as_a_configuration_update_item_for_gpt_6_models() {
-        let options = StreamOptions { reasoning: Some(ThinkingLevel::Max), ..Default::default() };
-        let messages = [Message::user("Hello")];
-        let ids = ["gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-astra"];
-        for id in ids.into_iter().chain(["gpt-6.2-sol", "gpt-6.3-astra"]) {
+        let ids = ["gpt-5.6-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra"];
+        for id in ids.into_iter().chain(["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"]) {
             let body = build_body(catalog_model(id), &messages, &options, None, &BTreeMap::new()).unwrap();
-            let last = body["input"].as_array().unwrap().last().cloned();
-            assert_eq!(last, Some(json!({"type": "configuration_update", "reasoning": {"effort": "max"}})), "{id}");
-            assert_eq!(body["reasoning"], json!({"effort": "medium", "summary": "auto"}), "{id}");
+            assert_eq!(body["reasoning"], json!({"effort": "max", "summary": "auto"}), "{id}");
+            assert_eq!(body["input"].as_array().unwrap().len(), 1, "{id}");
         }
     }
 
