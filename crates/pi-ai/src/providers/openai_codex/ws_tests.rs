@@ -1,6 +1,7 @@
 //! Codex WebSocket transport against a local server that speaks WebSocket and SSE on one port.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -11,9 +12,10 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 
-use super::tests::{codex_model, context, events, mock_token, sse_body};
+use super::tests::{codex_model, context, events, mid_convo_effort_model, mock_token, sse_body, summarize_input};
 use super::*;
 use crate::providers::mock_server::{cancel_after_first_text, collect, kinds};
+use crate::types::ThinkingLevel;
 
 #[derive(Clone)]
 enum Action {
@@ -234,6 +236,48 @@ async fn websocket_cached_mode_sends_only_input_deltas_on_a_reused_socket() {
     let stats = websocket_debug_stats("session-delta").unwrap();
     assert_eq!((stats.connections_created, stats.connections_reused, stats.delta_requests), (1, 1, 1));
     assert_eq!(stats.last_previous_response_id.as_deref(), Some("resp_1"));
+}
+
+/// Regression test for upstream #12269.
+#[tokio::test]
+async fn keeps_sending_input_deltas_in_websocket_cached_mode_when_the_thinking_level_changes() {
+    let count = Arc::new(AtomicUsize::new(0));
+    let counter = count.clone();
+    let script: Script = Arc::new(move |_, _| {
+        let n = counter.fetch_add(1, Ordering::SeqCst) + 1;
+        Action::Reply(completed(&format!("resp_{n}")))
+    });
+    let server = Server::start(script, false).await;
+    let token = mock_token("acc_effort");
+    let model = mid_convo_effort_model(&server.base_url, "gpt-6.2-sol");
+    let session = "session-effort-deltas";
+    let mut messages = Vec::new();
+    for (turn, level) in [ThinkingLevel::Low, ThinkingLevel::High, ThinkingLevel::High].into_iter().enumerate() {
+        messages.push(Message::user(format!("Turn {}", turn + 1)));
+        let context = Context { system_prompt: None, messages: messages.clone(), tools: Vec::new() };
+        let options =
+            StreamOptions { reasoning: Some(level), ..options(&token, Transport::WebsocketCached, Some(session)) };
+        let reply = OpenAICodexResponses.stream(&model, &context, options).result(&model).await;
+        assert_eq!(reply.stop_reason, StopReason::Stop, "{:?}", reply.error_message);
+        messages.push(Message::Assistant(reply));
+    }
+
+    let bodies: Vec<Value> = server.seen(|seen| seen.bodies.iter().map(|(_, body)| body.clone()).collect());
+    let reasoning: Vec<Value> = bodies.iter().map(|body| body["reasoning"].clone()).collect();
+    assert_eq!(reasoning, vec![json!({"effort": "medium", "summary": "auto"}); 3]);
+    let previous: Vec<Option<&str>> = bodies.iter().map(|body| body["previous_response_id"].as_str()).collect();
+    assert_eq!(previous, [None, Some("resp_1"), Some("resp_2")]);
+    let inputs: Vec<Vec<String>> = bodies.iter().map(summarize_input).collect();
+    assert_eq!(
+        inputs,
+        [
+            vec!["user", "configuration_update:low"],
+            vec!["user", "configuration_update:high"],
+            vec!["user", "configuration_update:high"],
+        ]
+    );
+    let stats = websocket_debug_stats(session).unwrap();
+    assert_eq!((stats.full_context_requests, stats.delta_requests), (1, 2));
 }
 
 #[test]
