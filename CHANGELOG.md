@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.53] - 2026-12-14
+
+### Fixed
+
+- **extensions:** report idle in ctx.isIdle() during agent_settled ([3abb5b1](https://github.com/yannelli/pi-rust/commit/3abb5b1291c0727b5f17b9bad26b0de4e2570dbb))
+
 ## [0.12.52] - 2026-12-14
 
 ### Added
