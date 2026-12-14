@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.51] - 2026-12-14
+
+### Fixed
+
+- **ai:** send Codex system prompt as leading developer item (upstream edfe6b2ef) ([7893b78](https://github.com/yannelli/pi-rust/commit/7893b782fd2396a39654c80f2569752f252e4134))
+
 ## [0.12.50] - 2026-12-13
 
 ### Fixed
