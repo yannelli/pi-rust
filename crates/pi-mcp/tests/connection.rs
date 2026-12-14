@@ -420,3 +420,191 @@ async fn runs_stdio_servers_in_the_configured_working_directory() {
     let error = connection.get_client().await.unwrap_err().to_string();
     assert_eq!(error, "MCP server \"fake\" is shut down");
 }
+
+/// What an in-memory MCP 2026-07-28 server does with requests after it rejected `initialize`:
+/// `Exit`: it is gone, as rmcp servers are; `Refuse`: it refuses them on that connection, as Python
+/// servers tie a process to the revision of its first message; `Ignore`: it does not answer them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum After {
+    Stay,
+    Exit,
+    Refuse,
+    Ignore,
+}
+
+type Recorded = Arc<Mutex<Vec<(String, Option<Value>)>>>;
+
+fn recorded_methods(requests: &Recorded) -> Vec<String> {
+    requests.lock().unwrap().iter().map(|(method, _)| method.clone()).collect()
+}
+
+/// In-memory server that only speaks MCP 2026-07-28 and records requests: it rejects `initialize`.
+/// `list_changed` advertises tool list changes.
+async fn stateless_server(
+    requests: Recorded,
+    after: After,
+    list_changed: bool,
+) -> (Arc<InMemoryTransport>, TestServer) {
+    let (transport, server) = create_server().await;
+    let rejected = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    for method in ["initialize", "server/discover", "subscriptions/listen", "tools/list", "tools/call"] {
+        let (requests, rejected, handle) = (requests.clone(), rejected.clone(), server.clone());
+        server.set_handler(method, move |params| {
+            requests.lock().unwrap().push((method.to_string(), params));
+            let was_rejected = rejected.load(Ordering::SeqCst);
+            if method == "initialize" {
+                rejected.store(true, Ordering::SeqCst);
+            }
+            let server = handle.clone();
+            async move {
+                match after {
+                    After::Exit if was_rejected => {
+                        server.transport.close().await;
+                        return futures::future::pending().await;
+                    }
+                    After::Refuse if was_rejected => {
+                        return Err(McpError::rpc(-32600, "This connection serves the handshake protocol era"));
+                    }
+                    After::Ignore if was_rejected => return futures::future::pending().await,
+                    _ => {}
+                }
+                match method {
+                    "initialize" => Err(McpError::Rpc {
+                        code: -32022,
+                        message: "Unsupported protocol version".into(),
+                        data: Some(json!({ "supported": ["2026-07-28"] })),
+                    }),
+                    "server/discover" => Ok(
+                        json!({ "supportedVersions": ["2026-07-28"], "capabilities": { "tools": { "listChanged": list_changed } } }),
+                    ),
+                    "subscriptions/listen" => {
+                        let id = server
+                            .messages()
+                            .into_iter()
+                            .filter_map(|message| match message {
+                                JsonRpcMessage::Request { id, method, .. } if method == "subscriptions/listen" => Some(id),
+                                _ => None,
+                            })
+                            .next_back()
+                            .unwrap();
+                        let meta = json!({ "io.modelcontextprotocol/subscriptionId": id.to_value() });
+                        let params = json!({ "_meta": meta, "notifications": { "toolsListChanged": true } });
+                        let ack = JsonRpcMessage::notification("notifications/subscriptions/acknowledged", Some(params));
+                        server.send(ack).await;
+                        futures::future::pending().await
+                    }
+                    "tools/list" => Ok(json!({ "tools": [{ "name": "echo", "inputSchema": { "type": "object" } }] })),
+                    _ => Ok(json!({ "resultType": "complete", "content": [{ "type": "text", "text": "ok" }] })),
+                }
+            }
+        });
+    }
+    (transport, server)
+}
+
+#[tokio::test]
+async fn connects_to_servers_that_only_speak_mcp_2026_07_28_asking_for_log_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let requests: Recorded = Arc::default();
+    let (transport, _server) = stateless_server(requests.clone(), After::Stay, false).await;
+    let factory_transport = Mutex::new(Some(transport));
+    let mut options = ConnectionOptions::new(stdio(), dir.path().into(), credentials());
+    options.create_transport =
+        Arc::new(move |_, _, _| Ok(factory_transport.lock().unwrap().take().unwrap() as SharedTransport));
+    options.log = Some(Arc::new(McpServerLog::new(dir.path().join("mcp.log"))));
+    let connection = McpServerConnection::new(options);
+    assert_eq!(connection.get_client().await.unwrap().protocol_version().as_deref(), Some("2026-07-28"));
+    assert_eq!(connection.tools().iter().map(|tool| tool.name.as_str()).collect::<Vec<_>>(), ["echo"]);
+    assert_eq!(
+        call(&connection).await.unwrap(),
+        json!({ "resultType": "complete", "content": [{ "type": "text", "text": "ok" }] })
+    );
+    assert_eq!(recorded_methods(&requests), ["initialize", "server/discover", "tools/list", "tools/call"]);
+    let meta = requests.lock().unwrap()[1].1.clone().unwrap()["_meta"].clone();
+    assert_eq!(meta["io.modelcontextprotocol/protocolVersion"], "2026-07-28");
+    assert_eq!(meta["io.modelcontextprotocol/clientInfo"]["name"], "pi");
+    assert_eq!(meta["io.modelcontextprotocol/clientCapabilities"]["roots"], json!({}));
+    assert_eq!(meta["io.modelcontextprotocol/logLevel"], "info");
+    connection.close().await;
+
+    // Pinned, the server is not asked to initialize.
+    let requests: Recorded = Arc::default();
+    let (transport, _server) = stateless_server(requests.clone(), After::Stay, false).await;
+    let pinned = entry(json!({ "command": "unused", "protocol": "2026-07-28" }));
+    let (connection, _) = connect_with(pinned, vec![opener(transport)]);
+    connection.get_client().await.unwrap();
+    assert_eq!(recorded_methods(&requests), ["server/discover", "tools/list"]);
+    connection.close().await;
+}
+
+#[tokio::test]
+async fn starts_a_stdio_server_again_with_mcp_2026_07_28_when_it_is_gone_after_rejecting_initialize() {
+    let requests: Recorded = Arc::default();
+    let (first, _a) = stateless_server(requests.clone(), After::Exit, false).await;
+    let (second, _b) = stateless_server(requests.clone(), After::Exit, false).await;
+    let (connection, opened) = connect_with(stdio(), vec![opener(first), opener(second)]);
+    assert_eq!(connection.get_client().await.unwrap().protocol_version().as_deref(), Some("2026-07-28"));
+    assert_eq!(opened.load(Ordering::SeqCst), 2);
+    assert_eq!(recorded_methods(&requests), ["initialize", "server/discover", "server/discover", "tools/list"]);
+    connection.close().await;
+
+    // Only once, and not for servers that answer `initialize`.
+    let (transport, _server) = fake_server().await;
+    let (legacy, opened) = connect_with(stdio(), vec![opener(transport)]);
+    legacy.get_client().await.unwrap();
+    assert_eq!(opened.load(Ordering::SeqCst), 1);
+    legacy.close().await;
+}
+
+#[tokio::test]
+async fn starts_a_stdio_server_again_with_mcp_2026_07_28_when_it_refuses_it_after_rejecting_initialize() {
+    let requests: Recorded = Arc::default();
+    let (first, _a) = stateless_server(requests.clone(), After::Refuse, false).await;
+    let (second, _b) = stateless_server(requests.clone(), After::Refuse, false).await;
+    let (connection, opened) = connect_with(stdio(), vec![opener(first), opener(second)]);
+    assert_eq!(connection.get_client().await.unwrap().protocol_version().as_deref(), Some("2026-07-28"));
+    assert_eq!(opened.load(Ordering::SeqCst), 2);
+    assert_eq!(recorded_methods(&requests), ["initialize", "server/discover", "server/discover", "tools/list"]);
+    connection.close().await;
+}
+
+#[tokio::test]
+async fn reports_the_first_failure_when_starting_the_server_again_does_not_help_and_not_after_a_timeout() {
+    let requests: Recorded = Arc::default();
+    let (refusing_transport, _a) = stateless_server(requests.clone(), After::Refuse, false).await;
+    let (legacy_transport, legacy) = create_server().await;
+    legacy.set_result(
+        "initialize",
+        json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": { "name": "fake", "version": "1" } }),
+    );
+    let (refusing, opened) = connect_with(stdio(), vec![opener(refusing_transport), opener(legacy_transport)]);
+    // The rejection proved a server of 2026-07-28, so its refusal of server/discover is the error.
+    assert_eq!(
+        refusing.get_client().await.unwrap_err().to_string(),
+        "MCP server \"fake\" failed to connect: This connection serves the handshake protocol era"
+    );
+    assert_eq!(opened.load(Ordering::SeqCst), 2);
+
+    let (ignoring_transport, _b) = stateless_server(requests.clone(), After::Ignore, false).await;
+    let (ignoring, opened) =
+        connect_with(entry(json!({ "command": "unused", "timeout": 0.05 })), vec![opener(ignoring_transport)]);
+    let error = ignoring.get_client().await.unwrap_err().to_string();
+    assert!(error.contains("MCP request timed out after 50ms"), "{error}");
+    assert_eq!(opened.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn follows_tool_changes_of_mcp_2026_07_28_servers_through_a_subscription() {
+    let requests: Recorded = Arc::default();
+    let (transport, server) = stateless_server(requests.clone(), After::Stay, true).await;
+    let pinned = entry(json!({ "command": "unused", "protocol": "2026-07-28" }));
+    let (connection, _) = connect_with(pinned, vec![opener(transport)]);
+    connection.get_client().await.unwrap();
+    wait_until(|| recorded_methods(&requests).iter().any(|method| method == "subscriptions/listen")).await;
+    let listen = requests.lock().unwrap().iter().find(|(method, _)| method == "subscriptions/listen").cloned().unwrap();
+    assert_eq!(listen.1.unwrap()["notifications"], json!({ "toolsListChanged": true }));
+
+    server.send(JsonRpcMessage::notification("notifications/tools/list_changed", Some(json!({})))).await;
+    wait_until(|| recorded_methods(&requests).iter().filter(|method| *method == "tools/list").count() == 2).await;
+    connection.close().await;
+}

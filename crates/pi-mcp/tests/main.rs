@@ -19,4 +19,5 @@ mod oauth_runtime;
 mod oauth_signin;
 mod output;
 mod registered;
+mod stateless;
 mod stdio;

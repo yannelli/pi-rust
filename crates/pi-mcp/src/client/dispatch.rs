@@ -11,8 +11,21 @@ use super::{CloseListener, ErrorListener, Inner, Listeners, NotificationListener
 use crate::client::ClientState;
 use crate::error::{McpError, codes};
 use crate::jsonrpc::{JsonRpcErrorObject, JsonRpcId, JsonRpcMessage};
+use crate::stateless::{read_subscription_filter, subscription_id_of};
 use crate::transport::{SharedTransport, TransportEvent};
 use crate::types::ProgressNotification;
+
+/// Ids this client sends are numbers; a server may echo them as strings.
+fn normalize_own_request_id(id: JsonRpcId) -> JsonRpcId {
+    match &id {
+        JsonRpcId::String(text)
+            if text.bytes().all(|byte| byte.is_ascii_digit()) && (text == "0" || !text.starts_with('0')) =>
+        {
+            text.parse::<i64>().map(JsonRpcId::from).unwrap_or(id)
+        }
+        _ => id,
+    }
+}
 
 pub(super) async fn run(
     inner: Weak<Inner>,
@@ -63,12 +76,13 @@ impl Drop for PendingGuard<'_> {
 pub(super) async fn wait_for_response(
     transport: &SharedTransport,
     message: &JsonRpcMessage,
+    headers: &[(String, String)],
     mut receiver: oneshot::Receiver<Result<Value, McpError>>,
     notify: &Notify,
     timeout: Duration,
     cancel: &CancellationToken,
 ) -> Outcome {
-    let send = transport.send(message);
+    let send = transport.send_with_headers(message, headers);
     tokio::pin!(send);
     let mut sent = false;
     let limit = if timeout.is_zero() { Duration::from_secs(u32::MAX as u64) } else { timeout };
@@ -102,7 +116,7 @@ impl Inner {
         self.listeners.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn emit_error(&self, error: &McpError) {
+    pub(super) fn emit_error(&self, error: &McpError) {
         let listeners: Vec<ErrorListener> =
             self.listeners().errors.iter().map(|(_, listener)| listener.clone()).collect();
         for listener in listeners {
@@ -192,11 +206,24 @@ impl Inner {
     fn handle_notification(&self, method: &str, params: Option<&Value>) {
         match method {
             "notifications/progress" => self.handle_progress(params),
+            // Servers cancel requests they sent, and on the stateless revision end subscriptions this way.
             "notifications/cancelled" => {
                 let id = params
                     .and_then(|params| serde_json::from_value::<JsonRpcId>(params.get("requestId")?.clone()).ok());
-                if let Some(token) = id.and_then(|id| self.shared().incoming.get(&id).cloned()) {
-                    token.cancel();
+                if let Some(id) = id {
+                    if let Some(token) = self.shared().incoming.get(&id).cloned() {
+                        token.cancel();
+                    }
+                    self.end_subscription(&normalize_own_request_id(id));
+                }
+            }
+            "notifications/subscriptions/acknowledged" => {
+                let id = subscription_id_of(params)
+                    .and_then(|id| serde_json::from_value::<JsonRpcId>(id.clone()).ok())
+                    .map(normalize_own_request_id);
+                let acknowledge = id.and_then(|id| self.shared().subscriptions.get_mut(&id)?.acknowledge.take());
+                if let Some(acknowledge) = acknowledge {
+                    let _ = acknowledge.send(read_subscription_filter(params));
                 }
             }
             _ => {}
@@ -209,6 +236,15 @@ impl Inner {
             .unwrap_or_default();
         for listener in listeners {
             listener(params);
+        }
+    }
+
+    /// The server ended a subscription: its request settles without an error of the subscription.
+    fn end_subscription(&self, id: &JsonRpcId) {
+        let ended = self.shared().subscriptions.get(id).map(|subscription| subscription.ended_by_server.clone());
+        if let Some(ended) = ended {
+            ended.store(true, std::sync::atomic::Ordering::SeqCst);
+            self.cancel_pending(id, McpError::ConnectionClosed("MCP subscription ended".into()), None);
         }
     }
 

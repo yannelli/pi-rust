@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use reqwest::{Method, Response};
+use tokio_util::sync::CancellationToken;
 
 use super::{Inner, content_type};
 use crate::error::{McpError, codes};
@@ -49,6 +50,7 @@ impl Inner {
         &self,
         response: Response,
         cursor: &mut StreamCursor,
+        cancel: &CancellationToken,
         mut on_message: impl FnMut(&JsonRpcMessage),
     ) -> Result<(), McpError> {
         let mut parser = SseParser::new(self.options.max_message_bytes);
@@ -56,7 +58,7 @@ impl Inner {
         loop {
             let chunk = tokio::select! {
                 chunk = body.next() => chunk,
-                _ = self.cancel.cancelled() => return Ok(()),
+                _ = cancel.cancelled() => return Ok(()),
             };
             let (items, ended) = match chunk {
                 None => (parser.finish()?, true),
@@ -94,8 +96,30 @@ impl Inner {
     }
 
     /// Read the SSE stream answering one request. When it ends before the response and the server
-    /// assigned event IDs, resume it with GET and `Last-Event-ID`. Otherwise only this request fails.
-    pub(super) async fn consume_response_stream(self: Arc<Self>, response: Response, request_id: JsonRpcId) {
+    /// assigned event IDs, resume it with GET and `Last-Event-ID`. Otherwise, and always on the
+    /// stateless revision (`stream` set), only this request fails. Cancelling `stream` closes it.
+    pub(super) async fn consume_response_stream(
+        self: Arc<Self>,
+        response: Response,
+        request_id: JsonRpcId,
+        stream_token: Option<CancellationToken>,
+    ) {
+        let stateless = stream_token.is_some();
+        let cancel = stream_token.unwrap_or_else(|| self.cancel.clone());
+        self.read_response_stream(response, &request_id, stateless, &cancel).await;
+        if stateless {
+            self.lock().streams.remove(&request_id);
+        }
+    }
+
+    async fn read_response_stream(
+        &self,
+        response: Response,
+        request_id: &JsonRpcId,
+        stateless: bool,
+        cancel: &CancellationToken,
+    ) {
+        let request_id = request_id.clone();
         let mut cursor = StreamCursor::default();
         let mut answered = false;
         let mut stream = Some(response);
@@ -104,7 +128,7 @@ impl Inner {
         loop {
             if let Some(response) = stream.take() {
                 let result = self
-                    .consume_sse(response, &mut cursor, |message| {
+                    .consume_sse(response, &mut cursor, cancel, |message| {
                         if matches!(message, JsonRpcMessage::Response { id, .. } if *id == request_id) {
                             answered = true;
                         }
@@ -112,13 +136,14 @@ impl Inner {
                     .await;
                 failure = result.err();
             }
-            if answered || self.closed() {
+            // A cancelled stream: the request settled without it (timed out, cancelled).
+            if answered || self.closed() || cancel.is_cancelled() {
                 return;
             }
             if failure.as_ref().is_some_and(|failure| !is_retryable(failure)) {
                 break;
             }
-            if cursor.last_event_id.is_none() || attempt >= self.options.reconnect.max_retries {
+            if stateless || cursor.last_event_id.is_none() || attempt >= self.options.reconnect.max_retries {
                 break;
             }
             if cursor.received {
@@ -178,7 +203,7 @@ impl Inner {
                 Ok(None) => return,
                 Ok(Some(response)) => {
                     let opened = Instant::now();
-                    let result = self.consume_sse(response, &mut cursor, |_| {}).await;
+                    let result = self.consume_sse(response, &mut cursor, &self.cancel, |_| {}).await;
                     // A stream that stayed up for a while counts as healthy, even if it was idle.
                     if result.is_ok() && (cursor.received || opened.elapsed() > self.options.reconnect.max_delay) {
                         attempt = 0;

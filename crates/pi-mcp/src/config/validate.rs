@@ -4,6 +4,7 @@ use serde_json::{Map, Value};
 use url::Url;
 
 use super::{McpExposure, McpLifecycle, McpServerConfig};
+use crate::types::STATELESS_PROTOCOL_VERSION;
 
 const LOOPBACK_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
 const EXPOSURES: &str = "\"codemode\", \"deferred\", \"direct\", \"hidden\"";
@@ -187,6 +188,9 @@ pub fn validate_mcp_server_config(name: &str, raw: &Value) -> Result<McpServerCo
     if value.get("enabled").is_some_and(|enabled| !enabled.is_boolean()) {
         return Err(format!("server \"{name}\": enabled must be a boolean"));
     }
+    if value.get("protocol").is_some_and(|protocol| protocol != "auto" && protocol != STATELESS_PROTOCOL_VERSION) {
+        return Err(format!("server \"{name}\": protocol must be \"auto\" or \"{STATELESS_PROTOCOL_VERSION}\""));
+    }
     if value.get("description").is_some_and(|description| !description.is_string()) {
         return Err(format!("server \"{name}\": description must be a string"));
     }
@@ -247,6 +251,12 @@ mod tests {
             "server \"x\": headers must map names to strings"
         );
         assert_eq!(error("x", json!([])), "server \"x\" must be an object");
+        assert_eq!(
+            error("s", json!({ "command": "x", "protocol": "legacy" })),
+            "server \"s\": protocol must be \"auto\" or \"2026-07-28\""
+        );
+        let pinned = validate_mcp_server_config("x", &json!({ "url": "https://a/mcp", "protocol": "2026-07-28" }));
+        assert_eq!(pinned.unwrap().protocol, Some(crate::types::McpProtocolMode::Stateless));
         assert_eq!(
             error("x", json!({ "command": "a", "lifecycle": "later" })),
             "server \"x\": lifecycle must be \"eager\" or \"lazy\""

@@ -35,6 +35,12 @@ pub enum McpError {
     Network(String),
     #[error(transparent)]
     OAuth(#[from] OAuthError),
+    /// `connect` failed after the server rejected `initialize`: `server/discover` on the same connection
+    /// failed too. Some stdio servers that only speak the stateless revision exit after rejecting
+    /// `initialize`, or refuse it on a process that saw `initialize`; a new process connected with
+    /// `protocol: "2026-07-28"` may still work.
+    #[error("{message}")]
+    InitializeRejected { message: String, rejection: Box<McpError>, discover_error: Box<McpError> },
     #[error("{0}")]
     Other(String),
 }
