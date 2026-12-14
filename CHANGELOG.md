@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.54] - 2026-12-14
+
+### Fixed
+
+- **ai:** keep Codex prompt cache across thinking level changes (upstream fcc33744b) ([7ad5875](https://github.com/yannelli/pi-rust/commit/7ad5875807d62ae07653eabe07b87963381110f2))
+
 ## [0.12.53] - 2026-12-14
 
 ### Fixed
