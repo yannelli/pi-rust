@@ -250,7 +250,7 @@ pub(super) fn read(session: &AgentSession, member: &str) -> Result<Value, JsErro
             json!({"tokens": usage.tokens, "contextWindow": usage.context_window, "percent": usage.percent})
         })),
         "state" => state(session),
-        "isIdle" => json!(session.is_idle()),
+        "isIdle" => json!(session.is_idle_for_extensions()),
         "isCompacting" => json!(session.is_compacting()),
         "pendingMessageCount" => json!(session.pending_message_count()),
         "steeringMessages" => json!(session.steering_messages()),

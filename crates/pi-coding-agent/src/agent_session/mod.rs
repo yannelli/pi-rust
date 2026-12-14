@@ -85,13 +85,18 @@ use crate::system_prompt::BuildSystemPromptOptions;
 /// Receives session events; see [`AgentSession::subscribe`].
 pub type SessionListener = Arc<dyn Fn(&AgentSessionEvent<'_>) + Send + Sync>;
 
-fn idle_in(state: &RunState) -> bool {
-    !state.run_active
-        && !state.emitting_agent_settled
-        && state.pending_extension_prompts == 0
-        && state.manual_compaction.is_none()
-        && state.auto_compaction.is_none()
-        && state.branch_summary.is_none()
+impl RunState {
+    fn is_compacting(&self) -> bool {
+        self.manual_compaction.is_some() || self.auto_compaction.is_some() || self.branch_summary.is_some()
+    }
+
+    fn idle_for_extensions(&self) -> bool {
+        !self.run_active && !self.is_compacting()
+    }
+
+    fn idle_for_waiters(&self) -> bool {
+        self.idle_for_extensions() && !self.emitting_agent_settled && self.pending_extension_prompts == 0
+    }
 }
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -261,21 +266,25 @@ impl AgentSession {
 
     /// Whether compaction or branch summarization is running.
     pub fn is_compacting(&self) -> bool {
-        let state = lock(&self.state);
-        state.manual_compaction.is_some() || state.auto_compaction.is_some() || state.branch_summary.is_some()
+        lock(&self.state).is_compacting()
+    }
+
+    /// Like upstream, extensions see the run as idle during `agent_settled`.
+    pub(crate) fn is_idle_for_extensions(&self) -> bool {
+        lock(&self.state).idle_for_extensions()
     }
 
     /// No agent run, `agent_settled` handler, extension prompt, compaction, branch summary, or
     /// retry is active. Unlike upstream, the `agent_settled` handlers count, so `abort()` returns
     /// after the run's last event.
     pub fn is_idle(&self) -> bool {
-        idle_in(&lock(&self.state))
+        lock(&self.state).idle_for_waiters()
     }
 
     /// Publish idleness, read under the state lock so that a stale value cannot win a race.
     pub(crate) fn notify_idle(&self) {
         let state = lock(&self.state);
-        self.idle.send_replace(idle_in(&state));
+        self.idle.send_replace(state.idle_for_waiters());
     }
 
     pub(crate) fn abort_epoch(&self) -> u64 {

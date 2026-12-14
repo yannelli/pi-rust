@@ -320,7 +320,7 @@ fn context(runner: &ExtensionRunner, session: &Arc<AgentSession>, name: &str, ta
         "model" => json!(session.model()),
         "scopedModels" => scoped_models_json(&session.scoped_models()),
         "thinkingLevel" => json!(session.thinking_level().as_str()),
-        "isIdle" => json!(session.is_idle()),
+        "isIdle" => json!(session.is_idle_for_extensions()),
         "isProjectTrusted" => json!(session.settings().is_project_trusted()),
         "signal" => match session.agent().signal() {
             Some(token) => json!(runner.signal_for(&token)),
