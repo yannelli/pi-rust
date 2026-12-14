@@ -159,39 +159,70 @@ fn bare_context(messages: Vec<Message>) -> Context {
     Context { system_prompt: None, messages, tools: Vec::new() }
 }
 
-/// Regression test for upstream #12269.
+/// Regressions for upstream #12269 (cache preservation) and #12361 (request-level starting effort).
 #[tokio::test]
-async fn sends_thinking_level_changes_as_configuration_update_items_with_a_fixed_request_effort() {
+async fn reconstructs_the_initial_request_effort_and_emits_only_level_changes() {
     let payload = events("response.completed", "completed", None);
     let server = RouteServer::start(move |_| sse_reply(&payload)).await;
     let token = mock_token("acc");
     let model = mid_convo_effort_model(&server.base_url, "gpt-6.2-sol");
-    let first_messages = vec![Message::user("Say hello")];
-    let low = StreamOptions { reasoning: Some(ThinkingLevel::Low), ..sse_options(&token) };
-    let first = OpenAICodexResponses.stream(&model, &bare_context(first_messages.clone()), low).result(&model).await;
-    let mut messages = first_messages;
-    messages.push(Message::Assistant(first.clone()));
-    messages.push(Message::user("Again"));
-    let high = StreamOptions { reasoning: Some(ThinkingLevel::High), ..sse_options(&token) };
-    let second = OpenAICodexResponses.stream(&model, &bare_context(messages), high).result(&model).await;
+    let mut messages = Vec::new();
+    for level in [ThinkingLevel::High, ThinkingLevel::High, ThinkingLevel::Low, ThinkingLevel::Low] {
+        messages.push(Message::user("Again"));
+        let options = StreamOptions { reasoning: Some(level), ..sse_options(&token) };
+        let reply = OpenAICodexResponses.stream(&model, &bare_context(messages.clone()), options).result(&model).await;
+        assert_eq!(reply.provider_thinking_level.as_deref(), Some(level.as_str()));
+        messages.push(Message::Assistant(reply));
+    }
 
-    assert_eq!(first.provider_thinking_level.as_deref(), Some("low"));
-    assert_eq!(second.provider_thinking_level.as_deref(), Some("high"));
     let bodies: Vec<Value> = server.requests().iter().map(decoded_body).collect();
     let reasoning: Vec<Value> = bodies.iter().map(|body| body["reasoning"].clone()).collect();
-    assert_eq!(reasoning, vec![json!({"effort": "medium", "summary": "auto"}); 2]);
+    assert_eq!(reasoning, vec![json!({"effort": "high", "summary": "auto"}); 4]);
     let inputs: Vec<Vec<String>> = bodies.iter().map(summarize_input).collect();
     assert_eq!(
         inputs,
         [
-            vec!["user", "configuration_update:low"],
-            vec!["user", "configuration_update:low", "assistant", "user", "configuration_update:high"],
+            vec!["user"],
+            vec!["user", "assistant", "user"],
+            vec!["user", "assistant", "user", "assistant", "user", "configuration_update:low"],
+            vec!["user", "assistant", "user", "assistant", "user", "configuration_update:low", "assistant", "user"],
         ]
     );
 }
 
 #[tokio::test]
-async fn sends_the_off_level_an_omitted_reasoning_option_as_a_configuration_update_item() {
+async fn uses_only_retained_replies_from_the_requested_model_to_establish_the_baseline() {
+    let payload = events("response.completed", "completed", None);
+    let server = RouteServer::start(move |_| sse_reply(&payload)).await;
+    let token = mock_token("acc");
+    let model = mid_convo_effort_model(&server.base_url, "gpt-6-sol");
+    let other = mid_convo_effort_model(&server.base_url, "gpt-6-luna");
+    let user = Message::user("Again");
+    let level = |level| StreamOptions { reasoning: Some(level), ..sse_options(&token) };
+    let first = OpenAICodexResponses
+        .stream(&other, &bare_context(vec![user.clone()]), level(ThinkingLevel::Low))
+        .result(&other)
+        .await;
+    let history = vec![user.clone(), Message::Assistant(first), user.clone()];
+    let second = OpenAICodexResponses
+        .stream(&model, &bare_context(history.clone()), level(ThinkingLevel::High))
+        .result(&model)
+        .await;
+    // Resume from serialized history, then simulate compaction dropping both replies.
+    let resumed = [history, vec![Message::Assistant(second), user.clone()]].concat();
+    let resumed: Vec<Message> = serde_json::from_value(serde_json::to_value(&resumed).unwrap()).unwrap();
+    for messages in [resumed, vec![user]] {
+        OpenAICodexResponses.stream(&model, &bare_context(messages), level(ThinkingLevel::Low)).result(&model).await;
+    }
+
+    let bodies: Vec<Value> = server.requests().iter().map(decoded_body).collect();
+    let reasoning: Vec<Value> = bodies.iter().map(|body| body["reasoning"].clone()).collect();
+    let expected = ["low", "high", "high", "low"].map(|effort| json!({"effort": effort, "summary": "auto"}));
+    assert_eq!(reasoning, expected);
+}
+
+#[tokio::test]
+async fn sends_the_off_level_an_omitted_reasoning_option_as_the_request_baseline() {
     let payload = events("response.completed", "completed", None);
     let server = RouteServer::start(move |_| sse_reply(&payload)).await;
     let mut model = mid_convo_effort_model(&server.base_url, "gpt-6-sol");
@@ -201,8 +232,8 @@ async fn sends_the_off_level_an_omitted_reasoning_option_as_a_configuration_upda
 
     assert_eq!(result.provider_thinking_level.as_deref(), Some("none"));
     let body = decoded_body(&server.requests()[0]);
-    assert_eq!(body["reasoning"], json!({"effort": "medium", "summary": "auto"}));
-    assert_eq!(summarize_input(&body), ["user", "configuration_update:none"]);
+    assert_eq!(body["reasoning"], json!({"effort": "none", "summary": "auto"}));
+    assert_eq!(summarize_input(&body), ["user"]);
 }
 
 #[tokio::test]

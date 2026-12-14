@@ -37,6 +37,16 @@ pub(crate) struct ConvertOptions {
     /// same-model reply with its recorded level and one with this effort goes last, so earlier input
     /// never changes.
     pub configuration_update_effort: Option<String>,
+    /// Send the first effort as the request-level `reasoning.effort` instead of an item: the level of
+    /// the earliest retained same-model reply, or this request's effort when there is none. Items are
+    /// added only where the level changes. The baseline is in [`ConvertedInput::request_effort_baseline`].
+    pub effort_baseline_initial: bool,
+}
+
+/// Input items plus the request-level effort chosen by [`ConvertOptions::effort_baseline_initial`].
+pub(crate) struct ConvertedInput {
+    pub items: Vec<Value>,
+    pub request_effort_baseline: Option<String>,
 }
 
 impl Default for ConvertOptions {
@@ -49,6 +59,7 @@ impl Default for ConvertOptions {
             grammar_tool_input_properties: BTreeMap::new(),
             tool_options: ResponsesToolOptions::default(),
             configuration_update_effort: None,
+            effort_baseline_initial: false,
         }
     }
 }
@@ -147,6 +158,15 @@ pub(crate) fn convert_messages(
     messages: &[Message],
     options: &ConvertOptions,
 ) -> Result<Vec<Value>, String> {
+    convert_input(model, messages, options).map(|input| input.items)
+}
+
+/// [`convert_messages`] plus the request-level effort baseline.
+pub(crate) fn convert_input(
+    model: &Model,
+    messages: &[Message],
+    options: &ConvertOptions,
+) -> Result<ConvertedInput, String> {
     let messages = resolve_transcript(messages.to_vec(), options.supports_mid_convo_system_messages);
     let providers = options.tool_call_providers;
     let normalize = |id: &str, source: &AssistantMessage| normalize_tool_call_id(model, providers, id, source);
@@ -158,6 +178,7 @@ pub(crate) fn convert_messages(
     let developer = model.reasoning && compat_bool(model, "supportsDeveloperRole") != Some(false);
     let instruction_role = if developer { "developer" } else { "system" };
     let mut items = Vec::new();
+    let mut efforts = EffortUpdates { baseline_initial: options.effort_baseline_initial, ..EffortUpdates::default() };
     let mut message_index = 0;
     for (source_index, message) in transformed.iter().enumerate() {
         let leading = source_index == 0 && matches!(message, Message::System(_));
@@ -213,7 +234,7 @@ pub(crate) fn convert_messages(
                 if let (Some(_), true, Some(level)) =
                     (&options.configuration_update_effort, same_model, &assistant.provider_thinking_level)
                 {
-                    items.push(configuration_update(level));
+                    efforts.push(&mut items, level);
                 }
                 items.extend(output);
             }
@@ -235,13 +256,33 @@ pub(crate) fn convert_messages(
         }
     }
     if let Some(effort) = &options.configuration_update_effort {
-        items.push(configuration_update(effort));
+        efforts.push(&mut items, effort);
     }
-    Ok(items)
+    Ok(ConvertedInput { items, request_effort_baseline: efforts.baseline })
 }
 
-fn configuration_update(effort: &str) -> Value {
-    json!({"type": "configuration_update", "reasoning": {"effort": effort}})
+/// Places `configuration_update` items, as upstream `pushConfigurationUpdate`.
+#[derive(Default)]
+struct EffortUpdates {
+    baseline_initial: bool,
+    baseline: Option<String>,
+    previous: Option<String>,
+}
+
+impl EffortUpdates {
+    fn push(&mut self, items: &mut Vec<Value>, effort: &str) {
+        if self.baseline_initial {
+            if self.previous.as_deref() == Some(effort) {
+                return;
+            }
+            self.previous = Some(effort.to_string());
+            if self.baseline.is_none() {
+                self.baseline = Some(effort.to_string());
+                return;
+            }
+        }
+        items.push(json!({"type": "configuration_update", "reasoning": {"effort": effort}}));
+    }
 }
 
 /// Items that declare the tools a system message adds, per the transport's `support`.

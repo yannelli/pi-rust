@@ -22,7 +22,9 @@ use crate::stream::{AssistantMessageEventStream, error_stream};
 use crate::transcript::{normalize_context, resolve_transcript};
 use crate::types::{Context, Model, StopReason};
 
-pub(crate) use self::convert::{ConvertOptions, convert_messages, responses_tool_support};
+pub(crate) use self::convert::{
+    ConvertOptions, ConvertedInput, convert_input, convert_messages, responses_tool_support,
+};
 pub(crate) use self::events::{ResponsesStream, service_tier_multiplier};
 
 pub struct OpenAIResponses;
