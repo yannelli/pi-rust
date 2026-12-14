@@ -12,13 +12,19 @@ use crate::providers::common::compat_bool;
 use crate::providers::constrained_sampling::{ResponsesToolOptions, convert_responses_tools};
 use crate::providers::openai_responses::{ConvertOptions, convert_messages, responses_tool_support};
 use crate::registry::{CacheRetention, StreamOptions};
-use crate::simple_options::{clamp_openai_prompt_cache_key, clamp_thinking_level, supports_fast};
+use crate::simple_options::{
+    clamp_max_tokens_to_context, clamp_openai_prompt_cache_key, clamp_thinking_level, supports_fast,
+};
 use crate::transcript::resolve_transcript_tools;
 use crate::types::{Message, Model, ThinkingLevel};
 
 pub(crate) const DEFAULT_CODEX_BASE_URL: &str = "https://chatgpt.com/backend-api";
 const JWT_CLAIM_PATH: &str = "https://api.openai.com/auth";
 pub(super) const OPENAI_BETA_RESPONSES_WEBSOCKETS: &str = "responses_websockets=2026-02-06";
+/// The Responses API rejects `max_output_tokens` below 16.
+const MIN_OUTPUT_TOKENS: u64 = 16;
+/// Fixed `reasoning.effort` while `configuration_update` items carry the thinking level.
+const CONFIGURATION_UPDATE_REQUEST_EFFORT: &str = "medium";
 
 /// `{base}/codex/responses`, accepting bases that already end in `/codex` or the full path.
 pub(super) fn resolve_codex_url(base_url: &str) -> String {
@@ -149,6 +155,8 @@ pub(super) struct Compat {
     pub supports_additional_tools: bool,
     pub supports_tool_search: bool,
     pub supports_mid_convo_system_messages: bool,
+    pub supports_max_output_tokens: bool,
+    pub supports_mid_convo_effort: bool,
 }
 
 impl Compat {
@@ -160,6 +168,8 @@ impl Compat {
             supports_additional_tools: flag("supportsAdditionalTools", false),
             supports_tool_search: flag("supportsToolSearch", false),
             supports_mid_convo_system_messages: flag("supportsMidConvoSystemMessages", false),
+            supports_max_output_tokens: flag("supportsMaxOutputTokens", true),
+            supports_mid_convo_effort: flag("supportsMidConvoEffort", false),
         }
     }
 
@@ -173,12 +183,38 @@ impl Compat {
     }
 }
 
+/// The requested effort: the clamped level, or `Off` (sent as effort `none`) for off on a reasoning
+/// model. Off is sent as effort none, so with `configuration_update` items switching to it keeps the cache.
+fn requested_effort(model: &Model, options: &StreamOptions) -> Option<ThinkingLevel> {
+    let level = options.reasoning.map_or(ThinkingLevel::Off, |level| clamp_thinking_level(model, level));
+    (level != ThinkingLevel::Off || model.reasoning).then_some(level)
+}
+
+/// Provider-native effort for a requested level; `None` when the model takes no reasoning field for it.
+fn resolve_reasoning_effort(model: &Model, level: ThinkingLevel) -> Option<String> {
+    let mapped = model.thinking_level_map.as_ref().and_then(|map| map.get(level.as_str()));
+    match (level, mapped) {
+        (ThinkingLevel::Off, None) => Some("none".into()),
+        (ThinkingLevel::Off, Some(value)) => value.clone(),
+        (_, mapped) => Some(mapped.cloned().flatten().unwrap_or_else(|| level.as_str().to_string())),
+    }
+}
+
+/// Effort to send in `configuration_update` items, or `None` to send it as `reasoning.effort`.
+pub(super) fn configuration_update_effort(model: &Model, options: &StreamOptions) -> Option<String> {
+    if !Compat::resolve(model).supports_mid_convo_effort {
+        return None;
+    }
+    resolve_reasoning_effort(model, requested_effort(model, options)?)
+}
+
 /// Responses input items for a resolved transcript, the leading system prompt included.
 pub(super) fn codex_input(
     model: &Model,
     messages: &[Message],
     compat: Compat,
     grammar: &BTreeMap<String, String>,
+    configuration_update_effort: Option<String>,
 ) -> Result<Vec<Value>, String> {
     let options = ConvertOptions {
         supports_mid_convo_system_messages: compat.supports_mid_convo_system_messages,
@@ -186,6 +222,7 @@ pub(super) fn codex_input(
         supports_tool_search: compat.supports_tool_search,
         grammar_tool_input_properties: grammar.clone(),
         tool_options: compat.tool_options(),
+        configuration_update_effort,
         ..ConvertOptions::default()
     };
     convert_messages(model, messages, &options)
@@ -200,12 +237,14 @@ pub(super) fn build_body(
     grammar: &BTreeMap<String, String>,
 ) -> Result<Value, String> {
     let compat = Compat::resolve(model);
+    let update_effort = configuration_update_effort(model, options);
+    let input = codex_input(model, messages, compat, grammar, update_effort.clone())?;
     let mut body = Map::new();
     body.insert("model".into(), json!(model.id));
     body.insert("store".into(), json!(false));
     body.insert("stream".into(), json!(true));
     // No top-level `instructions`: GPT-6.2 appends them after `input`, which defeats the prompt cache.
-    body.insert("input".into(), Value::Array(codex_input(model, messages, compat, grammar)?));
+    body.insert("input".into(), Value::Array(input));
     body.insert("text".into(), json!({"verbosity": "low"}));
     body.insert("include".into(), json!(["reasoning.encrypted_content"]));
     if let Some(session) = cache_session_id {
@@ -213,6 +252,10 @@ pub(super) fn build_body(
     }
     body.insert("tool_choice".into(), json!(options.tool_choice.as_deref().unwrap_or("auto")));
     body.insert("parallel_tool_calls".into(), json!(true));
+    let max_tokens = clamp_max_tokens_to_context(model, messages, options.max_tokens.unwrap_or(model.max_tokens));
+    if max_tokens > 0 && compat.supports_max_output_tokens {
+        body.insert("max_output_tokens".into(), json!(max_tokens.max(MIN_OUTPUT_TOKENS)));
+    }
     if let Some(temperature) = options.temperature {
         body.insert("temperature".into(), json!(temperature));
     }
@@ -229,19 +272,13 @@ pub(super) fn build_body(
     if !tools.is_empty() {
         body.insert("tools".into(), Value::Array(convert_responses_tools(&tools, compat.tool_options())?));
     }
-    let map = model.thinking_level_map.as_ref();
-    let effort =
-        options.reasoning.map(|level| clamp_thinking_level(model, level)).filter(|level| *level != ThinkingLevel::Off);
-    if let Some(level) = effort {
+    let effort = requested_effort(model, options).and_then(|level| match update_effort {
+        Some(_) => Some(CONFIGURATION_UPDATE_REQUEST_EFFORT.to_string()),
+        None => resolve_reasoning_effort(model, level),
+    });
+    if let Some(effort) = effort {
         let summary = options.reasoning_summary.map_or("auto", ReasoningSummary::as_str);
-        let mapped = map.and_then(|map| map.get(level.as_str()).cloned().flatten());
-        body.insert(
-            "reasoning".into(),
-            json!({"effort": mapped.as_deref().unwrap_or(level.as_str()), "summary": summary}),
-        );
-    } else if model.reasoning && map.and_then(|map| map.get("off")) != Some(&None) {
-        let off = map.and_then(|map| map.get("off").cloned().flatten());
-        body.insert("reasoning".into(), json!({"effort": off.as_deref().unwrap_or("none")}));
+        body.insert("reasoning".into(), json!({"effort": effort, "summary": summary}));
     }
     Ok(Value::Object(body))
 }
@@ -270,7 +307,7 @@ mod summary_tests {
     use crate::providers::mock_server::test_model;
 
     #[test]
-    fn reasoning_summary_applies_only_with_an_effort() {
+    fn reasoning_summary_applies_to_off_sent_as_effort_none() {
         let mut model = test_model("openai-codex-responses", "openai-codex", "https://chatgpt.com/backend-api");
         model.reasoning = true;
         let messages = [Message::user("hi")];
@@ -282,7 +319,36 @@ mod summary_tests {
         };
         assert_eq!(body(&options)["reasoning"], json!({"effort": "medium", "summary": "off"}));
         let summary_only = StreamOptions { reasoning_summary: Some(ReasoningSummary::On), ..Default::default() };
-        assert_eq!(body(&summary_only)["reasoning"], json!({"effort": "none"}));
+        assert_eq!(body(&summary_only)["reasoning"], json!({"effort": "none", "summary": "on"}));
+    }
+
+    fn catalog_model(id: &str) -> &'static Model {
+        crate::models::builtin_models()
+            .iter()
+            .find(|model| model.provider == "openai-codex" && model.id == id)
+            .unwrap_or_else(|| panic!("openai-codex/{id} is not in the bundled catalog"))
+    }
+
+    #[test]
+    fn sends_max_as_reasoning_effort_for_gpt_5_6_sol() {
+        let options = StreamOptions { reasoning: Some(ThinkingLevel::Max), ..Default::default() };
+        let messages = [Message::user("Hello")];
+        let body = build_body(catalog_model("gpt-5.6-sol"), &messages, &options, None, &BTreeMap::new()).unwrap();
+        assert_eq!(body["reasoning"], json!({"effort": "max", "summary": "auto"}));
+        assert_eq!(body["input"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn sends_max_as_a_configuration_update_item_for_gpt_6_models() {
+        let options = StreamOptions { reasoning: Some(ThinkingLevel::Max), ..Default::default() };
+        let messages = [Message::user("Hello")];
+        let ids = ["gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-astra"];
+        for id in ids.into_iter().chain(["gpt-6.2-sol", "gpt-6.3-astra"]) {
+            let body = build_body(catalog_model(id), &messages, &options, None, &BTreeMap::new()).unwrap();
+            let last = body["input"].as_array().unwrap().last().cloned();
+            assert_eq!(last, Some(json!({"type": "configuration_update", "reasoning": {"effort": "max"}})), "{id}");
+            assert_eq!(body["reasoning"], json!({"effort": "medium", "summary": "auto"}), "{id}");
+        }
     }
 
     #[test]

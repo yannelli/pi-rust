@@ -21,6 +21,7 @@ use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 use self::events::{CodexError, CodexEvents};
 pub(crate) use self::request::DEFAULT_CODEX_BASE_URL;
+use self::request::configuration_update_effort;
 use self::request::fallback_session_id;
 use self::request::{Compat, HeaderList, build_body, cache_session_id, codex_input, extract_account_id};
 use self::request::{resolve_codex_websocket_url, sse_headers, uuid_v7, websocket_headers};
@@ -51,6 +52,7 @@ impl ApiProvider for OpenAICodexResponses {
         };
         let (sender, stream) = event_channel();
         let mut builder = MessageBuilder::new(model, sender);
+        builder.message_mut().provider_thinking_level = configuration_update_effort(model, &options);
         let (model, context) = (model.clone(), context.clone());
         tokio::spawn(async move {
             let cancel = options.cancel.clone();
@@ -273,7 +275,7 @@ async fn websocket_request(
 /// Output items of this response as they appear in the next request's input.
 fn response_items(prepared: &Prepared, builder: &MessageBuilder) -> Vec<Value> {
     let output = [Message::Assistant(builder.message().clone())];
-    codex_input(&prepared.model, &output, prepared.compat, &prepared.grammar)
+    codex_input(&prepared.model, &output, prepared.compat, &prepared.grammar, None)
         .unwrap_or_default()
         .into_iter()
         .filter(|item| !matches!(item["type"].as_str(), Some("function_call_output" | "custom_tool_call_output")))

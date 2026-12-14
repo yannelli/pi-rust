@@ -98,6 +98,17 @@ fn gpt_6_2_and_6_3_reject_off_and_minimal_with_official_metadata() {
 }
 
 #[test]
+fn openai_codex_gpt_6_models_take_thinking_level_changes_as_configuration_updates() {
+    let ids = ["gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-astra"];
+    for id in ids.into_iter().chain(["gpt-6.2-sol", "gpt-6.3-astra"]) {
+        let codex = find("openai-codex", id, "chat");
+        assert_eq!(codex.compat.as_ref().unwrap()["supportsMidConvoEffort"], json!(true), "{id}");
+    }
+    let older = find("openai-codex", "gpt-5.6-sol", "chat");
+    assert!(older.compat.as_ref().is_none_or(|compat| compat.get("supportsMidConvoEffort").is_none()));
+}
+
+#[test]
 fn azure_gpt_6_models_use_the_foundry_context_window_and_keep_the_openai_price_tier() {
     for id in ["gpt-6-astra", "gpt-6-luna", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol"]
     {
