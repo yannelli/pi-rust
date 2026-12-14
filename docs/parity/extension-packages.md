@@ -104,6 +104,16 @@ The checks used temporary homes and agent directories. The five terminal checks 
 
 The CLI also loaded `-e npm:@narumitw/pi-goal@0.55.3` into a fresh temporary package directory. A second run with `--offline` reused that installation. Both runs registered the published entry point and returned the expected response to `/goal status`.
 
+### Subagent jobs
+
+pi-subagents starts each child job with the Pi core named in its `package.json`, which pi-rust does not have. Since 4.3.1 it runs the child with the executable set in `piExecutablePath` in the user `pi-subagents.json` instead ([narumiruna/pi-extensions#2236](https://github.com/narumiruna/pi-extensions/issues/2236)). Use the absolute path of the pi-rust binary:
+
+```json
+{ "piExecutablePath": { "linux": "/home/user/.local/bin/pi" } }
+```
+
+On December 14, 2026, pi-subagents 4.3.1 on the v0.12.51 `aarch64-unknown-linux-musl` release, with that path set to the same binary, started a child job through `subagent_spawn`, and `subagent_wait` returned the child's reply. A loopback model fixture answered both processes.
+
 ### Windows checks
 
 All 25 packages, the five terminal menus and the AgentFS check also passed on Windows 11 x64 build 26300 with Node 26.13.0. The CLI was a debug `x86_64-pc-windows-gnu` build; releases use MSVC. Package prefixes and temporary directories had spaces in their paths, and the terminal checks ran in a Windows pseudoconsole. The Windows run found two more host gaps:
