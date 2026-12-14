@@ -34,6 +34,8 @@ async fn lifecycle_events_arrive_in_order() {
 	const types = ["session_start", "input", "before_agent_start", "agent_start", "turn_start", "tool_call",
 		"tool_execution_start", "tool_execution_end", "tool_result", "turn_end", "agent_end"];
 	for (const type of types) pi.on(type, (event) => { seen.push(event.type === "turn_end" ? `turn_end:${event.turnIndex}` : event.type); });
+	pi.on("agent_start", (_, ctx) => { seen.push(`idle=${ctx.isIdle()}`); });
+	pi.on("agent_settled", (_, ctx) => { seen.push(`agent_settled:idle=${ctx.isIdle()}`); });
 	pi.on("message_end", (event) => { seen.push(`message_end:${event.message.role}`); });
 	pi.registerCommand("seen", { handler: async (_args, ctx) => ctx.ui.notify(seen.join(" ")) });
 "#;
@@ -47,9 +49,9 @@ async fn lifecycle_events_arrive_in_order() {
     h.session.prompt("go", Vec::new()).await.unwrap();
     h.session.prompt("/seen", Vec::new()).await.unwrap();
     // Upstream runs `tool_call` and `tool_result` inside the tool execution events.
-    let expected = "session_start input before_agent_start agent_start turn_start message_end:system \
+    let expected = "session_start input before_agent_start agent_start idle=false turn_start message_end:system \
         message_end:user message_end:assistant tool_execution_start tool_call tool_result tool_execution_end \
-        message_end:toolResult turn_end:0 turn_start message_end:assistant turn_end:1 agent_end";
+        message_end:toolResult turn_end:0 turn_start message_end:assistant turn_end:1 agent_end agent_settled:idle=true";
     assert_eq!(h.ui.calls(), vec![format!("notify(info): {expected}")]);
     assert_eq!(h.errors(), Vec::<String>::new());
 }
