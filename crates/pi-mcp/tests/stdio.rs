@@ -6,7 +6,11 @@ use std::sync::{Arc, Mutex};
 #[cfg(unix)]
 use std::time::{Duration, Instant};
 
-use pi_mcp::{ClientState, McpClient, McpClientOptions, RequestOptions, StdioTransport, StdioTransportOptions};
+use pi_mcp::runtime::{ConnectionOptions, InMemoryAuthStorageBackend, McpOAuthCredentialStore, McpServerConnection};
+use pi_mcp::{
+    ClientState, McpClient, McpClientOptions, McpProtocolMode, McpServerConfig, McpServerEntry, RequestOptions,
+    StdioTransport, StdioTransportOptions,
+};
 use serde_json::json;
 
 const SERVER: &str = env!("CARGO_BIN_EXE_mcp_fake_server");
@@ -50,6 +54,47 @@ async fn reports_a_missing_command_like_node() {
     let client = McpClient::new(McpClientOptions::new("stdio-test", "1.0.0"));
     let error = client.connect(transport).await.unwrap_err();
     assert_eq!(error.to_string(), "spawn pi-test-missing-mcp-server ENOENT");
+}
+
+#[tokio::test]
+async fn falls_back_to_server_discover_when_a_stdio_server_rejects_initialize() {
+    let transport = Arc::new(StdioTransport::new(StdioTransportOptions::new(SERVER, vec!["--stateless".into()])));
+    let client = McpClient::new(McpClientOptions::new("stdio-test", "1.0.0"));
+    client.connect(transport).await.unwrap();
+    assert_eq!(client.protocol_version().as_deref(), Some("2026-07-28"));
+    assert_eq!(client.server_info().unwrap().name, "stateless-fixture");
+    let result = client.call_tool("meta", Some(json!({})), RequestOptions::default()).await.unwrap();
+    let text = serde_json::to_value(result).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+    let meta: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(meta["io.modelcontextprotocol/protocolVersion"], "2026-07-28");
+    assert_eq!(meta["io.modelcontextprotocol/clientInfo"], json!({ "name": "stdio-test", "version": "1.0.0" }));
+    client.close().await;
+}
+
+#[tokio::test]
+async fn starts_a_stdio_server_again_with_mcp_2026_07_28_when_it_exits_after_rejecting_initialize() {
+    let config = McpServerConfig::stdio(SERVER, vec!["--stateless-exit".into()]);
+    let credentials = McpOAuthCredentialStore::with_backend(Arc::new(InMemoryAuthStorageBackend::default()), None);
+    let options =
+        ConnectionOptions::new(McpServerEntry::new("fake", config, "test"), std::env::temp_dir(), credentials);
+    let connection = McpServerConnection::new(options);
+    let client = connection.get_client().await.unwrap();
+    assert_eq!(client.protocol_version().as_deref(), Some("2026-07-28"));
+    assert_eq!(connection.tools()[0].name, "echo");
+    let result = connection.call_tool("echo", json!({ "text": "again" }), RequestOptions::default()).await.unwrap();
+    assert_eq!(serde_json::to_value(result).unwrap(), json!({ "content": [{ "type": "text", "text": "again" }] }));
+    connection.close().await;
+
+    // Without a restart, the rejection is the error.
+    let mut config = McpServerConfig::stdio(SERVER, vec!["--stateless-exit".into()]);
+    config.protocol = Some(McpProtocolMode::Auto);
+    let credentials = McpOAuthCredentialStore::with_backend(Arc::new(InMemoryAuthStorageBackend::default()), None);
+    let options =
+        ConnectionOptions::new(McpServerEntry::new("fake", config, "test"), std::env::temp_dir(), credentials);
+    let connection = McpServerConnection::new(options);
+    let error = connection.get_client().await.unwrap_err().to_string();
+    assert!(error.starts_with("MCP server \"fake\" failed to connect: Unsupported protocol version"), "{error}");
+    connection.close().await;
 }
 
 #[cfg(unix)]

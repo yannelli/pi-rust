@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::naming::server_key;
+use crate::types::McpProtocolMode;
 
 pub use files::{
     CONFIG_DIR_NAME, LoadedMcpConfig, McpConfigScope, McpServerConfigPatch, McpServerEntry, add_mcp_server_config,
@@ -146,6 +147,10 @@ pub struct McpServerConfig {
     /// Per-request timeout in seconds. Progress notifications restart it. Default: 60.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<f64>,
+    /// `auto` (default): `initialize`, and MCP 2026-07-28 (stateless) only for servers that reject it.
+    /// `2026-07-28`: only the stateless revision, also for servers that speak both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<McpProtocolMode>,
     /// Unset: the top-level `lifecycle` of `mcp.json`, else `eager`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lifecycle: Option<McpLifecycle>,

@@ -3,7 +3,7 @@
 
 use std::path::Path;
 use std::sync::{Arc, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::{CONNECT_RETRY_DELAYS, Inner, McpServerConnection, ServerState, Status};
 use crate::client::{McpClient, McpClientOptions, RequestOptions};
@@ -11,9 +11,16 @@ use crate::config::McpConfigScope;
 use crate::elicitation::McpElicitation;
 use crate::error::{McpError, OAuthError};
 use crate::transport::SharedTransport;
-use crate::types::{ResourceTemplate, Root, Tool};
+use crate::types::{McpProtocolMode, ResourceTemplate, Root, STATELESS_PROTOCOL_VERSION, SubscriptionFilter, Tool};
 
 const STDERR_TAIL_CHARS: usize = 2_000;
+/// Delays before reopening the tool change subscription of a server on MCP 2026-07-28 after it ended,
+/// by the number of ends in a row. A subscription open longer than the last delay resets the count;
+/// after the last delay, tool changes are not followed until the next connection.
+const LISTEN_RETRY_DELAYS: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(5), Duration::from_secs(30)];
+/// Bounds `server/discover` of a stdio server started again after it rejected `initialize`. It already
+/// answered once; a legacy server that ignores the request must not hold up the error.
+const RESTART_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Servers that do not implement `resources/templates/list` have no templates.
 pub(super) async fn list_templates(
@@ -124,35 +131,66 @@ impl Inner {
             status.state = ServerState::Connecting;
         }
         self.changed();
-        let retries: &[Duration] = if self.options.entry.config.is_http() { &CONNECT_RETRY_DELAYS } else { &[] };
+        let is_http = self.options.entry.config.is_http();
+        let retries: &[Duration] = if is_http { &CONNECT_RETRY_DELAYS } else { &[] };
+        let configured = self.options.entry.config.protocol;
+        let mut protocol = configured.unwrap_or_default();
+        // Set once a stdio server was started again with the stateless revision; reported if that fails too.
+        let mut rejected: Option<McpError> = None;
         let mut retry = 0;
         loop {
             self.lock().stderr_tail = None;
-            let error = match self.connect_once().await {
+            let connect_timeout = rejected.as_ref().map(|_| RESTART_CONNECT_TIMEOUT);
+            let error = match self.connect_once(protocol, connect_timeout).await {
                 Ok(client) => return Ok(client),
                 Err(error) => error,
             };
+            // A stdio server that only speaks the stateless revision may exit after rejecting `initialize`
+            // (rmcp servers do), or refuse it on that process; start it once more with that revision.
+            // Not after a timeout: that server ignores requests it does not know.
+            let restart = configured.is_none()
+                && rejected.is_none()
+                && !is_http
+                && matches!(&error, McpError::InitializeRejected { discover_error, .. }
+                    if !matches!(**discover_error, McpError::Timeout(_)));
+            if restart && !self.shutdown.is_cancelled() {
+                rejected = Some(error);
+                protocol = McpProtocolMode::Stateless;
+                continue;
+            }
             let delay = retries.get(retry).filter(|_| !self.shutdown.is_cancelled() && error.is_transient());
-            let Some(delay) = delay else { return Err(self.connect_failed(error)) };
+            let reported = rejected.clone().unwrap_or(error);
+            let Some(delay) = delay else { return Err(self.connect_failed(reported)) };
             retry += 1;
             tokio::select! {
                 () = tokio::time::sleep(*delay) => {}
-                () = self.shutdown.cancelled() => return Err(self.connect_failed(error)),
+                () = self.shutdown.cancelled() => return Err(self.connect_failed(reported)),
             }
         }
     }
 
-    async fn connect_once(self: &Arc<Self>) -> Result<McpClient, McpError> {
+    async fn connect_once(
+        self: &Arc<Self>,
+        protocol: McpProtocolMode,
+        connect_timeout: Option<Duration>,
+    ) -> Result<McpClient, McpError> {
         let options = &self.options;
+        let timeout = self.handle().timeout();
         let mut client_options = McpClientOptions::new("pi", options.client_version.clone());
-        client_options.request_timeout = Some(self.handle().timeout());
+        client_options.protocol = Some(protocol);
+        client_options.request_timeout = Some(timeout);
+        client_options.connect_timeout = connect_timeout.map(|connect| connect.min(timeout));
         client_options.roots = Some(vec![root(&options.cwd)]);
         if options.elicitation.is_some() {
             client_options.capabilities.insert("elicitation".into(), McpElicitation::capability());
         }
-        let client = McpClient::new(client_options);
         // Messages from servers an ACP client supplied are not written to the log file.
         let log = options.log.clone().filter(|_| options.entry.scope != Some(McpConfigScope::Client));
+        // Servers on the stateless revision send log messages only for requests that ask for them.
+        if log.is_some() {
+            client_options.log_level = Some("info".into());
+        }
+        let client = McpClient::new(client_options);
         if let Some(elicitation) = &options.elicitation {
             elicitation.install(&client, &options.entry.name, log.clone());
         }
@@ -176,6 +214,13 @@ impl Inner {
             Ok(()) => {
                 self.tools_changed();
                 self.changed();
+                let capabilities = client.server_capabilities().unwrap_or_default();
+                let list_changed = capabilities.0.get("tools").and_then(|tools| tools.get("listChanged"));
+                if client.protocol_version().as_deref() == Some(STATELESS_PROTOCOL_VERSION)
+                    && list_changed == Some(&serde_json::Value::Bool(true))
+                {
+                    tokio::spawn(self.clone().watch_tool_changes(client.clone()));
+                }
                 return Ok(client);
             }
             Err(error) => error,
@@ -272,6 +317,43 @@ impl Inner {
             });
         }
         self.changed();
+    }
+
+    /// Servers on MCP 2026-07-28 send tool list changes only on a `subscriptions/listen` stream. Keep one
+    /// open while `client` is the connection, reopen it when it ends, and refresh the tools after
+    /// reopening: changes in between were missed.
+    async fn watch_tool_changes(self: Arc<Self>, client: McpClient) {
+        let current = |inner: &Self| {
+            !inner.shutdown.is_cancelled() && is_current(&inner.lock(), &client) && client.is_connected()
+        };
+        let last_delay = LISTEN_RETRY_DELAYS[LISTEN_RETRY_DELAYS.len() - 1];
+        let mut ends = 0;
+        let mut opened = 0;
+        while current(&self) {
+            let opened_at = Instant::now();
+            let filter = SubscriptionFilter { tools_list_changed: Some(true), ..SubscriptionFilter::default() };
+            // A failed subscription is reopened below, like one that ended.
+            if let Ok(subscription) = client.listen(filter, Some(self.shutdown.clone())).await {
+                if subscription.notifications.tools_list_changed != Some(true) {
+                    subscription.close();
+                    return;
+                }
+                if opened > 0 {
+                    tokio::spawn(self.clone().refresh_tools(client.clone()));
+                }
+                let _ = subscription.closed().await;
+            }
+            opened += 1;
+            ends = if opened_at.elapsed() > last_delay { 1 } else { ends + 1 };
+            let Some(delay) = LISTEN_RETRY_DELAYS.get(ends - 1) else { return };
+            if !current(&self) {
+                return;
+            }
+            tokio::select! {
+                () = tokio::time::sleep(*delay) => {}
+                () = self.shutdown.cancelled() => return,
+            }
+        }
     }
 
     async fn refresh_tools(self: Arc<Self>, client: McpClient) {

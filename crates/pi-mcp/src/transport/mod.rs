@@ -63,8 +63,19 @@ pub trait McpTransport: Send + Sync + 'static {
     /// Open the transport. Received messages, errors, and the close go to `sink`.
     async fn start(&self, sink: TransportSink) -> Result<(), McpError>;
     async fn send(&self, message: &JsonRpcMessage) -> Result<(), McpError>;
+    /// Send with HTTP headers for this message (`Mcp-Param-*` of MCP 2026-07-28). Transports without
+    /// [`sends_headers`](Self::sends_headers) ignore them.
+    async fn send_with_headers(&self, message: &JsonRpcMessage, _headers: &[(String, String)]) -> Result<(), McpError> {
+        self.send(message).await
+    }
+    /// Set by transports whose messages are HTTP requests. On MCP 2026-07-28 the client then also leaves
+    /// out tools whose `x-mcp-header` annotations are invalid.
+    fn sends_headers(&self) -> bool {
+        false
+    }
     async fn close(&self);
-    /// Called once `initialize` picked the protocol version.
+    /// Called once `initialize` picked the protocol version, and with `2026-07-28` before the first
+    /// request of the stateless revision, which some transports carry differently (no session over HTTP).
     fn set_protocol_version(&self, _version: &str) {}
     /// Recent stderr output of a stdio server.
     fn stderr(&self) -> Option<String> {

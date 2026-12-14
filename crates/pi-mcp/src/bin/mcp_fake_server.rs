@@ -1,5 +1,7 @@
 //! A small stdio MCP server for tests. By default it answers `initialize`, `tools/list`, `tools/call`,
 //! and `ping`; `--stubborn` ignores stdin EOF and SIGTERM and starts a grandchild that does the same.
+//! `--stateless` speaks only MCP 2026-07-28: it rejects `initialize` and answers `server/discover`;
+//! `--stateless-exit` also exits after rejecting `initialize`, as rmcp servers do.
 
 use std::io::{BufRead, Write};
 
@@ -20,7 +22,14 @@ fn initialize_result(name: &str, tools: bool) -> Value {
     json!({ "protocolVersion": "2025-06-18", "capabilities": capabilities, "serverInfo": { "name": name, "version": "1.0.0" } })
 }
 
-fn serve() {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Classic,
+    Stateless,
+    StatelessExit,
+}
+
+fn serve(mode: Mode) {
     eprintln!("stdio fixture ready");
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
@@ -29,6 +38,21 @@ fn serve() {
         let method = message.get("method").and_then(Value::as_str).unwrap_or_default();
         let params = message.get("params").cloned().unwrap_or(Value::Null);
         match method {
+            "initialize" if mode != Mode::Classic => {
+                let error = json!({ "code": -32022, "message": "Unsupported protocol version", "data": { "supported": ["2026-07-28"] } });
+                write(&json!({ "jsonrpc": "2.0", "id": id, "error": error }));
+                if mode == Mode::StatelessExit {
+                    std::process::exit(0);
+                }
+            }
+            "server/discover" if mode != Mode::Classic => reply(
+                &id,
+                json!({
+                    "supportedVersions": ["2026-07-28"],
+                    "capabilities": { "tools": {} },
+                    "_meta": { "io.modelcontextprotocol/serverInfo": { "name": "stateless-fixture", "version": "1.0.0" } }
+                }),
+            ),
             "initialize" => reply(&id, initialize_result("stdio-fixture", true)),
             "tools/list" => reply(
                 &id,
@@ -43,6 +67,7 @@ fn serve() {
                 let text = match params["name"].as_str().unwrap_or_default() {
                     "env" => std::env::var(arguments["name"].as_str().unwrap_or_default()).unwrap_or_default(),
                     "cwd" => std::env::current_dir().map(|dir| dir.display().to_string()).unwrap_or_default(),
+                    "meta" => params["_meta"].to_string(),
                     "log" => {
                         let data = arguments.get("data").cloned().unwrap_or(json!("log line"));
                         write(
@@ -108,6 +133,8 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("--stubborn") => stubborn(),
         Some("--grandchild") => ignore_sigterm_forever(),
-        _ => serve(),
+        Some("--stateless") => serve(Mode::Stateless),
+        Some("--stateless-exit") => serve(Mode::StatelessExit),
+        _ => serve(Mode::Classic),
     }
 }

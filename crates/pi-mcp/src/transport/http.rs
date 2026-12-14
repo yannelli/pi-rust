@@ -2,6 +2,7 @@
 
 mod streams;
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -15,7 +16,9 @@ use url::Url;
 use super::{DEFAULT_MAX_MESSAGE_BYTES, McpTransport, TransportSink};
 use crate::auth::{AuthProvider, UnauthorizedContext};
 use crate::error::McpError;
-use crate::jsonrpc::JsonRpcMessage;
+use crate::http_headers::standard_request_headers;
+use crate::jsonrpc::{JsonRpcErrorObject, JsonRpcId, JsonRpcMessage};
+use crate::types::STATELESS_PROTOCOL_VERSION;
 
 const MAX_ERROR_BODY_BYTES: usize = 8 * 1024;
 const ERROR_MESSAGE_BODY_CHARS: usize = 500;
@@ -72,6 +75,11 @@ struct State {
     closed: bool,
     session_id: Option<String>,
     protocol_version: Option<String>,
+    /// MCP 2026-07-28: no session, `Mcp-Method` and `Mcp-Name` headers, response streams that cannot be
+    /// resumed, and closing a request's response stream cancels it.
+    stateless: bool,
+    /// Response streams of stateless requests, closed when the client cancels the request.
+    streams: HashMap<JsonRpcId, CancellationToken>,
     get_stream_started: bool,
     /// Access token of the latest request, which `close` reuses instead of asking the provider.
     last_token: Option<String>,
@@ -175,6 +183,18 @@ fn describe_http_failure(status: u16, body: &str) -> String {
     }
 }
 
+/// The JSON-RPC error in an HTTP error body, which servers on the stateless revision send with 4xx statuses.
+pub(crate) fn json_rpc_error_in(body: &str) -> Option<JsonRpcErrorObject> {
+    let parsed: Value = serde_json::from_str(body).ok()?;
+    if parsed.get("jsonrpc")? != "2.0" {
+        return None;
+    }
+    let error = parsed.get("error")?.as_object()?;
+    let code = error.get("code")?.as_i64()?;
+    let message = error.get("message")?.as_str()?.to_string();
+    Some(JsonRpcErrorObject { code, message, data: error.get("data").cloned() })
+}
+
 impl Inner {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -264,19 +284,11 @@ impl Inner {
         unreachable!("the loop returns")
     }
 
-    async fn check_response(&self, mut response: Response) -> Result<Response, McpError> {
-        if response.status().is_success() {
-            return Ok(response);
-        }
-        let status = response.status().as_u16();
-        let www_authenticate = response
-            .headers()
-            .get(reqwest::header::WWW_AUTHENTICATE)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_string);
+    /// The body of an error response, cut to [`MAX_ERROR_BODY_BYTES`].
+    async fn error_body(&self, response: &mut Response) -> String {
         // Spare bytes finish a character that the read limit cuts, so the truncation below keeps
         // whole characters.
-        let (bytes, _) = read_body_limited(&mut response, MAX_ERROR_BODY_BYTES + 3, |error| self.network_error(error))
+        let (bytes, _) = read_body_limited(response, MAX_ERROR_BODY_BYTES + 3, |error| self.network_error(error))
             .await
             .unwrap_or_default();
         let mut body = String::from_utf8_lossy(&bytes).into_owned();
@@ -287,6 +299,20 @@ impl Inner {
             }
             body.truncate(end);
         }
+        body
+    }
+
+    async fn check_response(&self, mut response: Response) -> Result<Response, McpError> {
+        if response.status().is_success() {
+            return Ok(response);
+        }
+        let status = response.status().as_u16();
+        let www_authenticate = response
+            .headers()
+            .get(reqwest::header::WWW_AUTHENTICATE)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
+        let body = self.error_body(&mut response).await;
         if status == 401 {
             return Err(McpError::AuthRequired { body, www_authenticate });
         }
@@ -299,22 +325,59 @@ impl Inner {
     fn capture_session(&self, response: &Response) {
         let session = response.headers().get("mcp-session-id").and_then(|value| value.to_str().ok());
         if let Some(session) = session.filter(|session| !session.is_empty()) {
-            self.lock().session_id = Some(session.to_string());
+            let mut state = self.lock();
+            if !state.stateless {
+                state.session_id = Some(session.to_string());
+            }
         }
     }
 
-    async fn send(self: &Arc<Self>, message: &JsonRpcMessage) -> Result<(), McpError> {
-        {
+    async fn send(self: &Arc<Self>, message: &JsonRpcMessage, extra: &[(String, String)]) -> Result<(), McpError> {
+        let stateless = {
             let state = self.lock();
             if !state.started || state.closed {
                 return Err(McpError::closed());
             }
+            state.stateless
+        };
+        if let (true, JsonRpcMessage::Notification { method, params }) = (stateless, message)
+            && method == "notifications/cancelled"
+        {
+            // Closing the request's response stream cancels it.
+            let id = params.as_ref().and_then(|params| serde_json::from_value(params.get("requestId")?.clone()).ok());
+            if let Some(stream) = id.and_then(|id: JsonRpcId| self.lock().streams.remove(&id)) {
+                stream.cancel();
+            }
+            return Ok(());
         }
-        let headers = [
-            ("accept", "application/json, text/event-stream".to_string()),
-            ("content-type", "application/json".to_string()),
+        let mut headers = vec![
+            ("accept".to_string(), "application/json, text/event-stream".to_string()),
+            ("content-type".to_string(), "application/json".to_string()),
         ];
-        let response = self.authorized_fetch(Method::POST, &headers, Some(&message.to_json())).await?;
+        let stateless_request = match message {
+            JsonRpcMessage::Request { method, params, .. } if stateless => {
+                headers.extend(extra.iter().cloned());
+                headers.extend(standard_request_headers(method, params.as_ref()));
+                true
+            }
+            _ => false,
+        };
+        let headers: Vec<(&str, String)> = headers.iter().map(|(name, value)| (name.as_str(), value.clone())).collect();
+        let mut response = self.authorized_fetch(Method::POST, &headers, Some(&message.to_json())).await?;
+        let status = response.status().as_u16();
+        if let (true, JsonRpcMessage::Request { id, .. }) = (stateless_request, message)
+            && (400..500).contains(&status)
+            && status != 401
+        {
+            let body = self.error_body(&mut response).await;
+            let Some(error) = json_rpc_error_in(&body) else {
+                return Err(McpError::Http { status, message: describe_http_failure(status, &body), body });
+            };
+            if let Some(sink) = self.sink() {
+                sink.message(JsonRpcMessage::Response { id: id.clone(), result: Err(error) });
+            }
+            return Ok(());
+        }
         let mut response = self.check_response(response).await?;
         self.capture_session(&response);
         let JsonRpcMessage::Request { id, method, .. } = message else {
@@ -353,7 +416,12 @@ impl Inner {
                 Ok(())
             }
             Some("text/event-stream") => {
-                tokio::spawn(self.clone().consume_response_stream(response, id.clone()));
+                let stream = stateless_request.then(|| {
+                    let token = self.cancel.child_token();
+                    self.lock().streams.insert(id.clone(), token.clone());
+                    token
+                });
+                tokio::spawn(self.clone().consume_response_stream(response, id.clone(), stream));
                 Ok(())
             }
             other => Err(McpError::Http {
@@ -405,7 +473,15 @@ impl McpTransport for StreamableHttpTransport {
     }
 
     async fn send(&self, message: &JsonRpcMessage) -> Result<(), McpError> {
-        self.inner.send(message).await
+        self.inner.send(message, &[]).await
+    }
+
+    async fn send_with_headers(&self, message: &JsonRpcMessage, headers: &[(String, String)]) -> Result<(), McpError> {
+        self.inner.send(message, headers).await
+    }
+
+    fn sends_headers(&self) -> bool {
+        true
     }
 
     async fn close(&self) {
@@ -413,6 +489,12 @@ impl McpTransport for StreamableHttpTransport {
     }
 
     fn set_protocol_version(&self, version: &str) {
-        self.inner.lock().protocol_version = Some(version.to_string());
+        let mut state = self.inner.lock();
+        state.protocol_version = Some(version.to_string());
+        state.stateless = version == STATELESS_PROTOCOL_VERSION;
+        // A server that answered `initialize` with the stateless revision may have started a session.
+        if state.stateless {
+            state.session_id = None;
+        }
     }
 }

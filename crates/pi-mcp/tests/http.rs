@@ -351,7 +351,8 @@ async fn reads_only_the_start_of_an_endless_error_body() {
             tokio::time::sleep(Duration::from_secs(600)).await;
             drop(sender);
         });
-        Response::Stream { status: 400, headers: Vec::new(), chunks }
+        // Not 400: a 400 to `initialize` is a rejection the client answers with `server/discover`.
+        Response::Stream { status: 500, headers: Vec::new(), chunks }
     })
     .await;
     let client = client();
@@ -457,4 +458,214 @@ async fn classifies_an_expired_established_session() {
     let error = client.list_tools(RequestOptions::default()).await.unwrap_err();
     assert!(matches!(error, McpError::SessionExpired { .. }), "{error:?}");
     client.close().await;
+}
+
+/// A server that only speaks MCP 2026-07-28, answering like SDK servers without legacy support:
+/// `initialize` gets a 400 with an `UnsupportedProtocolVersionError`.
+fn stateless(request: &Request) -> Response {
+    if request.method != "POST" {
+        return Response::status(405);
+    }
+    let message = request.json();
+    // A session header the client must not send back.
+    let reply = |status: u16, payload: Value| {
+        let mut body = json!({ "jsonrpc": "2.0", "id": message.get("id").cloned().unwrap_or(Value::Null) });
+        body.as_object_mut().unwrap().extend(payload.as_object().unwrap().clone());
+        Response::json(status, &body).header("mcp-session-id", "ignored")
+    };
+    match message["method"].as_str().unwrap_or_default() {
+        "initialize" => reply(
+            400,
+            json!({ "error": { "code": -32022, "message": "Unsupported protocol version", "data": { "supported": ["2026-07-28"] } } }),
+        ),
+        "server/discover" => {
+            reply(200, json!({ "result": { "supportedVersions": ["2026-07-28"], "capabilities": { "tools": {} } } }))
+        }
+        "tools/list" => reply(
+            200,
+            json!({ "result": { "tools": [{ "name": "deploy", "inputSchema": { "type": "object", "properties": { "region": { "type": "string", "x-mcp-header": "Region" } } } }] } }),
+        ),
+        "resources/read" => reply(404, json!({ "error": { "code": -32602, "message": "Unknown resource" } })),
+        _ => {
+            let result = json!({ "jsonrpc": "2.0", "id": message["id"], "result": { "content": [{ "type": "text", "text": "done" }] } });
+            Response::sse(format!("id: 1\ndata: {result}\n\n"))
+        }
+    }
+}
+
+fn posted(requests: &Requests) -> Vec<String> {
+    let requests = requests.lock().unwrap();
+    requests
+        .iter()
+        .map(|request| request.json()["method"].as_str().map_or_else(|| request.method.clone(), str::to_string))
+        .collect()
+}
+
+/// An open SSE response that reports when the client closed it: keep-alive comments fail to send then.
+fn watched_stream(first: String, on_close: impl FnOnce() + Send + 'static) -> Response {
+    let (sender, chunks) = mpsc::unbounded_channel();
+    sender.send(first).unwrap();
+    tokio::spawn(async move {
+        while sender.send(": keep-alive\n\n".into()).is_ok() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        on_close();
+    });
+    Response::Stream { status: 200, headers: vec![("content-type".into(), "text/event-stream".into())], chunks }
+}
+
+#[tokio::test]
+async fn stateless_falls_back_from_a_rejected_initialize_and_sends_requests_without_a_session() {
+    let (url, requests) = start(|request, _| async move { stateless(&request) }).await;
+    let transport = transport(&url, |_| {});
+    let client = client();
+    client.connect(transport.clone()).await.unwrap();
+    assert_eq!(client.protocol_version().as_deref(), Some("2026-07-28"));
+    client.list_tools(RequestOptions::default()).await.unwrap();
+    let result = client.call_tool("deploy", Some(json!({ "region": "Zürich" })), RequestOptions::default()).await;
+    assert_eq!(
+        serde_json::to_value(result.unwrap()).unwrap(),
+        json!({ "content": [{ "type": "text", "text": "done" }] })
+    );
+    match client.read_resource("file:///missing", RequestOptions::default()).await.unwrap_err() {
+        McpError::Rpc { code, message, .. } => assert_eq!((code, message.as_str()), (-32602, "Unknown resource")),
+        other => panic!("unexpected {other:?}"),
+    }
+    client.close().await;
+    assert_eq!(transport.session_id(), None);
+
+    // No GET stream, no session to delete, no handshake notification.
+    assert_eq!(posted(&requests), ["initialize", "server/discover", "tools/list", "tools/call", "resources/read"]);
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests[0].header("mcp-method"), None);
+    for request in &requests[1..] {
+        assert_eq!(request.header("mcp-protocol-version"), Some("2026-07-28"));
+        assert_eq!(request.header("mcp-method"), request.json()["method"].as_str());
+        assert_eq!(request.header("mcp-session-id"), None);
+    }
+    let call = requests.iter().find(|request| request.json()["method"] == "tools/call").unwrap();
+    assert_eq!(call.header("mcp-name"), Some("deploy"));
+    assert_eq!(call.header("mcp-param-region"), Some("=?base64?WsO8cmljaA==?="));
+    let read = requests.iter().find(|request| request.json()["method"] == "resources/read").unwrap();
+    assert_eq!(read.header("mcp-name"), Some("file:///missing"));
+}
+
+#[tokio::test]
+async fn stateless_drops_the_session_of_an_initialize_answered_with_the_stateless_revision() {
+    let (url, requests) = start(|request, _| async move {
+        let message = request.json();
+        if request.method != "POST" || message["method"] != "initialize" {
+            return stateless(&request);
+        }
+        let result =
+            json!({ "protocolVersion": "2026-07-28", "capabilities": {}, "serverInfo": { "name": "s", "version": "1" } });
+        Response::json(200, &json!({ "jsonrpc": "2.0", "id": message["id"], "result": result }))
+            .header("mcp-session-id", "session-1")
+    })
+    .await;
+    let client = client();
+    client.connect(transport(&url, |_| {})).await.unwrap();
+    client.list_tools(RequestOptions::default()).await.unwrap();
+    client.close().await;
+    assert_eq!(posted(&requests), ["initialize", "server/discover", "tools/list"]);
+    assert!(requests.lock().unwrap()[1..].iter().all(|request| request.header("mcp-session-id").is_none()));
+}
+
+#[tokio::test]
+async fn stateless_reports_a_sign_in_a_server_requires_after_rejecting_initialize() {
+    let (url, _) = start(|request, _| async move {
+        let message = request.json();
+        if message["method"] == "initialize" {
+            let error = json!({ "code": -32020, "message": "Missing MCP-Protocol-Version header" });
+            return Response::json(400, &json!({ "jsonrpc": "2.0", "id": message["id"], "error": error }));
+        }
+        Response::status(401).header("www-authenticate", r#"Bearer resource_metadata="https://example.com/meta""#)
+    })
+    .await;
+    let error = client().connect(transport(&url, |_| {})).await.unwrap_err();
+    assert!(matches!(error, McpError::AuthRequired { .. }), "{error:?}");
+    assert_eq!(error.status(), Some(401));
+}
+
+#[tokio::test]
+async fn stateless_keeps_a_subscription_on_its_response_stream_and_ends_it_by_closing_the_stream() {
+    let stream_closed = Arc::new(AtomicUsize::new(0));
+    let closed = stream_closed.clone();
+    let (url, requests) = start(move |request, _| {
+        let closed = closed.clone();
+        async move {
+            let message = request.json();
+            if request.method != "POST" || message["method"] != "subscriptions/listen" {
+                return stateless(&request);
+            }
+            let meta = json!({ "io.modelcontextprotocol/subscriptionId": message["id"] });
+            let ack = json!({ "jsonrpc": "2.0", "method": "notifications/subscriptions/acknowledged", "params": { "_meta": meta, "notifications": { "toolsListChanged": true } } });
+            let changed = json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed", "params": { "_meta": meta } });
+            watched_stream(format!("data: {ack}\n\ndata: {changed}\n\n"), move || {
+                closed.fetch_add(1, Ordering::SeqCst);
+            })
+        }
+    })
+    .await;
+    let client = client();
+    client.connect(transport(&url, |_| {})).await.unwrap();
+    let changes = Arc::new(AtomicUsize::new(0));
+    let counter = changes.clone();
+    client.on_notification("notifications/tools/list_changed", move |_| {
+        counter.fetch_add(1, Ordering::SeqCst);
+    });
+    let filter = pi_mcp::SubscriptionFilter { tools_list_changed: Some(true), ..Default::default() };
+    let subscription = client.listen(filter, None).await.unwrap();
+    common::wait_until(|| changes.load(Ordering::SeqCst) == 1).await;
+    subscription.close();
+    subscription.closed().await.unwrap();
+    common::wait_until(|| stream_closed.load(Ordering::SeqCst) == 1).await;
+    client.close().await;
+    let requests = requests.lock().unwrap();
+    let listen = requests.iter().find(|request| request.json()["method"] == "subscriptions/listen").unwrap();
+    assert_eq!(listen.header("mcp-method"), Some("subscriptions/listen"));
+    assert!(!requests.iter().any(|request| request.json()["method"] == "notifications/cancelled"));
+}
+
+#[tokio::test]
+async fn stateless_cancels_a_request_by_closing_its_response_stream_and_does_not_resume_streams() {
+    let closed = Arc::new(Mutex::new(Vec::<String>::new()));
+    let record = closed.clone();
+    let (url, requests) = start(move |request, _| {
+        let record = record.clone();
+        async move {
+            let message = request.json();
+            if request.method != "POST" || message["method"] != "tools/call" {
+                return stateless(&request);
+            }
+            let name = message["params"]["name"].as_str().unwrap_or_default().to_string();
+            if name == "dropped" {
+                // An event id would let a legacy client resume; this stream ends without an answer.
+                return Response::sse("id: 1\nretry: 5\ndata:\n\n");
+            }
+            watched_stream(": waiting\n\n".into(), move || record.lock().unwrap().push(name))
+        }
+    })
+    .await;
+    let client = client();
+    client.connect(transport(&url, |_| {})).await.unwrap();
+
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let options = RequestOptions { cancel: Some(cancel.clone()), ..RequestOptions::default() };
+    let calling = client.clone();
+    let waiting = tokio::spawn(async move { calling.call_tool("wait", Some(json!({})), options).await });
+    common::wait_until(|| requests.lock().unwrap().iter().any(|request| request.json()["method"] == "tools/call"))
+        .await;
+    cancel.cancel();
+    assert_eq!(waiting.await.unwrap().unwrap_err().to_string(), "MCP request aborted");
+    common::wait_until(|| *closed.lock().unwrap() == ["wait"]).await;
+
+    assert_eq!(
+        call(&client, "dropped").await.unwrap_err().to_string(),
+        "MCP response stream failed: stream ended without a response"
+    );
+    client.close().await;
+    let requests = requests.lock().unwrap();
+    assert!(!requests.iter().any(|request| request.method == "GET"));
+    assert!(!requests.iter().any(|request| request.json()["method"] == "notifications/cancelled"));
 }
