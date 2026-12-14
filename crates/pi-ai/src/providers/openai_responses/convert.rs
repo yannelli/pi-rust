@@ -21,8 +21,6 @@ const TOOL_CALL_PROVIDERS: &[&str] = &["openai", "openai-codex", "opencode"];
 /// How [`convert_messages`] renders a transcript.
 #[derive(Clone, Debug)]
 pub(crate) struct ConvertOptions {
-    /// Send the leading system message as the first input item.
-    pub include_system_prompt: bool,
     /// Send later system messages in place; otherwise fold them into the leading one.
     pub supports_mid_convo_system_messages: bool,
     /// Declare every tool in `additional_tools` items.
@@ -44,7 +42,6 @@ pub(crate) struct ConvertOptions {
 impl Default for ConvertOptions {
     fn default() -> Self {
         Self {
-            include_system_prompt: true,
             supports_mid_convo_system_messages: false,
             supports_additional_tools: false,
             supports_tool_search: false,
@@ -172,30 +169,28 @@ pub(crate) fn convert_messages(
                     let seed = format!("system:{message_index}");
                     items.extend(tool_additions(system, &seed, support, instruction_role, options, &mut notices)?);
                 }
-                if !leading || options.include_system_prompt {
-                    let mut parts =
-                        vec![if leading { system_message_text(system) } else { render_system_message_update(system) }];
-                    if anchors {
-                        // A redefinition is a removal plus an addition of the same name; only true removals are announced.
-                        let added = system.tools_added.iter().flatten();
-                        let added: Vec<&str> = added.map(|tool| tool.name.as_str()).collect();
-                        let removed = system.tools_removed.iter().flatten().map(|tool| tool.name.as_str());
-                        let removed: Vec<&str> = removed.filter(|name| !added.contains(name)).collect();
-                        if !removed.is_empty() {
-                            parts.push(tool_removal_notice(&removed));
-                        }
-                        // Recorded after this message's additions, whose notice precedes this removal notice.
-                        for name in removed {
-                            if !notices.unavailable.iter().any(|known| known == name) {
-                                notices.unavailable.push(name.to_string());
-                            }
+                let mut parts =
+                    vec![if leading { system_message_text(system) } else { render_system_message_update(system) }];
+                if anchors {
+                    // A redefinition is a removal plus an addition of the same name; only true removals are announced.
+                    let added = system.tools_added.iter().flatten();
+                    let added: Vec<&str> = added.map(|tool| tool.name.as_str()).collect();
+                    let removed = system.tools_removed.iter().flatten().map(|tool| tool.name.as_str());
+                    let removed: Vec<&str> = removed.filter(|name| !added.contains(name)).collect();
+                    if !removed.is_empty() {
+                        parts.push(tool_removal_notice(&removed));
+                    }
+                    // Recorded after this message's additions, whose notice precedes this removal notice.
+                    for name in removed {
+                        if !notices.unavailable.iter().any(|known| known == name) {
+                            notices.unavailable.push(name.to_string());
                         }
                     }
-                    parts.retain(|part| !part.is_empty());
-                    let text = parts.join("\n\n");
-                    if !text.is_empty() {
-                        items.push(json!({"role": instruction_role, "content": text}));
-                    }
+                }
+                parts.retain(|part| !part.is_empty());
+                let text = parts.join("\n\n");
+                if !text.is_empty() {
+                    items.push(json!({"role": instruction_role, "content": text}));
                 }
             }
             Message::User(user) => {

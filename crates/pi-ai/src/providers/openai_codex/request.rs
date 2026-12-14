@@ -13,7 +13,7 @@ use crate::providers::constrained_sampling::{ResponsesToolOptions, convert_respo
 use crate::providers::openai_responses::{ConvertOptions, convert_messages, responses_tool_support};
 use crate::registry::{CacheRetention, StreamOptions};
 use crate::simple_options::{clamp_openai_prompt_cache_key, clamp_thinking_level, supports_fast};
-use crate::transcript::{initial_system_message, resolve_transcript_tools, system_message_text};
+use crate::transcript::resolve_transcript_tools;
 use crate::types::{Message, Model, ThinkingLevel};
 
 pub(crate) const DEFAULT_CODEX_BASE_URL: &str = "https://chatgpt.com/backend-api";
@@ -173,7 +173,7 @@ impl Compat {
     }
 }
 
-/// Responses input items for a resolved transcript, without the leading system prompt.
+/// Responses input items for a resolved transcript, the leading system prompt included.
 pub(super) fn codex_input(
     model: &Model,
     messages: &[Message],
@@ -181,7 +181,6 @@ pub(super) fn codex_input(
     grammar: &BTreeMap<String, String>,
 ) -> Result<Vec<Value>, String> {
     let options = ConvertOptions {
-        include_system_prompt: false,
         supports_mid_convo_system_messages: compat.supports_mid_convo_system_messages,
         supports_additional_tools: compat.supports_additional_tools,
         supports_tool_search: compat.supports_tool_search,
@@ -192,7 +191,7 @@ pub(super) fn codex_input(
     convert_messages(model, messages, &options)
 }
 
-/// The Codex body for a resolved transcript (leading system message first).
+/// The Codex body for a resolved transcript (leading system message first, sent as the first input item).
 pub(super) fn build_body(
     model: &Model,
     messages: &[Message],
@@ -205,8 +204,7 @@ pub(super) fn build_body(
     body.insert("model".into(), json!(model.id));
     body.insert("store".into(), json!(false));
     body.insert("stream".into(), json!(true));
-    let instructions = initial_system_message(messages).map(system_message_text).filter(|text| !text.is_empty());
-    body.insert("instructions".into(), json!(instructions.as_deref().unwrap_or("You are a helpful assistant.")));
+    // No top-level `instructions`: GPT-6.2 appends them after `input`, which defeats the prompt cache.
     body.insert("input".into(), Value::Array(codex_input(model, messages, compat, grammar)?));
     body.insert("text".into(), json!({"verbosity": "low"}));
     body.insert("include".into(), json!(["reasoning.encrypted_content"]));
@@ -311,10 +309,10 @@ mod summary_tests {
         let leading = crate::transcript::create_initial_system_message(Some("prompt"), &[tool]).unwrap();
         let messages = [Message::System(leading), Message::user("hi")];
         let body = build_body(&model, &messages, &StreamOptions::default(), None, &BTreeMap::new()).unwrap();
-        assert!(body.get("tools").is_none());
-        assert_eq!(body["instructions"], "prompt");
+        assert!(body.get("tools").is_none() && body.get("instructions").is_none());
         assert_eq!(body["input"][0]["type"], "additional_tools");
         assert_eq!(body["input"][0]["tools"][0]["name"], "read");
-        assert_eq!(body["input"].as_array().unwrap().len(), 2);
+        assert_eq!(body["input"][1], json!({"role": "developer", "content": "prompt"}));
+        assert_eq!(body["input"].as_array().unwrap().len(), 3);
     }
 }

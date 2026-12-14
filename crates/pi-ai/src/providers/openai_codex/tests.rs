@@ -108,11 +108,33 @@ async fn streams_sse_with_account_headers_zstd_bodies_and_raw_events() {
     assert_eq!(headers["content-encoding"], "zstd");
     assert!(!headers.contains_key("x-api-key") && !headers.contains_key("session-id"));
     let body = decoded_body(request);
-    assert_eq!(body["instructions"], "You are a helpful assistant.");
-    assert_eq!(body["input"], json!([{"role": "user", "content": [{"type": "input_text", "text": "Say hello"}]}]));
+    assert!(body.get("instructions").is_none());
+    let user = json!({"role": "user", "content": [{"type": "input_text", "text": "Say hello"}]});
+    assert_eq!(body["input"], json!([{"role": "developer", "content": "You are a helpful assistant."}, user]));
     assert_eq!((body["store"].clone(), body["tool_choice"].clone()), (json!(false), json!("auto")));
     assert_eq!(body["text"], json!({"verbosity": "low"}));
     assert_eq!(body["reasoning"], json!({"effort": "none"}));
+}
+
+/// GPT-6.2 appends top-level `instructions` after `input`, so the system prompt goes first in `input`.
+#[tokio::test]
+async fn sends_the_system_prompt_as_a_leading_developer_item_instead_of_instructions() {
+    let payload = events("response.completed", "completed", None);
+    let server = RouteServer::start(move |_| sse_reply(&payload)).await;
+    let token = mock_token("acc");
+    let mut model = codex_model(&server.base_url);
+    model.id = "gpt-6.2-sol".into();
+    let terse = Context { system_prompt: Some("Be terse.".into()), ..context() };
+    let bare = Context { system_prompt: None, ..context() };
+    for context in [terse, bare] {
+        OpenAICodexResponses.stream(&model, &context, sse_options(&token)).result(&model).await;
+    }
+
+    let bodies: Vec<Value> = server.requests().iter().map(decoded_body).collect();
+    let user = json!({"role": "user", "content": [{"type": "input_text", "text": "Say hello"}]});
+    assert!(bodies.iter().all(|body| body.get("instructions").is_none()));
+    assert_eq!(bodies[0]["input"], json!([{"role": "developer", "content": "Be terse."}, user]));
+    assert_eq!(bodies[1]["input"], json!([user]));
 }
 
 #[tokio::test]
