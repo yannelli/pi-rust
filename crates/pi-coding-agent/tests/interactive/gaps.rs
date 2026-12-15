@@ -74,6 +74,55 @@ export default function (pi) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn custom_editor_uses_extension_autocomplete_providers() {
+    local(async {
+        let extension = r#"import { CustomEditor } from "@earendil-works/pi-coding-agent";
+const provider = (trigger, typed, value, description) => (current) => ({
+    triggerCharacters: [trigger],
+    async getSuggestions(lines, line, col, options) {
+        if (lines[line].slice(0, col).endsWith(typed)) {
+            return { items: [{ value, label: value, description }], prefix: typed };
+        }
+        return current.getSuggestions(lines, line, col, options);
+    },
+    applyCompletion: (...args) => current.applyCompletion(...args),
+});
+export default function (pi) {
+    pi.on("session_start", (_event, ctx) => {
+        ctx.ui.addAutocompleteProvider(provider("%", "%co", "%color", "BEFORE-EDITOR"));
+        ctx.ui.setEditorComponent((...args) => new class extends CustomEditor {
+            renderTopBorder() { return "CUSTOM-EDITOR"; }
+        }(...args));
+    });
+    pi.registerCommand("more", { handler: async (_args, ctx) => {
+        ctx.ui.addAutocompleteProvider(provider("~", "~ti", "~ticket", "AFTER-EDITOR"));
+        ctx.ui.notify("MORE-READY");
+    } });
+}"#;
+        let ui = start(Options { files: vec![(".pi/extensions/editor.ts", extension)], ..Options::default() }).await;
+        ui.wait_for("CUSTOM-EDITOR").await;
+        ui.send("%co").await;
+        ui.wait_for("BEFORE-EDITOR").await;
+        ui.send("\t").await;
+        ui.wait_until("first provider applied", |ui| ui.screen().contains("%color")).await;
+        ui.send("\x15").await;
+        ui.send("/more").await;
+        ui.wait_for("[p]").await;
+        ui.send("\t").await;
+        ui.send("\r").await;
+        ui.wait_for("MORE-READY").await;
+        ui.send("~ti").await;
+        ui.wait_for("AFTER-EDITOR").await;
+        ui.send("\t").await;
+        ui.wait_until("second provider applied", |ui| ui.screen().contains("~ticket")).await;
+        ui.send("\x15").await;
+        ui.send("/sett").await;
+        ui.wait_for("Open settings menu").await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn extension_autocomplete_custom_and_overlay_handles() {
     local(async {
         let ui = start(Options { files: vec![(".pi/extensions/gaps.ts", EXTENSION)], ..Options::default() }).await;

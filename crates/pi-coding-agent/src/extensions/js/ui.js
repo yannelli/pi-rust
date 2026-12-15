@@ -271,7 +271,14 @@ export function autocompleteChain(target, ids) {
 		provider = entry.factory(provider) ?? provider;
 		for (const trigger of provider.triggerCharacters ?? []) triggers.add(trigger);
 	}
-	return { provider, triggerCharacters: [...triggers] };
+	const triggerCharacters = [...triggers];
+	if (triggerCharacters.length > 0) provider.triggerCharacters = triggerCharacters;
+	return { provider, triggerCharacters };
+}
+
+/** Called by Rust: give a custom editor the chain, as upstream `setupAutocompleteProvider` does. */
+export function setEditorAutocomplete(editor, chain) {
+	editor.setAutocompleteProvider?.(chain.provider);
 }
 
 /** Called by Rust with a chain from `autocompleteChain`. */

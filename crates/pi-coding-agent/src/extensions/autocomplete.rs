@@ -40,6 +40,12 @@ impl JsAutocompleteProvider {
         Ok(Self { host, chain, triggers })
     }
 
+    /// Give `editor`, a custom editor of the same extension host, this chain.
+    pub fn attach(&self, editor: &JsRef) {
+        let args = vec![HostValue::Ref(editor.clone()), HostValue::Ref(self.chain.clone())];
+        let _ = self.host.blocking_call_method("setEditorAutocomplete", args);
+    }
+
     fn args(&self, method: &str, args: Value) -> Vec<HostValue> {
         vec![HostValue::Ref(self.chain.clone()), HostValue::Json(json!(method)), HostValue::Json(args)]
     }

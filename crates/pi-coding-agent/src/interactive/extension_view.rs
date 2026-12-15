@@ -85,6 +85,8 @@ pub(super) struct ExtensionUiState {
     /// `addAutocompleteProvider` factories, applied in order over the built-in provider.
     pub autocomplete_factories: Vec<ComponentFactory>,
     pub autocomplete_base: Option<Rc<dyn pi_tui::AutocompleteProvider>>,
+    /// The chain of `autocomplete_factories`, also given to a custom editor.
+    pub autocomplete_chain: Option<Rc<crate::extensions::autocomplete::JsAutocompleteProvider>>,
 }
 
 impl ExtensionUiState {
