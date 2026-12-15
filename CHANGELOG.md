@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.55] - 2026-12-14
+
+### Fixed
+
+- **ai:** pin Codex request effort to the initial selection (upstream a588a7bc4) ([c8d1363](https://github.com/yannelli/pi-rust/commit/c8d136381dec0a898d71b361e5fc2be379fc78b5))
+
 ## [0.12.54] - 2026-12-14
 
 ### Fixed
