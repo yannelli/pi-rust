@@ -488,3 +488,42 @@ async fn thinking_from_another_model_is_dropped() {
         assert_eq!(body["messages"][1]["content"], expected, "{source}");
     }
 }
+
+/// Copilot passes per-message effort and `tool_addition` blocks through, so thinking level and
+/// tool changes keep the prompt cache, and Claude models declare Anthropic's cache lifetimes
+/// (upstream #12316).
+#[tokio::test]
+async fn catalog_copilot_claude_models_keep_effort_and_tool_changes_in_the_conversation() {
+    let copilot: Vec<Model> = crate::models::builtin_models()
+        .iter()
+        .filter(|model| model.provider == "github-copilot" && model.api == API)
+        .cloned()
+        .collect();
+    assert!(copilot.len() > 5, "{} Copilot Claude models", copilot.len());
+    let lifetimes = std::collections::BTreeMap::from([("long".to_string(), 3600.0), ("short".to_string(), 300.0)]);
+    for model in &copilot {
+        assert_eq!(model.prompt_cache.as_ref(), Some(&lifetimes), "{}", model.id);
+    }
+    let find = |id: &str| copilot.iter().find(|model| model.id == id).cloned().unwrap();
+    let options = StreamOptions {
+        api_key: Some("tid_copilot".into()),
+        reasoning: Some(crate::types::ThinkingLevel::High),
+        ..options()
+    };
+    let request = sent(find("claude-opus-5.5"), &context(in_place_messages()), options.clone()).await;
+    let betas = &request.headers["anthropic-beta"];
+    for beta in ["inline-tools-2026-09-15", "mid-conversation-output-config-2026-07-01"] {
+        assert!(betas.contains(beta), "{betas}");
+    }
+    let body = request.body;
+    assert_eq!(names(&body["tools"]), ["base_tool", "__pi_deferred_placeholder__"]);
+    let messages = body["messages"].as_array().unwrap();
+    let blocks = messages.iter().filter_map(|message| message["content"].as_array()).flatten();
+    assert!(blocks.clone().any(|block| block["type"] == "tool_addition"));
+    assert!(messages.iter().any(|message| message["output_config"] == json!({"effort": "high"})));
+    // Claude Sonnet 4.6 takes neither, so the tool change rewrites the top-level list.
+    let body = sent(find("claude-sonnet-4.6"), &context(in_place_messages()), options).await.body;
+    assert_eq!(names(&body["tools"]), ["base_tool", "late_tool"]);
+    let messages = body["messages"].as_array().unwrap();
+    assert!(messages.iter().all(|message| message["role"] != "system"));
+}
