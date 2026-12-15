@@ -247,3 +247,31 @@ async fn the_payload_hook_sees_each_attempt() {
     run(vec![grammar_rejection(), success()], &context, options).await;
     assert_eq!(*seen.lock().unwrap(), [json!(true), Value::Null]);
 }
+
+/// Copilot's Messages endpoint takes strict tools on Claude and passes Claude's strict tool limit
+/// errors through, so catalog Copilot Claude models send them and fall back like direct Anthropic
+/// (upstream #12332).
+#[tokio::test]
+async fn catalog_copilot_claude_models_send_strict_tools_and_fall_back_on_limits() {
+    let copilot: Vec<Model> = crate::models::builtin_models()
+        .iter()
+        .filter(|model| model.provider == "github-copilot" && model.api == API)
+        .cloned()
+        .collect();
+    assert!(copilot.len() > 5, "{} Copilot Claude models", copilot.len());
+    for model in &copilot {
+        let strict = model.compat.as_ref().and_then(|compat| compat["supportsStrictTools"].as_bool());
+        assert_eq!(strict, Some(true), "{}", model.id);
+    }
+    let server = MockServer::sequence(vec![grammar_rejection(), success()]).await;
+    let sonnet = copilot.iter().find(|model| model.id == "claude-sonnet-5.5").unwrap();
+    let model = Model { base_url: server.base_url.clone(), ..sonnet.clone() };
+    let options = StreamOptions { api_key: Some("tid_copilot".into()), ..strict_options() };
+    let context = context(vec![tool("lookup", Some("prefer"))]);
+    let (_, message) = collect(AnthropicMessages.stream(&model, &context, options)).await;
+    assert_eq!(message.stop_reason, StopReason::Stop, "{:?}", message.error_message);
+    let strict: Vec<Value> =
+        server.requests().iter().map(|request| request.body["tools"][0]["strict"].clone()).collect();
+    assert_eq!(strict, [json!(true), Value::Null]);
+    assert_eq!(message.diagnostics[0]["type"], "anthropic_strict_tools_fallback");
+}
