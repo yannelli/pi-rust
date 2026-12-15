@@ -588,3 +588,45 @@ async fn mid_convo_effort_sends_levels_as_configuration_updates() {
     assert_eq!(payload["reasoning"]["effort"], "high");
     assert!(payload["input"].as_array().unwrap().iter().all(|item| item["type"] != "configuration_update"));
 }
+
+/// On Copilot, GPT-6 effort changes go in `configuration_update` items because a changed
+/// `reasoning.effort` drops the prompt cache, and GPT-5.3 Codex gets system messages in place
+/// because it ignores them folded into the leading prompt (upstream #12316).
+#[tokio::test]
+async fn catalog_copilot_models_keep_effort_and_system_messages_in_the_conversation() {
+    let copilot = |id: &str| {
+        let model = crate::models::builtin_models()
+            .iter()
+            .find(|model| model.provider == "github-copilot" && model.id == id && model.api == API)
+            .unwrap_or_else(|| panic!("github-copilot/{id}"));
+        crate::types::Model { base_url: UNREACHABLE.into(), ..model.clone() }
+    };
+    let context = Context { messages: vec![Message::user("x")], ..Context::default() };
+    let high = StreamOptions { reasoning: Some(crate::types::ThinkingLevel::High), ..options() };
+    let updates = |payload: &Value| {
+        let input = payload["input"].as_array().unwrap();
+        input.iter().filter(|item| item["type"] == "configuration_update").count()
+    };
+    for id in ["gpt-6-sol", "gpt-6-luna", "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.3-astra"] {
+        let payload = capture_payload(&OpenAIResponses, &copilot(id), &context, high.clone()).await;
+        assert_eq!((payload["reasoning"]["effort"].as_str(), updates(&payload)), (Some("medium"), 1), "{id}");
+    }
+    let payload = capture_payload(&OpenAIResponses, &copilot("gpt-5.6-sol"), &context, high).await;
+    assert_eq!((payload["reasoning"]["effort"].as_str(), updates(&payload)), (Some("high"), 0));
+
+    let messages = vec![
+        system(json!({"role": "system", "content": "base prompt", "timestamp": 0})),
+        Message::user("before"),
+        system(json!({"role": "system", "content": "updated guidance", "timestamp": 2})),
+        Message::user("after"),
+    ];
+    let context = Context { messages, ..Context::default() };
+    for (id, in_place) in [("gpt-5.3-codex", true), ("mai-code-1.1-flash", true), ("grok-4.7", false)] {
+        let payload = capture_payload(&OpenAIResponses, &copilot(id), &context, options()).await;
+        let input = payload["input"].as_array().unwrap();
+        let texts: Vec<String> = input.iter().map(|item| item["content"].to_string()).collect();
+        let before = texts.iter().position(|text| text.contains("before")).unwrap();
+        let update = texts.iter().position(|text| text.contains("updated guidance")).unwrap();
+        assert_eq!(update > before, in_place, "{id}: {texts:?}");
+    }
+}
