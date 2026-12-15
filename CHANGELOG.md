@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.58] - 2026-12-15
+
+### Fixed
+
+- **extensions:** give custom editors the extension autocomplete chain ([0b79013](https://github.com/yannelli/pi-rust/commit/0b79013b5a099286b8dcdf17a57a0bfaec202c23))
+
 ## [0.12.57] - 2026-12-15
 
 ### Added
