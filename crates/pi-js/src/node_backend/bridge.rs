@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, mpsc};
 
 use base64::Engine;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::client::NodeClient;
 use super::{modules, wire};
@@ -118,11 +118,7 @@ impl Bridge {
     }
 
     fn reply(&self, id: &Value, result: Result<Value, JsError>) {
-        let frame = match result {
-            Ok(value) => json!({ "t": "reply", "id": id, "ok": value }),
-            Err(error) => json!({ "t": "reply", "id": id, "err": wire::error_json(&error) }),
-        };
-        let _ = self.client.write(&frame);
+        let _ = self.client.write(&result_frame("reply", id.clone(), result));
     }
 
     fn host_call(&self, id: &Value, frame: &Value) {
@@ -139,7 +135,7 @@ impl Bridge {
         };
         match function {
             HostFunction::Sync(function) => {
-                let result = function(args).and_then(|value| wire::encode(&self.handle, &value));
+                let result = function(args).and_then(|value| wire::encode_owned(&self.handle, value));
                 self.reply(id, result);
             }
             HostFunction::Async(function) => {
@@ -147,16 +143,24 @@ impl Bridge {
                 let _ = self.client.write(&json!({ "t": "reply", "id": id, "async": settle_id }));
                 let (handle, client) = (self.handle.clone(), self.client.clone());
                 self.shared.tokio.spawn(async move {
-                    let result = function(args).await.and_then(|value| wire::encode(&handle, &value));
-                    let frame = match result {
-                        Ok(value) => json!({ "t": "settle", "id": settle_id, "ok": value }),
-                        Err(error) => json!({ "t": "settle", "id": settle_id, "err": wire::error_json(&error) }),
-                    };
-                    let _ = client.write(&frame);
+                    let result = function(args).await.and_then(|value| wire::encode_owned(&handle, value));
+                    let _ = client.write(&result_frame("settle", json!(settle_id), result));
                 });
             }
         }
     }
+}
+
+/// `{t, id, ok}` or `{t, id, err}`. The value moves into the frame: `json!` would copy it.
+fn result_frame(kind: &str, id: Value, result: Result<Value, JsError>) -> Value {
+    let mut frame = Map::new();
+    frame.insert("t".into(), Value::from(kind));
+    frame.insert("id".into(), id);
+    match result {
+        Ok(value) => frame.insert("ok".into(), value),
+        Err(error) => frame.insert("err".into(), wire::error_json(&error)),
+    };
+    Value::Object(frame)
 }
 
 pub(crate) fn deliver(shared: &Shared, kind: UncaughtKind, error: &JsError) {
@@ -167,5 +171,25 @@ pub(crate) fn deliver(shared: &Shared, kind: UncaughtKind, error: &JsError) {
             let text = format!("{prefix}{}\n", error.display_with_stack());
             shared.output.write(OutputStream::Stderr, text.as_bytes());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn result_frames_keep_the_wire_bytes_and_move_the_payload() {
+        let payload = json!(["j", { "entries": ["x".repeat(4096)], "start": 0 }]);
+        let expected = json!({ "t": "reply", "id": 7, "ok": payload }).to_string();
+        assert_eq!(result_frame("reply", json!(7), Ok(payload.clone())).to_string(), expected);
+
+        let text = payload[1]["entries"][0].as_str().unwrap().as_ptr();
+        let frame = result_frame("settle", json!(8), Ok(payload));
+        assert_eq!(frame["ok"][1]["entries"][0].as_str().unwrap().as_ptr(), text);
+
+        let error = JsError::type_error("nope").with_code("E_HOST");
+        let expected = json!({ "t": "settle", "id": 8, "err": wire::error_json(&error) }).to_string();
+        assert_eq!(result_frame("settle", json!(8), Err(error)).to_string(), expected);
     }
 }

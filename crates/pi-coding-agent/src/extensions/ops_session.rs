@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use pi_agent::{AgentToolResult, ToolReach};
 use pi_js::{HostValue, JsError};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::convert::prompt_options_from_json;
 use super::ops::{Args, error};
@@ -44,8 +44,14 @@ fn entries_since(manager: &SessionManager, args: &Args) -> Value {
     let held = usize::try_from(args.u64(3)).unwrap_or(usize::MAX);
     let current = args.json(2).as_u64() == Some(manager.generation()) && held <= entries.len();
     let start = if current { held } else { 0 };
-    let added: Vec<Value> = entries[start..].iter().map(entry_json).collect();
-    json!({"generation": manager.generation(), "start": start, "entries": added, "leaf": manager.leaf_id()})
+    let added: Value = entries[start..].iter().map(entry_json).collect();
+    // Built by hand: `json!` would copy every entry once more.
+    let mut reply = Map::new();
+    reply.insert("generation".into(), json!(manager.generation()));
+    reply.insert("start".into(), json!(start));
+    reply.insert("entries".into(), added);
+    reply.insert("leaf".into(), json!(manager.leaf_id()));
+    Value::Object(reply)
 }
 
 /// `ctx.sessionManager` methods (upstream `ReadonlySessionManager`); method arguments start at 2.
