@@ -93,6 +93,7 @@ impl InteractiveMode {
             if let Some(old) = mode.extensions_state().editor.replace(editor.clone()) {
                 dispose(&old);
             }
+            mode.attach_custom_editor_autocomplete();
             mode.mount_editor(editor);
         });
     }

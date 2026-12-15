@@ -169,16 +169,35 @@ impl InteractiveMode {
         base: Rc<dyn AutocompleteProvider>,
     ) -> Rc<dyn AutocompleteProvider> {
         self.extensions_state().autocomplete_base = Some(base.clone());
+        self.extensions_state().autocomplete_chain = None;
         let factories = self.extensions_state().autocomplete_factories.clone();
         if factories.is_empty() {
             return base;
         }
         match JsAutocompleteProvider::build(&factories) {
-            Ok(provider) => Rc::new(provider),
+            Ok(provider) => {
+                let provider = Rc::new(provider);
+                self.extensions_state().autocomplete_chain = Some(provider.clone());
+                self.attach_custom_editor_autocomplete();
+                provider
+            }
             Err(error) => {
                 self.show_error(&format!("Extension autocomplete provider failed: {error}"));
                 base
             }
+        }
+    }
+
+    /// Give the custom editor the extension chain (upstream `setupAutocompleteProvider`); without
+    /// one it keeps the built-in provider `attachEditor` gave it.
+    pub(super) fn attach_custom_editor_autocomplete(&self) {
+        let (chain, editor) = {
+            let state = self.extensions_state();
+            (state.autocomplete_chain.clone(), state.editor.clone())
+        };
+        let editor = editor.and_then(|editor| editor.try_borrow().ok().map(|editor| editor.js().clone()));
+        if let (Some(chain), Some(editor)) = (chain, editor) {
+            chain.attach(&editor);
         }
     }
 

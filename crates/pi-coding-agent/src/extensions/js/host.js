@@ -346,6 +346,7 @@ export function createHost(config) {
 		createComponent: ui.createComponent,
 		autocompleteChain: ui.autocompleteChain,
 		autocomplete: ui.autocomplete,
+		setEditorAutocomplete: ui.setEditorAutocomplete,
 		terminalInput: ui.terminalInput,
 		renderMessage(customType, message, options) {
 			const renderer = firstPerName("messageRenderers").get(customType);
