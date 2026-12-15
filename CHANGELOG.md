@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.56] - 2026-12-15
+
+### Added
+
+- **ai:** keep the GitHub Copilot prompt cache across effort and tool changes (upstream d5b453814) ([9f418a9](https://github.com/yannelli/pi-rust/commit/9f418a9f4e2e50cb5422cfcb820d647e4c636def))
+
 ## [0.12.55] - 2026-12-14
 
 ### Fixed
