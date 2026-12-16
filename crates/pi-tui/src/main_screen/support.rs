@@ -2,10 +2,11 @@
 
 use std::collections::BTreeSet;
 
+use super::frame::FrameLines;
 use crate::terminal_image::{delete_kitty_image, is_image_line};
 use crate::utils::visible_width;
 
-const KITTY_SEQUENCE_PREFIX: &str = "\x1b_G";
+pub(crate) const KITTY_SEQUENCE_PREFIX: &str = "\x1b_G";
 pub(crate) const MAX_RENDER_WRITE_BYTES: usize = 1024 * 1024;
 
 /// Streams terminal output in 1 MiB chunks, split on char boundaries.
@@ -92,8 +93,8 @@ fn extract_kitty_image_rows(line: &str) -> usize {
     parse_kitty_image_header(line).map(|h| h.rows).unwrap_or(1)
 }
 
-pub(crate) fn collect_kitty_image_ids(lines: &[String]) -> BTreeSet<u32> {
-    lines.iter().flat_map(|line| extract_kitty_image_ids(line)).collect()
+pub(crate) fn collect_kitty_image_ids(lines: &FrameLines) -> BTreeSet<u32> {
+    lines.image_candidates().flat_map(|(_, line)| extract_kitty_image_ids(line)).collect()
 }
 
 pub(crate) fn delete_kitty_images<'a>(ids: impl IntoIterator<Item = &'a u32>) -> String {
@@ -101,7 +102,7 @@ pub(crate) fn delete_kitty_images<'a>(ids: impl IntoIterator<Item = &'a u32>) ->
 }
 
 /// Rows an image placement reserves below its anchor line: blank rows up to the image height.
-pub(crate) fn kitty_image_reserved_rows(lines: &[String], index: usize, max_index: Option<usize>) -> usize {
+pub(crate) fn kitty_image_reserved_rows(lines: &FrameLines, index: usize, max_index: Option<usize>) -> usize {
     let rows = extract_kitty_image_rows(lines.get(index).map(String::as_str).unwrap_or(""));
     if rows <= 1 {
         return 1;
@@ -123,14 +124,14 @@ pub(crate) fn kitty_image_reserved_rows(lines: &[String], index: usize, max_inde
 pub(crate) fn expand_changed_range_for_kitty_images(
     first_changed: usize,
     last_changed: usize,
-    previous: &[String],
-    next: &[String],
+    previous: &FrameLines,
+    next: &FrameLines,
 ) -> (usize, usize) {
     let mut first = first_changed;
     let mut last = last_changed;
     for lines in [previous, next] {
-        for i in 0..lines.len() {
-            if extract_kitty_image_ids(&lines[i]).is_empty() {
+        for (i, line) in lines.image_candidates() {
+            if extract_kitty_image_ids(line).is_empty() {
                 continue;
             }
             let block_end = i + kitty_image_reserved_rows(lines, i, None) - 1;

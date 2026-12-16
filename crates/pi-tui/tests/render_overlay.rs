@@ -78,6 +78,32 @@ fn should_render_overlay_when_content_is_shorter_than_terminal_height() {
 }
 
 #[test]
+fn composites_an_overlay_into_the_viewport_of_content_taller_than_the_terminal() {
+    let terminal = VirtualTerminal::shared(20, 6);
+    let tui = main_tui(&terminal);
+    let lines: Vec<String> = (0..30).map(|index| format!("line {index}")).collect();
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let content = test_component(&lines);
+    tui.add_child(erased(&content));
+    tui.show_overlay(erased(&test_component(&["OVR"])), at(1, 10, 3));
+    tui.start();
+    render_and_flush(&tui);
+    let viewport = terminal.borrow().viewport();
+    assert_eq!(viewport[0].trim_end(), "line 24");
+    assert_eq!(viewport[1].trim_end(), "line 25   OVR");
+    assert_eq!(viewport[5].trim_end(), "line 29");
+
+    // A differential frame after the content grows keeps the overlay on the same screen row.
+    content.borrow_mut().lines.push("line 30".to_string());
+    tui.request_render(false);
+    ui_loop::run_for(std::time::Duration::from_millis(40)).expect("render");
+    let viewport = terminal.borrow().viewport();
+    assert_eq!(viewport[1].trim_end(), "line 26   OVR");
+    assert_eq!(viewport[5].trim_end(), "line 30");
+    tui.stop(TuiStopOptions::default());
+}
+
+#[test]
 fn excludes_a_wide_grapheme_from_before_when_overlay_starts_inside_it() {
     let segments = extract_segments("abcd让EFGH", 5, 9, 11, true);
 

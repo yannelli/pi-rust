@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::debug::DebugDump;
+use super::frame::{FrameLines, changed_range};
 use super::support::{
     BoundedWriter, collect_kitty_image_ids, delete_kitty_images, expand_changed_range_for_kitty_images,
     extract_kitty_image_ids, kitty_image_reserved_rows,
@@ -40,14 +41,14 @@ impl Renderer<'_> {
         move |data: &str| terminal.borrow_mut().write(data)
     }
 
-    fn finish(&mut self, new_lines: Vec<String>) {
+    fn finish(&mut self, new_lines: FrameLines) {
         self.state.previous_kitty_image_ids = collect_kitty_image_ids(&new_lines);
         self.state.previous_lines = new_lines;
         self.state.previous_width = self.width as i64;
         self.state.previous_height = self.height as i64;
     }
 
-    fn full_render(&mut self, new_lines: Vec<String>, clear: bool, cursor_pos: Option<(usize, usize)>) {
+    fn full_render(&mut self, new_lines: FrameLines, clear: bool, cursor_pos: Option<(usize, usize)>) {
         self.inner.state.borrow_mut().full_redraw_count += 1;
         let height = self.height;
         let delete = if clear { delete_kitty_images(&self.state.previous_kitty_image_ids) } else { String::new() };
@@ -92,7 +93,7 @@ impl Renderer<'_> {
     }
 
     /// Renders one frame. Returns the first line that is wider than the terminal, if any.
-    pub fn render(&mut self, new_lines: Vec<String>, cursor_pos: Option<(usize, usize)>) -> Option<Overflow> {
+    pub fn render(&mut self, new_lines: FrameLines, cursor_pos: Option<(usize, usize)>) -> Option<Overflow> {
         let (width, height) = (self.width as i64, self.height as i64);
         let width_changed = self.state.previous_width != 0 && self.state.previous_width != width;
         let height_changed = self.state.previous_height != 0 && self.state.previous_height != height;
@@ -135,16 +136,9 @@ impl Renderer<'_> {
             return None;
         }
 
-        let mut first_changed: Option<usize> = None;
-        let mut last_changed = 0usize;
-        for i in 0..new_len.max(previous_len) {
-            let old = self.state.previous_lines.get(i).map(String::as_str).unwrap_or("");
-            let new = new_lines.get(i).map(String::as_str).unwrap_or("");
-            if old != new {
-                first_changed.get_or_insert(i);
-                last_changed = i;
-            }
-        }
+        let changed = changed_range(&self.state.previous_lines, &new_lines);
+        let mut first_changed = changed.map(|(first, _)| first);
+        let mut last_changed = changed.map_or(0, |(_, last)| last);
         let appended = new_len > previous_len;
         if appended {
             first_changed.get_or_insert(previous_len);
@@ -335,8 +329,10 @@ impl Renderer<'_> {
         }
         let max_line = last_changed.min(self.state.previous_lines.len() - 1);
         let mut ids = BTreeSet::new();
-        for line in self.state.previous_lines.iter().take(max_line + 1).skip(first_changed) {
-            ids.extend(extract_kitty_image_ids(line));
+        for (index, line) in self.state.previous_lines.image_candidates() {
+            if (first_changed..=max_line).contains(&index) {
+                ids.extend(extract_kitty_image_ids(line));
+            }
         }
         delete_kitty_images(&ids)
     }

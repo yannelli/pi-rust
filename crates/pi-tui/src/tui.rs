@@ -12,7 +12,10 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
+#[cfg(test)]
+pub(crate) use composite::SEGMENT_RESET;
 pub use composite::{composite_tui_line, extract_cursor_position, normalize_line_resets, resolve_fake_cursors};
+pub(crate) use composite::{normalize_line_reset, resolve_fake_cursor};
 pub use overlay::{
     OverlayAnchor, OverlayBounds, OverlayHandle, OverlayMargin, OverlayOptions, OverlayUnfocusOptions, SizeValue,
 };

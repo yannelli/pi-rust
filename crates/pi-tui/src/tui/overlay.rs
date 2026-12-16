@@ -231,7 +231,15 @@ impl TuiInner {
     }
 
     /// Composites visible overlays into `lines`, ordered by focus order (higher is on top).
-    pub(crate) fn composite_overlays(&self, lines: Vec<String>, term_width: usize, term_height: usize) -> Vec<String> {
+    /// `lines` are the frame lines from `first_line` on; overlays only cover the last
+    /// `term_height` lines, so the lines above may be left out.
+    pub(crate) fn composite_overlays(
+        &self,
+        lines: Vec<String>,
+        first_line: usize,
+        term_width: usize,
+        term_height: usize,
+    ) -> Vec<String> {
         let stack: Vec<Rc<OverlayEntry>> = self.state.borrow().overlay_stack.clone();
         if stack.is_empty() {
             self.state.borrow_mut().rendered_overlay_layouts.clear();
@@ -245,7 +253,8 @@ impl TuiInner {
         visible.sort_by_key(|e| e.focus_order.get());
         let show_hardware_cursor = self.state.borrow().show_hardware_cursor;
         let mut rendered = Vec::new();
-        let mut min_lines_needed = result.len();
+        let total_lines = first_line + result.len();
+        let mut min_lines_needed = total_lines;
         for entry in visible {
             let layout = resolve_overlay_layout(&entry.options, 0, term_width, term_height);
             let lines = entry.component.borrow_mut().render(layout.width);
@@ -275,12 +284,12 @@ impl TuiInner {
             .collect();
 
         // Pad to the terminal height so overlays get screen-relative positions.
-        let working_height = result.len().max(term_height).max(min_lines_needed);
-        result.resize(working_height, String::new());
+        let working_height = total_lines.max(term_height).max(min_lines_needed);
+        result.resize(working_height.saturating_sub(first_line), String::new());
         let viewport_start = working_height.saturating_sub(term_height);
         for (_, overlay_lines, row, col, width) in &rendered {
             for (i, overlay_line) in overlay_lines.iter().enumerate() {
-                let index = viewport_start + row + i;
+                let Some(index) = (viewport_start + row + i).checked_sub(first_line) else { continue };
                 if index < result.len() {
                     let truncated = if visible_width(overlay_line) > *width {
                         slice_by_column(overlay_line, 0, *width, true)
