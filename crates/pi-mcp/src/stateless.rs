@@ -50,15 +50,23 @@ pub struct InputRequest {
 #[derive(Clone, Debug, PartialEq)]
 pub enum StatelessResult {
     Complete(Value),
-    InputRequired { input_requests: Vec<(String, InputRequest)>, request_state: Option<String> },
+    InputRequired {
+        input_requests: Vec<(String, InputRequest)>,
+        request_state: Option<String>,
+    },
+    /// A result type an MCP extension defines (`upload_required`, say); the whole result, unchecked.
+    Extension {
+        result_type: String,
+        result: Value,
+    },
 }
 
 fn invalid(message: String) -> McpError {
     McpError::invalid(message)
 }
 
-/// Read the `resultType` of a stateless result (wire input). A result without one is complete; unknown
-/// result types are invalid.
+/// Read the `resultType` of a stateless result (wire input). A result without one is complete; other
+/// result types than the base protocol's are left to the caller, which knows the extensions it supports.
 pub fn read_stateless_result(method: &str, value: Value) -> Result<StatelessResult, McpError> {
     let Some(object) = value.as_object() else { return Err(invalid(format!("Invalid MCP {method} result"))) };
     let result_type = object.get("resultType");
@@ -66,10 +74,11 @@ pub fn read_stateless_result(method: &str, value: Value) -> Result<StatelessResu
         None => return Ok(StatelessResult::Complete(value)),
         Some(kind) if kind == "complete" => return Ok(StatelessResult::Complete(value)),
         Some(kind) if kind == "input_required" => {}
-        Some(kind) => {
-            let kind = kind.as_str().map_or_else(|| kind.to_string(), str::to_string);
-            return Err(invalid(format!("Unsupported MCP {method} result type: {kind}")));
+        Some(Value::String(kind)) => {
+            let result_type = kind.clone();
+            return Ok(StatelessResult::Extension { result_type, result: value });
         }
+        Some(kind) => return Err(invalid(format!("Unsupported MCP {method} result type: {kind}"))),
     }
     let input_requests = match object.get("inputRequests") {
         None => None,
@@ -179,8 +188,12 @@ mod tests {
             read_stateless_result("x", json!({ "a": 1 })).unwrap(),
             StatelessResult::Complete(json!({ "a": 1 }))
         );
-        let error = read_stateless_result("tools/list", json!({ "resultType": "task" })).unwrap_err();
-        assert_eq!(error.to_string(), "Unsupported MCP tools/list result type: task");
+        assert_eq!(
+            read_stateless_result("x", json!({ "resultType": "task", "a": 1 })).unwrap(),
+            StatelessResult::Extension { result_type: "task".into(), result: json!({ "resultType": "task", "a": 1 }) }
+        );
+        let error = read_stateless_result("tools/list", json!({ "resultType": 1 })).unwrap_err();
+        assert_eq!(error.to_string(), "Unsupported MCP tools/list result type: 1");
         let error = read_stateless_result("x", json!({ "resultType": "input_required" })).unwrap_err();
         assert_eq!(error.to_string(), "MCP x result requires input but names neither input requests nor request state");
     }

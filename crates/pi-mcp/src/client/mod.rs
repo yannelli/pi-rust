@@ -56,6 +56,12 @@ pub type CloseListener = Arc<dyn Fn() + Send + Sync>;
 /// Answers a request from the server. The token is cancelled by `notifications/cancelled`.
 pub type RequestHandler =
     Arc<dyn Fn(Option<Value>, CancellationToken) -> BoxFuture<'static, Result<Value, McpError>> + Send + Sync>;
+/// Answers a result whose `resultType` an MCP extension defines (`upload_required`, say) and returns the
+/// `requestState` to send the request again with. It gets the whole result, including `resultType`, as
+/// the server sent it (unchecked), and the request's cancellation token. An error fails the request
+/// without sending it again.
+pub type ExtensionResultHandler =
+    Arc<dyn Fn(Value, CancellationToken) -> BoxFuture<'static, Result<String, McpError>> + Send + Sync>;
 
 #[derive(Clone, Debug, Default)]
 pub struct McpClientOptions {
@@ -92,6 +98,9 @@ pub struct RequestOptions {
     /// Overrides the client's timeout. Zero disables it. Progress notifications restart it.
     pub timeout: Option<Duration>,
     pub on_progress: Option<ProgressFn>,
+    /// Answers results of extension result types on the stateless revision. Without it, they fail the
+    /// request.
+    pub on_extension_result: Option<ExtensionResultHandler>,
 }
 
 struct Pending {

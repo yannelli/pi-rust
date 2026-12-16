@@ -109,6 +109,7 @@ struct StatelessOptions {
     protocol: Option<McpProtocolMode>,
     log_level: Option<&'static str>,
     no_headers: bool,
+    capabilities: Option<Value>,
 }
 
 fn client_options() -> McpClientOptions {
@@ -123,6 +124,7 @@ async fn connect_stateless(options: StatelessOptions) -> (McpClient, TestServer,
         roots: Some(vec![Root { uri: "file:///workspace".into(), name: Some("workspace".into()) }]),
         protocol: options.protocol,
         log_level: options.log_level.map(str::to_string),
+        capabilities: options.capabilities.and_then(|value| value.as_object().cloned()).unwrap_or_default(),
         ..client_options()
     });
     client.connect(transport).await.unwrap();
@@ -337,6 +339,139 @@ async fn fails_requests_that_ask_for_input_the_client_does_not_provide_or_that_n
         client.list_tools(RequestOptions::default()).await.unwrap_err().to_string(),
         "Unsupported MCP tools/list result type: task"
     );
+    server.set_result("tools/list", json!({ "resultType": 1, "tools": [] }));
+    assert_eq!(
+        client.list_tools(RequestOptions::default()).await.unwrap_err().to_string(),
+        "Unsupported MCP tools/list result type: 1"
+    );
+    server.set_result("tools/call", json!({ "resultType": "upload_required", "uploads": [], "requestState": "s" }));
+    assert_eq!(
+        call("upload").await.unwrap_err().to_string(),
+        "Unsupported MCP tools/call result type: upload_required"
+    );
+    client.close().await;
+}
+
+#[tokio::test]
+async fn declares_extensions_and_reads_the_servers() {
+    let extensions = json!({ "io.modelcontextprotocol/files": { "upload": {} } });
+    let capabilities = Some(json!({ "extensions": extensions }));
+    let (client, server, _) = connect_stateless(StatelessOptions { capabilities, ..Default::default() }).await;
+    server.set_result("tools/list", json!({ "tools": [] }));
+    client.list_tools(RequestOptions::default()).await.unwrap();
+    let (_, _, params) = requests_of(&server).pop().unwrap();
+    let mut meta = stateless_meta();
+    meta["io.modelcontextprotocol/clientCapabilities"] = json!({ "extensions": extensions, "roots": {} });
+    assert_eq!(params, Some(json!({ "_meta": meta })));
+    client.close().await;
+
+    let (transport, advertising) = create_stateless_server().await;
+    advertising.set_result(
+        "server/discover",
+        json!({
+            "supportedVersions": ["2026-07-28"],
+            "capabilities": { "tools": {}, "extensions": { "io.modelcontextprotocol/files": { "maxInlineBytes": 1024 } } }
+        }),
+    );
+    let discovering =
+        McpClient::new(McpClientOptions { protocol: Some(McpProtocolMode::Stateless), ..client_options() });
+    discovering.connect(transport).await.unwrap();
+    assert_eq!(
+        discovering.server_capabilities().unwrap().0.get("extensions"),
+        Some(&json!({ "io.modelcontextprotocol/files": { "maxInlineBytes": 1024 } }))
+    );
+    discovering.close().await;
+}
+
+fn answering(seen: Arc<Mutex<Vec<Value>>>, request_state: Result<&'static str, &'static str>) -> RequestOptions {
+    RequestOptions {
+        on_extension_result: Some(Arc::new(move |result, _| {
+            seen.lock().unwrap().push(result);
+            Box::pin(async move { request_state.map(str::to_string).map_err(McpError::other) })
+        })),
+        ..RequestOptions::default()
+    }
+}
+
+#[tokio::test]
+async fn answers_extension_results_with_on_extension_result_and_sends_the_same_request_again() {
+    let (client, server, sent) = connect_stateless(StatelessOptions::default()).await;
+    server.set_result(
+        "tools/list",
+        json!({ "tools": [
+            { "name": "save", "inputSchema": { "type": "object", "properties": { "folder": { "type": "string", "x-mcp-header": "Folder" } } } }
+        ] }),
+    );
+    client.list_tools(RequestOptions::default()).await.unwrap();
+    let upload =
+        json!({ "resultType": "upload_required", "uploads": [{ "fileId": "f1" }], "requestState": "uploaded" });
+    let first = upload.clone();
+    server.set_handler("tools/call", move |params| {
+        let first = first.clone();
+        async move {
+            Ok(match params.unwrap_or_default().get("requestState").and_then(Value::as_str) {
+                None => first,
+                // A later round of the same request may still ask for input.
+                Some("uploaded") => json!({
+                    "resultType": "input_required",
+                    "inputRequests": { "roots": { "method": "roots/list" } },
+                    "requestState": "r"
+                }),
+                Some(_) => json!({ "content": [{ "type": "text", "text": "saved" }] }),
+            })
+        }
+    });
+    let args = json!({ "folder": "docs", "file": { "id": "f1", "mimeType": "text/plain", "size": 3 } });
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let result = client.call_tool("save", Some(args.clone()), answering(seen.clone(), Ok("uploaded"))).await.unwrap();
+    assert_eq!(serde_json::to_value(&result).unwrap()["content"], json!([{ "type": "text", "text": "saved" }]));
+    assert_eq!(*seen.lock().unwrap(), [upload]);
+
+    let calls: Vec<_> = requests_of(&server).into_iter().filter(|(_, method, _)| method == "tools/call").collect();
+    let params: Vec<Option<Value>> = calls.iter().map(|(_, _, params)| params.clone()).collect();
+    assert_eq!(
+        params,
+        [
+            Some(json!({ "name": "save", "arguments": args, "_meta": stateless_meta() })),
+            Some(json!({ "name": "save", "arguments": args, "requestState": "uploaded", "_meta": stateless_meta() })),
+            Some(json!({
+                "name": "save",
+                "arguments": args,
+                "inputResponses": { "roots": { "roots": [{ "uri": "file:///workspace", "name": "workspace" }] } },
+                "requestState": "r",
+                "_meta": stateless_meta()
+            })),
+        ]
+    );
+    let ids: std::collections::HashSet<String> = calls.iter().map(|(id, _, _)| id.to_string()).collect();
+    assert_eq!(ids.len(), 3);
+    let sent = sent.lock().unwrap().clone();
+    let last: Vec<_> = sent[sent.len() - 3..].iter().map(|(_, headers)| headers.clone()).collect();
+    assert_eq!(last, vec![headers(&[("Mcp-Param-Folder", "docs")]); 3]);
+    client.close().await;
+}
+
+#[tokio::test]
+async fn does_not_send_the_request_again_when_the_handler_fails_or_the_next_attempt_does() {
+    let (client, server, _) = connect_stateless(StatelessOptions::default()).await;
+    server.set_handler("tools/call", |params| async move {
+        if params.unwrap_or_default().get("requestState").is_none() {
+            return Ok(json!({ "resultType": "upload_required", "uploads": [], "requestState": "s" }));
+        }
+        std::future::pending().await
+    });
+    let tool_calls = || methods_of(&server).iter().filter(|method| *method == "tools/call").count();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let error = client.call_tool("save", Some(json!({})), answering(seen.clone(), Err("upload failed"))).await;
+    assert_eq!(error.unwrap_err().to_string(), "upload failed");
+    assert_eq!(tool_calls(), 1);
+
+    // The outcome of an attempt that gets no answer is unknown: the tool may have run.
+    let options = RequestOptions { timeout: Some(Duration::from_millis(20)), ..answering(seen, Ok("s")) };
+    let error = client.call_tool("save", Some(json!({})), options).await.unwrap_err();
+    assert!(matches!(error, McpError::Timeout(_)), "{error:?}");
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert_eq!(tool_calls(), 3);
     client.close().await;
 }
 
