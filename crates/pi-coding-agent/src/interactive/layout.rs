@@ -16,6 +16,7 @@ use pi_tui::{
     TuiMode as RendererMode, TuiOptions, VStack, WheelScrollLines, component,
 };
 
+use super::components::fullscreen_chat::FullscreenChat;
 use super::mode::InteractiveMode;
 use crate::interactive_components::key_display_text;
 use crate::settings::SettingsManager;
@@ -51,15 +52,17 @@ fn entry(child: ComponentRef, options: StackEntryOptions) -> StackChild {
 impl Layout {
     pub fn new(editor: Rc<RefCell<Container>>, settings: &SettingsManager) -> Self {
         let (header, loaded_resources, chat) = (shared_container(), shared_container(), shared_container());
-        let mut document = Container::new();
-        document.add_child(header.clone());
-        document.add_child(loaded_resources.clone());
-        document.add_child(chat.clone());
-        let document = Rc::new(RefCell::new(document));
+        let document = shared_container();
+        let fullscreen = shared_container();
+        for container in [&document, &fullscreen] {
+            container.borrow_mut().add_child(header.clone());
+            container.borrow_mut().add_child(loaded_resources.clone());
+        }
+        document.borrow_mut().add_child(chat.clone());
         let (pending, status, footer) = (shared_container(), shared_container(), shared_container());
         let (widgets_above, widgets_below) = (shared_container(), shared_container());
         let transcript = ScrollView::new(
-            document.clone(),
+            fullscreen.clone(),
             ScrollViewOptions {
                 follow: ScrollFollow::End,
                 primary: true,
@@ -71,6 +74,7 @@ impl Layout {
             },
         );
         let transcript_handle = transcript.handle();
+        fullscreen.borrow_mut().add_child(component(FullscreenChat::new(chat.clone(), transcript_handle.clone())));
         let dock_options =
             |min_size| StackEntryOptions { shrink: Some(1), min_size: Some(min_size), ..Default::default() };
         let dock = VStack::new(

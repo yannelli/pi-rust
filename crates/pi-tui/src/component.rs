@@ -309,6 +309,12 @@ impl Container {
         render_children_chunks(&self.children, width, &mut self.mouse_layout, out);
     }
 
+    /// Draws each child with `render` and records the returned height for mouse hit testing.
+    /// Use this when a view can reuse a child's measured lines instead of rendering it again.
+    pub fn render_children_with(&mut self, width: usize, render: impl FnMut(&mut dyn Component) -> usize) {
+        layout_children(&self.children, width, &mut self.mouse_layout, render);
+    }
+
     /// Container mouse dispatch: finds the child under the pointer and forwards the event.
     pub fn handle_children_mouse(&mut self, event: &TuiMouseEvent) -> Option<MouseResponse> {
         dispatch_children_mouse(&self.children, self.mouse_layout.as_ref(), event).map(MouseResponse::Forwarded)
@@ -346,6 +352,19 @@ pub fn render_children_chunks(
     mouse_layout: &mut MouseLayout,
     out: &mut LineChunks,
 ) {
+    layout_children(children, width, mouse_layout, |child| {
+        let start = out.len();
+        child.render_chunks(width, out);
+        chunks_len(&out[start..])
+    });
+}
+
+fn layout_children(
+    children: &[ComponentRef],
+    width: usize,
+    mouse_layout: &mut MouseLayout,
+    mut render: impl FnMut(&mut dyn Component) -> usize,
+) {
     let mut heights = match mouse_layout.take() {
         Some((_, mut heights)) => {
             heights.clear();
@@ -354,9 +373,8 @@ pub fn render_children_chunks(
         None => Vec::with_capacity(children.len()),
     };
     for child in children {
-        let start = out.len();
-        child.borrow_mut().render_chunks(width, out);
-        heights.push((child.clone(), chunks_len(&out[start..])));
+        let height = render(&mut *child.borrow_mut());
+        heights.push((child.clone(), height));
     }
     *mouse_layout = Some((width, heights));
 }

@@ -20,6 +20,8 @@ use pi_tui::{
 use serde_json::Value;
 
 use super::expanded_result::ExpandedResult;
+use super::fullscreen_chat::RowCache;
+use crate::extensions::JsComponent;
 use crate::interactive::renderers::{
     RendererState, ToolRenderContext, ToolRenderer, ToolResultExpander, ToolResultView, format_tool_call_with_args,
     get_text_output, more_lines_hint, text,
@@ -84,12 +86,23 @@ pub struct ToolExecutionComponent {
     images: Vec<ImageEntry>,
     /// Set by the render context's `invalidate`, consumed on the next render.
     dirty: Arc<AtomicBool>,
+    row_cache: RowCache,
+    cacheable: bool,
     clicked: Rc<Cell<bool>>,
     has_result: Rc<Cell<bool>>,
     /// Draws the expanded body of a final result when an extension claims it.
     expander: Option<Rc<dyn ToolResultExpander>>,
     /// First line in view of the expanded body; back to 0 on collapse.
     expanded_offset: Rc<Cell<usize>>,
+}
+
+// Arbitrary JS components can change on a plain TUI redraw without invalidating the tool.
+fn can_cache(component: &ComponentRef) -> bool {
+    let component = component.borrow();
+    let Some(js) = component.as_any().downcast_ref::<JsComponent>() else { return true };
+    js.js()
+        .blocking_get("__piInvalidatesTool")
+        .is_ok_and(|value| value.as_json().and_then(Value::as_bool) == Some(true))
 }
 
 fn bg(token: ThemeBg) -> StyleFn {
@@ -136,6 +149,8 @@ impl ToolExecutionComponent {
             self_height: Cell::new(0),
             images: Vec::new(),
             dirty,
+            row_cache: RowCache::default(),
+            cacheable: false,
             clicked: Rc::default(),
             has_result: Rc::default(),
             expander: None,
@@ -292,7 +307,16 @@ impl ToolExecutionComponent {
         }
     }
 
+    pub(super) fn row_cache(&mut self) -> Option<&mut RowCache> {
+        if !self.cacheable || self.args_pending || self.dirty.load(Ordering::Relaxed) {
+            return None;
+        }
+        Some(&mut self.row_cache)
+    }
+
     fn update_display(&mut self) {
+        self.row_cache.clear();
+        self.cacheable = !(self.is_partial || self.expanded && self.expander.is_some());
         self.args_pending = false;
         let background = match &self.result {
             _ if self.is_partial => bg(ThemeBg::ToolPendingBg),
@@ -324,6 +348,7 @@ impl ToolExecutionComponent {
                     call = renderer.render_call(&mut self.context(&mut state, &args, &cwd));
                 }
                 self.state = state;
+                self.cacheable = self.cacheable && can_cache(&call) && result.as_ref().is_none_or(can_cache);
                 let call = self.region(call);
                 let result = result.map(|result| self.region(result));
                 if renderer.self_shell() {
@@ -432,6 +457,7 @@ impl Component for ToolExecutionComponent {
     }
 
     fn handle_mouse(&mut self, event: &TuiMouseEvent) -> Option<MouseResponse> {
+        self.row_cache.clear();
         if self.is_self_shell() {
             let height = self.self_height.get() as i32;
             if event.y <= 0 || event.y > height {

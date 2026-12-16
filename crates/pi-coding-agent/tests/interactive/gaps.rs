@@ -160,6 +160,42 @@ async fn a_self_framed_tool_renderer_draws_without_the_box() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fullscreen_keeps_dynamic_extension_tools_live_outside_the_viewport() {
+    local(async {
+        let extension = r#"import { Type } from "typebox";
+export default function (pi) {
+    let draws = 0;
+    pi.registerTool({
+        name: "live", label: "Live", description: "Live row", parameters: Type.Object({}), renderShell: "self",
+        renderCall: () => ({ render: () => Array(1 + draws++ % 2).fill("LIVE-ROW") }),
+        async execute() { return { content: [{ type: "text", text: "done" }], details: {} }; },
+    });
+}"#;
+        let responses = vec![
+            FauxResponse::tool_call("call-1", "live", json!({})),
+            FauxResponse::text(format!("{}end of reply", "line\n".repeat(100))),
+        ];
+        let ui = start(Options {
+            responses,
+            files: vec![(".pi/extensions/live.ts", extension)],
+            tui_mode: pi_coding_agent::settings::schema::TuiMode::Fullscreen,
+            ..Options::default()
+        })
+        .await;
+        ui.submit("draw").await;
+        ui.wait_for("end of reply").await;
+        assert!(!ui.screen().contains("LIVE-ROW"));
+        let tui = ui.mode.tui();
+        let top = || {
+            tui.render_now(false).unwrap();
+            tui.viewport_top()
+        };
+        assert_eq!(top().abs_diff(top()), 1, "follow-end tracks the offscreen tool's changing height");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn import_of_a_session_whose_folder_is_gone_offers_the_current_folder() {
     local(async {
         let ui = start(Options::default()).await;

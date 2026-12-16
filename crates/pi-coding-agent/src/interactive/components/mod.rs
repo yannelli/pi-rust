@@ -7,6 +7,7 @@ pub mod custom_editor;
 pub mod diff;
 pub mod expanded_result;
 pub mod footer;
+pub(super) mod fullscreen_chat;
 pub mod messages;
 pub mod pi_logo;
 pub mod status_indicator;
