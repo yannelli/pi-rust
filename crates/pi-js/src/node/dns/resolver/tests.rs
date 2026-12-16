@@ -66,21 +66,35 @@ async fn udp_server(handler: Handler) -> (SocketAddr, Arc<AtomicUsize>) {
     serve_udp(UdpSocket::bind("127.0.0.1:0").await.unwrap(), handler)
 }
 
-/// [`udp_server`] plus a TCP listener on the same port. TCP picks the port, since on Windows a
-/// free UDP port can sit in a TCP range Hyper-V reserves. Like `bindPair` in `dns_server.cjs`.
+/// [`udp_server`] plus a TCP listener on the same port. On Windows a free port of one protocol
+/// can sit in a range the other reserves (Hyper-V), and TCP hands out ports in sequence, so a
+/// run of them can share one range. Attempts alternate which protocol picks the port. Like
+/// `bindPair` in `dns_server.cjs`.
 async fn udp_and_tcp_server(handler: Handler) -> (SocketAddr, Arc<AtomicUsize>, TcpListener) {
-    let mut attempt = 0;
-    loop {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        match UdpSocket::bind(listener.local_addr().unwrap()).await {
-            Ok(socket) => {
+    let mut last = None;
+    for attempt in 0..40 {
+        let pair = if attempt % 2 == 0 { tcp_first().await } else { udp_first().await };
+        match pair {
+            Ok((listener, socket)) => {
                 let (address, hits) = serve_udp(socket, handler);
                 return (address, hits, listener);
             }
-            Err(error) if attempt == 20 => panic!("no port free for both UDP and TCP: {error}"),
-            Err(_) => attempt += 1,
+            Err(error) => last = Some(error),
         }
     }
+    panic!("no port free for both UDP and TCP: {last:?}");
+}
+
+async fn tcp_first() -> std::io::Result<(TcpListener, UdpSocket)> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let socket = UdpSocket::bind(listener.local_addr()?).await?;
+    Ok((listener, socket))
+}
+
+async fn udp_first() -> std::io::Result<(TcpListener, UdpSocket)> {
+    let socket = UdpSocket::bind("127.0.0.1:0").await?;
+    let listener = TcpListener::bind(socket.local_addr()?).await?;
+    Ok((listener, socket))
 }
 
 fn serve_udp(socket: UdpSocket, handler: Handler) -> (SocketAddr, Arc<AtomicUsize>) {
