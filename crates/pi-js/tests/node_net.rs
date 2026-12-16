@@ -51,9 +51,11 @@ server.close();
 await once(server, "close");
 out.closed = [server.listening, server.address()];
 mark("refused");
-const refusedClient = net.connect(port, "127.0.0.1");
+// Not the port just closed: a parallel test can bind that one. Port 1 is outside every ephemeral range.
+const REFUSED_PORT = 1;
+const refusedClient = net.connect(REFUSED_PORT, "127.0.0.1");
 const refusedError = await once(refusedClient, "error");
-out.refused = [refusedError.code, refusedError.syscall, refusedError.address, refusedError.message === `connect ECONNREFUSED 127.0.0.1:${port}`];
+out.refused = [refusedError.code, refusedError.syscall, refusedError.address, refusedError.message === `connect ECONNREFUSED 127.0.0.1:${REFUSED_PORT}`];
 const dir = require("fs").mkdtempSync(require("path").join(require("os").tmpdir(), "pi-net-"));
 const path = process.platform === "win32" ? `\\\\.\\pipe\\pi-net-${process.pid}` : require("path").join(dir, "echo.sock");
 mark("pipe");
