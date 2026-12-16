@@ -14,6 +14,7 @@ use pi_tui::{
 };
 
 use super::RenderOptions;
+use super::fullscreen_chat::RowCache;
 use crate::extension_ui::ChatStyle;
 use crate::markdown_transform::{MarkdownMessageType, MessageMeta, create_markdown_transform};
 use crate::theme::{ThemeBg, ThemeColor, theme};
@@ -114,6 +115,7 @@ pub struct UserMessageComponent {
     /// The prefixed lines marked as one OSC 133 zone, and whether they carry the prefix.
     zone: ChunkMemo,
     zone_prefixed: bool,
+    pub(super) row_cache: RowCache,
 }
 
 impl UserMessageComponent {
@@ -147,6 +149,7 @@ impl UserMessageComponent {
             style: options.chat_style.clone(),
             zone: ChunkMemo::default(),
             zone_prefixed: false,
+            row_cache: RowCache::default(),
         }
     }
 
@@ -181,6 +184,7 @@ impl Component for UserMessageComponent {
     }
 
     fn invalidate(&mut self) {
+        self.row_cache.clear();
         self.zone.clear();
         self.markdown.invalidate();
     }
@@ -202,6 +206,7 @@ pub struct AssistantMessageComponent {
     thinking_runs: usize,
     /// A thinking run clicked during mouse dispatch, applied once dispatch returns.
     pending_toggle: Rc<Cell<Option<(usize, bool)>>>,
+    pub(super) row_cache: RowCache,
     /// The content lines marked as one OSC 133 zone.
     zone: ChunkMemo,
 }
@@ -237,6 +242,7 @@ impl AssistantMessageComponent {
             overrides: HashMap::new(),
             thinking_runs: 0,
             pending_toggle: Rc::default(),
+            row_cache: RowCache::default(),
             zone: ChunkMemo::default(),
         };
         if let Some(message) = message {
@@ -299,6 +305,7 @@ impl AssistantMessageComponent {
     }
 
     pub fn update_content(&mut self, message: &AssistantMessage, is_streaming: bool) {
+        self.row_cache.clear();
         self.is_streaming = is_streaming;
         self.content.clear();
         // Spacers go in right before the next visible block: one before the first, and one after

@@ -93,6 +93,8 @@ function remoteComponent(state, method) {
 
 	return {
 		[NATIVE]: method,
+		// Native tool replies and timed refreshes call context.invalidate for this row.
+		__piInvalidatesTool: method.startsWith("render.tool"),
 		/** New inputs: later frames fetch again; the old lines stay until the new ones arrive. */
 		update(next, onRedraw) {
 			if (onRedraw) redraw = onRedraw;
