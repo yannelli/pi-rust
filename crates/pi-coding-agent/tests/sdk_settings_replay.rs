@@ -210,8 +210,9 @@ async fn directory_settings_error_matches_real_node() {
     let path = root.path().join("settings.json");
     std::fs::create_dir(&path).unwrap();
     let node = std::env::var_os("PI_NODE_PATH").unwrap_or_else(|| "node".into());
+    // Only a hang guard: a cold `node` start on a loaded Windows runner has taken over 15s.
     let output = tokio::time::timeout(
-        std::time::Duration::from_secs(15),
+        std::time::Duration::from_secs(60),
         tokio::process::Command::new(node)
             .args(["-e", "try { require('node:fs').readFileSync(process.argv[1], 'utf8'); } catch (e) { process.stdout.write(e.message); }"])
             .arg(&path)
