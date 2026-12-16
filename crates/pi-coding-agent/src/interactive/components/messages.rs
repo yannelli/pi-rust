@@ -111,6 +111,9 @@ pub struct UserMessageComponent {
     markdown: Markdown,
     pad: usize,
     style: ChatStyle,
+    /// The prefixed lines marked as one OSC 133 zone, and whether they carry the prefix.
+    zone: ChunkMemo,
+    zone_prefixed: bool,
 }
 
 impl UserMessageComponent {
@@ -138,26 +141,47 @@ impl UserMessageComponent {
         };
         let markdown =
             Markdown::new(text, options.output_pad, 1, options.markdown_theme.clone(), Some(style), markdown_options);
-        Self { markdown, pad: options.output_pad, style: options.chat_style.clone() }
+        Self {
+            markdown,
+            pad: options.output_pad,
+            style: options.chat_style.clone(),
+            zone: ChunkMemo::default(),
+            zone_prefixed: false,
+        }
     }
 
     pub fn set_chat_style(&mut self, style: ChatStyle) {
         self.style = style;
-        self.markdown.invalidate();
+        self.invalidate();
     }
 }
 
 impl Component for UserMessageComponent {
     fn render(&mut self, width: usize) -> Vec<String> {
+        let mut chunks = Vec::new();
+        self.render_chunks(width, &mut chunks);
+        flatten_chunks(chunks)
+    }
+
+    fn render_chunks(&mut self, width: usize, out: &mut LineChunks) {
         let prefix = self.style.user_prefix.as_deref().unwrap_or_default();
         let prefix_width = pi_tui::visible_width(prefix);
-        if prefix.is_empty() || width <= prefix_width + self.pad + 1 {
-            return mark_zone(self.markdown.render(width));
+        let prefixed = !prefix.is_empty() && width > prefix_width + self.pad + 1;
+        if prefixed != self.zone_prefixed {
+            self.zone.clear();
+            self.zone_prefixed = prefixed;
         }
-        mark_zone(prefix_lines(self.markdown.render(width - prefix_width), prefix, self.pad))
+        let mut child = Vec::with_capacity(1);
+        self.markdown.render_chunks(if prefixed { width - prefix_width } else { width }, &mut child);
+        let pad = self.pad;
+        out.push(self.zone.get(child, |chunks| {
+            let lines = flatten_chunks(chunks.to_vec());
+            mark_zone(if prefixed { prefix_lines(lines, prefix, pad) } else { lines })
+        }));
     }
 
     fn invalidate(&mut self) {
+        self.zone.clear();
         self.markdown.invalidate();
     }
 }
