@@ -156,16 +156,26 @@ mod tests {
         assert_eq!(sign_in_url("INFO Could not open a browser automatically"), None);
     }
 
+    /// A server script that starts a child and writes its pid. A separate process writes it, so no
+    /// descriptor of this process can keep it open for writing while another test thread forks
+    /// (which fails `exec` with ETXTBSY).
+    #[cfg(unix)]
+    fn fake_server(dir: &Path) -> std::path::PathBuf {
+        let path = dir.join("agy_acp_server");
+        let write =
+            "printf '#!/bin/sh\\nsleep 300 &\\necho $! > grandchild.pid\\nwait\\n' > \"$1\" && chmod 755 \"$1\"";
+        let status = std::process::Command::new("/bin/sh").args(["-c", write, "sh"]).arg(&path).status().unwrap();
+        assert!(status.success());
+        path
+    }
+
     /// The server and a process it started have both ended, and the server is reaped, after `shutdown`.
     #[cfg(unix)]
     #[tokio::test]
     async fn shutdown_stops_the_server_and_its_process_group() {
-        use std::os::unix::fs::PermissionsExt;
         use std::time::Duration;
         let dir = tempfile::tempdir().unwrap();
-        let binary = dir.path().join("agy_acp_server");
-        std::fs::write(&binary, "#!/bin/sh\nsleep 300 &\necho $! > grandchild.pid\nwait\n").unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let binary = fake_server(dir.path());
         let mut server = spawn(&binary, dir.path()).unwrap();
         let leader = i32::try_from(server.child.id().unwrap()).unwrap();
         let pid_file = dir.path().join("grandchild.pid");
@@ -193,12 +203,9 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn dropping_a_server_stops_its_process_group() {
-        use std::os::unix::fs::PermissionsExt;
         use std::time::Duration;
         let dir = tempfile::tempdir().unwrap();
-        let binary = dir.path().join("agy_acp_server");
-        std::fs::write(&binary, "#!/bin/sh\nsleep 300 &\necho $! > grandchild.pid\nwait\n").unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let binary = fake_server(dir.path());
         let server = spawn(&binary, dir.path()).unwrap();
         let pid_file = dir.path().join("grandchild.pid");
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
