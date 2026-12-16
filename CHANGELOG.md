@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.59] - 2026-12-15
+
+### Changed
+
+- **js:** move host reply payloads into Node wire frames ([2559cc9](https://github.com/yannelli/pi-rust/commit/2559cc9ee7d9abb23035fa57bd25aa36ce96ca93))
+
 ## [0.12.58] - 2026-12-15
 
 ### Fixed
