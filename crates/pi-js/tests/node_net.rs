@@ -51,6 +51,8 @@ server.close();
 await once(server, "close");
 out.closed = [server.listening, server.address()];
 mark("refused");
+// Not the port just closed: a parallel test can bind that one. Port 1 is outside every ephemeral range.
+const REFUSED_PORT = 1;
 const refusedClient = net.connect(REFUSED_PORT, "127.0.0.1");
 const refusedError = await once(refusedClient, "error");
 out.refused = [refusedError.code, refusedError.syscall, refusedError.address, refusedError.message === `connect ECONNREFUSED 127.0.0.1:${REFUSED_PORT}`];
@@ -105,11 +107,7 @@ const NET_EXPECTED: &str = r##"{"listening":[true,"IPv4","127.0.0.1","number"],"
 async fn net_matches_node() {
     let (_dir, root) = tempdir();
     let (runtime, capture) = runtime(&root);
-    // A port that was closed can be taken by a parallel test; a bound socket that never listens always refuses.
-    let refused = tokio::net::TcpSocket::new_v4().unwrap();
-    refused.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-    let script = NET_SCRIPT.replace("REFUSED_PORT", &refused.local_addr().unwrap().port().to_string());
-    let mut actual = run_cjs_within(&runtime, &root, &script, 120).await;
+    let mut actual = run_cjs_within(&runtime, &root, NET_SCRIPT, 120).await;
     let port = actual["inUse"][3].clone();
     let message = actual["inUse"][2].as_str().unwrap().replace(&format!(":{port}"), ":PORT");
     actual["inUse"][2] = message.into();
