@@ -18,18 +18,31 @@ fn entry_json(entry: &crate::session::Entry) -> Value {
     Value::Object(entry.raw().clone())
 }
 
+/// pi-rust: the tree as flat nodes with child indexes, which `context.js` links into upstream's
+/// nested `getTree()`. A nested reply is as deep as the session is long, and building, writing
+/// and dropping it recursed once per level: quadratic time, then a stack overflow.
 fn tree_json(manager: &SessionManager) -> Value {
     let tree = manager.get_tree();
-    fn node(tree: &crate::session::SessionTree<'_>, index: usize) -> Value {
-        let current = tree.node(index);
-        let children: Vec<Value> = current.children.iter().map(|child| node(tree, *child)).collect();
-        let mut value = json!({"entry": entry_json(current.entry), "children": children});
-        if let Some(label) = &current.label {
-            value["label"] = json!(label);
-        }
-        value
-    }
-    tree.roots.iter().map(|root| node(&tree, *root)).collect()
+    let nodes: Value = tree
+        .nodes
+        .iter()
+        .map(|node| {
+            let mut value = Map::new();
+            value.insert("entry".into(), entry_json(node.entry));
+            value.insert("children".into(), json!(node.children));
+            if let Some(label) = &node.label {
+                value.insert("label".into(), json!(label));
+            }
+            if let Some(timestamp) = &node.label_timestamp {
+                value.insert("labelTimestamp".into(), json!(timestamp));
+            }
+            Value::Object(value)
+        })
+        .collect();
+    let mut reply = Map::new();
+    reply.insert("nodes".into(), nodes);
+    reply.insert("roots".into(), json!(tree.roots));
+    Value::Object(reply)
 }
 
 fn read_session(session: &AgentSession, method: &str, args: &Args) -> Result<Value, JsError> {

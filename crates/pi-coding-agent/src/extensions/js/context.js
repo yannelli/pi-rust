@@ -93,6 +93,16 @@ export function boundaryContext(plan) {
 	return { contextEntries, contextMessages, llmMessages, pendingMessages: plan.pendingMessages, canContinue: plan.canContinue };
 }
 
+/** pi-rust: upstream's nested `getTree()` from the flat nodes Rust sends, linked without recursion. */
+function linkTree(flat) {
+	if (!flat) return [];
+	const nodes = flat.nodes.map(({ entry, label, labelTimestamp }) => ({ entry, children: [], label, labelTimestamp }));
+	flat.nodes.forEach(({ children }, index) => {
+		for (const child of children) nodes[index].children.push(nodes[child]);
+	});
+	return flat.roots.map((index) => nodes[index]);
+}
+
 /** The session tree and its concrete manager's custom-entry writer. */
 export function createSessionManagerView(target, assertActive) {
 	const read = (method, ...args) => optional(call("session.read", target, method, ...args));
@@ -115,7 +125,7 @@ export function createSessionManagerView(target, assertActive) {
 		buildSessionContext: () => read("buildSessionContext"),
 		getHeader: () => read("getHeader") ?? null,
 		getEntries: () => (target === 0 ? ownSessionEntries().slice() : (read("getEntries") ?? [])),
-		getTree: () => read("getTree") ?? [],
+		getTree: () => linkTree(read("getTree")),
 		getSessionName: () => read("getSessionName"),
 	};
 }
