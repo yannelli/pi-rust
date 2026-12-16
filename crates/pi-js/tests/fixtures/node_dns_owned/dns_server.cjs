@@ -92,21 +92,34 @@ function serveTcp(socket, server, respond) {
 // port can fall in a TCP range that Hyper-V or WSL reserves (listen EACCES).
 async function bindPair(onConnection, host) {
   const type = host.includes(":") ? "udp6" : "udp4";
+  const listen = (tcp, port) =>
+    new Promise((resolve) => {
+      tcp.once("error", resolve);
+      tcp.listen(port, host, () => (tcp.removeAllListeners("error"), resolve(null)));
+    });
+  const bind = (udp, port) =>
+    new Promise((resolve) => {
+      udp.once("error", resolve);
+      udp.bind(port, host, () => (udp.removeAllListeners("error"), resolve(null)));
+    });
+  const close = (tcp, udp) =>
+    Promise.all([new Promise((resolve) => (tcp.listening ? tcp.close(resolve) : resolve())), new Promise((resolve) => {
+      try { udp.close(resolve); } catch { resolve(); }
+    })]);
+  // On Windows a free port of one protocol can sit in a range the other reserves (Hyper-V), and
+  // TCP hands out ports in sequence, so attempts alternate which protocol picks the port.
   for (let attempt = 0; ; attempt++) {
     const tcp = net.createServer(onConnection);
-    await new Promise((resolve, reject) => {
-      tcp.once("error", reject);
-      tcp.listen(0, host, () => (tcp.off("error", reject), resolve()));
-    });
-    const port = tcp.address().port;
     const udp = dgram.createSocket(type);
-    const bound = await new Promise((resolve) => {
-      udp.once("error", (error) => resolve(error));
-      udp.bind(port, host, () => resolve(null));
-    });
-    if (!bound) return [tcp, udp, port];
-    if (attempt === 20) throw bound;
-    await new Promise((resolve) => tcp.close(resolve));
+    let failed;
+    if (attempt % 2 === 0) {
+      failed = (await listen(tcp, 0)) ?? (await bind(udp, tcp.address().port));
+    } else {
+      failed = (await bind(udp, 0)) ?? (await listen(tcp, udp.address().port));
+    }
+    if (!failed) return [tcp, udp, tcp.address().port];
+    if (attempt === 39) throw failed;
+    await close(tcp, udp);
   }
 }
 
