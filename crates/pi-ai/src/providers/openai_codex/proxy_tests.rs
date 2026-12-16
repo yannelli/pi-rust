@@ -97,8 +97,11 @@ async fn proxy(mode: Mode) -> (String, Arc<Mutex<Seen>>) {
     (address, seen)
 }
 
+/// Scoped proxy variables. `NO_PROXY` defaults to a host no test uses, so the machine's own `NO_PROXY` never applies.
 fn env(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-    pairs.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect()
+    let mut vars = BTreeMap::from([("NO_PROXY".to_string(), "proxy-tests.invalid".to_string())]);
+    vars.extend(pairs.iter().map(|(key, value)| (key.to_string(), value.to_string())));
+    vars
 }
 
 async fn acquire(target: &str, env: &BTreeMap<String, String>, timeout_ms: u64) -> Result<(), String> {

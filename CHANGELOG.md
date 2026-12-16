@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.63] - 2026-12-16
+
+### Changed
+
+- **tui:** reuse offscreen chat rows in fullscreen mode ([325801b](https://github.com/yannelli/pi-rust/commit/325801bc413add8178ae6a47c8366ec8a77a6166))
+
 ## [0.12.62] - 2026-12-16
 
 ### Added
