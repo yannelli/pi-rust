@@ -2,6 +2,13 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.61] - 2026-12-15
+
+### Changed
+
+- **coding-agent:** memoize the zone-marked lines of user messages ([7350b42](https://github.com/yannelli/pi-rust/commit/7350b4272f9be1fab4066645b962fc7b53950b14))
+- **tui:** reuse prepared lines of unchanged chunks in main-screen frames ([5ae8678](https://github.com/yannelli/pi-rust/commit/5ae8678fbee8cf140d409dd4a9bd1d5f7ab178d9))
+
 ## [0.12.60] - 2026-12-15
 
 ### Fixed
