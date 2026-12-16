@@ -202,7 +202,7 @@ pub(crate) fn do_render(inner: &TuiInner) -> Result<(), TuiError> {
     let mut screen = resolve_fake_cursors(stripped, show_hardware_cursor);
     screen = compose::apply_search_highlights(inner, screen, &layout);
     screen = compose::composite_scroll_to_end_indicator(inner, screen, &layout, width);
-    screen = inner.composite_overlays(screen, width, height);
+    screen = inner.composite_overlays(screen, 0, width, height);
     if screen.len() > height {
         screen.drain(..screen.len() - height);
     }

@@ -1,5 +1,6 @@
 //! `PI_TUI_DEBUG_REDRAW` and `PI_TUI_DEBUG` logging for the main-screen renderer.
 
+use super::frame::FrameLines;
 use super::render::Renderer;
 use crate::debug_log;
 
@@ -32,13 +33,13 @@ impl Renderer<'_> {
     }
 
     /// Writes one differential render to `<temp>/tui/render-*.log` when `PI_TUI_DEBUG=1`.
-    pub(super) fn write_debug_dump(&self, new_lines: &[String], dump: DebugDump) {
+    pub(super) fn write_debug_dump(&self, new_lines: &FrameLines, dump: DebugDump) {
         if self.inner.env.var("PI_TUI_DEBUG").as_deref() != Some("1") {
             return;
         }
         let dir = std::env::temp_dir().join("tui");
         let path = dir.join(format!("render-{}-{}.log", debug_log::epoch_millis(), std::process::id()));
-        let json = |lines: &[String]| serde_json::to_string_pretty(lines).unwrap_or_default();
+        let json = |lines: &FrameLines| serde_json::to_string_pretty(&lines.to_vec()).unwrap_or_default();
         let cursor = match dump.cursor_pos {
             Some((row, col)) => format!("{{\"row\":{row},\"col\":{col}}}"),
             None => "null".to_string(),

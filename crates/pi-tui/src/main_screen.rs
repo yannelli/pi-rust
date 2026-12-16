@@ -2,12 +2,16 @@
 //! (upstream `TuiMainScreen`).
 
 mod debug;
+mod frame;
 mod render;
 mod support;
 
 use std::collections::BTreeSet;
 
+use frame::{FrameLines, PreparedChunks};
+
 use crate::debug_log;
+use crate::line_chunks::chunks_len;
 use crate::terminal_image::is_image_line;
 use crate::tui::{
     Screen, TuiError, TuiInner, TuiStopOptions, extract_cursor_position, normalize_line_resets, resolve_fake_cursors,
@@ -28,7 +32,8 @@ pub struct TuiMainScreenRenderState {
 
 #[derive(Default)]
 pub(crate) struct MainScreenState {
-    previous_lines: Vec<String>,
+    previous_lines: FrameLines,
+    prepared: PreparedChunks,
     previous_kitty_image_ids: BTreeSet<u32>,
     /// Zero before the first render, -1 after a forced reset.
     previous_width: i64,
@@ -42,7 +47,7 @@ pub(crate) struct MainScreenState {
 impl MainScreenState {
     pub fn capture(&self) -> TuiMainScreenRenderState {
         TuiMainScreenRenderState {
-            previous_lines: self.previous_lines.clone(),
+            previous_lines: self.previous_lines.to_vec(),
             previous_width: self.previous_width,
             previous_height: self.previous_height,
             cursor_row: self.cursor_row,
@@ -53,11 +58,13 @@ impl MainScreenState {
     }
 
     pub fn restore(&mut self, state: TuiMainScreenRenderState) {
-        self.previous_lines = state
-            .previous_lines
-            .into_iter()
-            .map(|line| if is_image_line(&line) { String::new() } else { line })
-            .collect();
+        self.previous_lines = FrameLines::from_lines(
+            state
+                .previous_lines
+                .into_iter()
+                .map(|line| if is_image_line(&line) { String::new() } else { line })
+                .collect(),
+        );
         self.previous_kitty_image_ids.clear();
         self.previous_width = state.previous_width;
         self.previous_height = state.previous_height;
@@ -68,7 +75,7 @@ impl MainScreenState {
     }
 
     pub fn reset(&mut self) {
-        self.previous_lines.clear();
+        self.previous_lines = FrameLines::default();
         self.previous_width = -1;
         self.previous_height = -1;
         self.cursor_row = 0;
@@ -111,13 +118,23 @@ pub(crate) fn do_render(inner: &TuiInner) -> Result<(), TuiError> {
     let width = inner.columns();
     let height = inner.rows();
     let show_hardware_cursor = inner.state.borrow().show_hardware_cursor;
-    let mut new_lines = resolve_fake_cursors(inner.render_root(width), show_hardware_cursor);
     let has_overlays = !inner.state.borrow().overlay_stack.is_empty();
+    let chunks = inner.render_root_chunks(width);
+    // Overlays and the cursor marker only matter in the bottom `height` lines; the lines above
+    // come prepared from the chunk cache.
+    let tail_start = chunks_len(&chunks).saturating_sub(height);
+    let (mut new_lines, tail) = {
+        let mut screen = inner.screen.borrow_mut();
+        let Screen::Main(state) = &mut *screen else { return Ok(()) };
+        state.prepared.split(&chunks, tail_start, show_hardware_cursor)
+    };
+    let mut tail = resolve_fake_cursors(tail, show_hardware_cursor);
     if has_overlays {
-        new_lines = inner.composite_overlays(new_lines, width, height);
+        tail = inner.composite_overlays(tail, tail_start, width, height);
     }
-    let cursor_pos = extract_cursor_position(&mut new_lines, height);
-    normalize_line_resets(&mut new_lines);
+    let cursor_pos = extract_cursor_position(&mut tail, height).map(|(row, col)| (tail_start + row, col));
+    normalize_line_resets(&mut tail);
+    new_lines.push_owned(tail);
 
     let overflow = {
         let mut screen = inner.screen.borrow_mut();
@@ -131,7 +148,7 @@ pub(crate) fn do_render(inner: &TuiInner) -> Result<(), TuiError> {
     }
 }
 
-fn crash(inner: &TuiInner, lines: &[String], width: usize, overflow: Overflow) -> TuiError {
+fn crash(inner: &TuiInner, lines: &FrameLines, width: usize, overflow: Overflow) -> TuiError {
     let dir = inner.log_directory.clone().unwrap_or_else(|| debug_log::temp_dir(&*inner.env));
     let crash_log = dir.join("pi-tui-crash.log");
     let mut data = vec![

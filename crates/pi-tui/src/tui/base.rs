@@ -12,6 +12,7 @@ use super::overlay::{OverlayEntry, RenderedOverlayLayout};
 use super::{Screen, TuiError, TuiInputListenerResult, TuiStopOptions};
 use crate::component::{ComponentRef, MouseLayout, TuiMouseDispatchResult, TuiMouseEvent};
 use crate::env::EnvLookup;
+use crate::line_chunks::LineChunks;
 use crate::terminal::TerminalRef;
 use crate::terminal_colors::TerminalColorScheme;
 use crate::terminal_image::get_capabilities;
@@ -229,6 +230,22 @@ impl TuiInner {
             Some(root) => root.borrow_mut().render(width),
             None => self.render_children(width),
         }
+    }
+
+    /// [`TuiInner::render_root`] as the components' shared chunks.
+    pub fn render_root_chunks(&self, width: usize) -> LineChunks {
+        let mut chunks = Vec::new();
+        let layout_root = self.layout_root.borrow().clone();
+        match layout_root {
+            Some(root) => root.borrow_mut().render_chunks(width, &mut chunks),
+            None => {
+                let children = self.children.borrow().clone();
+                let mut layout = None;
+                crate::component::render_children_chunks(&children, width, &mut layout, &mut chunks);
+                *self.mouse_layout.borrow_mut() = layout;
+            }
+        }
+        chunks
     }
 
     pub fn dispatch_root_mouse(&self, event: &TuiMouseEvent) -> Option<TuiMouseDispatchResult> {
