@@ -79,7 +79,8 @@ impl McpManager {
         if remaining.is_some_and(|remaining| remaining.is_zero()) {
             return Err(timed_out("MCP tool call timed out after"));
         }
-        let options = RequestOptions { cancel: Some(call_cancel.clone()), timeout: remaining, on_progress: None };
+        let options =
+            RequestOptions { cancel: Some(call_cancel.clone()), timeout: remaining, ..RequestOptions::default() };
         let call = connection.call_tool(tool, args, options);
         tokio::pin!(call);
         let expired = async {

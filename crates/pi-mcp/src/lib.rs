@@ -28,7 +28,7 @@ pub mod types;
 
 pub use auth::{AuthProvider, StaticToken, UnauthorizedContext};
 pub use cli::{McpCommandOptions, run_mcp_command};
-pub use client::{ClientState, McpClient, McpClientOptions, RequestOptions};
+pub use client::{ClientState, ExtensionResultHandler, McpClient, McpClientOptions, RequestOptions};
 pub use config::{
     LoadedMcpConfig, McpConfigScope, McpExposure, McpLifecycle, McpServerConfig, McpServerEntry, add_client_servers,
     get_mcp_tool_exposure, load_mcp_config, mcp_namespace,

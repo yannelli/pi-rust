@@ -162,8 +162,9 @@ impl McpClient {
         Ok(result)
     }
 
-    /// On the stateless revision, a result that asks for input is answered and the request sent again
-    /// with the answers until it completes. Every attempt is a new JSON-RPC request.
+    /// On the stateless revision, a result that asks for input is answered with the handlers of the input
+    /// requests' methods, and one of an extension result type with `on_extension_result`; the request is
+    /// sent again with the answers until it completes. Every attempt is a new JSON-RPC request.
     pub(super) async fn request_connected(
         &self,
         method: &str,
@@ -186,24 +187,32 @@ impl McpClient {
                 }
             };
             let value = self.request_internal(method, attempt, options.clone(), false, extras(&headers)).await?;
-            let (input_requests, request_state) = match read_stateless_result(method, value)? {
+            input = Some(match read_stateless_result(method, value)? {
                 StatelessResult::Complete(value) => return Ok(value),
-                StatelessResult::InputRequired { input_requests, request_state } => (input_requests, request_state),
-            };
-            if !INPUT_METHODS.contains(&method) {
-                return Err(McpError::other(format!("MCP {method} result asks for input, which it may not")));
-            }
-            if round + 1 >= MAX_INPUT_ROUNDS {
-                return Err(McpError::other(format!(
-                    "MCP {method} still asks for input after {MAX_INPUT_ROUNDS} rounds"
-                )));
-            }
-            let mut next = Map::new();
-            next.insert("inputResponses".into(), self.answer_input_requests(input_requests, &options).await?);
-            if let Some(state) = request_state {
-                next.insert("requestState".into(), json!(state));
-            }
-            input = Some(next);
+                _ if round + 1 >= MAX_INPUT_ROUNDS => {
+                    return Err(McpError::other(format!(
+                        "MCP {method} still asks for input after {MAX_INPUT_ROUNDS} rounds"
+                    )));
+                }
+                StatelessResult::Extension { result_type, result } => {
+                    let Some(handler) = &options.on_extension_result else {
+                        return Err(McpError::invalid(format!("Unsupported MCP {method} result type: {result_type}")));
+                    };
+                    let request_state = handler(result, options.cancel.clone().unwrap_or_default()).await?;
+                    Map::from_iter([("requestState".into(), json!(request_state))])
+                }
+                StatelessResult::InputRequired { input_requests, request_state } => {
+                    if !INPUT_METHODS.contains(&method) {
+                        return Err(McpError::other(format!("MCP {method} result asks for input, which it may not")));
+                    }
+                    let mut next = Map::new();
+                    next.insert("inputResponses".into(), self.answer_input_requests(input_requests, &options).await?);
+                    if let Some(state) = request_state {
+                        next.insert("requestState".into(), json!(state));
+                    }
+                    next
+                }
+            });
         }
         unreachable!("the loop returns")
     }

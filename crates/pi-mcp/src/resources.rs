@@ -200,7 +200,7 @@ impl McpResourceTool {
         let options = |server: &dyn McpResourceServer| RequestOptions {
             cancel: Some(cancel.clone()),
             timeout: Some(server.timeout()),
-            on_progress: None,
+            ..RequestOptions::default()
         };
         if let Some(name) = string_argument(args, "server")? {
             let server = self.find_server(&name)?;
@@ -263,8 +263,11 @@ impl McpResourceTool {
         let name = string_argument(args, "server")?.ok_or_else(|| anyhow::anyhow!("server must be provided"))?;
         let uri = string_argument(args, "uri")?.ok_or_else(|| anyhow::anyhow!("uri must be provided"))?;
         let server = self.find_server(&name)?;
-        let options =
-            RequestOptions { cancel: Some(cancel.clone()), timeout: Some(server.timeout()), on_progress: None };
+        let options = RequestOptions {
+            cancel: Some(cancel.clone()),
+            timeout: Some(server.timeout()),
+            ..RequestOptions::default()
+        };
         let result = server.read_resource(&uri, options).await?;
         let name = server.name();
         // Several contents (for example a directory) are labeled with their URIs.

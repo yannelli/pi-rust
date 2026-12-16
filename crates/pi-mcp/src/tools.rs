@@ -254,7 +254,12 @@ impl McpTool {
                 on_update(AgentToolResult { details: Some(details), ..AgentToolResult::text(text) });
             }) as crate::client::ProgressFn
         });
-        let options = RequestOptions { cancel: Some(cancel), timeout: Some(self.timeout), on_progress };
+        let options = RequestOptions {
+            cancel: Some(cancel),
+            timeout: Some(self.timeout),
+            on_progress,
+            ..RequestOptions::default()
+        };
         let args = if args.is_null() { json!({}) } else { args };
         let result = caller.call_tool(&self.tool, args, options).await?;
         let readable_resources = self.readable_resources.as_ref().is_some_and(|readable| readable());
