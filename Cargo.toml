@@ -58,7 +58,8 @@ icu_segmenter = { version = "2.1", default-features = false, features = ["compil
 
 # rquickjs-sys 0.14.0 with one line added to quickjs.c: a module that only waited for an async
 # dependency clears `async_evaluation` when it runs (ECMA-262 AsyncModuleExecutionFulfilled),
-# so a later dynamic import of it settles. Remove when a release of rquickjs-sys has the fix.
+# so a later dynamic import of it settles. build.rs also passes the Android clang target to
+# bindgen (DelSkayn/rquickjs#834). Remove when a release of rquickjs-sys has both.
 [patch.crates-io]
 rquickjs-sys = { path = "vendor/rquickjs-sys" }
 

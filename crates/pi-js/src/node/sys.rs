@@ -69,9 +69,13 @@ mod imp {
     }
 
     fn reset_errno() {
-        #[cfg(any(target_os = "linux", target_os = "android"))]
+        #[cfg(target_os = "linux")]
         unsafe {
             *libc::__errno_location() = 0;
+        }
+        #[cfg(target_os = "android")]
+        unsafe {
+            *libc::__errno() = 0;
         }
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
         unsafe {
