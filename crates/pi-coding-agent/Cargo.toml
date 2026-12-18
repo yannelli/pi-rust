@@ -84,6 +84,9 @@ semver = "1.0.26"
 pi-client = { path = "../pi-client" }
 rustix = { version = "1.1.5", features = ["stdio", "process"] }
 
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = { version = "0.1.52", default-features = false }
+
 [dev-dependencies]
 pi-tui = { path = "../pi-tui", features = ["testing"] }
 tempfile.workspace = true
