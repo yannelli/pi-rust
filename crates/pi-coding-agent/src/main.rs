@@ -43,6 +43,11 @@ use pi_coding_agent::startup::{
 };
 use pi_coding_agent::startup_dialogs::{self as dialogs, SessionPick};
 
+// musl's malloc maps and unmaps large blocks on every allocation and takes a global lock.
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AppMode {
     Interactive,
