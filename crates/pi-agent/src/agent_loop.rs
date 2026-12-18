@@ -359,13 +359,18 @@ async fn stream_assistant_response(
     emit: &EventSink,
     cancel: &CancellationToken,
 ) -> AssistantMessage {
-    let mut messages = context.messages.clone();
-    if let Some(transform) = &config.transform_context {
-        messages = transform(messages, cancel.clone()).await;
-    }
-    let messages = match &config.convert_to_llm {
-        Some(convert) => convert(&messages),
-        None => default_convert_to_llm(&messages),
+    let messages = match (&config.transform_context, &config.convert_to_llm) {
+        (None, None) => default_convert_to_llm(&context.messages),
+        (None, Some(convert)) => convert(&context.messages),
+        (Some(transform), convert) => {
+            let mut messages = transform(context.messages.clone(), cancel.clone()).await;
+            if let Some(convert) = convert {
+                convert(&messages)
+            } else {
+                messages.retain(|message| !matches!(message, Message::Custom(_)));
+                messages
+            }
+        }
     };
     // A transcript context reaches the provider as messages only: system messages carry the
     // prompt and the tool declarations.
@@ -397,6 +402,8 @@ async fn stream_assistant_response(
         None => pi_ai::stream(&config.model, &request, options),
     };
 
+    // The provider owns its request now. Don't hold another transcript throughout streaming.
+    drop(request);
     let mut added_partial = false;
     while let Some(event) = response.next().await {
         match &event {

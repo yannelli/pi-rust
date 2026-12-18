@@ -181,8 +181,12 @@ pub fn flatten_context(context: &Context) -> Context {
 }
 
 /// Keep later system messages in place when the API accepts them; otherwise collapse them.
-pub fn resolve_transcript(messages: Vec<Message>, supports_mid_convo_system_messages: bool) -> Vec<Message> {
-    if supports_mid_convo_system_messages { messages } else { collapse_system_messages(&messages) }
+pub fn resolve_transcript(mut messages: Vec<Message>, supports_mid_convo_system_messages: bool) -> Vec<Message> {
+    if !supports_mid_convo_system_messages && let Some(head) = current_system_message(&messages) {
+        messages.retain(|message| !matches!(message, Message::System(_)));
+        messages.insert(0, Message::System(head));
+    }
+    messages
 }
 
 /// Drop the leading system message for APIs that carry the prompt outside the message list.
@@ -407,6 +411,24 @@ mod tests {
         let normalized = normalize_context(&Context { messages, ..Context::default() });
         assert_eq!(normalized, [prompt, memory, hi, update]);
         assert_eq!(initial_system_message(&normalized).map(system_message_text).as_deref(), Some("base"));
+    }
+
+    #[test]
+    fn collapsing_owned_history_moves_the_messages_and_replays_the_same_system_prompt() {
+        let content = "large result".repeat(1000);
+        let data = content.as_ptr();
+        let user = Message::User(crate::UserMessage { content: UserContent::Text(content), timestamp: 0 });
+        let messages = vec![
+            user,
+            system(json!({"role":"system","content":"first","timestamp":1})),
+            system(json!({"role":"system","content":"second","timestamp":2})),
+        ];
+        let expected = collapse_system_messages(&messages);
+        let resolved = resolve_transcript(messages, false);
+        assert_eq!(resolved, expected);
+        let Message::User(user) = &resolved[1] else { panic!() };
+        let UserContent::Text(text) = &user.content else { panic!() };
+        assert_eq!(text.as_ptr(), data);
     }
 
     #[test]

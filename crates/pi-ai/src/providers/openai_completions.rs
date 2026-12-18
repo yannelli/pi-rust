@@ -39,7 +39,7 @@ use crate::providers::common::{HttpRequest, endpoint, has_header, header_map_wit
 use crate::providers::constrained_sampling::grammar_tool_input_properties;
 use crate::providers::github_copilot::copilot_dynamic_headers;
 use crate::registry::{ApiProvider, CacheRetention, StreamOptions};
-use crate::simple_options::resolve_cache_retention;
+use crate::simple_options::{clamp_max_tokens_to_context, resolve_cache_retention};
 use crate::stream::{AssistantMessageEventStream, error_stream};
 use crate::transcript::{declared_tools, normalize_context, resolve_transcript};
 use crate::types::{Context, Message, Model, StopReason};
@@ -60,10 +60,13 @@ impl ApiProvider for OpenAICompletions {
         }
         let compat = Compat::resolve(model);
         let normalized = normalize_context(context);
-        let messages = resolve_transcript(normalized.clone(), compat.supports_mid_convo_system_messages);
+        // The cap uses the original system updates, before replay folds them together.
+        let max_tokens =
+            clamp_max_tokens_to_context(model, &normalized, options.max_tokens.unwrap_or(model.max_tokens));
+        let messages = resolve_transcript(normalized, compat.supports_mid_convo_system_messages);
         let grammar = grammar_tool_input_properties(&declared_tools(&messages), compat.supports_openai_grammar_tools);
         let body = grammar.and_then(|grammar| {
-            let input = BodyInput { messages: &messages, estimate: &normalized, grammar: &grammar };
+            let input = BodyInput { messages: &messages, max_tokens, grammar: &grammar };
             Ok((build_body(model, &input, &options, &compat)?, grammar))
         });
         let (body, grammar) = match body {
