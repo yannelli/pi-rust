@@ -289,6 +289,28 @@ async fn print_mode_runs_the_turn_an_extension_command_sends() {
     assert!(requests[0]["messages"].to_string().contains("Reply with one word: hi"));
 }
 
+// Upstream `setupCli` silences process warnings, so loading `node:sqlite` prints nothing (#395).
+#[tokio::test(flavor = "multi_thread")]
+async fn print_mode_keeps_extension_process_warnings_off_stderr() {
+    let root = tempfile::tempdir().unwrap();
+    let (url, _requests) = mock_server(vec![text_body("hi")]).await;
+    setup(root.path(), &url);
+    let source = r#"import { DatabaseSync } from "node:sqlite";
+export default function (pi) {
+	new DatabaseSync(":memory:").exec("create table t(x)");
+	process.emitWarning("from the extension", "DeprecationWarning");
+}
+"#;
+    std::fs::write(root.path().join("sqlite.ts"), source).unwrap();
+    let extension = root.path().join("sqlite.ts").display().to_string();
+    let args = ["-e", &extension, "--model", "mock/mock-model", "--no-session", "-p", "Hi"];
+    let output = pi_async(root.path(), &args).await;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "stderr: {stderr}");
+    assert!(!stderr.contains("Warning"), "{stderr}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "hi");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn print_mode_runs_the_turn_an_agent_settled_follow_up_triggers() {
     let root = tempfile::tempdir().unwrap();
