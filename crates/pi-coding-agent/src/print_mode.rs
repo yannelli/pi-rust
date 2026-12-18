@@ -152,6 +152,13 @@ pub async fn run_print_mode(
     code
 }
 
+fn final_response(session: &AgentSession) -> Option<AssistantMessage> {
+    session.with_state(|state| match state.messages.last() {
+        Some(Message::Assistant(last)) => Some(last.clone()),
+        _ => None,
+    })
+}
+
 /// `--output-schema`: check the last response, sending corrective prompts with the errors while
 /// retries remain.
 async fn structured_output(session: &AgentSession, schema: &OutputSchema) -> anyhow::Result<Outcome> {
@@ -160,7 +167,7 @@ async fn structured_output(session: &AgentSession, schema: &OutputSchema) -> any
         if session.run_limit_stop().is_some() {
             return Ok(Outcome::Plain);
         }
-        let Some(Message::Assistant(last)) = session.messages().pop() else {
+        let Some(last) = final_response(session) else {
             return Ok(Outcome::Invalid(vec!["there is no response to check".into()]));
         };
         if let Some(message) = failure(&last) {
@@ -197,7 +204,7 @@ fn failure(last: &AssistantMessage) -> Option<String> {
 }
 
 fn print_final_response(session: &AgentSession) -> i32 {
-    let Some(Message::Assistant(last)) = session.messages().pop() else { return 0 };
+    let Some(last) = final_response(session) else { return 0 };
     if let Some(message) = failure(&last) {
         eprintln!("{message}");
         return 1;

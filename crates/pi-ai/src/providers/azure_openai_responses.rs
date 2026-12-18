@@ -26,7 +26,7 @@ use crate::simple_options::{
     mapped_thinking_level, provider_thinking_value, resolve_sampling_params,
 };
 use crate::stream::{AssistantMessageEventStream, error_stream};
-use crate::transcript::{normalize_context, resolve_transcript, resolve_transcript_tools};
+use crate::transcript::{normalize_context_view, resolve_transcript_tools, resolve_transcript_view};
 use crate::types::{Context, Message, Model, StopReason, ThinkingLevel};
 
 /// Providers whose `call_id|item_id` tool call ids are replayed with their item id.
@@ -119,7 +119,7 @@ fn build_body(
         (flag("supportsStrictMode", true), flag("supportsOpenAIGrammarTools", false));
     let (additional_tools, tool_search) = (flag("supportsAdditionalTools", false), flag("supportsToolSearch", false));
     let mid_convo = flag("supportsMidConvoSystemMessages", false);
-    let messages = resolve_transcript(normalize_context(context), mid_convo);
+    let messages = resolve_transcript_view(normalize_context_view(context), mid_convo);
     let grammar = grammar_properties(&messages, supports_grammar)?;
     let tools = resolve_transcript_tools(&messages, responses_tool_support(mid_convo, additional_tools, tool_search));
     let convert = ConvertOptions {

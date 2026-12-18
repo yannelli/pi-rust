@@ -1,6 +1,7 @@
 //! System message replay: the leading system message is the prompt, later ones patch it.
 //! Port of upstream `utils/transcript.ts` and the system message text helpers.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 
 use serde_json::{Map, Value};
@@ -26,14 +27,18 @@ pub fn create_initial_system_message(system_prompt: Option<&str>, tools: &[Tool]
 /// system message ahead of context that an extension recorded at session start, so it stays
 /// the prompt; later system updates keep their place.
 pub fn normalize_context(context: &Context) -> Vec<Message> {
-    let initial = create_initial_system_message(context.system_prompt.as_deref(), &context.tools);
-    let mut messages: Vec<Message> =
-        initial.map(Message::System).into_iter().chain(context.messages.iter().cloned()).collect();
+    normalize_context_view(context).into_owned()
+}
+
+pub(crate) fn normalize_context_view(context: &Context) -> Cow<'_, [Message]> {
+    if let Some(initial) = create_initial_system_message(context.system_prompt.as_deref(), &context.tools) {
+        return Cow::Owned(std::iter::once(Message::System(initial)).chain(context.messages.iter().cloned()).collect());
+    }
+    let mut messages = Cow::Borrowed(context.messages.as_slice());
     if let Some(index) = messages.iter().position(|message| matches!(message, Message::System(_)))
         && index > 0
     {
-        let first = messages.remove(index);
-        messages.insert(0, first);
+        messages.to_mut()[..=index].rotate_right(1);
     }
     messages
 }
@@ -182,7 +187,22 @@ pub fn flatten_context(context: &Context) -> Context {
 
 /// Keep later system messages in place when the API accepts them; otherwise collapse them.
 pub fn resolve_transcript(messages: Vec<Message>, supports_mid_convo_system_messages: bool) -> Vec<Message> {
-    if supports_mid_convo_system_messages { messages } else { collapse_system_messages(&messages) }
+    resolve_transcript_view(Cow::Owned(messages), supports_mid_convo_system_messages).into_owned()
+}
+
+pub(crate) fn resolve_transcript_view(mut messages: Cow<'_, [Message]>, mid_convo: bool) -> Cow<'_, [Message]> {
+    if mid_convo {
+        return messages;
+    }
+    let Some(head) = current_system_message(&messages) else { return messages };
+    // A leading prompt with no patches is usually already the replayed system message.
+    if initial_system_message(&messages) == Some(&head) && system_messages(&messages).nth(1).is_none() {
+        return messages;
+    }
+    let owned = messages.to_mut();
+    owned.retain(|message| !matches!(message, Message::System(_)));
+    owned.insert(0, Message::System(head));
+    messages
 }
 
 /// Drop the leading system message for APIs that carry the prompt outside the message list.
@@ -407,6 +427,36 @@ mod tests {
         let normalized = normalize_context(&Context { messages, ..Context::default() });
         assert_eq!(normalized, [prompt, memory, hi, update]);
         assert_eq!(initial_system_message(&normalized).map(system_message_text).as_deref(), Some("base"));
+    }
+
+    #[test]
+    fn normalized_history_is_borrowed_until_a_system_update_needs_folding() {
+        let mut context = Context::default();
+        context.messages.push(system(json!({"role":"system", "content":"base", "timestamp":1})));
+        context.messages.push(Message::user("hello"));
+        assert!(matches!(resolve_transcript_view(normalize_context_view(&context), false), Cow::Borrowed(_)));
+        context.messages.push(system(json!({"role":"system", "content":"patch", "timestamp":2})));
+        let folded = resolve_transcript_view(normalize_context_view(&context), false);
+        assert_eq!(&*folded, collapse_system_messages(&context.messages));
+        assert!(matches!(folded, Cow::Owned(_)));
+    }
+
+    #[test]
+    fn collapsing_owned_history_moves_the_messages_and_replays_the_same_system_prompt() {
+        let content = "large result".repeat(1000);
+        let data = content.as_ptr();
+        let user = Message::User(crate::UserMessage { content: UserContent::Text(content), timestamp: 0 });
+        let messages = vec![
+            user,
+            system(json!({"role":"system","content":"first","timestamp":1})),
+            system(json!({"role":"system","content":"second","timestamp":2})),
+        ];
+        let expected = collapse_system_messages(&messages);
+        let resolved = resolve_transcript(messages, false);
+        assert_eq!(resolved, expected);
+        let Message::User(user) = &resolved[1] else { panic!() };
+        let UserContent::Text(text) = &user.content else { panic!() };
+        assert_eq!(text.as_ptr(), data);
     }
 
     #[test]

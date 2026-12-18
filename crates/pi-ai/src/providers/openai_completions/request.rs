@@ -7,9 +7,7 @@ use super::compat::Compat;
 use super::convert::{GrammarInputs, apply_cache_control, convert_messages, convert_tools};
 use super::thinking::{apply_thinking, reasoning_effort, thinking_budget};
 use crate::registry::{CacheRetention, StreamOptions};
-use crate::simple_options::{
-    clamp_max_tokens_to_context, clamp_openai_prompt_cache_key, resolve_cache_retention, resolve_sampling_params,
-};
+use crate::simple_options::{clamp_openai_prompt_cache_key, resolve_cache_retention, resolve_sampling_params};
 use crate::transcript::resolve_transcript_tools;
 use crate::types::{Message, Model, ThinkingLevel};
 
@@ -37,8 +35,8 @@ fn truthy(value: &Value) -> bool {
 pub(super) struct BodyInput<'a> {
     /// The resolved transcript.
     pub messages: &'a [Message],
-    /// The normalized transcript, used to clamp the output cap to the context window.
-    pub estimate: &'a [Message],
+    /// Clamped to the context window before resolving system messages.
+    pub max_tokens: u64,
     pub grammar: &'a GrammarInputs,
 }
 
@@ -72,7 +70,7 @@ pub(super) fn build_body(
     if compat.supports_store {
         body.insert("store".into(), json!(false));
     }
-    let max_tokens = clamp_max_tokens_to_context(model, input.estimate, options.max_tokens.unwrap_or(model.max_tokens));
+    let max_tokens = input.max_tokens;
     if max_tokens > 0 {
         let field = if compat.max_tokens_field == "max_tokens" { "max_tokens" } else { "max_completion_tokens" };
         body.insert(field.into(), json!(max_tokens));

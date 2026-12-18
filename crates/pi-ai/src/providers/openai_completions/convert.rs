@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use super::compat::Compat;
 use super::reasoning_details::{parse_legacy_encrypted_detail, parse_reasoning_details};
 use crate::providers::common::{
-    data_url, has_images, sanitize_id, short_hash, take_chars, tool_result_text, transform_messages,
+    data_url, has_images, sanitize_id, short_hash, take_chars, tool_result_text, transformed_messages,
 };
 use crate::providers::constrained_sampling::{
     grammar_tool_input, json_schema_tool_parameters, resolve_grammar_constrained_sampling,
@@ -78,7 +78,7 @@ pub(super) fn convert_messages(
     compat: &Compat,
     grammar: &GrammarInputs,
 ) -> Result<Vec<Value>, String> {
-    let transformed = transform_messages(messages, model, &|id, _| normalize_tool_call_id(model, id));
+    let transformed = transformed_messages(messages, model, &|id, _| normalize_tool_call_id(model, id));
     let folded = resolve_transcript_tools(messages, compat.tool_support()).folded_system_messages;
     let mut system_index = 0;
     let instruction_role = if model.reasoning && compat.supports_developer_role { "developer" } else { "system" };
@@ -96,7 +96,7 @@ pub(super) fn convert_messages(
         match message {
             Message::System(system) => {
                 let added = system.tools_added.as_deref().unwrap_or_default();
-                // `transform_messages` keeps system messages in order, so their position matches the transcript.
+                // `transformed_messages` keeps system messages in order, so their position matches the transcript.
                 let anchors = system_index >= folded;
                 system_index += 1;
                 if anchors && !added.is_empty() {
@@ -129,7 +129,7 @@ pub(super) fn convert_messages(
                     last_role = Some("assistant");
                 }
             }
-            // Dropped by `transform_messages`.
+            // Dropped by `transformed_messages`.
             Message::Custom(_) => {}
             Message::ToolResult(_) => {
                 let mut images = Vec::new();

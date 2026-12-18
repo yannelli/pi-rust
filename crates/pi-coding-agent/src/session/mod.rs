@@ -508,13 +508,13 @@ impl SessionManager {
 
     /// The projected entries of the current branch without copies of unedited messages: `None`
     /// stands for the entry's own message.
-    pub(crate) fn build_shared_projection(&self) -> Vec<(&Entry, Option<Vec<pi_ai::Message>>)> {
+    pub(crate) fn build_shared_projection(&self) -> Vec<context::SharedEntry<'_>> {
         context::project_path_shared(self.get_branch(None))
     }
 
     /// The finalized model context for the current leaf.
     pub fn build_session_context(&self) -> SessionContext {
-        self.build_session_projection().into_context()
+        context::context_of_path(self.get_branch(None))
     }
 
     /// Alias of [`Self::build_session_context`].

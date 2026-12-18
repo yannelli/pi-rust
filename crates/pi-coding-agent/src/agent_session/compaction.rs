@@ -9,9 +9,10 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use super::{AgentSession, AgentSessionEvent, CompactionReason, SummarizationSource, lock};
+use crate::compaction::recovery::{check_projected, project_response};
 use crate::compaction::{
     CompactionCheck, CompactionCheckInput, CompactionPreparation, CompactionResult, CompactionSettings, RetryEventFn,
-    SummarizationOptions, check_compaction, estimate_tokens, exceeds_compaction_threshold, find_message_entry_id,
+    SummarizationOptions, estimate_after_compaction, exceeds_compaction_threshold, find_message_entry_id,
     prepare_compaction, summarize_compaction,
 };
 use crate::session::NewCompaction;
@@ -156,8 +157,7 @@ impl AgentSession {
                 from_hook: Some(*from_extension),
                 usage: Some(result.usage),
             })?;
-            let messages = session.build_session_projection().messages;
-            result.estimated_tokens_after = Some(messages.iter().map(estimate_tokens).sum());
+            result.estimated_tokens_after = Some(estimate_after_compaction(&session));
             session.get_entry(&id).map(|entry| serde_json::Value::Object(entry.raw().clone()))
         };
         self.refresh_context();
@@ -333,12 +333,15 @@ impl AgentSession {
             return false;
         }
         let message_model = self.model_for_message(assistant);
-        let agent_messages = self.messages();
-        let (check, entry_id) = {
+        let (projection, entry_id) = {
             let session = self.session_manager();
-            let message = Message::Assistant(assistant.clone());
-            let entry_id = entry_id.map(String::from).or_else(|| find_message_entry_id(&session, &message));
-            let recovery_attempted = lock(&self.state).overflow_recovery_attempted;
+            let entry_id = entry_id
+                .map(String::from)
+                .or_else(|| find_message_entry_id(&session, &Message::Assistant(assistant.clone())));
+            (project_response(&session, entry_id.as_deref()), entry_id)
+        };
+        let recovery_attempted = lock(&self.state).overflow_recovery_attempted;
+        let check = self.with_state(|state| {
             let input = CompactionCheckInput {
                 assistant,
                 assistant_entry_id: entry_id.as_deref(),
@@ -347,10 +350,10 @@ impl AgentSession {
                 settings: &settings,
                 skip_aborted,
                 recovery_attempted,
-                agent_messages: &agent_messages,
+                agent_messages: &state.messages,
             };
-            (check_compaction(&session, input), entry_id)
-        };
+            check_projected(projection, input)
+        });
         match check {
             CompactionCheck::Nothing => false,
             CompactionCheck::Threshold => self.run_auto_compaction(CompactionReason::Threshold, false).await,

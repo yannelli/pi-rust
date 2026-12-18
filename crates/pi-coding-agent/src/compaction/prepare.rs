@@ -36,12 +36,14 @@ pub struct CompactionPreparation {
     pub settings: CompactionSettings,
 }
 
-fn conversation_messages(entry: &ProjectedEntry) -> Vec<Message> {
-    if entry.source.compaction().is_some() {
-        return Vec::new();
-    }
-    // System messages are prompt state; the compaction entry carries their replay.
-    entry.messages.iter().filter(|message| !matches!(message, Message::System(_))).cloned().collect()
+fn take_conversation_messages(entries: &mut [ProjectedEntry]) -> Vec<Message> {
+    entries
+        .iter_mut()
+        .filter(|entry| entry.source.compaction().is_none())
+        .flat_map(|entry| entry.messages.drain(..))
+        // System messages are prompt state; the compaction entry carries their replay.
+        .filter(|message| !matches!(message, Message::System(_)))
+        .collect()
 }
 
 /// Prepare a compaction of the session's current branch.
@@ -58,29 +60,24 @@ pub fn prepare_compaction_entries(
     if path_entries.last().is_some_and(|entry| entry.compaction().is_some()) {
         return None;
     }
-    let projection = context::project_path(context::path_to_last(path_entries));
-    let entries = &projection.entries;
+    let mut projection = context::project_path(context::path_to_last(path_entries));
+    let tokens_before = estimate_projected_context_tokens(&projection, path_entries).tokens;
+    drop(projection.messages);
+    let entries = &mut projection.entries;
     // The newest compaction is projected first; older ones in its kept range contribute nothing.
     let previous_index =
         entries.iter().position(|entry| entry.source.compaction().is_some() && !entry.messages.is_empty());
     let previous_compaction = previous_index.and_then(|index| entries[index].source.compaction());
     let previous_summary = previous_compaction.map(|compaction| compaction.summary.clone());
     let boundary_start = previous_index.map_or(0, |index| index + 1);
-    let tokens_before = estimate_projected_context_tokens(&projection, path_entries).tokens;
     let cut = find_projected_cut_point(entries, boundary_start, entries.len(), settings.keep_recent_tokens);
     let first_kept = entries.get(cut.first_kept_entry_index)?.source;
     if first_kept.id().is_empty() {
         return None;
     }
     let history_end = if cut.is_split_turn { cut.turn_start_index? } else { cut.first_kept_entry_index };
-    let messages_to_summarize: Vec<Message> =
-        entries[boundary_start.min(history_end)..history_end].iter().flat_map(conversation_messages).collect();
-    let turn_prefix_messages: Vec<Message> = match cut.turn_start_index.filter(|_| cut.is_split_turn) {
-        Some(turn_start) => {
-            entries[turn_start..cut.first_kept_entry_index].iter().flat_map(conversation_messages).collect()
-        }
-        None => Vec::new(),
-    };
+    let messages_to_summarize = take_conversation_messages(&mut entries[boundary_start.min(history_end)..history_end]);
+    let turn_prefix_messages = take_conversation_messages(&mut entries[history_end..cut.first_kept_entry_index]);
     if messages_to_summarize.is_empty() && turn_prefix_messages.is_empty() {
         return None;
     }

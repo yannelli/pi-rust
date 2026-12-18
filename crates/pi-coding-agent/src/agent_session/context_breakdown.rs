@@ -142,7 +142,8 @@ impl AgentSession {
     pub fn context_breakdown(&self) -> ContextBreakdown {
         let prompt = build_system_prompt_state(&self.effective_prompt_options())
             .unwrap_or(SystemPromptState { content: String::new(), sections: None });
-        context_breakdown(&prompt, &self.declared_tools_by_origin(), &self.messages())
+        let tools = self.declared_tools_by_origin();
+        self.with_state(|state| context_breakdown(&prompt, &tools, &state.messages))
     }
 }
 

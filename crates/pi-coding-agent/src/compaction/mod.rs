@@ -13,8 +13,9 @@ use pi_ai::{ContentBlock, Message, StopReason, SystemMessage, Usage, UserContent
 use serde_json::Value;
 
 use crate::messages::{BashExecutionMessage, CustomRole};
+use crate::session::context::{SharedEntry, project_path_shared, shared_messages, shared_system_message};
 use crate::session::ids::js_len;
-use crate::session::{Entry, SessionProjection};
+use crate::session::{Entry, SessionManager, SessionProjection};
 
 pub use self::branch::{
     BranchPreparation, BranchSummaryOptions, BranchSummaryResult, BranchSummarySettings, ProvidedSummary,
@@ -156,29 +157,7 @@ pub struct ContextUsageEstimate {
 
 /// The last valid assistant usage plus estimates for the messages after it.
 pub fn estimate_context_tokens(messages: &[Message]) -> ContextUsageEstimate {
-    let anchor =
-        messages.iter().enumerate().rev().find_map(|(index, message)| Some((index, assistant_usage(message)?)));
-    match anchor {
-        None => {
-            let estimated = messages.iter().map(estimate_tokens).sum();
-            ContextUsageEstimate {
-                tokens: estimated,
-                usage_tokens: 0,
-                trailing_tokens: estimated,
-                last_usage_index: None,
-            }
-        }
-        Some((index, usage)) => {
-            let usage_tokens = calculate_context_tokens(usage);
-            let trailing_tokens = messages[index + 1..].iter().map(estimate_tokens).sum();
-            ContextUsageEstimate {
-                tokens: usage_tokens + trailing_tokens,
-                usage_tokens,
-                trailing_tokens,
-                last_usage_index: Some(index),
-            }
-        }
-    }
+    estimate_messages(messages.iter(), |_| true, || messages.iter().map(estimate_tokens).sum())
 }
 
 /// Context size: the last valid reported usage plus estimates for later messages.
@@ -188,28 +167,83 @@ pub fn context_tokens(messages: &[Message]) -> u64 {
 
 /// Estimate projected context, ignoring usage captured before a later edit or compaction.
 pub fn estimate_projected_context_tokens(projection: &SessionProjection, branch: &[&Entry]) -> ContextUsageEstimate {
-    let estimate = estimate_context_tokens(&projection.messages);
-    if let Some(usage_index) = estimate.last_usage_index {
-        let mut start = 0;
-        let mut usage_entry = None;
-        for entry in &projection.entries {
-            let end = start + entry.messages.len();
-            if usage_index < end {
-                usage_entry = Some(entry.source.id());
-                break;
-            }
-            start = end;
+    let entries = projection.entries.iter().map(|entry| (entry.source, entry.messages.len()));
+    estimate_messages(
+        projection.messages.iter(),
+        |index| usage_is_current(index, entries, branch),
+        || {
+            estimate_replayed(
+                projection.messages.iter(),
+                pi_ai::transcript::current_system_message(&projection.messages),
+            )
+        },
+    )
+}
+
+/// [`estimate_projected_context_tokens`] of the session's current branch, without copying its messages.
+pub fn estimate_session_context_tokens(session: &SessionManager) -> ContextUsageEstimate {
+    let branch = session.get_branch(None);
+    let shared = project_path_shared(branch.clone());
+    estimate_shared(&shared, &branch)
+}
+
+/// After compaction the reported usage is stale; count every kept message instead.
+pub(crate) fn estimate_after_compaction(session: &SessionManager) -> u64 {
+    session.build_shared_projection().iter().flat_map(shared_messages).map(estimate_tokens).sum()
+}
+
+fn estimate_shared(shared: &[SharedEntry<'_>], branch: &[&Entry]) -> ContextUsageEstimate {
+    let entries = shared.iter().map(|entry| (entry.0, shared_messages(entry).len()));
+    let messages = shared.iter().flat_map(shared_messages);
+    estimate_messages(
+        messages.clone(),
+        |index| usage_is_current(index, entries, branch),
+        || estimate_replayed(messages, shared_system_message(shared)),
+    )
+}
+
+fn usage_is_current<'a>(
+    mut index: usize,
+    entries: impl Iterator<Item = (&'a Entry, usize)>,
+    branch: &[&Entry],
+) -> bool {
+    for (source, count) in entries {
+        if index < count {
+            let position = branch.iter().position(|entry| entry.id() == source.id());
+            let invalidating = branch.iter().rposition(|entry| matches!(entry.kind(), "context_edit" | "compaction"));
+            return position > invalidating;
         }
-        let usage_position = usage_entry.and_then(|id| branch.iter().position(|entry| entry.id() == id));
-        let invalidating = branch.iter().rposition(|entry| matches!(entry.kind(), "context_edit" | "compaction"));
-        if usage_position.is_some() && usage_position.map(|p| p as i64) > invalidating.map(|p| p as i64) {
-            return estimate;
+        index -= count;
+    }
+    false
+}
+
+fn estimate_messages<'a>(
+    messages: impl DoubleEndedIterator<Item = &'a Message> + Clone,
+    usage_is_current: impl FnOnce(usize) -> bool,
+    fallback: impl FnOnce() -> u64,
+) -> ContextUsageEstimate {
+    let mut earlier = messages.clone().rev();
+    if let Some(usage) = earlier.find_map(assistant_usage) {
+        let index = earlier.count();
+        if usage_is_current(index) {
+            let usage_tokens = calculate_context_tokens(usage);
+            let trailing_tokens = messages.skip(index + 1).map(estimate_tokens).sum();
+            return ContextUsageEstimate {
+                tokens: usage_tokens + trailing_tokens,
+                usage_tokens,
+                trailing_tokens,
+                last_usage_index: Some(index),
+            };
         }
     }
-    let system = pi_ai::transcript::current_system_message(&projection.messages);
-    let mut tokens = system.map(|system| estimate_tokens(&Message::System(system))).unwrap_or(0);
-    tokens += projection.messages.iter().filter(|m| !matches!(m, Message::System(_))).map(estimate_tokens).sum::<u64>();
+    let tokens = fallback();
     ContextUsageEstimate { tokens, usage_tokens: 0, trailing_tokens: tokens, last_usage_index: None }
+}
+
+fn estimate_replayed<'a>(messages: impl Iterator<Item = &'a Message>, system: Option<SystemMessage>) -> u64 {
+    system.map_or(0, |system| estimate_tokens(&Message::System(system)))
+        + messages.filter(|m| !matches!(m, Message::System(_))).map(estimate_tokens).sum::<u64>()
 }
 
 /// Whether `context_tokens` crosses `context_window - reserve_tokens`. A window of 0 is unknown
@@ -234,18 +268,18 @@ pub fn context_usage(session: &crate::session::SessionManager, context_window: u
     if context_window == 0 {
         return None;
     }
-    let projection = session.build_session_projection();
     let branch = session.get_branch(None);
+    let shared = project_path_shared(branch.clone());
     if let Some(compaction) = branch.iter().rposition(|entry| entry.compaction().is_some()) {
-        let fresh = projection.entries.iter().any(|projected| {
-            branch[compaction + 1..].iter().any(|entry| entry.id() == projected.source.id())
-                && projected.messages.iter().any(|message| assistant_usage(message).is_some())
+        let fresh = shared.iter().rev().any(|entry| {
+            shared_messages(entry).iter().any(|message| assistant_usage(message).is_some())
+                && branch[compaction + 1..].iter().rev().any(|after| after.id() == entry.0.id())
         });
         if !fresh {
             return Some(ContextUsage { tokens: None, context_window, percent: None });
         }
     }
-    let tokens = estimate_projected_context_tokens(&projection, &branch).tokens;
+    let tokens = estimate_shared(&shared, &branch).tokens;
     Some(ContextUsage {
         tokens: Some(tokens),
         context_window,

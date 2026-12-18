@@ -176,7 +176,7 @@ pub fn resolve_path_from(path: &Path, base: &Path) -> PathBuf {
 
 /// Length in UTF-16 code units, which is what JavaScript's `String.length` reports.
 pub fn js_len(text: &str) -> usize {
-    text.chars().map(char::len_utf16).sum()
+    if text.is_ascii() { text.len() } else { text.chars().map(char::len_utf16).sum() }
 }
 
 #[cfg(test)]

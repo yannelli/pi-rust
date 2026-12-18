@@ -5,20 +5,19 @@
 use pi_ai::{AssistantMessage, Message, Model, StopReason, is_context_overflow, is_recoverable_length};
 
 use super::{
-    CompactionSettings, calculate_context_tokens, estimate_context_tokens, estimate_projected_context_tokens,
-    should_compact,
+    CompactionSettings, calculate_context_tokens, estimate_context_tokens, estimate_session_context_tokens,
+    estimate_shared, should_compact,
 };
+use crate::session::context::{project_path_shared, shared_messages};
 use crate::session::{EntryData, SessionManager, parse_iso};
 
 /// Whether the projected context of the current branch crosses `model`'s threshold. This is
 /// the check before each assistant response, including between turns of one run.
 pub fn exceeds_compaction_threshold(session: &SessionManager, model: &Model, settings: &CompactionSettings) -> bool {
-    if model.context_window == 0 {
+    if !settings.enabled || model.context_window == 0 {
         return false;
     }
-    let projection = session.build_session_projection();
-    let tokens = estimate_projected_context_tokens(&projection, &session.get_branch(None)).tokens;
-    should_compact(tokens, model.context_window, settings)
+    should_compact(estimate_session_context_tokens(session).tokens, model.context_window, settings)
 }
 
 /// What to do after an assistant response.
@@ -55,28 +54,26 @@ pub struct CompactionCheckInput<'a> {
     pub agent_messages: &'a [Message],
 }
 
-/// Decide whether a finished response needs automatic compaction.
-pub fn check_compaction(session: &SessionManager, input: CompactionCheckInput) -> CompactionCheck {
-    let assistant = input.assistant;
-    if !input.settings.enabled || (input.skip_aborted && assistant.stop_reason == StopReason::Aborted) {
-        return CompactionCheck::Nothing;
-    }
-    let same_model = input.message_model.is_some();
-    let context_window = input.message_model.unwrap_or(input.current_model).context_window;
+/// Session facts needed for a check, independent of the separately locked agent transcript.
+pub(crate) struct ResponseProjection {
+    compaction_time: Option<i64>,
+    projected: bool,
+    edited_after: bool,
+    retained: bool,
+    edited_tokens: Option<u64>,
+}
+
+pub(crate) fn project_response(session: &SessionManager, entry_id: Option<&str>) -> ResponseProjection {
     let branch = session.get_branch(None);
     let compaction_time = branch
         .iter()
         .rev()
         .find(|entry| entry.compaction().is_some())
         .map(|entry| parse_iso(entry.timestamp()).unwrap_or(0));
-    if compaction_time.is_some_and(|time| assistant.timestamp <= time) {
-        return CompactionCheck::Nothing;
-    }
-    let projection = session.build_session_projection();
-    let entry_id = input.assistant_entry_id;
+    let projection = project_path_shared(branch.clone());
     let projected = entry_id.is_none_or(|id| {
-        projection.entries.iter().any(|entry| {
-            entry.source.id() == id && entry.messages.iter().any(|message| matches!(message, Message::Assistant(_)))
+        projection.iter().any(|entry| {
+            entry.0.id() == id && shared_messages(entry).iter().any(|message| matches!(message, Message::Assistant(_)))
         })
     });
     let index = entry_id.and_then(|id| branch.iter().position(|entry| entry.id() == id));
@@ -88,6 +85,31 @@ pub fn check_compaction(session: &SessionManager, input: CompactionCheckInput) -
     });
     let retained = entry_id.is_none()
         || (!after.iter().any(|entry| entry.compaction().is_some()) && latest_edit.is_none_or(Option::is_some));
+    let edited_tokens = projection
+        .iter()
+        .any(|(source, _)| source.kind() == "context_edit")
+        .then(|| estimate_shared(&projection, &branch).tokens);
+    ResponseProjection { compaction_time, projected, edited_after, retained, edited_tokens }
+}
+
+/// Decide whether a finished response needs automatic compaction.
+pub fn check_compaction(session: &SessionManager, input: CompactionCheckInput) -> CompactionCheck {
+    if !input.settings.enabled || (input.skip_aborted && input.assistant.stop_reason == StopReason::Aborted) {
+        return CompactionCheck::Nothing;
+    }
+    check_projected(project_response(session, input.assistant_entry_id), input)
+}
+
+pub(crate) fn check_projected(projection: ResponseProjection, input: CompactionCheckInput) -> CompactionCheck {
+    let ResponseProjection { compaction_time, projected, edited_after, retained, edited_tokens } = projection;
+    let assistant = input.assistant;
+    if input.skip_aborted && assistant.stop_reason == StopReason::Aborted
+        || compaction_time.is_some_and(|time| assistant.timestamp <= time)
+    {
+        return CompactionCheck::Nothing;
+    }
+    let same_model = input.message_model.is_some();
+    let context_window = input.message_model.unwrap_or(input.current_model).context_window;
     let explicit_overflow = assistant.stop_reason == StopReason::Error && is_context_overflow(assistant, None);
     let context_overflow = same_model
         && ((explicit_overflow && retained)
@@ -109,10 +131,9 @@ pub fn check_compaction(session: &SessionManager, input: CompactionCheckInput) -
         }
         return CompactionCheck::Overflow { will_retry: true };
     }
-    let has_edits = projection.entries.iter().any(|entry| entry.source.kind() == "context_edit");
     let direct = calculate_context_tokens(&assistant.usage);
-    let tokens = if has_edits {
-        estimate_projected_context_tokens(&projection, &branch).tokens
+    let tokens = if let Some(tokens) = edited_tokens {
+        tokens
     } else if assistant.stop_reason == StopReason::Error || direct == 0 {
         let estimate = estimate_context_tokens(input.agent_messages);
         let stale = estimate.last_usage_index.and_then(|index| match &input.agent_messages[index] {

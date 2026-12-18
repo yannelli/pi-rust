@@ -247,6 +247,18 @@ async fn applies_economics_and_extension_overrides() {
     assert!(unavailable.calls.lock().unwrap().is_empty());
 }
 
+#[test]
+fn ineligible_requests_never_snapshot_the_transcript() {
+    let fake = host(CacheWarmingMode::Off, 100_000, None, ok_reply());
+    let warmer = CacheWarmer::new(fake.clone());
+    let never = || panic!("ineligible request copied the transcript");
+    warmer.start_with(adaptive(), StreamOptions::default(), never, current());
+    *fake.mode.lock().unwrap() = CacheWarmingMode::Streaming;
+    let unsupported = Model { prompt_cache: None, ..adaptive() };
+    warmer.start_with(unsupported, StreamOptions::default(), never, current());
+    assert_eq!(warmer.status().reason.as_deref(), Some("cache lifetime unavailable"));
+}
+
 #[tokio::test(start_paused = true)]
 async fn stops_for_unsupported_requests_context_and_mode_changes() {
     let fake = host(CacheWarmingMode::Off, 100_000, None, ok_reply());

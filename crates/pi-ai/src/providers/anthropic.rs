@@ -38,7 +38,7 @@ use crate::registry::{ApiProvider, CacheRetention, StreamOptions};
 use crate::retry::ProviderRequestError;
 use crate::simple_options::resolve_cache_retention;
 use crate::stream::{AssistantMessageEvent, AssistantMessageEventStream, diagnostic, error_stream, event_channel};
-use crate::transcript::{current_tools, normalize_context, resolve_transcript};
+use crate::transcript::{current_tools, normalize_context_view, resolve_transcript_view};
 use crate::types::{Context, Message, Model, StopReason};
 
 pub struct AnthropicMessages;
@@ -73,7 +73,7 @@ impl ApiProvider for AnthropicMessages {
             return error_stream(model, StopReason::Error, format!("No API key for provider: {}", model.provider));
         }
         let compat = Compat::resolve(model);
-        let messages = resolve_transcript(normalize_context(context), compat.mid_convo_system_messages);
+        let messages = resolve_transcript_view(normalize_context_view(context), compat.mid_convo_system_messages);
         let copilot = model.provider == "github-copilot";
         let oauth = !copilot && api_key.as_deref().is_some_and(|key| key.contains("sk-ant-oat"));
         let thinking = resolve_thinking(model, &messages, &options, &compat);
@@ -130,8 +130,9 @@ impl ApiProvider for AnthropicMessages {
         let handler_model = model.clone();
         let handler =
             move || AnthropicStream::new(&handler_model, oauth_tools.clone(), provider_thinking_level.clone());
-        let fallback = preferred_strict_tools
-            .then(|| strict_tool_fallback(model.clone(), messages, options.clone(), compat, thinking, oauth));
+        let fallback = preferred_strict_tools.then(|| {
+            strict_tool_fallback(model.clone(), messages.into_owned(), options.clone(), compat, thinking, oauth)
+        });
         match federation {
             Some(config) => federated_stream(model, options, request, fallback, config, handler),
             None => spawn_provider_stream_with_fallback(model, &options, request, fallback, |_| handler()),
