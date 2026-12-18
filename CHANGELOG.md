@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.64] - 2026-12-17
+
+### Added
+
+- **release:** publish Android builds for Termux on arm64 and x86_64 ([894c937](https://github.com/yannelli/pi-rust/commit/894c9375956a7e062561273faece6acd83ee39b4))
+
 ## [0.12.63] - 2026-12-16
 
 ### Changed
