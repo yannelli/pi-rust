@@ -91,7 +91,24 @@ pub struct ModelRegistry {
     model_overrides: HashMap<String, std::collections::BTreeMap<String, serde_json::Map<String, serde_json::Value>>>,
 }
 
+fn model_key(model: &Model) -> (&str, &str, &str) {
+    (&model.provider, &model.id, model.model_type.as_deref().unwrap_or("chat"))
+}
+
 impl ModelRegistry {
+    /// Take a composed catalog, resolving duplicates just like repeated [`Self::upsert`].
+    pub fn from_models(models: Vec<Model>) -> Self {
+        let mut seen = HashSet::with_capacity(models.len());
+        if models.iter().all(|model| seen.insert(model_key(model))) {
+            return Self { models, ..Self::default() };
+        }
+        let mut registry = Self::default();
+        for model in models {
+            registry.upsert(model);
+        }
+        registry
+    }
+
     /// The bundled catalog only.
     pub fn builtin() -> Self {
         Self { models: builtin_models().to_vec(), ..Self::default() }
@@ -128,15 +145,16 @@ impl ModelRegistry {
     /// Apply a `models.json` document (comments allowed). Nothing changes when it is invalid.
     pub fn apply_json(&mut self, text: &str) -> Result<(), String> {
         let file = json::parse_models_file(text)?;
-        let mut models = self.models.clone();
-        let mut auth_configs = self.auth_configs.clone();
+        // Stage only the affected providers. Nothing (including names and overrides) changes
+        // if a later provider fails. Updated groups follow the untouched models in file order.
+        let mut updated = Vec::new();
         for (provider, config) in &file.providers {
-            let (own, rest): (Vec<Model>, Vec<Model>) =
-                models.into_iter().partition(|model| &model.provider == provider);
-            let applied = json::apply_provider(provider, own, config)?;
-            models = rest;
-            models.extend(applied);
-            auth_configs.insert(provider.clone(), json::auth_config(config));
+            updated.extend(json::apply_provider(provider, self.provider_models(provider), config)?);
+        }
+        self.models.retain(|model| !file.providers.contains_key(&model.provider));
+        self.models.extend(updated);
+        for (provider, config) in &file.providers {
+            self.auth_configs.insert(provider.clone(), json::auth_config(config));
             if let Some(overrides) = config.model_overrides.as_ref().filter(|overrides| !overrides.is_empty()) {
                 self.model_overrides.insert(provider.clone(), overrides.clone());
             }
@@ -144,19 +162,13 @@ impl ModelRegistry {
                 self.provider_names.insert(provider.clone(), name.clone());
             }
         }
-        self.models = models;
-        self.auth_configs = auth_configs;
         Ok(())
     }
 
     /// Add `model`, replacing one with the same provider, id, and type (a chat model and a
     /// classifier may share an id).
     pub fn upsert(&mut self, model: Model) {
-        let kind = |model: &Model| model.model_type.clone().unwrap_or_else(|| "chat".into());
-        let same = |existing: &Model| {
-            existing.provider == model.provider && existing.id == model.id && kind(existing) == kind(&model)
-        };
-        match self.models.iter_mut().find(|existing| same(existing)) {
+        match self.models.iter_mut().find(|existing| model_key(existing) == model_key(&model)) {
             Some(existing) => *existing = model,
             None => self.models.push(model),
         }

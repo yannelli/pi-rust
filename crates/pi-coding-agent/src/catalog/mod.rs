@@ -65,14 +65,7 @@ pub fn build_registry(
     catalogs: &[Arc<dyn DynamicCatalog>],
     models_json: Option<&Path>,
 ) -> (ModelRegistry, Option<ModelsFileError>) {
-    let mut registry = ModelRegistry::default();
-    for model in compose_catalog(builtin, catalogs) {
-        registry.upsert(model);
-    }
-    let Some(path) = models_json else { return (registry, None) };
-    let mut applied = registry.clone();
-    match applied.apply_models_file(path) {
-        Ok(()) => (applied, None),
-        Err(error) => (registry, Some(error)),
-    }
+    let mut registry = ModelRegistry::from_models(compose_catalog(builtin, catalogs));
+    let error = models_json.and_then(|path| registry.apply_models_file(path).err());
+    (registry, error)
 }
