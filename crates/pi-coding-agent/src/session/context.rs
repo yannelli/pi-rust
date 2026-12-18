@@ -247,5 +247,15 @@ pub(crate) fn project_path_shared(path: Vec<&Entry>) -> Vec<(&Entry, Option<Vec<
 
 /// The finalized model context for `leaf`.
 pub fn build_session_context(entries: &[Entry], leaf: Leaf<'_>) -> SessionContext {
-    build_session_projection(entries, leaf).into_context()
+    context_of_path(build_session_path(entries, leaf))
+}
+
+/// The finalized model context of `path`. Unlike [`project_path`], it copies each message once.
+pub(crate) fn context_of_path(path: Vec<&Entry>) -> SessionContext {
+    let (model, thinking_level) = context_settings(&path);
+    let messages = project_path_shared(path)
+        .into_iter()
+        .flat_map(|(source, messages)| messages.unwrap_or_else(|| session_entry_to_context_messages(source)))
+        .collect();
+    SessionContext { messages, model, thinking_level }
 }

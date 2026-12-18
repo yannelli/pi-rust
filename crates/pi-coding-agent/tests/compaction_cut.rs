@@ -6,8 +6,9 @@ use crate::common;
 use common::*;
 use pi_ai::{ContentBlock, Message, StopReason, SystemMessage, ToolCall, ToolResultMessage, UserContent};
 use pi_coding_agent::compaction::{
-    CompactionSettings, calculate_context_tokens, estimate_context_tokens, estimate_projected_context_tokens,
-    find_cut_point, last_assistant_usage, prepare_compaction, prepare_compaction_entries, should_compact,
+    CompactionSettings, ContextUsageEstimate, calculate_context_tokens, estimate_context_tokens,
+    estimate_projected_context_tokens, estimate_session_context_tokens, find_cut_point, last_assistant_usage,
+    prepare_compaction, prepare_compaction_entries, should_compact,
 };
 use pi_coding_agent::session::{Entry, SessionManager};
 use serde_json::json;
@@ -186,24 +187,28 @@ fn projected_estimates_distrust_usage_before_edits_and_compactions() {
     let large = session.append_message(&user(&"discarded input ".repeat(2000))).unwrap();
     let answer = session.append_message(&assistant_with("small answer", usage(10_000, 1, 0, 0))).unwrap();
     session.append_context_edit(&large, None).unwrap();
-    let estimate = estimate_projected_context_tokens(&session.build_session_projection(), &session.get_branch(None));
+    let estimate = projected(&session);
     assert!(estimate.usage_tokens == 0 && estimate.tokens < 100);
     session.append_context_edit(&answer, None).unwrap();
-    assert_eq!(
-        estimate_projected_context_tokens(&session.build_session_projection(), &session.get_branch(None)).tokens,
-        0
-    );
+    assert_eq!(projected(&session).tokens, 0);
 
     let mut session = memory();
     let input = session.append_message(&user("original")).unwrap();
     session.append_context_edit(&input, Some(json!("edited"))).unwrap();
     session.append_message(&assistant_with("answer", usage(4000, 100, 0, 0))).unwrap();
     session.append_message(&user("next")).unwrap();
-    let estimate = estimate_projected_context_tokens(&session.build_session_projection(), &session.get_branch(None));
+    let estimate = projected(&session);
     assert_eq!((estimate.usage_tokens, estimate.trailing_tokens, estimate.tokens), (4100, 1, 4101));
     session.append_compaction("small summary", &input, 4100).unwrap();
-    let estimate = estimate_projected_context_tokens(&session.build_session_projection(), &session.get_branch(None));
+    let estimate = projected(&session);
     assert!(estimate.usage_tokens == 0 && estimate.tokens < 100);
+}
+
+/// The projected estimate, which the copy-free estimate of the session must match.
+fn projected(session: &SessionManager) -> ContextUsageEstimate {
+    let estimate = estimate_projected_context_tokens(&session.build_session_projection(), &session.get_branch(None));
+    assert_eq!(estimate_session_context_tokens(session), estimate);
+    estimate
 }
 
 fn prepared(session: &SessionManager) -> Option<pi_coding_agent::compaction::CompactionPreparation> {

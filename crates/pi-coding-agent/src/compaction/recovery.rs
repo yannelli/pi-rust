@@ -6,7 +6,7 @@ use pi_ai::{AssistantMessage, Message, Model, StopReason, is_context_overflow, i
 
 use super::{
     CompactionSettings, calculate_context_tokens, estimate_context_tokens, estimate_projected_context_tokens,
-    should_compact,
+    estimate_session_context_tokens, should_compact,
 };
 use crate::session::{EntryData, SessionManager, parse_iso};
 
@@ -16,9 +16,7 @@ pub fn exceeds_compaction_threshold(session: &SessionManager, model: &Model, set
     if model.context_window == 0 {
         return false;
     }
-    let projection = session.build_session_projection();
-    let tokens = estimate_projected_context_tokens(&projection, &session.get_branch(None)).tokens;
-    should_compact(tokens, model.context_window, settings)
+    should_compact(estimate_session_context_tokens(session).tokens, model.context_window, settings)
 }
 
 /// What to do after an assistant response.

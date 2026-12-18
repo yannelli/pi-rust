@@ -514,7 +514,7 @@ impl SessionManager {
 
     /// The finalized model context for the current leaf.
     pub fn build_session_context(&self) -> SessionContext {
-        self.build_session_projection().into_context()
+        context::context_of_path(self.get_branch(None))
     }
 
     /// Alias of [`Self::build_session_context`].
