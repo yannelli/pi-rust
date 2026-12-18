@@ -26,7 +26,7 @@ release() {
 	rel="$work/site/download/$1"
 	mkdir -p "$rel"
 	for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl armv7-unknown-linux-musleabihf \
-		x86_64-apple-darwin aarch64-apple-darwin; do
+		aarch64-linux-android x86_64-linux-android x86_64-apple-darwin aarch64-apple-darwin; do
 		mkdir -p "$work/pkg/pi-$1-$target"
 		printf '#!/bin/sh\necho "pi %s"\n' "${1#v}" >"$work/pkg/pi-$1-$target/pi"
 		chmod 755 "$work/pkg/pi-$1-$target/pi"
@@ -80,6 +80,22 @@ expect_version "$work/bin" 9.9.8
 run_install sh "$work/bin" PI_VERSION=v9.9.9 || fail "upgrade to PI_VERSION=v9.9.9 failed"
 expect_version "$work/bin" 9.9.9
 pass "PI_VERSION selects a release and replaces an existing pi"
+
+mkdir -p "$work/mock"
+printf '%s\n' '#!/bin/sh' 'case "$1" in -s) echo Linux ;; -m) echo "$TEST_ARCH" ;; esac' >"$work/mock/uname"
+chmod 755 "$work/mock/uname"
+run_install sh "$work/termux" PATH="$work/mock:$PATH" TEST_ARCH=aarch64 TERMUX_VERSION=0.118.1 PREFIX= ||
+	fail "Termux arm64 install failed"
+expect_output "Downloading pi v9.9.9 for aarch64-linux-android"
+expect_version "$work/termux" 9.9.9
+run_install sh "$work/termux" PATH="$work/mock:$PATH" TEST_ARCH=x86_64 TERMUX_VERSION= PREFIX=/data/data/com.termux/files/usr PI_VERSION=9.9.8 ||
+	fail "Termux x86_64 install failed"
+expect_output "Downloading pi v9.9.8 for x86_64-linux-android"
+expect_version "$work/termux" 9.9.8
+run_install sh "$work/linux" PATH="$work/mock:$PATH" TEST_ARCH=aarch64 TERMUX_VERSION= PREFIX=/usr/local ||
+	fail "Linux arm64 install failed"
+expect_output "Downloading pi v9.9.9 for aarch64-unknown-linux-musl"
+pass "Termux selects Android archives and Linux selects musl"
 
 if run_install sh "$work/bad" PI_VERSION=9.9.7; then fail "an archive with a bad checksum was installed"; fi
 expect_output "checksum mismatch"

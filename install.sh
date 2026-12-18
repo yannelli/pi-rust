@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install pi (pi-rust) on Linux or macOS: curl -fsSL https://raw.githubusercontent.com/yannelli/pi-rust/main/install.sh | sh
+# Install pi (pi-rust) on Linux, Android (Termux), or macOS: curl -fsSL https://raw.githubusercontent.com/yannelli/pi-rust/main/install.sh | sh
 # Settings: PI_VERSION (default: latest), PI_INSTALL_DIR (default: ~/.local/bin), PI_RELEASES_URL.
 
 set -eu
@@ -38,7 +38,12 @@ detect_target() {
 	os=$(uname -s)
 	arch=$(uname -m)
 	case "$os" in
-	Linux) os=unknown-linux-musl ;;
+	Linux)
+		case "${TERMUX_VERSION:+termux}:${PREFIX:-}" in
+		termux:* | :*/com.termux/*) os=linux-android ;;
+		*) os=unknown-linux-musl ;;
+		esac
+		;;
 	Darwin)
 		os=apple-darwin
 		# Under Rosetta, uname reports x86_64 on Apple silicon.

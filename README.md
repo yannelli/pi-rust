@@ -22,7 +22,7 @@ Website and documentation: [pi-rust.com](https://pi-rust.com).
 
 ## Install
 
-Linux and macOS:
+Linux, Android (Termux on arm64 or x86_64), and macOS:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/yannelli/pi-rust/main/install.sh | sh

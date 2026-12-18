@@ -148,6 +148,8 @@ jobs:
           - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, zig: true }
           - { target: aarch64-unknown-linux-musl, os: ubuntu-latest, zig: true }
           - { target: armv7-unknown-linux-musleabihf, os: ubuntu-latest, zig: true }
+          - { target: aarch64-linux-android, os: ubuntu-latest, android: true }
+          - { target: x86_64-linux-android, os: ubuntu-latest, android: true }
           - { target: x86_64-apple-darwin, os: macos-latest }
           - { target: aarch64-apple-darwin, os: macos-latest }
           - { target: x86_64-pc-windows-msvc, os: windows-latest }
@@ -171,6 +173,30 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/zig"
           "$RUNNER_TEMP/zig/bin/pip" install --quiet cargo-zigbuild
           echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+      - name: Configure the Android NDK
+        if: matrix.android
+        env:
+          NDK_VERSION: 27.2.12479018
+          TARGET: ${{ matrix.target }}
+          API: 24
+        run: |
+          ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
+          toolchain="$ndk/toolchains/llvm/prebuilt/linux-x86_64"
+          linker="$toolchain/bin/${TARGET}${API}-clang"
+          for attempt in 1 2 3; do
+            [ -x "$linker" ] && break
+            [ "$attempt" = 1 ] || sleep 15
+            { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null || true
+          done
+          test -x "$linker"
+          triple="${TARGET//-/_}"
+          {
+            echo "CARGO_TARGET_${triple^^}_LINKER=$linker"
+            echo "CC_$triple=$linker"
+            echo "AR_$triple=$toolchain/bin/llvm-ar"
+            echo "ANDROID_PLATFORM=$API"
+            echo "BINDGEN_EXTRA_CLANG_ARGS_$triple=--sysroot=$toolchain/sysroot"
+          } >> "$GITHUB_ENV"
       - name: Put clang on PATH for ring
         if: matrix.target == 'aarch64-pc-windows-msvc'
         shell: bash
@@ -224,6 +250,8 @@ jobs:
           case "$TARGET" in
             x86_64-unknown-linux-musl) remote=linux-x64 ;;
             aarch64-unknown-linux-musl) remote=linux-arm64 ;;
+            aarch64-linux-android) remote=android-arm64 ;;
+            x86_64-linux-android) remote=android-x64 ;;
             x86_64-apple-darwin) remote=darwin-x64 ;;
             aarch64-apple-darwin) remote=darwin-arm64 ;;
             x86_64-pc-windows-msvc) remote=windows-x64 ;;
@@ -248,55 +276,8 @@ jobs:
           path: daemon/*
           if-no-files-found: error
 
-  android-daemons:
-    needs: plan
-    if: needs.plan.outputs.release == 'true'
-    name: daemon (${{ matrix.target }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { target: aarch64-linux-android, name: android-arm64, clang: aarch64-linux-android24 }
-          - { target: x86_64-linux-android, name: android-x64, clang: x86_64-linux-android24 }
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.plan.outputs.ref }}
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-      - name: Configure the Android NDK linker
-        # A fixed NDK, installed when the runner image does not have it (as upstream's env-daemons workflow).
-        env:
-          NDK_VERSION: 27.2.12479018
-        run: |
-          ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
-          # The NDK download fails now and then (a corrupt archive), so try it up to three times.
-          for attempt in 1 2 3; do
-            [ -d "$ndk/toolchains" ] && break
-            { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null || true
-            [ -d "$ndk/toolchains" ] || sleep 15
-          done
-          linker="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/${{ matrix.clang }}-clang"
-          test -x "$linker"
-          variable="CARGO_TARGET_$(echo '${{ matrix.target }}' | tr 'a-z-' 'A-Z_')_LINKER"
-          echo "$variable=$linker" >> "$GITHUB_ENV"
-          echo "CC_$(echo '${{ matrix.target }}' | tr '-' '_')=$linker" >> "$GITHUB_ENV"
-      - name: Build
-        run: cargo build --release --locked -p pi-env-daemon --target ${{ matrix.target }}
-      - name: Collect
-        run: |
-          mkdir -p "daemon/pi-env-${{ matrix.name }}"
-          cp "target/${{ matrix.target }}/release/pi-env" "daemon/pi-env-${{ matrix.name }}/"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: daemon-${{ matrix.target }}
-          path: daemon/*
-          if-no-files-found: error
-
   publish:
-    needs: [plan, notices, build, android-daemons]
+    needs: [plan, notices, build]
     if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
