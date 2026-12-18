@@ -168,6 +168,23 @@ pub async fn run_agent_loop(
     emit: EventSink,
     cancel: CancellationToken,
 ) -> Vec<Message> {
+    run_prompt_loop(prompts, context, config, emit, cancel, LoopOutput::RetainTranscript).await
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LoopOutput {
+    RetainTranscript,
+    EventsOnly,
+}
+
+pub(crate) async fn run_prompt_loop(
+    prompts: Vec<Message>,
+    context: &mut AgentContext,
+    config: &AgentLoopConfig,
+    emit: EventSink,
+    cancel: CancellationToken,
+    output: LoopOutput,
+) -> Vec<Message> {
     let prompts = declare_tool_changes(context, prompts);
     emit(AgentEvent::AgentStart).await;
     emit(AgentEvent::TurnStart).await;
@@ -177,7 +194,7 @@ pub async fn run_agent_loop(
         context.messages.push(message.clone());
         new_messages.push(message);
     }
-    run_loop(context, &mut new_messages, config, &emit, &cancel).await;
+    run_loop(context, &mut new_messages, config, &emit, &cancel, output).await;
     new_messages
 }
 
@@ -189,6 +206,16 @@ pub async fn run_agent_loop_continue(
     emit: EventSink,
     cancel: CancellationToken,
 ) -> anyhow::Result<Vec<Message>> {
+    continue_loop(context, config, emit, cancel, LoopOutput::RetainTranscript).await
+}
+
+pub(crate) async fn continue_loop(
+    context: &mut AgentContext,
+    config: &AgentLoopConfig,
+    emit: EventSink,
+    cancel: CancellationToken,
+    output: LoopOutput,
+) -> anyhow::Result<Vec<Message>> {
     match context.messages.last() {
         None => anyhow::bail!("Cannot continue: no messages in context"),
         Some(Message::Assistant(_)) => anyhow::bail!("Cannot continue from message role: assistant"),
@@ -197,7 +224,7 @@ pub async fn run_agent_loop_continue(
     emit(AgentEvent::AgentStart).await;
     emit(AgentEvent::TurnStart).await;
     let mut new_messages = Vec::new();
-    run_loop(context, &mut new_messages, config, &emit, &cancel).await;
+    run_loop(context, &mut new_messages, config, &emit, &cancel, output).await;
     Ok(new_messages)
 }
 
@@ -214,8 +241,18 @@ async fn run_loop(
     initial_config: &AgentLoopConfig,
     emit: &EventSink,
     cancel: &CancellationToken,
+    output: LoopOutput,
 ) {
     let mut config = initial_config.clone();
+    // Public loops return the new messages. Agent discards that return value and
+    // can hand the run's vector directly to the final event.
+    let agent_end = |messages: &mut Vec<Message>| {
+        let messages = match output {
+            LoopOutput::RetainTranscript => messages.clone(),
+            LoopOutput::EventsOnly => std::mem::take(messages),
+        };
+        emit(AgentEvent::AgentEnd { messages })
+    };
     let mut last_turn: Option<(AssistantMessage, Vec<ToolResultMessage>)> = None;
     let mut explicit_continuation = false;
     // The user may have typed while the run was starting.
@@ -224,7 +261,7 @@ async fn run_loop(
         let mut has_more_tool_calls = true;
         while has_more_tool_calls || !pending.is_empty() {
             let mut prepared = Vec::new();
-            if let Some((message, tool_results)) = &last_turn {
+            if let Some((message, tool_results)) = &last_turn.take() {
                 if let Some(prepare) = config.prepare_next_turn.clone() {
                     let turn = AgentTurnContext { message, tool_results, context, new_messages };
                     if let Some(update) = prepare(turn, cancel.clone()).await {
@@ -253,12 +290,13 @@ async fn run_loop(
                 }
             }
 
-            let message = stream_assistant_response(context, &config, emit, cancel).await;
+            let message =
+                stream_assistant_response(context, &config, emit, cancel, output == LoopOutput::RetainTranscript).await;
             new_messages.push(Message::Assistant(message.clone()));
             if matches!(message.stop_reason, StopReason::Error | StopReason::Aborted) {
                 finish_turn(&config, &message, &[], context, new_messages, cancel).await;
                 emit(AgentEvent::TurnEnd { message: Message::Assistant(message), tool_results: Vec::new() }).await;
-                emit(AgentEvent::AgentEnd { messages: new_messages.clone() }).await;
+                agent_end(new_messages).await;
                 return;
             }
 
@@ -295,11 +333,11 @@ async fn run_loop(
                 new_messages.push(Message::Assistant(message.clone()));
                 finish_turn(&config, &message, &[], context, new_messages, cancel).await;
                 emit(AgentEvent::TurnEnd { message: Message::Assistant(message), tool_results: Vec::new() }).await;
-                emit(AgentEvent::AgentEnd { messages: new_messages.clone() }).await;
+                agent_end(new_messages).await;
                 return;
             }
             if decision == Some(AgentTurnDecision::End) || cancel.is_cancelled() {
-                emit(AgentEvent::AgentEnd { messages: new_messages.clone() }).await;
+                agent_end(new_messages).await;
                 return;
             }
             explicit_continuation = decision == Some(AgentTurnDecision::Continue);
@@ -323,7 +361,7 @@ async fn run_loop(
         }
         break;
     }
-    emit(AgentEvent::AgentEnd { messages: new_messages.clone() }).await;
+    agent_end(new_messages).await;
 }
 
 async fn finish_turn(
@@ -358,6 +396,7 @@ async fn stream_assistant_response(
     config: &AgentLoopConfig,
     emit: &EventSink,
     cancel: &CancellationToken,
+    keep_partial: bool,
 ) -> AssistantMessage {
     let messages = match (&config.transform_context, &config.convert_to_llm) {
         (None, None) => default_convert_to_llm(&context.messages),
@@ -429,10 +468,12 @@ async fn stream_assistant_response(
             | AssistantMessageEvent::ToolcallEnd { partial, .. } => {
                 if added_partial {
                     let message = Message::Assistant(partial.clone());
-                    if let Some(last) = context.messages.last_mut() {
+                    // Public callers can inspect their context after dropping this future. Agent's
+                    // private snapshot dies with the run; its observable state updates in the sink.
+                    if keep_partial && let Some(last) = context.messages.last_mut() {
                         *last = message.clone();
                     }
-                    emit(AgentEvent::MessageUpdate { message, assistant_message_event: event.clone() }).await;
+                    emit(AgentEvent::MessageUpdate { message, assistant_message_event: event }).await;
                 }
             }
         }

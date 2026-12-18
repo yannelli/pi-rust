@@ -160,6 +160,12 @@ impl AgentSession {
     /// Loop events in upstream extension form; `message_end` handlers may replace the message.
     async fn emit_agent_event(&self, event: AgentEvent) -> Option<Message> {
         let runner = self.extension_runner()?;
+        // Only these events change state here; skip the JSON of the others when nothing listens.
+        let stateful =
+            matches!(event, AgentEvent::AgentStart | AgentEvent::TurnEnd { .. } | AgentEvent::MessageEnd { .. });
+        if !stateful && !runner.has_handlers(super::events::agent_event_kind(&event)) {
+            return None;
+        }
         let state = &self.extensions;
         let event = match event {
             AgentEvent::AgentStart => {

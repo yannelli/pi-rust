@@ -227,9 +227,7 @@ fn federated_stream(
             if let Some(event) = first {
                 sender.push(event);
             }
-            while let Some(event) = inner.next().await {
-                sender.push(event);
-            }
+            inner.forward_after(sender, || std::future::ready(())).await;
             return;
         }
     });

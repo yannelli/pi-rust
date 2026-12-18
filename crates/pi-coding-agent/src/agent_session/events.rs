@@ -263,7 +263,7 @@ impl AgentSessionEvent<'_> {
     }
 }
 
-fn agent_event_kind(event: &AgentEvent) -> &'static str {
+pub(super) fn agent_event_kind(event: &AgentEvent) -> &'static str {
     match event {
         AgentEvent::AgentStart => "agent_start",
         AgentEvent::AgentEnd { .. } => "agent_end",
@@ -300,6 +300,20 @@ fn agent_end(messages: &[Message], will_retry: bool) -> Value {
 }
 
 fn delta_event(event: &AssistantMessageEvent) -> Value {
+    // Do not serialize an ever-growing partial just to remove it from each record.
+    let delta = |kind: &str, index: usize, text: &str| json!({"type": kind, "contentIndex": index, "delta": text});
+    match event {
+        AssistantMessageEvent::TextDelta { content_index, delta: text, .. } => {
+            return delta("text_delta", *content_index, text);
+        }
+        AssistantMessageEvent::ThinkingDelta { content_index, delta: text, .. } => {
+            return delta("thinking_delta", *content_index, text);
+        }
+        AssistantMessageEvent::ToolcallDelta { content_index, delta: text, .. } => {
+            return delta("toolcall_delta", *content_index, text);
+        }
+        _ => {}
+    }
     let mut value = serde_json::to_value(event).unwrap_or(Value::Null);
     if let Some(fields) = value.as_object_mut() {
         fields.remove("partial");
@@ -318,6 +332,21 @@ mod tests {
     use pi_ai::{AssistantMessage, Model, ToolCall};
 
     use super::*;
+
+    #[test]
+    fn compact_delta_records_match_serialized_events_without_partial() {
+        use AssistantMessageEvent::*;
+        let partial = AssistantMessage::empty(&Model::default());
+        for event in [
+            TextDelta { content_index: 1, delta: "π".into(), partial: partial.clone() },
+            ThinkingDelta { content_index: 2, delta: "💡".into(), partial: partial.clone() },
+            ToolcallDelta { content_index: 3, delta: r#"{"a":"#.into(), partial },
+        ] {
+            let mut expected = serde_json::to_value(&event).unwrap();
+            expected.as_object_mut().unwrap().remove("partial");
+            assert_eq!(delta_event(&event).to_string(), expected.to_string());
+        }
+    }
 
     #[test]
     fn message_updates_carry_deltas_and_usage_only() {

@@ -5,7 +5,6 @@
 use std::sync::{Arc, LazyLock};
 use std::time::Instant;
 
-use futures::StreamExt;
 use pi_telemetry::{
     NoopTelemetryMetrics, SchemaTelemetryCounter, SchemaTelemetryHistogram, SchemaTelemetrySpan, SpanAttributes,
     SpanStatus, TelemetryContext, TelemetrySchemaDefinition, TelemetrySpan, create_typed_metrics,
@@ -252,12 +251,13 @@ pub(crate) fn observe_model_request(
             let mut observer =
                 Observer { span, instruments, attributes, started, poll, first: true, tool_chars: Vec::new() };
             let mut result = None;
-            while let Some(event) = inner.next().await {
-                observer.event(&event);
-                if let Some(message) = event.final_message() {
+            while let Some(queued) = inner.next_queued().await {
+                // Block lengths and usage need no reconstructed partial snapshots.
+                observer.event(&queued.event);
+                if let Some(message) = queued.event.final_message() {
                     result = Some(message.clone());
                 }
-                sender.push(event);
+                sender.push_queued(queued);
             }
             if let Some(message) = &result {
                 observer.result(message);
