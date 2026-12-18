@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.65] - 2026-12-18
+
+### Fixed
+
+- **extensions:** silence process warnings in the extension host ([06fabec](https://github.com/yannelli/pi-rust/commit/06fabeceb02ea3708da235328bf49929e247f5a3))
+
 ## [0.12.64] - 2026-12-17
 
 ### Added
