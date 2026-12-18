@@ -116,6 +116,49 @@ fn provider_base_url_applies_to_builtin_models_and_errors_leave_the_catalog_unch
 }
 
 #[test]
+fn registry_snapshots_share_models_until_the_first_write() {
+    let mut registry = ModelRegistry::builtin();
+    let snapshot = registry.clone();
+    assert!(std::ptr::eq(registry.all_models(), builtin_models()));
+    assert!(std::ptr::eq(registry.all_models(), snapshot.all_models()));
+    registry.retain_models(|_| false);
+    assert!(registry.all_models().is_empty());
+    assert_eq!(snapshot.all_models(), builtin_models());
+    assert!(!snapshot.all_models().is_empty());
+}
+
+#[test]
+fn registry_from_models_preserves_order_and_upsert_semantics() {
+    let chat = Model { provider: "a".into(), id: "shared".into(), ..Default::default() };
+    let other = Model { provider: "b".into(), ..chat.clone() };
+    let classifier = Model { model_type: Some("classifier".into()), ..chat.clone() };
+    let updated = Model { model_type: Some("chat".into()), max_tokens: 42, ..chat.clone() };
+    let models = vec![chat, other, classifier];
+    assert_eq!(ModelRegistry::from_models(models.clone()).all_models(), models);
+    let mut duplicate = models.clone();
+    duplicate.push(updated.clone());
+    assert_eq!(ModelRegistry::from_models(duplicate).all_models(), &[updated, models[1].clone(), models[2].clone()]);
+}
+
+#[test]
+fn provider_updates_preserve_unaffected_order_and_roll_back_metadata_on_error() {
+    let models: Vec<_> = ["b", "c", "a", "d"]
+        .into_iter()
+        .map(|provider| Model { provider: provider.into(), id: "chat".into(), ..Default::default() })
+        .collect();
+    let mut registry = ModelRegistry::from_models(models.clone());
+    let invalid =
+        r#"{"providers":{"a":{"name":"changed","apiKey":"key","modelOverrides":{"chat":{"maxTokens":12}}},"z":{}}}"#;
+    assert!(registry.apply_json(invalid).unwrap_err().contains("Provider z"));
+    assert_eq!(registry.all_models(), models);
+    assert_eq!(registry.provider_name("a"), None);
+    assert!(registry.model_overrides.is_empty());
+    assert!(registry.auth_configs.is_empty());
+    registry.apply_json(r#"{"providers":{"b":{"apiKey":"key"},"a":{"apiKey":"key"}}}"#).unwrap();
+    assert_eq!(registry.providers(), ["c", "d", "a", "b"]);
+}
+
+#[test]
 fn thinking_levels_clamp_to_model_support() {
     let mut model = Model { reasoning: false, ..Model::default() };
     assert_eq!(clamp_thinking_level(&model, ThinkingLevel::High), ThinkingLevel::Off);
