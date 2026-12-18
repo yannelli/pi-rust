@@ -102,15 +102,11 @@ pub async fn complete_summarization(
 ) -> AssistantMessage {
     options.cache_retention = Some(CacheRetention::None);
     options.session_id = options.session_id.or_else(|| Some(crate::session::uuid_v7()));
-    let cancel = options.cancel.clone();
-    let produce = || {
-        let (model, context, options, stream_fn) =
-            (model.clone(), context.clone(), options.clone(), stream_fn.cloned());
-        async move {
-            match stream_fn {
-                Some(stream_fn) => stream_fn(&model, &context, options).result(&model).await,
-                None => pi_ai::complete(&model, &context, options).await,
-            }
+    let produce = || async {
+        let options = options.clone();
+        match stream_fn {
+            Some(stream_fn) => stream_fn(model, context, options).result(model).await,
+            None => pi_ai::complete(model, context, options).await,
         }
     };
     let mut on_event = |event: RetryEvent| {
@@ -118,7 +114,7 @@ pub async fn complete_summarization(
             callback(event);
         }
     };
-    retry_assistant_call(produce, retry, &cancel, &mut on_event).await
+    retry_assistant_call(produce, retry, &options.cancel, &mut on_event).await
 }
 
 pub(crate) fn summarization_context(prompt: String) -> Context {

@@ -24,6 +24,7 @@ use crate::resources::trust::{
     resolve_project_trust,
 };
 use crate::session::SessionManager;
+use crate::session::context::shared_messages;
 use crate::settings::{SettingsManager, SettingsOptions};
 
 #[path = "app_extensions.rs"]
@@ -267,7 +268,11 @@ async fn create_runtime_parts(
         thinking: options.thinking,
         models: options.models.as_deref(),
         inline_api_key: options.api_key.is_some(),
-        has_existing_session: !target.session_manager.build_session_context().messages.is_empty(),
+        has_existing_session: target
+            .session_manager
+            .build_shared_projection()
+            .iter()
+            .any(|entry| !shared_messages(entry).is_empty()),
     };
     let choice = setup::choose_cli_model(&inputs, &services.settings, services.model_runtime.as_ref());
     diagnostics.extend(choice.warnings.iter().map(RuntimeDiagnostic::warning));

@@ -355,20 +355,21 @@ pub enum Message {
 #[allow(clippy::large_enum_variant)]
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "role", rename_all = "camelCase")]
-enum KnownMessage {
-    System(SystemMessage),
-    User(UserMessage),
-    Assistant(AssistantMessage),
-    ToolResult(ToolResultMessage),
+// One wire format: borrow payloads for serialization, own them when decoding.
+enum KnownMessage<S = SystemMessage, U = UserMessage, A = AssistantMessage, T = ToolResultMessage> {
+    System(S),
+    User(U),
+    Assistant(A),
+    ToolResult(T),
 }
 
 impl Serialize for Message {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let known = match self {
-            Self::System(message) => KnownMessage::System(message.clone()),
-            Self::User(message) => KnownMessage::User(message.clone()),
-            Self::Assistant(message) => KnownMessage::Assistant(message.clone()),
-            Self::ToolResult(message) => KnownMessage::ToolResult(message.clone()),
+            Self::System(message) => KnownMessage::System(message),
+            Self::User(message) => KnownMessage::User(message),
+            Self::Assistant(message) => KnownMessage::Assistant(message),
+            Self::ToolResult(message) => KnownMessage::ToolResult(message),
             Self::Custom(custom) => {
                 let mut object = Map::with_capacity(custom.fields.len() + 1);
                 object.insert("role".into(), Value::String(custom.role.clone()));
@@ -392,7 +393,7 @@ impl<'de> Deserialize<'de> for Message {
             object.remove("role");
             return Ok(Self::Custom(CustomMessage { role, fields: object }));
         }
-        Ok(match serde_json::from_value(Value::Object(object)).map_err(D::Error::custom)? {
+        Ok(match serde_json::from_value::<KnownMessage>(Value::Object(object)).map_err(D::Error::custom)? {
             KnownMessage::System(message) => Self::System(message),
             KnownMessage::User(message) => Self::User(message),
             KnownMessage::Assistant(message) => Self::Assistant(message),

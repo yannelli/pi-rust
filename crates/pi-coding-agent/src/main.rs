@@ -590,7 +590,8 @@ async fn start(raw: Vec<String>) -> anyhow::Result<i32> {
         }
         _ => {
             session.model_runtime().refresh_in_background();
-            let changelog = startup_changelog_once(session.settings(), !session.messages().is_empty());
+            let has_messages = session.with_state(|state| !state.messages.is_empty());
+            let changelog = startup_changelog_once(session.settings(), has_messages);
             let mut diagnostics = startup_diagnostics;
             diagnostics.extend(trust_diagnostics);
             diagnostics.extend(runtime_diagnostics);

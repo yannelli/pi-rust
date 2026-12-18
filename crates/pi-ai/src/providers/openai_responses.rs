@@ -19,7 +19,7 @@ use crate::providers::github_copilot::copilot_dynamic_headers;
 use crate::registry::{ApiProvider, CacheRetention, StreamOptions};
 use crate::simple_options::resolve_cache_retention;
 use crate::stream::{AssistantMessageEventStream, error_stream};
-use crate::transcript::{normalize_context, resolve_transcript};
+use crate::transcript::{normalize_context_view, resolve_transcript_view};
 use crate::types::{Context, Model, StopReason};
 
 pub(crate) use self::convert::{
@@ -42,7 +42,8 @@ impl ApiProvider for OpenAIResponses {
             return error_stream(model, StopReason::Error, format!("No API key for provider: {}", model.provider));
         }
         let compat = Compat::resolve(model);
-        let messages = resolve_transcript(normalize_context(context), compat.supports_mid_convo_system_messages);
+        let messages =
+            resolve_transcript_view(normalize_context_view(context), compat.supports_mid_convo_system_messages);
         let built = grammar_properties(&messages, &compat)
             .and_then(|grammar| Ok((build_body(model, &messages, &options, &compat, &grammar)?, grammar)));
         let (body, grammar) = match built {
