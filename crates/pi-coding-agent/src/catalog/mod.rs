@@ -34,7 +34,8 @@ pub use update::{
 /// Bundled models with each catalog applied to its provider. Providers keep their bundled
 /// order; catalogs of providers without bundled models follow at the end.
 pub fn compose_catalog(builtin: &[Model], catalogs: &[Arc<dyn DynamicCatalog>]) -> Vec<Model> {
-    let mut composed = Vec::with_capacity(builtin.len());
+    // Leave room for provider additions without reallocating the bundled catalog.
+    let mut composed = Vec::with_capacity(builtin.len() + catalogs.len());
     let mut done: HashSet<&str> = HashSet::new();
     for model in builtin {
         let provider = model.provider.as_str();

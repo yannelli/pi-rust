@@ -116,6 +116,18 @@ fn provider_base_url_applies_to_builtin_models_and_errors_leave_the_catalog_unch
 }
 
 #[test]
+fn registry_snapshots_share_models_until_the_first_write() {
+    let mut registry = ModelRegistry::builtin();
+    let snapshot = registry.clone();
+    assert!(std::ptr::eq(registry.all_models(), builtin_models()));
+    assert!(std::ptr::eq(registry.all_models(), snapshot.all_models()));
+    registry.retain_models(|_| false);
+    assert!(registry.all_models().is_empty());
+    assert_eq!(snapshot.all_models(), builtin_models());
+    assert!(!snapshot.all_models().is_empty());
+}
+
+#[test]
 fn registry_from_models_preserves_order_and_upsert_semantics() {
     let chat = Model { provider: "a".into(), id: "shared".into(), ..Default::default() };
     let other = Model { provider: "b".into(), ..chat.clone() };

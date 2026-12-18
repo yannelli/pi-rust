@@ -84,7 +84,9 @@ impl ModelRuntime {
         let (mut registry, error) = ModelRegistry::load_lenient(&options.models_path);
         let agent_dir = options.models_path.parent().unwrap_or_else(|| Path::new("."));
         let disabled: HashSet<String> = crate::settings::disabled_providers(agent_dir).into_iter().collect();
-        registry.retain_models(|model| !disabled.contains(&model.provider));
+        if !disabled.is_empty() {
+            registry.retain_models(|model| !disabled.contains(&model.provider));
+        }
         let runtime_store = Arc::new(RuntimeCredentialStore::new(options.credentials));
         let builtin = options.oauth.unwrap_or_else(|| Arc::new(|_: &str| None));
         let extension_oauth: ExtensionOAuth = Arc::default();
@@ -141,7 +143,9 @@ impl ModelRuntime {
 
     pub(super) fn filter_disabled_providers(&self, registry: &mut ModelRegistry) {
         let disabled = read(&self.disabled_providers);
-        registry.retain_models(|model| !disabled.contains(&model.provider));
+        if !disabled.is_empty() {
+            registry.retain_models(|model| !disabled.contains(&model.provider));
+        }
     }
 
     /// Provider ids and display names before global exclusions.
@@ -290,6 +294,10 @@ impl ModelRuntime {
 impl ModelCatalog for ModelRuntime {
     fn all_chat_models(&self) -> Vec<Model> {
         self.all_models()
+    }
+
+    fn available_chat_models(&self) -> Vec<Model> {
+        self.registry().available_models().into_iter().cloned().collect()
     }
 
     fn has_configured_auth(&self, provider: &str) -> bool {
