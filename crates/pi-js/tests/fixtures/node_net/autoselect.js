@@ -2,7 +2,8 @@ const net = require("node:net");
 const out = {};
 const server = net.createServer((socket) => socket.destroy());
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-const port = server.address().port;
+let port = server.address().port;
+const masked = (text) => text.replace(new RegExp(`:${port}$`), ":port");
 const seen = [];
 // The lookup answers later, as dns.lookup does, so the listeners below see every event.
 const lookup = (list) => (host, options, callback) => {
@@ -19,10 +20,10 @@ const run = (options) => new Promise((resolve) => {
     socket.on(name, (...args) => events.push([name, ...args.map(shown)]));
   }
   socket.on("connect", () => socket.destroy());
-  socket.on("error", (error) => events.push(["error", error.name, error.code, error.message.replace(String(port), "port"), (error.errors || []).length]));
+  socket.on("error", (error) => events.push(["error", error.name, error.code, masked(error.message), (error.errors || []).length]));
   socket.on("close", () => {
     const tried = socket.autoSelectFamilyAttemptedAddresses;
-    resolve([events, tried ? tried.map((entry) => entry.replace(String(port), "port")) : null]);
+    resolve([events, tried ? tried.map(masked) : null]);
   });
 });
 const v4 = { address: "127.0.0.1", family: 4 };
@@ -33,6 +34,8 @@ out.family = await run({ family: 4, lookup: lookup([v4]) });
 out.local = await run({ localAddress: "127.0.0.1", lookup: lookup([v4]) });
 out.ip = await run({ host: "127.0.0.1" });
 await new Promise((resolve) => server.close(resolve));
+// Not the port just closed: a parallel test can bind that one. Port 1 is outside every ephemeral range.
+port = 1;
 out.refused = await run({ lookup: lookup([v4, v4, v6, v4]) });
 out.refusedSingle = await run({ lookup: lookup([v4]) });
 net.setDefaultAutoSelectFamily(false);
