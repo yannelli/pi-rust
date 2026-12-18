@@ -187,7 +187,7 @@ pub fn auth_stream_fn(
     Arc::new(move |model: &Model, context: &pi_ai::Context, mut options: StreamOptions| {
         let (runtime, settings, inner, hooks) = (runtime.clone(), settings.clone(), inner.clone(), hooks.clone());
         let (mut model, context) = (model.clone(), context.clone());
-        AssistantMessageEventStream::deferred(async move {
+        AssistantMessageEventStream::spawn_setup(async move {
             if is_virtual_model(&model) {
                 match route_direct(&runtime, &model, &context, &mut options).await {
                     Ok(routed) => model = routed,
@@ -209,7 +209,7 @@ pub fn auth_stream_fn(
                 (None, None) => pi_ai::stream(&request.model, &context, options),
             };
             let Some(observers) = observers else { return upstream };
-            // Handlers see each response and stream event before the agent does.
+            // Keep draining for observers even when the agent drops the stream.
             let (sender, stream) = event_channel();
             tokio::spawn(async move {
                 while let Some(event) = upstream.next().await {
@@ -240,6 +240,80 @@ pub fn apply_http_proxy_env(proxy: Option<&str>) {
         if pi_ai::env::process_env_value(name).is_none() {
             pi_ai::env::set_child_process_env(name, proxy);
         }
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use std::time::Duration;
+
+    use pi_ai::auth::InMemoryCredentialStore;
+    use pi_ai::providers::faux::{FauxProvider, FauxResponse};
+    use pi_ai::{ApiProvider, AssistantMessageEvent, Context};
+    use tokio::time::timeout;
+
+    use super::*;
+    use crate::agent_session::model_runtime::ModelRuntimeOptions;
+
+    async fn with_faux_key(inner: StreamFn) -> StreamFn {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = ModelRuntime::create(ModelRuntimeOptions {
+            models_path: dir.path().join("models.json"),
+            credentials: Arc::new(InMemoryCredentialStore::default()),
+            oauth: None,
+            credential_env: Arc::new(|_: &str| None),
+        })
+        .await;
+        runtime.set_runtime_api_key("faux", "test-key");
+        let settings = SettingsManager::in_memory(serde_json::json!({}));
+        auth_stream_fn(Arc::new(runtime), Arc::new(settings), Some(inner), Default::default())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn starts_before_poll_and_honors_explicit_cancellation() {
+        let provider = FauxProvider::new([FauxResponse::Hang]);
+        let (started, mut requests) = tokio::sync::mpsc::unbounded_channel();
+        let stream = with_faux_key(Arc::new(move |model, context, options| {
+            started.send(options.api_key.clone()).unwrap();
+            provider.stream(model, context, options)
+        }))
+        .await;
+        let options = StreamOptions::default();
+        let cancel = options.cancel.clone();
+        let response = stream(&FauxProvider::model(), &Context::default(), options);
+        let key = timeout(Duration::from_secs(1), requests.recv()).await.unwrap().unwrap();
+        assert_eq!(key.as_deref(), Some("test-key"));
+        cancel.cancel();
+        let events: Vec<_> = timeout(Duration::from_secs(1), response.collect()).await.unwrap();
+        assert!(matches!(
+            events.as_slice(),
+            [AssistantMessageEvent::Start { .. }, AssistantMessageEvent::Error { reason: StopReason::Aborted, .. }]
+        ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dropping_an_unpolled_stream_does_not_cancel_setup() {
+        let started = Arc::new(tokio::sync::Notify::new());
+        let signal = started.clone();
+        let stream = with_faux_key(Arc::new(move |model, _, _| {
+            signal.notify_one();
+            error_stream(model, StopReason::Error, "unused")
+        }))
+        .await;
+        drop(stream(&FauxProvider::model(), &Context::default(), StreamOptions::default()));
+        timeout(Duration::from_secs(1), started.notified()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn missing_auth_yields_only_a_terminal_error() {
+        let stream = with_faux_key(Arc::new(|_, _, _| panic!("provider should not be called"))).await;
+        let model = Model { provider: "unconfigured".into(), ..FauxProvider::model() };
+        let mut response = stream(&model, &Context::default(), StreamOptions::default());
+        let Some(AssistantMessageEvent::Error { reason: StopReason::Error, error }) = response.next().await else {
+            panic!("expected auth failure");
+        };
+        assert_eq!(error.error_message, Some(format_no_api_key_found_message(&model.provider)));
+        assert!(response.next().await.is_none());
     }
 }
 

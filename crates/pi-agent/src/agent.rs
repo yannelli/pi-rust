@@ -17,7 +17,7 @@ use crate::abort_grace::{AbortClock, finish_or_detach, grace_elapsed};
 
 use crate::agent_loop::{
     AfterToolCallFn, AgentContext, AgentLoopConfig, ApiKeyFn, BeforeToolCallFn, CallableToolsFn, ConvertToLlmFn,
-    EventSink, MessageSource, StreamFn, TransformContextFn, run_agent_loop, run_agent_loop_continue,
+    EventSink, MessageSource, StreamFn, TransformContextFn, continue_loop, run_prompt_loop,
 };
 use crate::hooks::{AgentEventHookFn, FinishTurnFn, PrepareNextTurnFn, PrepareRequestFn};
 use crate::types::{AgentEvent, SharedTool, ToolExecutionMode};
@@ -393,7 +393,7 @@ impl Agent {
         let cancel = self.begin_run()?;
         let (mut context, config) = self.snapshot(skip_initial_steering_poll);
         let sink = self.sink(cancel.clone());
-        run_agent_loop(messages, &mut context, &config, sink, cancel).await;
+        run_prompt_loop(messages, &mut context, &config, sink, cancel, false).await;
         self.finish_run();
         Ok(())
     }
@@ -422,7 +422,7 @@ impl Agent {
         let cancel = self.begin_run()?;
         let (mut context, config) = self.snapshot(false);
         let sink = self.sink(cancel.clone());
-        let result = run_agent_loop_continue(&mut context, &config, sink, cancel).await;
+        let result = continue_loop(&mut context, &config, sink, cancel, false).await;
         self.finish_run();
         result.map(|_| ())
     }

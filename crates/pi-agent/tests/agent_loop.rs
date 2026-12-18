@@ -83,6 +83,30 @@ fn config(stream_fn: StreamFn) -> AgentLoopConfig {
 }
 
 #[tokio::test]
+async fn dropping_the_loop_during_an_update_keeps_the_last_partial() {
+    let (_, stream_fn) = faux(vec![FauxResponse::text("partial")]);
+    let config = config(stream_fn);
+    let mut context = AgentContext::default();
+    let seen = CancellationToken::new();
+    let signal = seen.clone();
+    let sink: EventSink = Arc::new(move |event| {
+        if let AgentEvent::MessageUpdate { message: Message::Assistant(message), .. } = event
+            && !message.text().is_empty()
+        {
+            signal.cancel();
+            return Box::pin(std::future::pending());
+        }
+        Box::pin(async { None })
+    });
+    tokio::select! {
+        _ = run_agent_loop(vec![Message::user("go")], &mut context, &config, sink, CancellationToken::new()) => panic!("expected a pending update"),
+        () = seen.cancelled() => {}
+    }
+    let Some(Message::Assistant(last)) = context.messages.last() else { panic!() };
+    assert_eq!(last.text(), "partial");
+}
+
+#[tokio::test]
 async fn runs_tool_calls_and_feeds_results_back() {
     let (provider, stream_fn) = faux(vec![
         FauxResponse::tool_call("c1", "echo", json!({"text": "hi", "times": "2"})),
