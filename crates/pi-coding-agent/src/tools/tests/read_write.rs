@@ -28,6 +28,21 @@ async fn read_offset_and_limit_with_continuation_hint() {
 }
 
 #[tokio::test]
+async fn read_slices_preserve_newlines_empty_lines_and_utf8() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "π\r\n\n🦀\n").unwrap();
+    for (offset, limit, expected) in [
+        (1, 2, "π\r\n\n\n[2 more lines in file. Use offset=3 to continue.]"),
+        (2, 3, "\n🦀\n"),
+        (3, 0, "\n\n[2 more lines in file. Use offset=3 to continue.]"),
+        (4, 1, ""),
+    ] {
+        let args = json!({ "path": "a.txt", "offset": offset, "limit": limit });
+        assert_eq!(text(&run("read", dir.path(), args).await.unwrap()), expected);
+    }
+}
+
+#[tokio::test]
 async fn read_offset_beyond_end_is_error() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.txt"), "one\ntwo").unwrap();

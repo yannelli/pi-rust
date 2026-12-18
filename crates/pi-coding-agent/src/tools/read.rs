@@ -254,30 +254,30 @@ impl AgentTool for ReadTool {
 }
 
 fn read_text(text: &str, args: &ReadArgs) -> anyhow::Result<AgentToolResult> {
-    let all_lines: Vec<&str> = text.split('\n').collect();
-    let total = all_lines.len();
-    let offset = as_count(args.offset);
-    let start = offset.filter(|o| *o != 0).map_or(0, |o| (o - 1).max(0) as usize);
+    // Unlike truncation, read offsets count the empty line after a trailing newline.
+    let total = text.bytes().filter(|&byte| byte == b'\n').count() + 1;
+    let start = (as_count(args.offset).unwrap_or(1).max(1) - 1) as usize;
     let start_display = start + 1;
     if start >= total {
         let shown = args.offset.map(|o| o.to_string()).unwrap_or_default();
         bail!("Offset {shown} is beyond end of file ({total} lines total)");
     }
 
-    let mut user_limited = None;
-    let selected = match as_count(args.limit) {
-        Some(limit) => {
-            let end = (start + limit.max(0) as usize).min(total);
-            user_limited = Some(end.saturating_sub(start));
-            all_lines[start..end.max(start)].join("\n")
-        }
-        None => all_lines[start..].join("\n"),
+    let rest = match start {
+        0 => text,
+        _ => &text[text.match_indices('\n').nth(start - 1).unwrap().0 + 1..],
+    };
+    let user_limited = as_count(args.limit).map(|limit| (limit.max(0) as usize).min(total - start));
+    let selected = match user_limited {
+        Some(0) => "",
+        Some(n) if n < total - start => &rest[..rest.match_indices('\n').nth(n - 1).unwrap().0],
+        _ => rest,
     };
 
-    let truncation = truncate_head(&selected, TruncationOptions::default());
+    let truncation = truncate_head(selected, TruncationOptions::default());
     let mut details = None;
     let output = if truncation.first_line_exceeds_limit {
-        let size = format_size(all_lines[start].len());
+        let size = format_size(selected.find('\n').unwrap_or(selected.len()));
         let limit = format_size(DEFAULT_MAX_BYTES);
         let path = &args.path;
         details = Some(json!({ "truncation": truncation }));
