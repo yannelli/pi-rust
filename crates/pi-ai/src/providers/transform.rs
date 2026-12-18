@@ -2,6 +2,7 @@
 //! downgrade unsupported images, drop foreign thinking, normalize foreign tool call
 //! ids, drop failed turns, and close tool calls that never got a result.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use crate::types::{
@@ -53,6 +54,67 @@ fn replace_images(content: &[ContentBlock], placeholder: &str) -> Vec<ContentBlo
         result.push(block.clone());
     }
     result
+}
+
+/// Borrow the common same-model transcript. Only take the fast path for tool calls
+/// immediately followed by their matching results, with no intervening system updates.
+pub(crate) fn transformed_messages<'a>(
+    messages: &'a [Message],
+    model: &Model,
+    normalize_id: &dyn Fn(&str, &AssistantMessage) -> String,
+) -> Cow<'a, [Message]> {
+    if already_transformed(messages, model) {
+        Cow::Borrowed(messages)
+    } else {
+        Cow::Owned(transform_messages(messages, model, normalize_id))
+    }
+}
+
+fn already_transformed(messages: &[Message], model: &Model) -> bool {
+    let images = model.supports_images();
+    let needs_images =
+        |blocks: &[ContentBlock]| !images && blocks.iter().any(|b| matches!(b, ContentBlock::Image { .. }));
+    let mut iter = messages.iter();
+    while let Some(message) = iter.next() {
+        match message {
+            Message::Custom(_) => return false,
+            Message::System(_) => {}
+            Message::User(user) => {
+                if let UserContent::Blocks(blocks) = &user.content
+                    && needs_images(blocks)
+                {
+                    return false;
+                }
+            }
+            Message::ToolResult(result) => {
+                if needs_images(&result.content) {
+                    return false;
+                }
+            }
+            Message::Assistant(assistant) => {
+                if assistant.provider != model.provider
+                    || assistant.api != model.api
+                    || assistant.model != model.id
+                    || matches!(assistant.stop_reason, StopReason::Aborted | StopReason::Error)
+                {
+                    return false;
+                }
+                for block in &assistant.content {
+                    match block {
+                        ContentBlock::Thinking { .. } => return false,
+                        ContentBlock::ToolCall(call) => {
+                            let Some(Message::ToolResult(result)) = iter.next() else { return false };
+                            if result.tool_call_id != call.id || needs_images(&result.content) {
+                                return false;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    true
 }
 
 /// Prepare history for `model`. System messages pass through; one that arrives while tool
@@ -209,6 +271,39 @@ mod tests {
             tools_removed: None,
             timestamp: 1,
         })
+    }
+
+    #[test]
+    fn borrows_complete_transcripts_but_still_repairs_history() {
+        let model = Model { provider: "other".into(), api: "other".into(), id: "x".into(), ..Default::default() };
+        let normalize = |id: &str, _: &AssistantMessage| id.to_string();
+        let mut messages = vec![
+            system("lead"),
+            assistant(StopReason::ToolUse, "c"),
+            Message::ToolResult(ToolResultMessage {
+                tool_call_id: "c".into(),
+                content: vec![ContentBlock::text("ok")],
+                ..Default::default()
+            }),
+        ];
+        assert!(matches!(transformed_messages(&messages, &model, &normalize), Cow::Borrowed(_)));
+        assert_eq!(
+            &*transformed_messages(&messages, &model, &normalize),
+            transform_messages(&messages, &model, &normalize)
+        );
+        messages.insert(2, system("held"));
+        assert!(matches!(transformed_messages(&messages, &model, &normalize), Cow::Owned(_)));
+        assert_eq!(
+            &*transformed_messages(&messages, &model, &normalize),
+            transform_messages(&messages, &model, &normalize)
+        );
+        messages.truncate(2);
+        assert!(matches!(transformed_messages(&messages, &model, &normalize), Cow::Owned(_)));
+        messages[1] = Message::ToolResult(ToolResultMessage {
+            content: vec![ContentBlock::Image { data: "a".into(), mime_type: "image/png".into() }],
+            ..Default::default()
+        });
+        assert!(matches!(transformed_messages(&messages, &model, &normalize), Cow::Owned(_)));
     }
 
     #[test]

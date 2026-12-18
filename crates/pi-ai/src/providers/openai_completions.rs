@@ -41,7 +41,7 @@ use crate::providers::github_copilot::copilot_dynamic_headers;
 use crate::registry::{ApiProvider, CacheRetention, StreamOptions};
 use crate::simple_options::{clamp_max_tokens_to_context, resolve_cache_retention};
 use crate::stream::{AssistantMessageEventStream, error_stream};
-use crate::transcript::{declared_tools, normalize_context, resolve_transcript};
+use crate::transcript::{declared_tools, normalize_context_view, resolve_transcript_view};
 use crate::types::{Context, Message, Model, StopReason};
 
 pub struct OpenAICompletions;
@@ -59,11 +59,11 @@ impl ApiProvider for OpenAICompletions {
             return error_stream(model, StopReason::Error, format!("No API key for provider: {}", model.provider));
         }
         let compat = Compat::resolve(model);
-        let normalized = normalize_context(context);
+        let normalized = normalize_context_view(context);
         // The cap uses the original system updates, before replay folds them together.
         let max_tokens =
             clamp_max_tokens_to_context(model, &normalized, options.max_tokens.unwrap_or(model.max_tokens));
-        let messages = resolve_transcript(normalized, compat.supports_mid_convo_system_messages);
+        let messages = resolve_transcript_view(normalized, compat.supports_mid_convo_system_messages);
         let grammar = grammar_tool_input_properties(&declared_tools(&messages), compat.supports_openai_grammar_tools);
         let body = grammar.and_then(|grammar| {
             let input = BodyInput { messages: &messages, max_tokens, grammar: &grammar };

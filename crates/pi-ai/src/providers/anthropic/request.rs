@@ -7,7 +7,7 @@ use super::convert::{
     ConvertOptions, ToolFormat, convert_messages, convert_tools, deferred_tool_placeholder, has_preferred_strict,
     insert_thinking_level_messages, normalize_tool_call_id,
 };
-use crate::providers::common::{compat_bool, compat_str, compat_value, transform_messages};
+use crate::providers::common::{compat_bool, compat_str, compat_value, transformed_messages};
 use crate::registry::{CacheRetention, StreamOptions};
 use crate::simple_options::{
     MIN_ANSWER_TOKENS, MappedLevel, adjust_max_tokens_for_thinking, clamp_max_tokens_to_context, mapped_thinking_level,
@@ -166,7 +166,7 @@ pub(super) fn build_params(params: &Params) -> Result<Built, String> {
     let cache_control = cache_control(resolve_cache_retention(options.cache_retention, &options.env), compat);
     let initial = initial_system_message(messages);
     let initial_text = initial.map(system_message_text).unwrap_or_default();
-    let transformed = transform_messages(messages, model, &|id, _| normalize_tool_call_id(id));
+    let transformed = transformed_messages(messages, model, &|id, _| normalize_tool_call_id(id));
     let conversation = if initial.is_some() { &transformed[1..] } else { &transformed[..] };
     let initial_tools = initial.and_then(|system| system.tools_added.as_deref()).unwrap_or_default();
     let native_tools = compat.mid_convo_system_messages && compat.mid_convo_tool_changes && !initial_tools.is_empty();

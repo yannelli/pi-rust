@@ -6,11 +6,11 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use crate::providers::common::{
-    compat_bool, data_url, has_images, sanitize_id, short_hash, take_chars, tool_result_text, transform_messages,
+    compat_bool, data_url, has_images, sanitize_id, short_hash, take_chars, tool_result_text, transformed_messages,
 };
 use crate::providers::constrained_sampling::{ResponsesToolOptions, convert_responses_tools, grammar_tool_input};
 use crate::transcript::{
-    TranscriptToolSupport, render_system_message_update, resolve_transcript, resolve_transcript_tools,
+    TranscriptToolSupport, render_system_message_update, resolve_transcript_tools, resolve_transcript_view,
     system_message_text,
 };
 use crate::types::{AssistantMessage, ContentBlock, Message, Model, SystemMessage, UserContent};
@@ -167,10 +167,10 @@ pub(crate) fn convert_input(
     messages: &[Message],
     options: &ConvertOptions,
 ) -> Result<ConvertedInput, String> {
-    let messages = resolve_transcript(messages.to_vec(), options.supports_mid_convo_system_messages);
+    let messages = resolve_transcript_view(messages.into(), options.supports_mid_convo_system_messages);
     let providers = options.tool_call_providers;
     let normalize = |id: &str, source: &AssistantMessage| normalize_tool_call_id(model, providers, id, source);
-    let transformed = transform_messages(&messages, model, &normalize);
+    let transformed = transformed_messages(&messages, model, &normalize);
     let support = options.tool_support();
     let folded = resolve_transcript_tools(&messages, support).folded_system_messages;
     let mut notices = ToolNotices::default();
