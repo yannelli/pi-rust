@@ -92,7 +92,7 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_Threading",
 ] }
 
-# rquickjs-sys ships pregenerated bindings for every release target except armv7 musl.
+# rquickjs-sys has no pregenerated bindings for armv7 musl or Android.
 [target.'cfg(not(any(all(target_arch = "arm", target_env = "musl"), target_os = "android")))'.dependencies]
 rquickjs = { version = "0.14.0", default-features = false, features = ["std", "loader"] }
 

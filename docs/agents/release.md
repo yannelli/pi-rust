@@ -16,7 +16,9 @@ gh release view <tag> -R yannelli/pi-rust --json assets --jq '.assets[].name'
 
 After publishing, the `homebrew` job writes `Formula/pi.rb` in `yannelli/homebrew-tap` from `scripts/homebrew-formula.sh`. It needs the `HOMEBREW_TAP_TOKEN` secret and skips prereleases.
 
-A complete release has 9 assets: 7 `pi-<tag>-<target>` archives, `SHA256SUMS`, and `pi-env-daemons-<tag>.tar.gz`. The 7 archive targets are x86_64 and aarch64 Linux musl, armv7 Linux musl, x86_64 and aarch64 macOS, and x86_64 and aarch64 Windows.
+A complete release has 11 assets: 9 `pi-<tag>-<target>` archives, `SHA256SUMS`, and `pi-env-daemons-<tag>.tar.gz`. The [target table](../../crates/pi-coding-agent/docs/install.md#manual-install) lists the archives.
+
+The Android matrix entries build both `pi` and `pi-env` for `aarch64-linux-android` and `x86_64-linux-android` with the NDK at API 24. Keep the compiler and bindgen on the same target and sysroot. Check that the daemon bundle contains `pi-env-android-arm64/pi-env` and `pi-env-android-x64/pi-env`.
 
 ## When it fails
 

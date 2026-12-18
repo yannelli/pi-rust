@@ -2,7 +2,7 @@
 
 ## Install script
 
-Linux and macOS:
+Linux, Android (Termux), and macOS:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/yannelli/pi-rust/main/install.sh | sh
@@ -67,14 +67,16 @@ Each [release](https://github.com/yannelli/pi-rust/releases) has one archive for
 | Linux x86_64 | `x86_64-unknown-linux-musl` |
 | Linux arm64 | `aarch64-unknown-linux-musl` |
 | Linux armv7 (32-bit) | `armv7-unknown-linux-musleabihf` |
+| Android arm64 (Termux) | `aarch64-linux-android` |
+| Android x86_64 (Termux) | `x86_64-linux-android` |
 | macOS Apple silicon | `aarch64-apple-darwin` |
 | macOS Intel | `x86_64-apple-darwin` |
 | Windows x86_64 | `x86_64-pc-windows-msvc` |
 | Windows arm64 | `aarch64-pc-windows-msvc` |
 
-### Linux and macOS
+### Linux, Android, and macOS
 
-The Linux binaries are static, so they run on all distributions, including Termux.
+In Termux, use the Android archive for your architecture. The Android binaries target Android 7.0 (API 24) or later. The Linux archives contain static musl binaries.
 
 ```sh
 # Pick your target from the table.
