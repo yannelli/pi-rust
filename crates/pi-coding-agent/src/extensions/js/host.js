@@ -116,6 +116,9 @@ export function createHost(config) {
 	const runner = new Runner(runtime, sessionStream);
 	const eventBus = createEventBus();
 	let loading;
+	// Upstream `setupCli` replaces `process.emitWarning` with a no-op in the process extensions run
+	// in, so warnings such as `node:sqlite`'s ExperimentalWarning never reach the terminal.
+	process.emitWarning = () => {};
 	routeStderr(() => (loading ? [...runner.extensions, loading] : runner.extensions));
 
 	/** Drop tools of a native extension whose child exited; Rust removes them from the session. */
