@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+#[cfg(test)]
 use futures::StreamExt;
 use pi_agent::StreamFn;
 use pi_ai::auth::{AuthOverrides, Credential, ModelAuth, ProviderEnv};
@@ -203,7 +204,7 @@ pub fn auth_stream_fn(
             super::extension_hooks::apply_header_hooks(&hooks, &mut options).await;
             let observers = super::extension_hooks::install_request_observers(&hooks, &mut options);
             // A native provider streams each of its models itself (upstream `Provider.streamSimple`).
-            let mut upstream = match (runtime.native_provider(&request.model.provider), &inner) {
+            let upstream = match (runtime.native_provider(&request.model.provider), &inner) {
                 (Some(native), _) => native.stream(&request.model, &context, options),
                 (None, Some(stream_fn)) => stream_fn(&request.model, &context, options),
                 (None, None) => pi_ai::stream(&request.model, &context, options),
@@ -212,10 +213,7 @@ pub fn auth_stream_fn(
             // Keep draining for observers even when the agent drops the stream.
             let (sender, stream) = event_channel();
             tokio::spawn(async move {
-                while let Some(event) = upstream.next().await {
-                    observers.settled().await;
-                    sender.push(event);
-                }
+                upstream.forward_after(sender, || observers.settled()).await;
             });
             stream
         })

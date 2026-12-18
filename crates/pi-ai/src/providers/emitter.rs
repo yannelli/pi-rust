@@ -3,19 +3,26 @@
 
 use std::time::Instant;
 
-use crate::stream::{AssistantMessageEvent, EventSender};
+use crate::stream::{AssistantMessageEvent, DeltaQueue, EventSender, OpenBlock};
 use crate::types::{AssistantMessage, ContentBlock, Model, StopReason};
 
 pub(crate) struct Emitter {
     sender: EventSender,
     pub message: AssistantMessage,
+    deltas: DeltaQueue,
     started: Instant,
     finished: bool,
 }
 
 impl Emitter {
     pub fn new(model: &Model, sender: EventSender) -> Self {
-        Self { sender, message: AssistantMessage::empty(model), started: Instant::now(), finished: false }
+        Self {
+            sender,
+            message: AssistantMessage::empty(model),
+            deltas: DeltaQueue::default(),
+            started: Instant::now(),
+            finished: false,
+        }
     }
 
     /// Push an event built from a snapshot of the current message.
@@ -29,6 +36,7 @@ impl Emitter {
 
     /// Append `block` and emit its start event; returns the content index.
     pub fn open(&mut self, block: ContentBlock) -> usize {
+        self.deltas = DeltaQueue::default();
         self.message.content.push(block);
         let content_index = self.message.content.len() - 1;
         match &self.message.content[content_index] {
@@ -41,6 +49,22 @@ impl Emitter {
             _ => self.emit(|partial| AssistantMessageEvent::TextStart { content_index, partial }),
         }
         content_index
+    }
+
+    /// A signed text or thinking fragment at a provider-selected index.
+    pub fn append(&mut self, index: usize, delta: &str, signature: Option<&str>) {
+        let (block, previous) = match &mut self.message.content[index] {
+            ContentBlock::Thinking { thinking_signature, .. } => (OpenBlock::Thinking(index), thinking_signature),
+            ContentBlock::Text { text_signature, .. } => (OpenBlock::Text(index), text_signature),
+            _ => return,
+        };
+        if let Some(signature) = signature
+            && previous.as_deref() != Some(signature)
+        {
+            *previous = Some(signature.to_owned());
+            self.deltas = DeltaQueue::default();
+        }
+        self.deltas.append(&mut self.message, &self.sender, block, delta);
     }
 
     /// Emit the end event of the text or thinking block at `content_index`.

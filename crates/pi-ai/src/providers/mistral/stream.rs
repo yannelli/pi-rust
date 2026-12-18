@@ -59,7 +59,7 @@ impl MistralStream {
         usage.total_tokens =
             raw["total_tokens"].as_u64().filter(|total| *total > 0).unwrap_or(usage.input + usage.output + cached);
         usage.apply_cost(&self.cost);
-        builder.message_mut().usage = usage;
+        builder.set_usage(usage);
     }
 
     fn content(builder: &mut MessageBuilder, item: &Value) {

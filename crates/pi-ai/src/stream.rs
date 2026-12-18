@@ -1,5 +1,6 @@
 //! Assistant event protocol and the builder that providers use to emit it.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -12,7 +13,7 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::streaming_json::ToolCallArgumentsStream;
+use crate::streaming_json::{StreamingJsonParser, ToolCallArgumentsStream};
 use crate::types::{AssistantMessage, ContentBlock, DeferredHandle, JsonObject, Model, StopReason, ToolCall};
 
 /// Streaming events. A stream emits `Start` first and ends with exactly one
@@ -66,13 +67,15 @@ impl AssistantMessageEventStream {
     /// Drain the stream and return the final message. A stream that closes
     /// without a terminal event yields an `Error` message for `fallback`.
     pub async fn result(mut self, fallback: &Model) -> AssistantMessage {
-        use futures::StreamExt;
         let mut last = None;
-        while let Some(event) = self.next().await {
-            if let Some(message) = event.final_message() {
-                return message.clone();
+        while let Some(queued) = self.next_queued().await {
+            // No consumer needs the partials on this path. Do not reconstruct them.
+            match queued.event {
+                AssistantMessageEvent::Done { message, .. } | AssistantMessageEvent::Error { error: message, .. } => {
+                    return message;
+                }
+                event => last = Some(event),
             }
-            last = Some(event);
         }
         let mut message = match last {
             Some(AssistantMessageEvent::Start { partial }) => partial,
@@ -82,18 +85,27 @@ impl AssistantMessageEventStream {
         message.error_message = Some("Provider stream ended without a final event".into());
         message
     }
-}
 
-impl Stream for AssistantMessageEventStream {
-    type Item = AssistantMessageEvent;
+    /// Forward in order after each observer barrier, without expanding queued partials.
+    /// Keep draining after the destination closes so the observers still settle.
+    pub async fn forward_after<F: Future<Output = ()>>(mut self, sender: EventSender, mut barrier: impl FnMut() -> F) {
+        while let Some(queued) = self.next_queued().await {
+            barrier().await;
+            sender.push_queued(queued);
+        }
+    }
 
-    fn poll_next(mut self: Pin<&mut Self>, context: &mut TaskContext<'_>) -> Poll<Option<Self::Item>> {
+    pub(crate) async fn next_queued(&mut self) -> Option<QueuedEvent> {
+        std::future::poll_fn(|cx| self.poll_queued(cx)).await
+    }
+
+    fn poll_queued(&mut self, context: &mut TaskContext<'_>) -> Poll<Option<QueuedEvent>> {
         loop {
             if self.finished {
                 return Poll::Ready(None);
             }
             let polled = match &mut self.source {
-                Source::Channel(receiver) => receiver.poll_recv(context).map(|item| item.map(QueuedEvent::resolve)),
+                Source::Channel(receiver) => receiver.poll_recv(context),
                 Source::Setup(task) => {
                     let Ok(stream) = ready!(Pin::new(task).poll(context)) else {
                         self.finished = true;
@@ -104,7 +116,7 @@ impl Stream for AssistantMessageEventStream {
                 }
             };
             if let Poll::Ready(Some(event)) = &polled
-                && event.final_message().is_some()
+                && event.event.final_message().is_some()
             {
                 self.finished = true;
             }
@@ -113,33 +125,70 @@ impl Stream for AssistantMessageEventStream {
     }
 }
 
-// A slow consumer must not queue a copy of every growing prefix. Only the receiver
-// advances this snapshot, in channel order. Separate builders can share a sender.
-type Replay = Arc<Mutex<Vec<ContentBlock>>>;
+impl Stream for AssistantMessageEventStream {
+    type Item = AssistantMessageEvent;
 
-enum QueuedEvent {
-    Full(AssistantMessageEvent),
-    Delta { block: OpenBlock, delta: String, partial: AssistantMessage, replay: Replay },
+    fn poll_next(mut self: Pin<&mut Self>, context: &mut TaskContext<'_>) -> Poll<Option<Self::Item>> {
+        self.poll_queued(context).map(|item| item.map(QueuedEvent::resolve))
+    }
+}
+
+// Only the final receiver advances a run's content in channel order. Forwarders
+// can read event metadata, but the partial's content stays empty until resolve.
+type Replay = Arc<Mutex<ReplayState>>;
+
+struct ReplayState {
+    content: Vec<ContentBlock>,
+    tools: BTreeMap<usize, StreamingJsonParser>,
+}
+
+pub(crate) struct QueuedEvent {
+    pub(crate) event: AssistantMessageEvent,
+    replay: Option<Replay>,
+    // Only needed when a tool started before the current run (e.g. a late ID).
+    prefix: Option<String>,
 }
 
 impl QueuedEvent {
-    fn resolve(self) -> AssistantMessageEvent {
-        match self {
-            Self::Full(event) => event,
-            Self::Delta { block, delta, mut partial, replay } => {
-                let mut content = replay.lock().unwrap_or_else(|error| error.into_inner());
-                block.append(&mut content, &delta);
-                partial.content = content.clone();
-                match block {
-                    OpenBlock::Text(content_index) => {
-                        AssistantMessageEvent::TextDelta { content_index, delta, partial }
+    fn resolve(mut self) -> AssistantMessageEvent {
+        use AssistantMessageEvent::*;
+        let Some(replay) = self.replay else { return self.event };
+        let mut state = replay.lock().unwrap_or_else(|error| error.into_inner());
+        let ReplayState { content, tools } = &mut *state;
+        let partial = match &mut self.event {
+            TextDelta { content_index, delta, partial } => {
+                OpenBlock::Text(*content_index).append(content, delta);
+                partial
+            }
+            ThinkingDelta { content_index, delta, partial } => {
+                OpenBlock::Thinking(*content_index).append(content, delta);
+                partial
+            }
+            ToolcallDelta { content_index, delta, partial } => {
+                let parser = tools.entry(*content_index).or_insert_with(|| {
+                    let mut parser = StreamingJsonParser::new();
+                    if let Some(prefix) = self.prefix {
+                        parser.append(&prefix);
                     }
-                    OpenBlock::Thinking(content_index) => {
-                        AssistantMessageEvent::ThinkingDelta { content_index, delta, partial }
+                    if let ContentBlock::ToolCall(call) = &mut content[*content_index] {
+                        call.arguments.clear();
                     }
-                }
+                    parser
+                });
+                parser.append(delta);
+                partial
+            }
+            _ => unreachable!("only deltas have a replay buffer"),
+        };
+        partial.content = content.clone();
+        for (index, parser) in tools {
+            if let ContentBlock::ToolCall(call) = &mut partial.content[*index]
+                && let Some(Value::Object(arguments)) = parser.snapshot()
+            {
+                call.arguments = arguments.clone();
             }
         }
+        self.event
     }
 }
 
@@ -151,7 +200,11 @@ pub struct EventSender {
 
 impl EventSender {
     pub fn push(&self, event: AssistantMessageEvent) {
-        let _ = self.sender.send(QueuedEvent::Full(event));
+        self.push_queued(QueuedEvent { event, replay: None, prefix: None });
+    }
+
+    pub(crate) fn push_queued(&self, queued: QueuedEvent) {
+        let _ = self.sender.send(queued);
     }
 }
 
@@ -206,6 +259,75 @@ impl OpenBlock {
     }
 }
 
+/// A sequence of appends between edits of the underlying message.
+#[derive(Default)]
+pub(crate) struct DeltaQueue {
+    replay: Option<Replay>,
+    tools: Vec<usize>,
+}
+
+impl DeltaQueue {
+    fn snapshot(&mut self, message: &mut AssistantMessage) -> (AssistantMessage, Replay) {
+        let content = std::mem::take(&mut message.content);
+        let partial = message.clone();
+        message.content = content;
+        let replay = self.replay.get_or_insert_with(|| {
+            Arc::new(Mutex::new(ReplayState { content: message.content.clone(), tools: BTreeMap::new() }))
+        });
+        (partial, replay.clone())
+    }
+
+    pub(crate) fn append(
+        &mut self,
+        message: &mut AssistantMessage,
+        sender: &EventSender,
+        block: OpenBlock,
+        delta: &str,
+    ) {
+        let (partial, replay) = self.snapshot(message);
+        block.append(&mut message.content, delta);
+        let delta = delta.to_owned();
+        let event = match block {
+            OpenBlock::Text(content_index) => AssistantMessageEvent::TextDelta { content_index, delta, partial },
+            OpenBlock::Thinking(content_index) => {
+                AssistantMessageEvent::ThinkingDelta { content_index, delta, partial }
+            }
+        };
+        sender.push_queued(QueuedEvent { event, replay: Some(replay), prefix: None });
+    }
+
+    fn append_json(
+        &mut self,
+        message: &mut AssistantMessage,
+        sender: &EventSender,
+        content_index: usize,
+        arguments: &mut ToolCallArgumentsStream,
+        delta: &str,
+    ) {
+        // A single complete fragment needs no second parser. Repeated fragments
+        // share a run even when several calls are interleaved with text.
+        let first = self.replay.is_none() && arguments.text().is_empty();
+        let prefix = if first || self.tools.contains(&content_index) {
+            None
+        } else {
+            self.tools.push(content_index);
+            (!arguments.text().is_empty()).then(|| arguments.text().to_owned())
+        };
+        let parsed = arguments.append(delta);
+        if let ContentBlock::ToolCall(call) = &mut message.content[content_index] {
+            call.arguments = parsed.clone();
+        }
+        let delta = delta.to_owned();
+        if first {
+            sender.push(AssistantMessageEvent::ToolcallDelta { content_index, delta, partial: message.clone() });
+            return;
+        }
+        let (partial, replay) = self.snapshot(message);
+        let event = AssistantMessageEvent::ToolcallDelta { content_index, delta, partial };
+        sender.push_queued(QueuedEvent { event, replay: Some(replay), prefix });
+    }
+}
+
 struct PendingToolCall {
     content_index: usize,
     arguments: ToolCallArgumentsStream,
@@ -218,7 +340,7 @@ pub struct MessageBuilder {
     sender: EventSender,
     message: AssistantMessage,
     open: Option<OpenBlock>,
-    replay: Option<Replay>,
+    deltas: DeltaQueue,
     tool_calls: Vec<PendingToolCall>,
     started: Instant,
     finished: bool,
@@ -230,7 +352,7 @@ impl MessageBuilder {
             sender,
             message: AssistantMessage::empty(model),
             open: None,
-            replay: None,
+            deltas: DeltaQueue::default(),
             tool_calls: Vec::new(),
             started: Instant::now(),
             finished: false,
@@ -242,19 +364,21 @@ impl MessageBuilder {
     }
 
     pub fn message_mut(&mut self) -> &mut AssistantMessage {
-        // Any content change other than append_delta starts a new run.
-        self.replay = None;
+        // An arbitrary edit can change content, so subsequent deltas need a new run.
+        self.deltas = DeltaQueue::default();
         &mut self.message
     }
 
+    pub(crate) fn set_usage(&mut self, usage: crate::types::Usage) {
+        self.message.usage = usage;
+    }
+
     pub(crate) fn append_delta(&mut self, block: OpenBlock, delta: &str) {
-        let content = std::mem::take(&mut self.message.content);
-        let partial = self.message.clone();
-        self.message.content = content;
-        let replay = self.replay.get_or_insert_with(|| Arc::new(Mutex::new(self.message.content.clone())));
-        block.append(&mut self.message.content, delta);
-        let event = QueuedEvent::Delta { block, delta: delta.to_owned(), partial, replay: replay.clone() };
-        let _ = self.sender.sender.send(event);
+        self.deltas.append(&mut self.message, &self.sender, block, delta);
+    }
+
+    pub(crate) fn append_tool_json(&mut self, index: usize, arguments: &mut ToolCallArgumentsStream, delta: &str) {
+        self.deltas.append_json(&mut self.message, &self.sender, index, arguments, delta);
     }
 
     pub fn start(&mut self) {
@@ -379,19 +503,10 @@ impl MessageBuilder {
         }
     }
 
-    /// Append a raw JSON fragment of the tool arguments. Each fragment is parsed once.
+    /// Append a raw JSON fragment of the tool arguments. Both previews advance incrementally.
     pub fn tool_call_delta(&mut self, handle: usize, delta: &str) {
         let Some(pending) = self.tool_calls.get_mut(handle) else { return };
-        let content_index = pending.content_index;
-        let arguments = pending.arguments.append(delta).clone();
-        if let ContentBlock::ToolCall(call) = &mut self.message_mut().content[content_index] {
-            call.arguments = arguments;
-        }
-        self.sender.push(AssistantMessageEvent::ToolcallDelta {
-            content_index,
-            delta: delta.to_string(),
-            partial: self.message.clone(),
-        });
+        self.deltas.append_json(&mut self.message, &self.sender, pending.content_index, &mut pending.arguments, delta);
     }
 
     /// Replace a tool call's raw arguments text. The call parses it strictly when it ends.
@@ -466,7 +581,7 @@ impl MessageBuilder {
         self.message.stop_reason = reason;
         self.message.duration_ms = Some(self.started.elapsed().as_millis() as u64);
         self.finished = true;
-        self.sender.push(AssistantMessageEvent::Done { reason, message: self.message.clone() });
+        self.sender.push(AssistantMessageEvent::Done { reason, message: std::mem::take(&mut self.message) });
     }
 
     /// Emit `Error` with `reason` `Error` or `Aborted`.
@@ -476,7 +591,7 @@ impl MessageBuilder {
         self.message.error_message = Some(error.into());
         self.message.duration_ms = Some(self.started.elapsed().as_millis() as u64);
         self.finished = true;
-        self.sender.push(AssistantMessageEvent::Error { reason, error: self.message.clone() });
+        self.sender.push(AssistantMessageEvent::Error { reason, error: std::mem::take(&mut self.message) });
     }
 }
 
@@ -485,7 +600,10 @@ impl Drop for MessageBuilder {
         if !self.finished {
             self.message.stop_reason = StopReason::Error;
             self.message.error_message = Some("Provider stopped before completing the response".into());
-            self.sender.push(AssistantMessageEvent::Error { reason: StopReason::Error, error: self.message.clone() });
+            self.sender.push(AssistantMessageEvent::Error {
+                reason: StopReason::Error,
+                error: std::mem::take(&mut self.message),
+            });
         }
     }
 }
@@ -552,6 +670,90 @@ mod tests {
         assert_eq!(actual, expected);
     }
 
+    #[tokio::test]
+    async fn forwarding_keeps_usage_and_replay_compact_until_the_final_reader() {
+        let (sender, source) = event_channel();
+        let mut builder = MessageBuilder::new(&model(), sender);
+        builder.start();
+        for output in 1..=256 {
+            builder.set_usage(crate::types::Usage { output, ..Default::default() });
+            builder.text_delta("🦀");
+        }
+        let replay = builder.deltas.replay.clone().unwrap();
+        builder.finish(StopReason::Stop);
+        let (sender, mut forwarded) = event_channel();
+        let mut barriers = 0;
+        source
+            .forward_after(sender, || {
+                barriers += 1;
+                std::future::ready(())
+            })
+            .await;
+        assert_eq!(barriers, 260);
+        let mut count = 0;
+        while let Some(queued) = forwarded.next_queued().await {
+            if let AssistantMessageEvent::TextDelta { partial, .. } = &queued.event {
+                assert!(partial.content.is_empty());
+                assert!(Arc::ptr_eq(queued.replay.as_ref().unwrap(), &replay));
+            }
+            if let AssistantMessageEvent::TextDelta { partial, .. } = queued.resolve() {
+                count += 1;
+                assert_eq!(partial.usage.output, count);
+                assert_eq!(partial.text(), "🦀".repeat(count as usize));
+            }
+        }
+        assert_eq!(count, 256);
+    }
+
+    #[tokio::test]
+    async fn delayed_tool_previews_match_the_builder_across_edits_and_interleaved_calls() {
+        let (sender, mut stream) = event_channel();
+        let mut builder = MessageBuilder::new(&model(), sender);
+        builder.start();
+        let a = builder.tool_call_start("a", "write");
+        let b = builder.tool_call_start("b", "read");
+        let mut expected = Vec::new();
+        for (handle, fragment) in [(a, "{\"a\":1"), (b, "{\"b\":tr"), (a, "2"), (b, "ue}"), (a, ",\"t\":\"π")] {
+            builder.tool_call_delta(handle, fragment);
+            expected.push(builder.message().clone());
+        }
+        builder.tool_call_mut(a).unwrap().id = "changed".into();
+        builder.tool_call_delta(a, "🙂\"}");
+        expected.push(builder.message().clone());
+        builder.tool_call_json(b, "{\"n\":[0");
+        for fragment in [",1", ",2", "]}"] {
+            builder.tool_call_delta(b, fragment);
+            expected.push(builder.message().clone());
+        }
+        builder.finish(StopReason::ToolUse);
+        let mut actual = Vec::new();
+        while let Some(event) = stream.next().await {
+            if let AssistantMessageEvent::ToolcallDelta { partial, .. } = event {
+                actual.push(partial);
+            }
+        }
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn final_only_tool_result_does_not_expand_queued_snapshots() {
+        let (sender, stream) = event_channel();
+        let mut builder = MessageBuilder::new(&model(), sender);
+        builder.start();
+        let call = builder.tool_call_start("a", "write");
+        builder.tool_call_delta(call, "{\"data\":\"");
+        for _ in 0..1024 {
+            builder.tool_call_delta(call, "🦀");
+        }
+        builder.tool_call_delta(call, "\"}");
+        let replay = builder.deltas.replay.clone().unwrap();
+        assert_eq!(Arc::strong_count(&replay), 1027);
+        builder.finish(StopReason::ToolUse);
+        let result = stream.result(&model()).await;
+        assert_eq!(result.tool_calls().next().unwrap().arguments["data"], "🦀".repeat(1024));
+        assert!(replay.lock().unwrap().tools.is_empty());
+    }
+
     #[test]
     fn unread_deltas_store_one_shared_prefix_instead_of_all_snapshots() {
         let (sender, stream) = event_channel();
@@ -563,9 +765,9 @@ mod tests {
         let Source::Channel(mut receiver) = stream.source else { panic!() };
         let mut count = 0;
         while let Ok(event) = receiver.try_recv() {
-            if let QueuedEvent::Delta { partial, replay, .. } = event {
+            if let AssistantMessageEvent::TextDelta { partial, .. } = event.event {
                 assert!(partial.content.is_empty());
-                assert!(Arc::ptr_eq(&replay, builder.replay.as_ref().unwrap()));
+                assert!(Arc::ptr_eq(event.replay.as_ref().unwrap(), builder.deltas.replay.as_ref().unwrap()));
                 count += 1;
             }
         }

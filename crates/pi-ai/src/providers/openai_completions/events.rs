@@ -61,8 +61,10 @@ impl SseHandler for CompletionsStream {
             self.apply_reasoning_details(builder);
             return Err(chunk_error_message(error));
         }
-        if let (None, Some(id)) = (&builder.message().response_id, chunk.get("id").and_then(Value::as_str)) {
-            builder.message_mut().response_id = Some(id.to_string()).filter(|id| !id.is_empty());
+        if builder.message().response_id.is_none()
+            && let Some(id) = chunk.get("id").and_then(Value::as_str).filter(|id| !id.is_empty())
+        {
+            builder.message_mut().response_id = Some(id.to_string());
         }
         if let Some(routed) = chunk.get("model").and_then(Value::as_str)
             && !routed.is_empty()
@@ -73,14 +75,14 @@ impl SseHandler for CompletionsStream {
         }
         let chunk_usage = chunk.get("usage").filter(|usage| usage.is_object());
         if let Some(usage) = chunk_usage {
-            builder.message_mut().usage = parse_usage(usage, &self.cost, self.openrouter);
+            builder.set_usage(parse_usage(usage, &self.cost, self.openrouter));
         }
         let Some(choice) = chunk.get("choices").and_then(Value::as_array).and_then(|choices| choices.first()) else {
             return Ok(true);
         };
         // Some providers (for example Moonshot) report usage on the choice instead.
         if let (None, Some(usage)) = (chunk_usage, choice.get("usage").filter(|usage| usage.is_object())) {
-            builder.message_mut().usage = parse_usage(usage, &self.cost, self.openrouter);
+            builder.set_usage(parse_usage(usage, &self.cost, self.openrouter));
         }
         if let Some(reason) = choice.get("finish_reason").and_then(Value::as_str).filter(|reason| !reason.is_empty()) {
             builder.message_mut().raw_stop_reason = Some(reason.to_string());

@@ -118,27 +118,7 @@ impl GoogleStream {
         }
         let Some(content_index) = self.current else { return };
         let signature = part["thoughtSignature"].as_str().filter(|signature| !signature.is_empty());
-        match &mut out.message.content[content_index] {
-            ContentBlock::Thinking { thinking, thinking_signature, .. } => {
-                thinking.push_str(text);
-                if let Some(signature) = signature {
-                    *thinking_signature = Some(signature.to_string());
-                }
-            }
-            ContentBlock::Text { text: block_text, text_signature } => {
-                block_text.push_str(text);
-                if let Some(signature) = signature {
-                    *text_signature = Some(signature.to_string());
-                }
-            }
-            _ => {}
-        }
-        let delta = text.to_string();
-        if thinking {
-            out.emit(|partial| AssistantMessageEvent::ThinkingDelta { content_index, delta, partial });
-        } else {
-            out.emit(|partial| AssistantMessageEvent::TextDelta { content_index, delta, partial });
-        }
+        out.append(content_index, text, signature);
     }
 
     fn function_call(&mut self, out: &mut Emitter, part: &Value, call: &Value) {
