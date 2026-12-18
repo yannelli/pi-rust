@@ -1,5 +1,7 @@
 //! `read` tool: text files with offset/limit and head truncation, images as attachments.
 
+mod window;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -13,11 +15,10 @@ use tokio_util::sync::CancellationToken;
 
 use super::operations::{LocalFileOperations, ReadOperations};
 use super::path_utils::resolve_read_path;
-use super::truncate::{
-    DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, TruncatedBy, TruncationOptions, format_size, truncate_head,
-};
+use super::truncate::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, TruncatedBy, format_size};
 use super::{as_count, check_aborted, parse_args};
 use crate::images::{ProcessImageOptions, process_image};
+use window::TextWindow;
 
 const NON_VISION_IMAGE_NOTE: &str =
     "[Current model does not support images. The image will be omitted from this request.]";
@@ -31,7 +32,7 @@ pub struct ReadTool {
     resize: Option<ImageResizeOptions>,
     /// Note that images are dropped, for calls without a model.
     non_vision_note: bool,
-    operations: Arc<dyn ReadOperations>,
+    operations: Option<Arc<dyn ReadOperations>>,
 }
 
 /// Options of the read tool (upstream `ReadToolOptions`).
@@ -86,7 +87,7 @@ impl ReadTool {
             auto_resize: options.auto_resize_images,
             resize: options.resize_options,
             non_vision_note: false,
-            operations: options.operations.unwrap_or_else(|| Arc::new(LocalFileOperations)),
+            operations: options.operations,
         }
     }
 
@@ -116,17 +117,30 @@ impl ReadTool {
         let args: ReadArgs = parse_args("read", args)?;
         check_aborted(&cancel)?;
         let absolute = resolve_read_path(&args.path, &self.cwd);
-        let ops = &self.operations;
+        let ops = self.operations.as_deref().unwrap_or(&LocalFileOperations);
         let unreadable = |e: anyhow::Error| anyhow!("Could not read file {}: {e}", absolute.display());
         ops.access(&absolute).await.map_err(unreadable)?;
         check_aborted(&cancel)?;
         let mime_type = ops.detect_image_mime_type(&absolute).await.map_err(unreadable)?;
         check_aborted(&cancel)?;
+        let Some(mime_type) = mime_type else {
+            let mut window = TextWindow::new(&args);
+            if self.operations.is_none() {
+                let path = absolute.clone();
+                window = tokio::task::spawn_blocking(move || window.scan(std::fs::File::open(path)?))
+                    .await?
+                    .map_err(|e| unreadable(e.into()))?;
+            } else {
+                // A custom backend owns access to the path and supplies the file as bytes.
+                let buffer = ops.read_file(&absolute).await.map_err(unreadable)?;
+                check_aborted(&cancel)?;
+                window.push(&String::from_utf8_lossy(&buffer));
+            }
+            check_aborted(&cancel)?;
+            return read_text(window, &args);
+        };
         let buffer = ops.read_file(&absolute).await.map_err(unreadable)?;
         check_aborted(&cancel)?;
-        let Some(mime_type) = mime_type else {
-            return read_text(&String::from_utf8_lossy(&buffer), &args);
-        };
         let resize = model.and_then(|model| ProcessImageOptions::for_model(model, self.auto_resize).resize);
         let options = ProcessImageOptions { auto_resize: self.auto_resize, resize: resize.or(self.resize) };
         let image_mime = mime_type.clone();
@@ -253,31 +267,18 @@ impl AgentTool for ReadTool {
     }
 }
 
-fn read_text(text: &str, args: &ReadArgs) -> anyhow::Result<AgentToolResult> {
-    // Unlike truncation, read offsets count the empty line after a trailing newline.
-    let total = text.bytes().filter(|&byte| byte == b'\n').count() + 1;
-    let start = (as_count(args.offset).unwrap_or(1).max(1) - 1) as usize;
+fn read_text(window: TextWindow, args: &ReadArgs) -> anyhow::Result<AgentToolResult> {
+    let (start, total, user_limited) = (window.start, window.total, window.limit);
     let start_display = start + 1;
     if start >= total {
         let shown = args.offset.map(|o| o.to_string()).unwrap_or_default();
         bail!("Offset {shown} is beyond end of file ({total} lines total)");
     }
 
-    let rest = match start {
-        0 => text,
-        _ => &text[text.match_indices('\n').nth(start - 1).unwrap().0 + 1..],
-    };
-    let user_limited = as_count(args.limit).map(|limit| (limit.max(0) as usize).min(total - start));
-    let selected = match user_limited {
-        Some(0) => "",
-        Some(n) if n < total - start => &rest[..rest.match_indices('\n').nth(n - 1).unwrap().0],
-        _ => rest,
-    };
-
-    let truncation = truncate_head(selected, TruncationOptions::default());
+    let truncation = window.truncate();
     let mut details = None;
     let output = if truncation.first_line_exceeds_limit {
-        let size = format_size(selected.find('\n').unwrap_or(selected.len()));
+        let size = format_size(window.first_line_bytes);
         let limit = format_size(DEFAULT_MAX_BYTES);
         let path = &args.path;
         details = Some(json!({ "truncation": truncation }));
@@ -298,7 +299,7 @@ fn read_text(text: &str, args: &ReadArgs) -> anyhow::Result<AgentToolResult> {
         let out = format!("{}\n\n{notice}", truncation.content);
         details = Some(json!({ "truncation": truncation }));
         out
-    } else if let Some(count) = user_limited.filter(|n| start + n < total) {
+    } else if let Some(count) = user_limited.filter(|&n| n < total - start) {
         let remaining = total - (start + count);
         let next = start + count + 1;
         format!("{}\n\n[{remaining} more lines in file. Use offset={next} to continue.]", truncation.content)
