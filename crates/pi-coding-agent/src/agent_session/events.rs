@@ -263,7 +263,7 @@ impl AgentSessionEvent<'_> {
     }
 }
 
-fn agent_event_kind(event: &AgentEvent) -> &'static str {
+pub(super) fn agent_event_kind(event: &AgentEvent) -> &'static str {
     match event {
         AgentEvent::AgentStart => "agent_start",
         AgentEvent::AgentEnd { .. } => "agent_end",

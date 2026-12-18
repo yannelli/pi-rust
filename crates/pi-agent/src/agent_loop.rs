@@ -411,6 +411,8 @@ async fn stream_assistant_response(
                 message.thinking_level = Some(config.reasoning.unwrap_or(ThinkingLevel::Off));
                 return finish_response(context, message, added_partial, emit).await;
             }
+            // The context keeps the `Start` message until `finish_response` replaces it: nothing
+            // reads it while the response streams, and a copy per delta is quadratic.
             AssistantMessageEvent::TextStart { partial, .. }
             | AssistantMessageEvent::TextDelta { partial, .. }
             | AssistantMessageEvent::TextEnd { partial, .. }
@@ -422,10 +424,7 @@ async fn stream_assistant_response(
             | AssistantMessageEvent::ToolcallEnd { partial, .. } => {
                 if added_partial {
                     let message = Message::Assistant(partial.clone());
-                    if let Some(last) = context.messages.last_mut() {
-                        *last = message.clone();
-                    }
-                    emit(AgentEvent::MessageUpdate { message, assistant_message_event: event.clone() }).await;
+                    emit(AgentEvent::MessageUpdate { message, assistant_message_event: event }).await;
                 }
             }
         }

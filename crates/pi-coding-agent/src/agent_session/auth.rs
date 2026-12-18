@@ -10,8 +10,9 @@ use pi_ai::auth::{AuthOverrides, Credential, ModelAuth, ProviderEnv};
 use pi_ai::http::{HttpSettings, configure_http};
 use pi_ai::identity::opencode_session_header;
 use pi_ai::{
-    ClientIdentity, Model, StopReason, StreamOptions, ThinkingBudgets, ThinkingLevel, UPSTREAM_PI_VERSION,
-    UserAgentMode, detailed_user_agent, error_stream, event_channel, pi_attribution, pi_rust_attribution,
+    AssistantMessageEventStream, ClientIdentity, Model, StopReason, StreamOptions, ThinkingBudgets, ThinkingLevel,
+    UPSTREAM_PI_VERSION, UserAgentMode, detailed_user_agent, error_stream, event_channel, pi_attribution,
+    pi_rust_attribution,
 };
 
 use super::model_runtime::ModelRuntime;
@@ -184,46 +185,40 @@ pub fn auth_stream_fn(
     hooks: super::RequestHooksSlot,
 ) -> StreamFn {
     Arc::new(move |model: &Model, context: &pi_ai::Context, mut options: StreamOptions| {
-        let (sender, stream) = event_channel();
         let (runtime, settings, inner, hooks) = (runtime.clone(), settings.clone(), inner.clone(), hooks.clone());
         let (mut model, context) = (model.clone(), context.clone());
-        tokio::spawn(async move {
+        AssistantMessageEventStream::deferred(async move {
             if is_virtual_model(&model) {
                 match route_direct(&runtime, &model, &context, &mut options).await {
                     Ok(routed) => model = routed,
-                    Err(message) => {
-                        let mut upstream = error_stream(&model, StopReason::Error, message);
-                        while let Some(event) = upstream.next().await {
-                            sender.push(event);
-                        }
-                        return;
-                    }
+                    Err(message) => return error_stream(&model, StopReason::Error, message),
                 }
             }
-            let mut observers = None;
             let account = super::extension_hooks::request_account(&hooks, &model).await;
-            let mut upstream = match request_auth_as(&runtime, &model, account.as_deref()).await {
-                Ok(request) => {
-                    apply_request_settings(&mut options, &request, &settings);
-                    super::extension_hooks::apply_header_hooks(&hooks, &mut options).await;
-                    observers = super::extension_hooks::install_request_observers(&hooks, &mut options);
-                    // A native provider streams each of its models itself (upstream `Provider.streamSimple`).
-                    match (runtime.native_provider(&request.model.provider), &inner) {
-                        (Some(native), _) => native.stream(&request.model, &context, options),
-                        (None, Some(stream_fn)) => stream_fn(&request.model, &context, options),
-                        (None, None) => pi_ai::stream(&request.model, &context, options),
-                    }
-                }
-                Err(message) => error_stream(&model, StopReason::Error, message),
+            let request = match request_auth_as(&runtime, &model, account.as_deref()).await {
+                Ok(request) => request,
+                Err(message) => return error_stream(&model, StopReason::Error, message),
             };
-            while let Some(event) = upstream.next().await {
-                if let Some(observers) = &observers {
+            apply_request_settings(&mut options, &request, &settings);
+            super::extension_hooks::apply_header_hooks(&hooks, &mut options).await;
+            let observers = super::extension_hooks::install_request_observers(&hooks, &mut options);
+            // A native provider streams each of its models itself (upstream `Provider.streamSimple`).
+            let mut upstream = match (runtime.native_provider(&request.model.provider), &inner) {
+                (Some(native), _) => native.stream(&request.model, &context, options),
+                (None, Some(stream_fn)) => stream_fn(&request.model, &context, options),
+                (None, None) => pi_ai::stream(&request.model, &context, options),
+            };
+            let Some(observers) = observers else { return upstream };
+            // Handlers see each response and stream event before the agent does.
+            let (sender, stream) = event_channel();
+            tokio::spawn(async move {
+                while let Some(event) = upstream.next().await {
                     observers.settled().await;
+                    sender.push(event);
                 }
-                sender.push(event);
-            }
-        });
-        stream
+            });
+            stream
+        })
     })
 }
 

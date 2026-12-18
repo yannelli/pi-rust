@@ -1,10 +1,12 @@
 //! Assistant event protocol and the builder that providers use to emit it.
 
+use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context as TaskContext, Poll};
 use std::time::Instant;
 
 use futures::Stream;
+use futures::future::BoxFuture;
 use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -44,11 +46,22 @@ impl AssistantMessageEvent {
 
 /// Receiving half of a provider response.
 pub struct AssistantMessageEventStream {
-    receiver: mpsc::UnboundedReceiver<AssistantMessageEvent>,
+    source: Source,
     finished: bool,
 }
 
+enum Source {
+    Channel(mpsc::UnboundedReceiver<AssistantMessageEvent>),
+    Deferred(BoxFuture<'static, AssistantMessageEventStream>),
+}
+
 impl AssistantMessageEventStream {
+    /// The events of the stream `stream` resolves to. Unlike a task that forwards them, it adds
+    /// no channel hop per event; `stream` runs when the result is first polled.
+    pub fn deferred(stream: impl Future<Output = AssistantMessageEventStream> + Send + 'static) -> Self {
+        Self { source: Source::Deferred(Box::pin(stream)), finished: false }
+    }
+
     /// Drain the stream and return the final message. A stream that closes
     /// without a terminal event yields an `Error` message for `fallback`.
     pub async fn result(mut self, fallback: &Model) -> AssistantMessage {
@@ -74,16 +87,25 @@ impl Stream for AssistantMessageEventStream {
     type Item = AssistantMessageEvent;
 
     fn poll_next(mut self: Pin<&mut Self>, context: &mut TaskContext<'_>) -> Poll<Option<Self::Item>> {
-        if self.finished {
-            return Poll::Ready(None);
+        loop {
+            if self.finished {
+                return Poll::Ready(None);
+            }
+            let polled = match &mut self.source {
+                Source::Channel(receiver) => receiver.poll_recv(context),
+                Source::Deferred(stream) => {
+                    let Poll::Ready(inner) = stream.as_mut().poll(context) else { return Poll::Pending };
+                    *self = inner;
+                    continue;
+                }
+            };
+            if let Poll::Ready(Some(event)) = &polled
+                && event.final_message().is_some()
+            {
+                self.finished = true;
+            }
+            return polled;
         }
-        let polled = self.receiver.poll_recv(context);
-        if let Poll::Ready(Some(event)) = &polled
-            && event.final_message().is_some()
-        {
-            self.finished = true;
-        }
-        polled
     }
 }
 
@@ -101,7 +123,7 @@ impl EventSender {
 
 pub fn event_channel() -> (EventSender, AssistantMessageEventStream) {
     let (sender, receiver) = mpsc::unbounded_channel();
-    (EventSender { sender }, AssistantMessageEventStream { receiver, finished: false })
+    (EventSender { sender }, AssistantMessageEventStream { source: Source::Channel(receiver), finished: false })
 }
 
 /// A stream that fails immediately, for request setup errors.
@@ -496,6 +518,21 @@ mod tests {
         assert_eq!(*reason, StopReason::ToolUse);
         assert_eq!(message.text(), "Hello world");
         assert_eq!(message.tool_calls().next().unwrap().arguments["path"], "a.txt");
+    }
+
+    #[tokio::test]
+    async fn deferred_stream_yields_the_events_of_the_resolved_stream() {
+        let stream = AssistantMessageEventStream::deferred(async {
+            let (sender, stream) = event_channel();
+            let mut builder = MessageBuilder::new(&model(), sender);
+            builder.start();
+            builder.text_delta("Hi");
+            builder.finish(StopReason::Stop);
+            stream
+        });
+        let events: Vec<_> = stream.collect().await;
+        assert_eq!(events.len(), 5);
+        assert_eq!(events.last().and_then(AssistantMessageEvent::final_message).unwrap().text(), "Hi");
     }
 
     #[tokio::test]
