@@ -228,10 +228,11 @@ impl AgentSession {
         };
         self.sync_agent_tools();
         let current = current_system_message(messages);
+        let tools = current.as_ref().and_then(|system| system.tools_added.as_deref()).unwrap_or_default();
+        let (added, removed) = tool_state_changes(tools, &declared);
         let previous = current.and_then(|system| system.sections).unwrap_or_default();
         let wanted = build_system_prompt_sections(&options).unwrap_or_default();
         let sections = diff_system_prompt_sections(&previous, &wanted);
-        let (added, removed) = tool_state_changes(&current_tools(messages), &declared);
         if sections.is_none() && added.is_empty() && removed.is_empty() {
             return None;
         }

@@ -508,7 +508,7 @@ impl SessionManager {
 
     /// The projected entries of the current branch without copies of unedited messages: `None`
     /// stands for the entry's own message.
-    pub(crate) fn build_shared_projection(&self) -> Vec<(&Entry, Option<Vec<pi_ai::Message>>)> {
+    pub(crate) fn build_shared_projection(&self) -> Vec<context::SharedEntry<'_>> {
         context::project_path_shared(self.get_branch(None))
     }
 

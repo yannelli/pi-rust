@@ -9,9 +9,10 @@ use pi_ai::Message;
 use serde_json::{Value, json};
 
 use super::{AgentSession, lock};
-use crate::compaction::estimate_projected_context_tokens;
+use crate::compaction::estimate_session_context_tokens;
 use crate::messages::convert_message;
-use crate::session::{Entry, EntryData, NewCompaction, SessionManager};
+use crate::session::context::shared_messages;
+use crate::session::{NewCompaction, SessionManager};
 
 fn text(draft: &Value, key: &str) -> String {
     draft[key].as_str().unwrap_or_default().to_string()
@@ -43,10 +44,7 @@ fn apply_drafts(manager: &mut SessionManager, drafts: &[Value]) -> anyhow::Resul
                 manager.append_context_edit(&text(draft, "targetId"), replacement)?
             }
             Some("compaction") => {
-                let tokens_before = {
-                    let projection = manager.build_session_projection();
-                    estimate_projected_context_tokens(&projection, &manager.get_branch(None)).tokens
-                };
+                let tokens_before = estimate_session_context_tokens(manager).tokens;
                 manager.append_compaction_with(NewCompaction {
                     summary: text(draft, "summary"),
                     first_kept_entry_id: draft["firstKeptEntryId"].as_str().map(str::to_string),
@@ -90,15 +88,6 @@ impl LlmShape {
     }
 }
 
-/// The messages of a projection in order; `None` stands for the entry's own message.
-fn projected_messages<'a>(projection: &'a [(&'a Entry, Option<Vec<Message>>)]) -> impl Iterator<Item = &'a Message> {
-    projection.iter().flat_map(|(entry, messages)| match (messages, entry.data()) {
-        (Some(messages), _) => messages.as_slice(),
-        (None, EntryData::Message(message)) => std::slice::from_ref(message),
-        (None, _) => &[],
-    })
-}
-
 /// The `boundary.plan` of `manager`'s context: each entry by id, with the messages it contributes
 /// unless that is only its own message; the entries `added` (which the extension runtime does not
 /// hold yet) whole; and the conversion of each custom-role message, as `[index, message]`.
@@ -106,7 +95,7 @@ fn context_plan(manager: &SessionManager, added: &[String]) -> (Value, LlmShape)
     let projection = manager.build_shared_projection();
     let mut shape = LlmShape::default();
     let mut llm = Vec::new();
-    for (index, message) in projected_messages(&projection).enumerate() {
+    for (index, message) in projection.iter().flat_map(shared_messages).enumerate() {
         if let Some(converted) = shape.add(message) {
             llm.push(json!([index, converted]));
         }
@@ -171,7 +160,7 @@ impl AgentSession {
             let manager = self.session_manager();
             let projection = manager.build_shared_projection();
             let mut shape = LlmShape::default();
-            for message in projected_messages(&projection) {
+            for message in projection.iter().flat_map(shared_messages) {
                 shape.add(message);
             }
             shape

@@ -3,7 +3,7 @@
 
 use crate::agent_session::AgentSession;
 use crate::agent_session::context_breakdown::ContextBreakdown;
-use crate::compaction::{ContextUsageEstimate, estimate_projected_context_tokens};
+use crate::compaction::{ContextUsageEstimate, estimate_session_context_tokens};
 use crate::interactive::util::format_tokens;
 
 /// Each braille cell is empty, half (left column), or full, so the bar moves in half cells.
@@ -94,10 +94,7 @@ impl ContextReport {
         let selected = session.model();
         let limits = session.limits_model();
         let breakdown = session.context_breakdown();
-        let estimate = {
-            let manager = session.session_manager();
-            estimate_projected_context_tokens(&manager.build_session_projection(), &manager.get_branch(None))
-        };
+        let estimate = estimate_session_context_tokens(&session.session_manager());
         let (in_use, source) = tokens_in_use(&estimate, &breakdown);
         let window = limits.as_ref().map_or(0, |model| model.context_window);
         let settings = session.compaction_settings(selected.as_ref());

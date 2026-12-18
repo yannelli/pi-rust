@@ -31,6 +31,7 @@ fn joined(messages: &[Message]) -> String {
 
 #[test]
 fn token_math_and_thresholds() {
+    assert_eq!(estimate_context_tokens(&[]), ContextUsageEstimate::default());
     assert_eq!(calculate_context_tokens(&usage(1000, 500, 200, 100)), 1800);
     assert_eq!(calculate_context_tokens(&usage(0, 0, 0, 0)), 0);
     let mut aborted = assistant_with("Aborted", usage(300, 150, 0, 0));
@@ -179,6 +180,42 @@ fn repeated_compactions_extend_the_previous_summary() {
     let leaf = done.leaf_id().unwrap().to_string();
     done.append_compaction("Second", &leaf, 1).unwrap();
     assert!(prepare_compaction(&done, &keep(100)).is_none(), "a branch ending in a compaction is done");
+}
+
+#[test]
+fn repeated_file_results_keep_utf16_counts_and_usage_provenance() {
+    let mut session = memory();
+    let system = |sections| {
+        Message::System(SystemMessage {
+            content: UserContent::Text(String::new()),
+            sections: Some(sections),
+            tools_added: None,
+            tools_removed: None,
+            timestamp: 1,
+        })
+    };
+    session.append_message(&system(json!({"before": "outdated"}).as_object().unwrap().clone())).unwrap();
+    let kept = session.append_message(&user("read")).unwrap();
+    session.append_message(&system(json!({"before": null, "after": "abcd"}).as_object().unwrap().clone())).unwrap();
+    let file = Message::ToolResult(ToolResultMessage {
+        tool_name: "read".into(),
+        content: vec![ContentBlock::text("a😀b".repeat(16_384))],
+        ..Default::default()
+    });
+    session.append_message(&file).unwrap();
+    session.append_message(&file).unwrap();
+    assert_eq!(projected(&session).tokens, 2 + 2 * 16_384);
+    session.append_compaction("summary", &kept, 40_000).unwrap();
+    let usage_now = |s: &SessionManager| pi_coding_agent::compaction::context_usage(s, 100_000).unwrap().tokens;
+    assert_eq!(usage_now(&session), None);
+    let anchor = session.append_message(&assistant_with("ok", usage(50, 2, 0, 0))).unwrap();
+    session.append_message(&file).unwrap();
+    let estimate = projected(&session);
+    assert_eq!(estimate.last_usage_index, Some(5));
+    assert_eq!(estimate.tokens, 52 + 16_384);
+    assert_eq!(usage_now(&session), Some(estimate.tokens));
+    session.append_context_edit(&anchor, None).unwrap();
+    assert_eq!(usage_now(&session), None);
 }
 
 #[test]

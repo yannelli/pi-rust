@@ -121,11 +121,10 @@ impl SessionManager {
     /// A compaction entry with its system checkpoint: the replayed prompt and tools at this point.
     pub fn append_compaction_with(&mut self, compaction: NewCompaction) -> anyhow::Result<String> {
         let timestamp = iso_timestamp();
-        let system =
-            pi_ai::transcript::current_system_message(&self.build_session_projection().messages).map(|mut system| {
-                system.timestamp = parse_iso(&timestamp).unwrap_or_default();
-                system
-            });
+        let system = super::context::shared_system_message(&self.build_shared_projection()).map(|mut system| {
+            system.timestamp = parse_iso(&timestamp).unwrap_or_default();
+            system
+        });
         let id = self.new_entry_id();
         let entry = Entry::build(vec![
             ("type", Some(json!("compaction"))),

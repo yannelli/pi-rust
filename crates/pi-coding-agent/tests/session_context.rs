@@ -203,6 +203,32 @@ fn tool_result(text: &str) -> Message {
 }
 
 #[test]
+fn edited_file_results_preserve_metadata_and_the_original_entry() {
+    let mut session = memory();
+    let mut file = ToolResultMessage {
+        tool_call_id: "call-1".into(),
+        tool_name: "read".into(),
+        content: vec![ContentBlock::text("x".repeat(64 * 1024))],
+        details: Some(json!({"path":"big.txt"})),
+        usage: Some(usage(1, 2, 0, 0)),
+        nested_calls: Some(Default::default()),
+        is_error: true,
+        timestamp: 123,
+        duration_ms: Some(8),
+    };
+    let id = session.append_message(&Message::ToolResult(file.clone())).unwrap();
+    let second = session.append_message(&Message::ToolResult(file.clone())).unwrap();
+    session.append_context_edit(&id, Some(json!("excerpt"))).unwrap();
+    session.append_context_edit(&second, None).unwrap();
+    assert_eq!(session.get_entry(&id).unwrap().message(), Some(&Message::ToolResult(file.clone())));
+    file.content = vec![ContentBlock::text("excerpt")];
+    let context = session.build_session_context();
+    assert_eq!(context.messages, [Message::ToolResult(file)]);
+    assert_eq!(context, session.build_session_projection().into_context());
+    assert_eq!(context, build_session_context(session.entries(), Leaf::Last));
+}
+
+#[test]
 fn context_edits_omit_and_replace_only_in_the_projection() {
     let mut session = memory();
     session.append_message(&user("request")).unwrap();

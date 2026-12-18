@@ -49,7 +49,7 @@ pub type IsCurrentFn = Arc<dyn Fn() -> bool + Send + Sync>;
 
 struct ActiveRun {
     id: u64,
-    request: CacheWarmRequest,
+    request: Arc<CacheWarmRequest>,
     is_current: IsCurrentFn,
     ttl: Duration,
     delay: Duration,
@@ -132,16 +132,27 @@ impl CacheWarmer {
 
     /// Keep the cache entry `request` writes warm while `is_current` holds.
     pub fn start(&self, request: CacheWarmRequest, is_current: IsCurrentFn) {
+        self.start_with(request.model, request.options, || request.context, is_current);
+    }
+
+    /// Copy the conversation only when the request can actually be warmed.
+    pub(crate) fn start_with(
+        &self,
+        model: Model,
+        options: StreamOptions,
+        context: impl FnOnce() -> Context,
+        is_current: IsCurrentFn,
+    ) {
         let mut inner = self.lock();
         clear(&mut inner);
         if self.host.mode() == CacheWarmingMode::Off {
             return stop(&mut inner, "cache warming disabled", None);
         }
-        if !is_replayable(&request.model, &request.options) {
+        if !is_replayable(&model, &options) {
             return stop(&mut inner, "request cannot be replayed safely", None);
         }
-        let Some(ttl) = prompt_cache_ttl(&request.model, &request.options) else {
-            let reason = if request.options.cache_retention == Some(pi_ai::CacheRetention::None) {
+        let Some(ttl) = prompt_cache_ttl(&model, &options) else {
+            let reason = if options.cache_retention == Some(pi_ai::CacheRetention::None) {
                 "request disabled prompt caching"
             } else {
                 "cache lifetime unavailable"
@@ -151,6 +162,7 @@ impl CacheWarmer {
         let Some(delay) = cache_warming_delay(ttl) else {
             return stop(&mut inner, "cache lifetime unavailable", None);
         };
+        let request = Arc::new(CacheWarmRequest { model, options, context: context() });
         let id = inner.next_id;
         inner.next_id += 1;
         let now = Instant::now();

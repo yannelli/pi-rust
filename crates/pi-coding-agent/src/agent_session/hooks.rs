@@ -85,14 +85,10 @@ fn after_tool_call_hook(weak: Weak<AgentSession>) -> AfterToolCallFn {
         async move {
             let session = weak.upgrade()?;
             let hooked = session.extension_tool_result(&call).await;
-            let content = hooked.as_ref().and_then(|hooked| hooked.content.clone());
-            let base = content.clone().unwrap_or_else(|| call.result.content.clone());
-            let normalized = session.normalize_tool_images(&base);
-            if hooked.is_none() && normalized.is_none() {
-                return None;
-            }
+            let content = hooked.as_ref().and_then(|hooked| hooked.content.as_deref()).unwrap_or(&call.result.content);
+            let Some(normalized) = session.normalize_tool_images(content) else { return hooked };
             let mut result = hooked.unwrap_or_default();
-            result.content = normalized.or(content);
+            result.content = Some(normalized);
             Some(result)
         }
         .boxed()

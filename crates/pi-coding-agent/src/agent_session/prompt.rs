@@ -281,7 +281,10 @@ impl AgentSession {
         self.refresh_loadout_hooks(&prompt_options.selected_tools).await;
         messages.append(&mut lock(&self.state).pending_next_turn);
         messages.extend(extra);
-        let update = self.prepare_prompt_and_tool_loadout(&prompt_options, &self.messages());
+        let systems: Vec<_> = self.with_state(|state| {
+            state.messages.iter().filter(|message| matches!(message, Message::System(_))).cloned().collect()
+        });
+        let update = self.prepare_prompt_and_tool_loadout(&prompt_options, &systems);
         lock(&self.state).run_prompt = Some(prompt_options);
         if let Some(update) = update {
             messages.insert(0, Message::System(update));

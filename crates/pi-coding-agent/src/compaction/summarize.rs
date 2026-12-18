@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::prepare::{CompactionDetails, CompactionPreparation};
 use super::utils::{SUMMARIZATION_SYSTEM_PROMPT, blocks_text, compute_file_lists, format_file_operations};
-use super::{CompactionSettings, estimate_tokens, serialize_conversation};
+use super::{CompactionSettings, estimate_after_compaction, serialize_conversation};
 use crate::messages::convert_to_llm;
 use crate::session::usage::combine_usage;
 use crate::session::{NewCompaction, SessionManager};
@@ -275,7 +275,7 @@ pub async fn compact_session(
         from_hook: Some(false),
         usage: Some(result.usage),
     })?;
-    result.estimated_tokens_after = Some(session.build_session_context().messages.iter().map(estimate_tokens).sum());
+    result.estimated_tokens_after = Some(estimate_after_compaction(session));
     Ok(result)
 }
 
