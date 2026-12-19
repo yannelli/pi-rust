@@ -56,6 +56,7 @@ pub const UNSUPPORTED_APIS: &[&str] = &[
 
 /// Supported behavior that differs from Node.
 pub const DIFFERENCES: &[&str] = &[
+    "Intl.ListFormat: only English (en, en-US) list patterns and locale matching are supported",
     "child_process: when the embedder sets an output sink, stdio 'inherit' sends a child's stdout and \
      stderr to the sink instead of the real terminal and gives its stdin no input (with the default \
      output, children inherit the real descriptors)",

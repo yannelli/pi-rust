@@ -124,6 +124,7 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
 
   To run extensions on Node 22 or later, set `extensionRuntime` to `"node"` or `"auto"`, or use `--extension-runtime` or `PI_EXTENSION_RUNTIME`. On Node, native addons, `child_process.fork`, and V8-only modules work. If Node is missing, pi uses QuickJS. See [Node backend](docs/agents/node-compat.md#node-backend).
   The [extension package audit](docs/parity/extension-packages.md) compares the 70 most downloaded npm extension packages with upstream pi and lists the engine each one needs.
+- QuickJS supports English (`en`, `en-US`) list formatting with `Intl.ListFormat`. Use the Node backend for other locales.
 - QuickJS comes from a vendored copy of `rquickjs-sys` 0.14.0 with one fix in `quickjs.c`: a module that waited only for a top-level-await dependency can be imported again later. Unpatched QuickJS-ng never settles that import. See `[patch.crates-io]` in `Cargo.toml`.
 - `VERSION` of `@earendil-works/pi-coding-agent` is the upstream pi version that pi-rust has parity with, so version checks written for upstream releases pass. `PI_RUST_VERSION` is the pi-rust release. Upstream has no such export.
 - IPC handle retries use a pi-js-specific wrapper. Internal handle listeners receive an object with only `close()`. Cluster connections queued to a disconnected worker are not reclaimed. See [Extension runtime](docs/parity/GAPS.md#extension-runtime-pi-js).
