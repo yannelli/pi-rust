@@ -10,6 +10,7 @@ use serde_json::json;
 
 use super::convert::{caught, from_host, restore, settled, to_host, to_json, when_settled};
 use super::scope::JsScope;
+use super::spin::{SPIN, spin_for};
 use super::state::{LoopState, Message, Shared, try_state};
 use crate::error::JsError;
 use crate::host::{HostFunction, HostValue};
@@ -134,7 +135,7 @@ impl JsHandle {
         self.send(Message::Task(Box::new(move |ctx| {
             let _ = sender.send(f(&JsScope::new(ctx.clone())));
         })))?;
-        receiver.await.map_err(|_| shut_down())?
+        self.answer(receiver).await
     }
 
     /// [`JsHandle::with`] for synchronous callers on other threads.
@@ -148,7 +149,7 @@ impl JsHandle {
         self.send(Message::Task(Box::new(move |ctx| {
             let _ = sender.send(f(&JsScope::new(ctx.clone())));
         })))?;
-        receiver.recv().map_err(|_| shut_down())?
+        spin_for(SPIN, || receiver.try_recv().ok()).unwrap_or_else(|| receiver.recv().map_err(|_| shut_down())?)
     }
 
     /// Queue `f` on the JavaScript thread without waiting for it.
@@ -196,6 +197,24 @@ impl JsHandle {
     ) -> Result<R, JsError> {
         let (sender, receiver) = tokio::sync::oneshot::channel();
         self.dispatch(Reply::Async(sender), produce, convert)?;
+        self.answer(receiver).await
+    }
+
+    /// The answer of a task sent to the JavaScript thread. Most come within microseconds, so it
+    /// is polled for a moment before the caller's task waits, which can put its thread to sleep;
+    /// not on the JavaScript thread, which runs the task only once the caller yields.
+    async fn answer<R>(&self, mut receiver: tokio::sync::oneshot::Receiver<Result<R, JsError>>) -> Result<R, JsError> {
+        use tokio::sync::oneshot::error::TryRecvError;
+        if !self.on_js_thread() {
+            let polled = spin_for(SPIN, || match receiver.try_recv() {
+                Ok(answer) => Some(Some(answer)),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Closed) => Some(None),
+            });
+            if let Some(polled) = polled {
+                return polled.unwrap_or_else(|| Err(shut_down()));
+            }
+        }
         receiver.await.map_err(|_| shut_down())?
     }
 
@@ -217,6 +236,9 @@ impl JsHandle {
         self.refuse_on_js_thread()?;
         let (sender, receiver) = mpsc::channel();
         self.dispatch(Reply::Blocking(sender), produce, convert)?;
+        if let Some(answer) = spin_for(SPIN, || receiver.try_recv().ok()) {
+            return answer;
+        }
         match timeout {
             None => receiver.recv().map_err(|_| shut_down())?,
             Some(timeout) => match receiver.recv_timeout(timeout) {
