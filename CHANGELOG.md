@@ -2,6 +2,19 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.68] - 2026-12-19
+
+### Changed
+
+- **extensions:** cross streaming deltas into and out of QuickJS as deltas ([c678c2c](https://github.com/yannelli/pi-rust/commit/c678c2cab342ca8763f2e3fece5bccfbe999c465))
+- **js:** poll for a moment before waiting on the other thread ([a235b55](https://github.com/yannelli/pi-rust/commit/a235b55dcdcba5c462006c8fe077e08e66b1e564))
+- **js:** pass primitives between Rust and QuickJS without JSON text ([3756540](https://github.com/yannelli/pi-rust/commit/37565407b9e0a743b2e7e035909b17ea7094b40b))
+- **session:** keep the loop's transcript while it is the projection, and convert owned messages ([b7b38f4](https://github.com/yannelli/pi-rust/commit/b7b38f4fb3b286228aebc9fbbfc41078af32b80e))
+- **tools:** start shell commands with posix_spawn ([c6dfb4e](https://github.com/yannelli/pi-rust/commit/c6dfb4ed753289462f45edea961c00751e88c501))
+- **cli:** grow the descriptor table before threads start ([1d2e1e4](https://github.com/yannelli/pi-rust/commit/1d2e1e40def155e1e55d3055c9c8f2b7e460773c))
+- **agent:** keep a run's stream and loop on one thread ([03e98e4](https://github.com/yannelli/pi-rust/commit/03e98e419dc45f1dcaf3e058fd8aca8e6fed578f))
+- **stream:** share streaming partials and apply deltas in place ([2aa3256](https://github.com/yannelli/pi-rust/commit/2aa3256559b29e6e7ef5784328c8d33653b43a96))
+
 ## [0.12.67] - 2026-12-18
 
 ### Changed
