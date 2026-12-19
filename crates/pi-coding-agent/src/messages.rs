@@ -201,6 +201,18 @@ pub fn convert_to_llm(messages: &[Message]) -> Vec<Message> {
     messages.iter().filter_map(convert_message).collect()
 }
 
+/// [`convert_to_llm`] of messages the caller is done with: the other roles move instead of
+/// being copied.
+pub fn convert_to_llm_owned(messages: Vec<Message>) -> Vec<Message> {
+    messages
+        .into_iter()
+        .filter_map(|message| match message {
+            Message::Custom(_) => convert_message(&message),
+            message => Some(message),
+        })
+        .collect()
+}
+
 /// One message of [`convert_to_llm`]; only custom roles change.
 pub(crate) fn convert_message(message: &Message) -> Option<Message> {
     let Message::Custom(custom) = message else { return Some(message.clone()) };
@@ -292,7 +304,9 @@ mod tests {
         let branch = create_branch_summary_message("left work", "abc", "1970-01-01T00:00:02Z");
         let compaction = create_compaction_summary_message("history", 10, "1970-01-01T00:00:03Z");
         let unknown = Message::Custom(pi_ai::CustomMessage::new("other", serde_json::Map::new()));
-        let converted = convert_to_llm(&[custom, branch.clone(), compaction, unknown, Message::user("plain")]);
+        let messages = [custom, branch.clone(), compaction, unknown, Message::user("plain")];
+        let converted = convert_to_llm(&messages);
+        assert_eq!(convert_to_llm_owned(messages.to_vec()), converted);
         assert_eq!(converted.len(), 4);
         assert!(matches!(&converted[0], Message::User(user) if user.timestamp == 1000
             && matches!(&user.content, UserContent::Blocks(blocks) if blocks.len() == 1)));

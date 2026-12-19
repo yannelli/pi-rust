@@ -145,6 +145,39 @@ pub(crate) struct RunState {
     pub compaction_cancelled_by_extension: bool,
     /// Timestamp and text of each user message an extension sent, so `/retry` can skip them.
     pub extension_prompts: Vec<(i64, String)>,
+    /// What the run's loop holds of the session projection; see [`ProjectionSync`].
+    pub projection_sync: Option<ProjectionSync>,
+}
+
+/// The session as it was when the run's loop last took its projection, and the length of the
+/// loop's transcript since. The loop appends each message it finalizes and the session persists
+/// the same message; while nothing else changes the session, the loop's transcript is the
+/// projection and need not be rebuilt and copied (upstream's projections hold the loop's own
+/// message objects, which costs a pass over references).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProjectionSync {
+    pub generation: u64,
+    pub leaf: Option<String>,
+    pub entries: usize,
+    pub loop_len: usize,
+}
+
+impl ProjectionSync {
+    pub fn of(session: &SessionManager, loop_len: usize) -> Self {
+        Self {
+            generation: session.generation(),
+            leaf: session.leaf_id().map(str::to_string),
+            entries: session.entry_count(),
+            loop_len,
+        }
+    }
+
+    /// Once the session persisted, going from `before` to `after`, a message the loop appended:
+    /// still in sync if nothing else changed the session meanwhile.
+    pub fn appended(self, before: &Self, after: Self) -> Option<Self> {
+        let same = self.generation == before.generation && self.leaf == before.leaf && self.entries == before.entries;
+        same.then(|| Self { loop_len: self.loop_len + 1, ..after })
+    }
 }
 
 /// One conversation. Create it with [`create_agent_session`]; it is always held in an `Arc`.
