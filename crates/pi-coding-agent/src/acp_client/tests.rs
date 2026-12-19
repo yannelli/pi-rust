@@ -20,6 +20,12 @@ fn provider_id_appends_acp_once() {
 }
 
 #[test]
+fn unrecognized_thought_levels_have_no_thinking_level_map() {
+    let auto = pi_ai::providers::acp::Choice { id: "auto".into(), name: "Auto".into(), description: None };
+    assert!(super::register::thinking_level_map(&[auto]).is_none());
+}
+
+#[test]
 fn entry_defaults_and_camel_case() {
     let parsed = entry("kiro", "kiro-cli");
     assert!(parsed.enabled);

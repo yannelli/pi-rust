@@ -3,11 +3,10 @@ use std::sync::Arc;
 use pi_ai::auth::InMemoryCredentialStore;
 use pi_ai::providers::acp::{self, AcpHost, AgentCommand, Choice, PermissionRequest, Selector, SessionInfo};
 use pi_ai::types::ThinkingLevel;
+use pi_coding_agent::acp_client::{AcpAgentEntry, AcpScope, host, register, store};
+use pi_coding_agent::agent_session::{ModelRuntime, ModelRuntimeOptions};
+use pi_coding_agent::settings::SettingsManager;
 use serde_json::json;
-
-use super::{host, register};
-use crate::agent_session::{ModelRuntime, ModelRuntimeOptions};
-use crate::settings::SettingsManager;
 
 static GLOBAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -87,12 +86,12 @@ async fn custom_agent_sync_updates_launch_command_and_enabled_state() {
     let dir = tempfile::tempdir().unwrap();
     let settings = SettingsManager::in_memory(json!({}));
     let runtime = runtime(dir.path()).await;
-    let mut entry: super::AcpAgentEntry = serde_json::from_value(json!({
+    let mut entry: AcpAgentEntry = serde_json::from_value(json!({
         "id": "custom", "name": "Custom", "command": "custom-cli", "args": ["acp"],
         "env": {"TOKEN": "secret"}
     }))
     .unwrap();
-    super::store::upsert(&settings, &entry, super::AcpScope::Global).unwrap();
+    store::upsert(&settings, &entry, AcpScope::Global).unwrap();
     register::sync(&runtime, &settings, dir.path());
     assert!(runtime.get_model("custom-acp", acp::DEFAULT_MODEL).is_some());
     let launch = acp::agent("custom-acp").unwrap();
@@ -100,12 +99,12 @@ async fn custom_agent_sync_updates_launch_command_and_enabled_state() {
     assert_eq!(launch.env["TOKEN"], "secret");
     entry.command = "updated-cli".into();
     entry.args.push("--updated".into());
-    super::store::upsert(&settings, &entry, super::AcpScope::Global).unwrap();
+    store::upsert(&settings, &entry, AcpScope::Global).unwrap();
     register::sync(&runtime, &settings, dir.path());
     let launch = acp::agent("custom-acp").unwrap();
     assert_eq!(launch.command, "updated-cli");
     assert_eq!(launch.args, ["acp", "--updated"]);
-    super::store::set_enabled(&settings, "custom", super::AcpScope::Global, false).unwrap();
+    store::set_enabled(&settings, "custom", AcpScope::Global, false).unwrap();
     register::sync(&runtime, &settings, dir.path());
     assert!(runtime.get_model("custom-acp", acp::DEFAULT_MODEL).is_none());
 }
@@ -141,5 +140,4 @@ async fn advertised_thought_levels_become_the_thinking_level_map() {
     installed.session_changed(&SessionInfo { selectors: Vec::new(), ..info });
     let model = runtime.get_model("kiro-acp", acp::DEFAULT_MODEL).unwrap();
     assert!(!model.reasoning && model.thinking_level_map.is_none());
-    assert!(register::thinking_level_map(&[choice("auto", "Auto")]).is_none(), "no pi level, no map");
 }
