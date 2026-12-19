@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.69] - 2026-12-19
+
+### Fixed
+
+- **extensions:** load pi-claude-marketplace and pi-context-view ([695785c](https://github.com/yannelli/pi-rust/commit/695785c33754023f0eccb459e0122ed56b39b460))
+
 ## [0.12.68] - 2026-12-19
 
 ### Changed
