@@ -231,37 +231,64 @@ impl JsSink {
     }
 
     pub(crate) fn push(&mut self, value: &Value) {
-        if value.get("meta").is_some() {
-            self.push_delta(value);
-            return;
-        }
         let Some(event) = event_from_json(value) else { return };
         self.message = event.partial().map(|partial| (**partial).clone());
         self.deltas.reset();
         self.sender.push(event);
     }
 
-    /// A delta without its partial; dropped, as an event with a malformed partial is, when there
-    /// is no message to apply it to.
-    fn push_delta(&mut self, value: &Value) {
+    /// A delta pushed without its partial, with the fields around the content only when they
+    /// changed; dropped, as an event with a malformed partial is, when there is no message to apply
+    /// it to.
+    pub(crate) fn push_delta(
+        &mut self,
+        kind: &str,
+        index: usize,
+        delta: &str,
+        meta: Option<&Value>,
+        arguments: Option<&Value>,
+    ) {
+        if !self.apply_meta(meta) {
+            return;
+        }
         let Self { sender, message, deltas } = self;
         let Some(message) = message else { return };
-        let mut meta = value["meta"].clone();
-        meta["content"] = json!([]);
-        let Ok(mut fields) = serde_json::from_value::<AssistantMessage>(meta) else { return };
-        fields.content = std::mem::take(&mut message.content);
-        *message = fields;
-        let (Some(index), Some(delta)) = (value["contentIndex"].as_u64(), value["delta"].as_str()) else { return };
-        let index = index as usize;
-        match value["type"].as_str() {
-            Some("text_delta") => deltas.text(message, sender, index, delta),
-            Some("thinking_delta") => deltas.thinking(message, sender, index, delta),
-            Some("toolcall_delta") => {
-                let arguments = value["arguments"].as_object().cloned().unwrap_or_default();
+        match kind {
+            "text_delta" => deltas.text(message, sender, index, delta),
+            "thinking_delta" => deltas.thinking(message, sender, index, delta),
+            "toolcall_delta" => {
+                let arguments = arguments.and_then(Value::as_object).cloned().unwrap_or_default();
                 deltas.tool_arguments_parsed(message, sender, index, arguments, delta)
             }
             _ => false,
         };
+    }
+
+    /// Text and thinking deltas, `[type, content index, delta]` each, after the fields around the
+    /// content when they changed.
+    pub(crate) fn push_deltas(&mut self, batch: &[Value], meta: Option<&Value>) {
+        if !self.apply_meta(meta) {
+            return;
+        }
+        for delta in batch.chunks_exact(3) {
+            let index = delta[1].as_u64().and_then(|index| usize::try_from(index).ok());
+            if let (Some(kind), Some(index), Some(text)) = (delta[0].as_str(), index, delta[2].as_str()) {
+                self.push_delta(kind, index, text, None, None);
+            }
+        }
+    }
+
+    /// Replace the fields around the content of the copy with `meta`, unless it is absent or
+    /// `null`; `false`, dropping the deltas, when there is no copy or `meta` is malformed.
+    fn apply_meta(&mut self, meta: Option<&Value>) -> bool {
+        let Some(message) = &mut self.message else { return false };
+        let Some(meta) = meta.filter(|meta| !meta.is_null()) else { return true };
+        let mut meta = meta.clone();
+        meta["content"] = json!([]);
+        let Ok(mut fields) = serde_json::from_value::<AssistantMessage>(meta) else { return false };
+        fields.content = std::mem::take(&mut message.content);
+        *message = fields;
+        true
     }
 }
 

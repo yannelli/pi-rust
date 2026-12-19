@@ -76,6 +76,8 @@ pub struct AssistantMessageEventStream {
     source: Source,
     finished: bool,
     producer: Producer,
+    /// Events come from another thread; see [`Self::fed_from_another_thread`].
+    remote: bool,
 }
 
 enum Source {
@@ -87,7 +89,20 @@ impl AssistantMessageEventStream {
     /// Start setup immediately on Tokio, then read the provider's events directly.
     /// Dropping the stream detaches setup; a panic or cancellation of the task closes the stream.
     pub fn spawn_setup(setup: impl Future<Output = Self> + Send + 'static) -> Self {
-        Self { source: Source::Setup(tokio::spawn(setup)), finished: false, producer: Producer::default() }
+        Self {
+            source: Source::Setup(tokio::spawn(setup)),
+            finished: false,
+            producer: Producer::default(),
+            remote: false,
+        }
+    }
+
+    /// Mark the stream as fed by another thread, such as a provider's written in JavaScript,
+    /// which sends each event sooner than the reader's thread could sleep and be woken for it:
+    /// the reader then polls for a moment before it waits.
+    pub fn fed_from_another_thread(mut self) -> Self {
+        self.remote = true;
+        self
     }
 
     /// Run `task`, which sends this stream's events, as a spawned task would: it starts on Tokio
@@ -142,6 +157,7 @@ impl AssistantMessageEventStream {
                 Source::Channel(receiver) => match receiver.poll_recv(context) {
                     // Nothing queued: run the producer here until it waits or has sent more.
                     Poll::Pending if self.producer.drive(context) => receiver.poll_recv(context),
+                    Poll::Pending if self.remote => poll_briefly(receiver),
                     polled => polled,
                 },
                 Source::Setup(task) => {
@@ -225,7 +241,29 @@ impl EventSender {
 pub fn event_channel() -> (EventSender, AssistantMessageEventStream) {
     let (sender, receiver) = mpsc::unbounded_channel();
     let source = Source::Channel(receiver);
-    (EventSender { sender }, AssistantMessageEventStream { source, finished: false, producer: Producer::default() })
+    let stream = AssistantMessageEventStream { source, finished: false, producer: Producer::default(), remote: false };
+    (EventSender { sender }, stream)
+}
+
+/// Poll `receiver` for a moment before the reader waits. Pointless with a single CPU, where the
+/// sending thread cannot run meanwhile.
+fn poll_briefly(receiver: &mut mpsc::UnboundedReceiver<QueuedEvent>) -> Poll<Option<QueuedEvent>> {
+    /// Longer than a provider on another thread takes between events, shorter than a wait for
+    /// the network.
+    const REMOTE_POLL: std::time::Duration = std::time::Duration::from_micros(50);
+    static PAYS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*PAYS.get_or_init(|| std::thread::available_parallelism().is_ok_and(|cpus| cpus.get() > 1)) {
+        return Poll::Pending;
+    }
+    let start = Instant::now();
+    loop {
+        match receiver.try_recv() {
+            Ok(event) => return Poll::Ready(Some(event)),
+            Err(mpsc::error::TryRecvError::Disconnected) => return Poll::Ready(None),
+            Err(mpsc::error::TryRecvError::Empty) if start.elapsed() < REMOTE_POLL => std::hint::spin_loop(),
+            Err(mpsc::error::TryRecvError::Empty) => return Poll::Pending,
+        }
+    }
 }
 
 /// A stream that fails immediately, for request setup errors.
@@ -930,6 +968,36 @@ mod tests {
         }
         assert_eq!(addresses.len(), 1);
         assert_eq!(replay.lock().unwrap().replicas(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stream_fed_from_another_thread_delivers_every_event_in_order_and_ends() {
+        let (sender, stream) = event_channel();
+        let mut stream = stream.fed_from_another_thread();
+        let model = model();
+        let feeder = std::thread::spawn(move || {
+            let mut builder = MessageBuilder::new(&model, sender);
+            builder.start();
+            for index in 0..500 {
+                builder.text_delta(&format!("{index} "));
+                if index % 50 == 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+            }
+            builder.finish(StopReason::Stop);
+        });
+        let mut text = String::new();
+        let mut last = None;
+        while let Some(event) = stream.next().await {
+            if let AssistantMessageEvent::TextDelta { delta, .. } = &event {
+                text.push_str(delta);
+            }
+            last = Some(event);
+        }
+        feeder.join().unwrap();
+        let expected: String = (0..500).map(|index| format!("{index} ")).collect();
+        assert_eq!(text, expected);
+        assert!(matches!(last, Some(AssistantMessageEvent::Done { .. })));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

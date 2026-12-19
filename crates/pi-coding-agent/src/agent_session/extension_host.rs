@@ -45,6 +45,8 @@ pub(crate) struct ExtensionState {
     pub(crate) message_entry_id: Mutex<Option<String>>,
     /// The run of deltas whose message the extension runtime keeps a live copy of; 0 for none.
     pub(crate) mirrored_run: AtomicU64,
+    /// The fields around the content that copy has, so a delta carries them only when they change.
+    pub(crate) sent_meta: Mutex<Option<pi_ai::AssistantMessage>>,
 }
 
 impl Default for ExtensionState {
@@ -62,6 +64,7 @@ impl Default for ExtensionState {
             start_switch: Mutex::default(),
             message_entry_id: Mutex::default(),
             mirrored_run: AtomicU64::new(0),
+            sent_meta: Mutex::default(),
         }
     }
 }

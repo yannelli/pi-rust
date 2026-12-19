@@ -248,6 +248,24 @@ pub(crate) fn sync(runner: &ExtensionRunner, op: &str, args: &Args) -> Result<Ho
             }
             Value::Null
         }
+        "stream.deltas" => {
+            if let (Some(sink), Some(batch)) =
+                (lock(&runner.sinks).get_mut(&args.u64(0)), args.json_ref(1).and_then(Value::as_array))
+            {
+                sink.push_deltas(batch, args.json_ref(2));
+            }
+            Value::Null
+        }
+        "stream.delta" => {
+            let text = |index| args.json_ref(index).and_then(Value::as_str);
+            let index = args.json_ref(2).and_then(Value::as_u64).and_then(|index| usize::try_from(index).ok());
+            if let (Some(kind), Some(index), Some(delta)) = (text(1), index, text(3))
+                && let Some(sink) = lock(&runner.sinks).get_mut(&args.u64(0))
+            {
+                sink.push_delta(kind, index, delta, args.json_ref(4), args.json_ref(5));
+            }
+            Value::Null
+        }
         "bash.data" => {
             let callback = lock(&runner.data).get(&args.u64(0)).cloned();
             if let Some(callback) = callback {

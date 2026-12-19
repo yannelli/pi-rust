@@ -56,7 +56,11 @@ function modelCallbacks(runtime, createContext) {
 			if (!provider?.streamSimple) throw new Error(`Provider ${name} has no streamSimple`);
 			const stream = provider.streamSimple(model, context, { ...options, signal: signalFor(options.signal) });
 			const send = streamEvents(sink);
-			for await (const event of stream) send(event);
+			try {
+				for await (const event of stream) send(event);
+			} finally {
+				send.flush();
+			}
 			return null;
 		},
 		async providerRefreshModels(name, context) {
@@ -257,6 +261,7 @@ export function createHost(config) {
 		emitToolResult: (event) => runner.emitToolResult(event),
 		emitMessageEnd: (event, entryId) => runner.emitMessageEnd(event, optional(entryId)),
 		emitMessageUpdate: (update) => runner.emitMessageUpdate(update),
+		emitMessageDelta: (type, contentIndex, delta, meta, args) => runner.emitMessageDelta(type, contentIndex, delta, meta, args),
 		emitMessageDisplay: (event) => runner.emitMessageDisplay(event),
 		emitContext: (messages) => runner.emitContext(messages),
 		emitBeforeProviderRequest: (payload) => runner.emitBeforeProviderRequest(payload),
@@ -344,7 +349,11 @@ export function createHost(config) {
 			if (!provider) throw new Error(`No provider registered for API: ${api}`);
 			const stream = provider.streamSimple(model, context, { ...options, signal: signalFor(options.signal) });
 			const send = streamEvents(sink);
-			for await (const event of stream) send(event);
+			try {
+				for await (const event of stream) send(event);
+			} finally {
+				send.flush();
+			}
 			return null;
 		},
 		...modelCallbacks(runtime, () => runner.createContext()),

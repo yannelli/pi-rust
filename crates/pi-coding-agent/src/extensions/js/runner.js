@@ -261,6 +261,27 @@ export class Runner {
 	 * share the provider's partial. The host sends the whole message, then within a run of deltas only
 	 * the delta and the fields around the content. Returns false when there is no copy to change.
 	 */
+	/**
+	 * A delta of the streaming message this runtime holds; `meta`, the fields around the content,
+	 * comes only when they changed, and `args` with tool call deltas.
+	 */
+	async emitMessageDelta(type, contentIndex, delta, meta, args) {
+		const message = this.streaming;
+		if (!message) return false;
+		if (meta !== null) {
+			for (const key of Object.keys(message)) {
+				if (key !== "role" && key !== "content" && !(key in meta)) delete message[key];
+			}
+			Object.assign(message, meta);
+		}
+		const block = message.content[contentIndex];
+		if (type === "text_delta") block.text += delta;
+		else if (type === "thinking_delta") block.thinking += delta;
+		else if (args !== null) block.arguments = args;
+		await this.emit({ type: "message_update", assistantMessageEvent: { type, contentIndex, delta, partial: message }, message: { ...message } });
+		return true;
+	}
+
 	async emitMessageUpdate(update) {
 		const event = update.assistantMessageEvent;
 		if (update.message) {

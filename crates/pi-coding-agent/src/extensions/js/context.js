@@ -199,6 +199,18 @@ export function sessionModel(target, chosen) {
 /** The session target of a context from this module; 0, this runtime's own session, for other values. */
 export const contextTarget = (ctx) => ctx?.[TARGET] ?? 0;
 
+// One UI context per runner and target, which every context shares, as upstream's share the
+// runner's `uiContext`.
+const uiContexts = new WeakMap();
+
+function uiContextFor(runner, target) {
+	let byTarget = uiContexts.get(runner);
+	if (!byTarget) uiContexts.set(runner, (byTarget = new Map()));
+	let ui = byTarget.get(target);
+	if (!ui) byTarget.set(target, (ui = createUiContext(target, (kind, title, run) => runner.withUIPrompt(kind, title, run))));
+	return ui;
+}
+
 /** The plain extension context; `runner` supplies the UI and the staleness check. */
 export function createContext(runner, target = 0) {
 	const active = () => {
@@ -208,7 +220,7 @@ export function createContext(runner, target = 0) {
 		active();
 		return optional(call(op, target, ...args));
 	};
-	const ui = createUiContext(target, (kind, title, run) => runner.withUIPrompt(kind, title, run));
+	const ui = uiContextFor(runner, target);
 	return {
 		[TARGET]: target,
 		get ui() {

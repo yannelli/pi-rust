@@ -152,9 +152,13 @@ export function nativeCallbacks(runtime) {
 			const stream = provider.streamSimple(providerModel(provider, model), normalizeContext(context), request);
 			let ended = false;
 			const send = streamEvents(sink);
-			for await (const event of stream) {
-				send(event);
-				if (event.type === "done" || event.type === "error") ended = true;
+			try {
+				for await (const event of stream) {
+					send(event);
+					if (event.type === "done" || event.type === "error") ended = true;
+				}
+			} finally {
+				send.flush();
 			}
 			return ended;
 		},

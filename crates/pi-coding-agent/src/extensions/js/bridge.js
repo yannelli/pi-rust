@@ -10,18 +10,60 @@ export function callAsync(op, ...args) {
 	return piHost.call("ext.async", op, ...args);
 }
 
+/** Whether plain data `value` equals `copy`, a JSON copy of earlier plain data. */
+function sameData(value, copy) {
+	if (value === copy) return true;
+	if (typeof value !== "object" || value === null || typeof copy !== "object" || copy === null) return false;
+	const array = Array.isArray(value);
+	if (array !== Array.isArray(copy)) return false;
+	if (array) {
+		if (value.length !== copy.length) return false;
+		for (let index = 0; index < value.length; index++) {
+			// JSON writes `undefined` items as `null`.
+			if (!sameData(value[index] === undefined ? null : value[index], copy[index])) return false;
+		}
+		return true;
+	}
+	return sameFields(value, copy, undefined);
+}
+
+/** Whether the own fields of `value` other than `skip` and those that are `undefined` are `copy`'s. */
+function sameFields(value, copy, skip) {
+	const keys = Object.keys(value);
+	let count = 0;
+	for (let index = 0; index < keys.length; index++) {
+		const key = keys[index];
+		const item = value[key];
+		if (key === skip || item === undefined) continue;
+		count++;
+		if (!sameData(item, copy[key])) return false;
+	}
+	return count === Object.keys(copy).length;
+}
+
+/** Whether the fields of `partial` other than `content` are `copy`, a JSON copy of them. */
+function sameMeta(partial, copy) {
+	return copy !== undefined && sameFields(partial, copy, "content");
+}
+
 /**
  * pi-rust: a provider streams by appending each delta to the block it names in one partial message,
  * which it pushes with every event. While the blocks stay in place, a delta crosses to Rust as the
- * delta and the fields around the content, and the Rust sink appends it to its copy; any other
- * event crosses whole and replaces that copy. Events pushed in one tick share the partial as it is
- * when they are read: the copy follows the deltas while the partial is ahead of it, and an event
- * whose delta the copy already holds crosses whole.
+ * delta, with the fields around the content only when they changed, and the Rust sink appends it to
+ * its copy; any other event crosses whole and replaces that copy. Events pushed in one tick share
+ * the partial as it is when they are read: the copy follows the deltas while the partial is ahead
+ * of it, and an event whose delta the copy already holds crosses whole.
+ *
+ * Text and thinking deltas wait until this thread's turn ends and cross together, with the fields
+ * around the content as they are then, as upstream consumers read them from the live partial; any
+ * other event sends them first. Call `flush` on the returned function once the stream ends.
  */
 export function streamEvents(sink) {
 	let sent;
 	let content;
 	let blocks = [];
+	// The fields around the content as the Rust copy has them, as JSON would carry them.
+	let meta;
 	// The length of each text or thinking block in the Rust copy.
 	let lengths = [];
 	const blockType = { text_delta: "text", thinking_delta: "thinking", toolcall_delta: "toolCall" };
@@ -40,21 +82,55 @@ export function streamEvents(sink) {
 		}
 		return true;
 	};
-	return (event) => {
+	// Text and thinking deltas waiting to cross: type, content index, and delta, flat.
+	let queued = [];
+	let scheduled = false;
+	// The fields around the content, if they changed since they last crossed.
+	const changedMeta = () => {
+		if (sameMeta(sent, meta)) return null;
+		const { content: _, ...fields } = sent;
+		meta = JSON.parse(JSON.stringify(fields));
+		return meta;
+	};
+	const flush = () => {
+		scheduled = false;
+		if (queued.length === 0) return;
+		const batch = queued;
+		queued = [];
+		call("stream.deltas", sink, batch, changedMeta());
+	};
+	const send = (event) => {
 		const partial = event?.partial;
 		if (!(partial && Array.isArray(partial.content) && appends(event, partial))) {
+			flush();
 			sent = partial;
 			content = partial?.content;
 			blocks = Array.isArray(content) ? [...content] : [];
 			lengths = blocks.map(sizeOf);
-			return call("stream.event", sink, event);
+			meta = undefined;
+			call("stream.event", sink, event);
+			if (partial && typeof partial === "object") {
+				const { content: _, ...fields } = partial;
+				meta = JSON.parse(JSON.stringify(fields));
+			}
+			return;
 		}
-		if (event.type !== "toolcall_delta") lengths[event.contentIndex] += event.delta.length;
-		const { content: _, ...meta } = partial;
-		const packed = { type: event.type, contentIndex: event.contentIndex, delta: event.delta, meta };
-		if (event.type === "toolcall_delta") packed.arguments = partial.content[event.contentIndex].arguments ?? {};
-		return call("stream.event", sink, packed);
+		if (event.type === "toolcall_delta") {
+			// The arguments object may change later, so it crosses now.
+			flush();
+			const args = partial.content[event.contentIndex].arguments ?? {};
+			call("stream.delta", sink, event.type, event.contentIndex, event.delta, changedMeta(), args);
+			return;
+		}
+		lengths[event.contentIndex] += event.delta.length;
+		queued.push(event.type, event.contentIndex, event.delta);
+		if (!scheduled) {
+			scheduled = true;
+			setImmediate(flush);
+		}
 	};
+	send.flush = flush;
+	return send;
 }
 
 /** `undefined` for `null`, since JSON has no `undefined`. */

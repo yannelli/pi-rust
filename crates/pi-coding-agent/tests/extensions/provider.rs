@@ -281,3 +281,68 @@ async fn javascript_provider_partials_reach_rust_as_they_were_at_each_event() {
     let text: String = (0..300).map(|i| format!("t{i} ")).collect();
     assert_eq!(h.session.last_assistant_text().as_deref(), Some(text.trim_end()));
 }
+
+/// Records every field of the message `message_update` handlers see.
+const UPDATE_RECORDER: &str = r#"
+const seen = [];
+export default function (pi) {
+	pi.on("message_update", (event) => {
+		seen.push(JSON.stringify(event.message));
+	});
+	pi.registerCommand("seen", { handler: async (_args, ctx) => ctx.ui.notify(JSON.stringify(seen)) });
+}
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn message_update_handlers_see_every_field_as_it_was_at_each_event() {
+    // The provider bumps the usage with every text delta and not with thinking deltas, so the
+    // fields around the content cross to the handlers' copy at some deltas and not at others.
+    // Provider APIs register process-wide, so this one gets a name of its own.
+    let provider = SNAPSHOT_PROVIDER.replace("\"streamer\"", "\"recorded\"").replace("streamer-api", "recorded-api");
+    let h = harness(Setup {
+        files: vec![("streamer.js", provider), ("recorder.js", UPDATE_RECORDER.into())],
+        load: vec!["streamer.js", "recorder.js"],
+        ..Setup::default()
+    })
+    .await;
+    assert_eq!(h.errors(), Vec::<String>::new());
+    let expected = Arc::new(Mutex::new(Vec::new()));
+    let sink = expected.clone();
+    h.session.subscribe(move |event| {
+        if let pi_coding_agent::agent_session::AgentSessionEvent::Agent(pi_agent::AgentEvent::MessageUpdate {
+            message,
+            ..
+        }) = event
+        {
+            sink.lock().unwrap().push(serde_json::to_value(message.as_ref()).unwrap());
+        }
+    });
+    let model = h.session.model_runtime().get_model("recorded", "s").expect("registered model");
+    h.session.set_model(model, false).await.unwrap();
+    h.session.prompt("go", Vec::new()).await.unwrap();
+    h.session.prompt("/seen", Vec::new()).await.unwrap();
+    let calls = h.ui.calls();
+    let seen: Vec<String> =
+        serde_json::from_str(calls.last().unwrap().strip_prefix("notify(info): ").unwrap()).unwrap();
+    let seen: Vec<serde_json::Value> = seen.iter().map(|message| serde_json::from_str(message).unwrap()).collect();
+    let expected = expected.lock().unwrap().clone();
+    assert_eq!(seen.len(), expected.len());
+    assert!(expected.len() > 600, "{} updates", expected.len());
+    let outputs: std::collections::BTreeSet<u64> =
+        expected.iter().filter_map(|message| message["usage"]["output"].as_u64()).collect();
+    assert!(outputs.len() > 250, "the usage changes along the stream");
+    // JavaScript has one number type: `0.0` reaches the handlers as `0`.
+    fn numbers_as_doubles(value: &serde_json::Value) -> serde_json::Value {
+        match value {
+            serde_json::Value::Number(number) => json!(number.as_f64()),
+            serde_json::Value::Array(items) => items.iter().map(numbers_as_doubles).collect(),
+            serde_json::Value::Object(fields) => {
+                fields.iter().map(|(key, value)| (key.clone(), numbers_as_doubles(value))).collect()
+            }
+            other => other.clone(),
+        }
+    }
+    for (index, (seen, expected)) in seen.iter().zip(&expected).enumerate() {
+        assert_eq!(numbers_as_doubles(seen), numbers_as_doubles(expected), "update {index}");
+    }
+}

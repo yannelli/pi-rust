@@ -20,6 +20,11 @@ impl Args {
         self.0.get(index).cloned().map(HostValue::into_json).unwrap_or(Value::Null)
     }
 
+    /// The JSON argument at `index` in place; `None` for other values.
+    pub fn json_ref(&self, index: usize) -> Option<&Value> {
+        self.0.get(index).and_then(HostValue::as_json)
+    }
+
     pub fn str(&self, index: usize) -> Result<String, JsError> {
         match self.json(index) {
             Value::String(text) => Ok(text),
