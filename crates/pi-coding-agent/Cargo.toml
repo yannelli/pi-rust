@@ -26,6 +26,9 @@ name = "acp_client"
 name = "acp_client_controls"
 
 [[test]]
+name = "acp_client_registration"
+
+[[test]]
 name = "acp_interactive"
 
 [[test]]

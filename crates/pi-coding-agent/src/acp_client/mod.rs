@@ -15,6 +15,3 @@ mod tests;
 
 pub use entry::{AcpAgentEntry, AcpScope, provider_id};
 pub use registry::{REGISTRY_URL, RegistryAgent, builtin_agents, platform_key, registry_url, with_builtins};
-
-#[cfg(test)]
-mod register_tests;
