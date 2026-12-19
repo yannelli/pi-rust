@@ -2,6 +2,25 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.66] - 2026-12-18
+
+### Changed
+
+- **stream:** keep observer and tool deltas compact until delivery ([2c8b3e6](https://github.com/yannelli/pi-rust/commit/2c8b3e6e6d95ddbf93423190db70e24ff8307d38))
+- **session:** borrow provider and retry inputs and move selected history ([9e56573](https://github.com/yannelli/pi-rust/commit/9e565738b23d99379e5fa8c56c1ce35a428cb49b))
+- **models:** retain shared catalogs for auth and completion lookups ([f84d66e](https://github.com/yannelli/pi-rust/commit/f84d66ee9b8745b141325678007e51bf69495903))
+- **ai:** borrow unchanged provider histories and replay only when needed ([2281a7b](https://github.com/yannelli/pi-rust/commit/2281a7bf546271d600a1f46f30688eecdbbc8a98))
+- **models:** share registry snapshots until mutation ([19b856f](https://github.com/yannelli/pi-rust/commit/19b856f2616feb5e2ded3f0a5bd23c7f5290a149))
+- **musl:** avoid huge-page requests for sparse mimalloc arenas ([5b99e6f](https://github.com/yannelli/pi-rust/commit/5b99e6f94730ea35dbdc83dcfaedf0f67c25a721))
+- **read:** select and truncate borrowed text without rebuilding the file ([145e1eb](https://github.com/yannelli/pi-rust/commit/145e1eb008aeec33c312396831f214b4d5343cbf))
+- **stream:** queue deltas without growing snapshots and preserve eager setup ([a7d6f66](https://github.com/yannelli/pi-rust/commit/a7d6f66d71440b7013fb70d4e77510178a533297))
+- **agent:** release request copies early and collapse owned transcripts in place ([ffead58](https://github.com/yannelli/pi-rust/commit/ffead5837cce50353ef7ae5507a5445ba0073856))
+- **models:** reuse the composed catalog and stage only changed providers ([ada800b](https://github.com/yannelli/pi-rust/commit/ada800b421e9ee730f44155d673f1a781581059c))
+- **session:** borrow history for compaction and skip ineligible cache snapshots ([b01b5f4](https://github.com/yannelli/pi-rust/commit/b01b5f4cef352b655eddd9de3203b962df271666))
+- stream responses with fewer copies and one channel hop less ([3e1f416](https://github.com/yannelli/pi-rust/commit/3e1f4168a32032b52548fbc0fb9c37b1f2eebc1f))
+- build the session context with one copy per message ([c216d05](https://github.com/yannelli/pi-rust/commit/c216d05bb226a712ba0323974350e64dec74a30b))
+- use mimalloc as the allocator of musl builds ([4ffd3c2](https://github.com/yannelli/pi-rust/commit/4ffd3c2c26283885af10af2721f1b7fcf69f5db1))
+
 ## [0.12.65] - 2026-12-18
 
 ### Fixed
