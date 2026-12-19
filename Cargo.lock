@@ -2761,6 +2761,7 @@ dependencies = [
  "base64 0.22.1",
  "futures",
  "image",
+ "libc",
  "notify",
  "pi-agent",
  "pi-ai",

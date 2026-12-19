@@ -3,12 +3,14 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail};
 use async_trait::async_trait;
+use pi_durable::env::local::{SessionChild, SessionCommand};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -161,7 +163,7 @@ fn spawn_reader(mut stream: impl AsyncRead + Unpin + Send + 'static, tx: mpsc::U
 }
 
 /// Kill the child and its descendants: its process group on Unix, `taskkill /T` on Windows.
-pub(crate) async fn kill_tree(child: &mut tokio::process::Child) {
+pub(crate) async fn kill_tree(child: &mut SessionChild) {
     if let Some(pid) = child.id() {
         kill_tree_pid(pid).await;
     }
@@ -221,7 +223,7 @@ impl ShellOperations for LocalShellOperations {
         }
 
         let from_stdin = config.transport == CommandTransport::Stdin;
-        let mut process = tokio::process::Command::new(&config.shell);
+        let mut process = SessionCommand::new(&config.shell);
         process.args(&config.args);
         if !from_stdin {
             process.arg(command);
@@ -230,16 +232,7 @@ impl ShellOperations for LocalShellOperations {
             Some(env) => process.env_clear().envs(env),
             None => process.envs(shell_env()),
         };
-        process
-            .current_dir(cwd)
-            .stdin(if from_stdin { Stdio::piped() } else { Stdio::null() })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        #[cfg(unix)]
-        pi_durable::env::local::run_in_new_session(&mut process);
-        #[cfg(windows)]
-        process.creation_flags(CREATE_NO_WINDOW);
+        process.current_dir(cwd).piped_stdin(from_stdin).kill_on_drop(true).no_window();
         let mut child = process.spawn().map_err(|e| anyhow!("Failed to start {}: {e}", self.shell_name))?;
         let _tracked = crate::signals::DetachedChildGuard::new(child.id());
         if let Some(mut stdin) = child.stdin.take() {
