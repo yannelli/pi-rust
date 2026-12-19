@@ -99,7 +99,53 @@ pub(crate) fn from_json<'js>(ctx: &Ctx<'js>, value: &serde_json::Value) -> rquic
         serde_json::Value::Null => Ok(Value::new_null(ctx.clone())),
         serde_json::Value::Bool(flag) => Ok(Value::new_bool(ctx.clone(), *flag)),
         serde_json::Value::String(text) => rquickjs::String::from_str(ctx.clone(), text).map(|text| text.into_value()),
+        // What `JSON.parse` makes of the number's text: an int when it fits one, a double otherwise.
+        serde_json::Value::Number(number) => {
+            match (number.as_i64().and_then(|int| i32::try_from(int).ok()), number.as_f64()) {
+                (Some(int), _) => Ok(Value::new_int(ctx.clone(), int)),
+                (None, Some(float)) => Ok(Value::new_float(ctx.clone(), float)),
+                (None, None) => ctx.json_parse(number.to_string()),
+            }
+        }
         other => ctx.json_parse(other.to_string()),
+    }
+}
+
+/// The JSON of a primitive as `JSON.stringify` and `serde_json` together would make it, without
+/// either: most values crossing to the host are strings, numbers, and flags. `None` for the rest.
+fn primitive_json(value: &Value<'_>) -> Option<serde_json::Value> {
+    if value.is_null() {
+        return Some(serde_json::Value::Null);
+    }
+    if let Some(flag) = value.as_bool() {
+        return Some(serde_json::Value::Bool(flag));
+    }
+    if let Some(int) = value.as_int() {
+        return Some(serde_json::Value::from(int));
+    }
+    if let Some(float) = value.as_float() {
+        return number_json(float);
+    }
+    // A string with a lone surrogate is not UTF-8; the slow path reports it as before.
+    value.as_string()?.to_string().ok().map(serde_json::Value::String)
+}
+
+/// A double as `serde_json` parses `JSON.stringify`'s text of it: `null` when not finite, an
+/// integer when the text has no fraction or exponent, a double otherwise. `None` for integers
+/// beyond 2^53, whose text JavaScript rounds to its shortest digits and pads with zeros.
+fn number_json(number: f64) -> Option<serde_json::Value> {
+    const SAFE: f64 = 9_007_199_254_740_992.0;
+    if !number.is_finite() {
+        return Some(serde_json::Value::Null);
+    }
+    if number.fract() != 0.0 || number.abs() >= 1e21 {
+        return serde_json::Number::from_f64(number).map(serde_json::Value::Number);
+    }
+    // `-0` prints as `0`.
+    match number {
+        _ if number.abs() > SAFE => None,
+        _ if number >= 0.0 => Some(serde_json::Value::from(number as u64)),
+        _ => Some(serde_json::Value::from(number as i64)),
     }
 }
 
@@ -149,6 +195,9 @@ pub(crate) fn restore<'js>(ctx: &Ctx<'js>, reference: &JsRef) -> Result<Value<'j
 pub(crate) fn to_host<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<HostValue, JsError> {
     if value.is_undefined() {
         return Ok(HostValue::Undefined);
+    }
+    if let Some(json) = primitive_json(&value) {
+        return Ok(HostValue::Json(json));
     }
     if value.is_function() {
         return Ok(HostValue::Ref(persist(ctx, value)));
@@ -215,4 +264,82 @@ fn promise_then<'js>(promise: &Promise<'js>, on_ok: Function<'js>, on_error: Fun
     let then: Function = promise.get("then")?;
     then.call::<_, Value>((rquickjs::function::This(promise.clone()), on_ok, on_error))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The JSON the host got before the fast paths: `JSON.stringify`'s text, parsed by `serde_json`.
+    fn stringified<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Option<serde_json::Value> {
+        let text = ctx.json_stringify(value).ok()??.to_string().ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    #[test]
+    fn primitives_cross_as_json_text_would() {
+        let runtime = rquickjs::Runtime::new().unwrap();
+        let context = rquickjs::Context::full(&runtime).unwrap();
+        context.with(|ctx| {
+            let sources = [
+                "null",
+                "true",
+                "false",
+                "0",
+                "-0",
+                "1",
+                "-1",
+                "2147483647",
+                "2147483648",
+                "-2147483649",
+                "1.5",
+                "-1.5",
+                "0.1 + 0.2",
+                "1e20",
+                "1e21",
+                "-1e21",
+                "2 ** 53 + 2",
+                "2 ** 63",
+                "-(2 ** 63)",
+                "2 ** 64",
+                "2 ** 64 - 2048",
+                "-(2 ** 63) - 4096",
+                "5e-324",
+                "1.7976931348623157e308",
+                "NaN",
+                "Infinity",
+                "-Infinity",
+                "''",
+                "'text'",
+                "'ünïcödé 🙂'",
+                "'line\\nbreak \"quoted\"'",
+            ];
+            // JavaScript prints integers beyond 2^53 rounded and padded; those take the slow path.
+            let padded =
+                ["1e20", "2 ** 53 + 2", "2 ** 63", "-(2 ** 63)", "2 ** 64", "2 ** 64 - 2048", "-(2 ** 63) - 4096"];
+            for source in sources {
+                let value: Value = ctx.eval(source).unwrap();
+                let expected = stringified(&ctx, value.clone());
+                match primitive_json(&value) {
+                    Some(fast) => assert_eq!(Some(fast), expected, "{source}"),
+                    None => assert!(padded.contains(&source), "{source} took the slow path"),
+                }
+                // And back: the number or string JSON.parse would make of it.
+                if let Some(json) = &expected {
+                    let back = from_json(&ctx, json).unwrap();
+                    let parsed: Value = ctx.json_parse(json.to_string()).unwrap();
+                    assert_eq!(stringified(&ctx, back), stringified(&ctx, parsed), "{source}");
+                }
+            }
+            // Lone surrogates, objects, and arrays take the slow path.
+            for source in ["'\\ud800'", "({a: 1})", "[1, 2]"] {
+                let value: Value = ctx.eval(source).unwrap();
+                assert_eq!(primitive_json(&value), None, "{source}");
+            }
+            let int: Value = from_json(&ctx, &serde_json::json!(7)).unwrap();
+            assert_eq!(int.as_int(), Some(7));
+            let large: Value = from_json(&ctx, &serde_json::json!(3_000_000_000u64)).unwrap();
+            assert_eq!(large.as_float(), Some(3e9));
+        });
+    }
 }
