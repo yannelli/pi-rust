@@ -650,6 +650,7 @@ fn main() {
     }
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let driver = std::thread::Builder::new().name("main".into()).stack_size(STACK_SIZE).spawn(move || {
+        pi_agent::loop_runtime::set_thread_stack_size(STACK_SIZE);
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .thread_stack_size(STACK_SIZE)

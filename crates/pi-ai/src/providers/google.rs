@@ -186,7 +186,7 @@ where
 {
     let (sender, stream) = event_channel();
     let model = model.clone();
-    tokio::spawn(async move {
+    stream.with_producer(async move {
         let mut out = Emitter::new(&model, sender);
         let cancel = options.cancel.clone();
         let result = tokio::select! {
@@ -199,8 +199,7 @@ where
             Ok(reason) => out.finish(reason, None),
             Err(error) => out.finish(StopReason::Error, Some(error)),
         }
-    });
-    stream
+    })
 }
 
 async fn run<P>(

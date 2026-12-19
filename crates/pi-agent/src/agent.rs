@@ -394,7 +394,10 @@ impl Agent {
         let cancel = self.begin_run()?;
         let (mut context, config) = self.snapshot(skip_initial_steering_poll);
         let sink = self.sink(cancel.clone());
-        run_prompt_loop(messages, &mut context, &config, sink, cancel, LoopOutput::EventsOnly).await;
+        run_as_task(async move {
+            run_prompt_loop(messages, &mut context, &config, sink, cancel, LoopOutput::EventsOnly).await;
+        })
+        .await;
         self.finish_run();
         Ok(())
     }
@@ -423,9 +426,12 @@ impl Agent {
         let cancel = self.begin_run()?;
         let (mut context, config) = self.snapshot(false);
         let sink = self.sink(cancel.clone());
-        let result = continue_loop(&mut context, &config, sink, cancel, LoopOutput::EventsOnly).await;
+        let result = run_as_task(async move {
+            continue_loop(&mut context, &config, sink, cancel, LoopOutput::EventsOnly).await.map(|_| ())
+        })
+        .await;
         self.finish_run();
-        result.map(|_| ())
+        result.unwrap_or(Ok(()))
     }
 
     fn begin_run(&self) -> anyhow::Result<CancellationToken> {
@@ -544,6 +550,26 @@ impl Agent {
             .boxed()
         });
         sink
+    }
+}
+
+/// Run a loop as its own task, on a runtime of its own (see [`crate::loop_runtime`]), and wait
+/// for it. Dropping the wait aborts the task, as dropping the loop did, and a panic in the loop
+/// resumes in the caller. `None` when the runtime shuts down first.
+async fn run_as_task<T: Send + 'static>(run: impl Future<Output = T> + Send + 'static) -> Option<T> {
+    struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+    impl<T> Drop for AbortOnDrop<T> {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let mut task = AbortOnDrop(crate::loop_runtime::spawn(run));
+    match (&mut task.0).await {
+        Ok(output) => Some(output),
+        Err(error) => match error.try_into_panic() {
+            Ok(panic) => std::panic::resume_unwind(panic),
+            Err(_) => None,
+        },
     }
 }
 

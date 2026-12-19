@@ -1,6 +1,7 @@
 //! Assistant event protocol and the builder that providers use to emit it.
 
 mod partial;
+mod producer;
 mod replay;
 
 use std::future::Future;
@@ -16,6 +17,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 pub use partial::Partial;
+use producer::Producer;
 use replay::Edit;
 
 use crate::streaming_json::{ArgumentsEdit, ToolCallArgumentsStream};
@@ -73,6 +75,7 @@ impl AssistantMessageEvent {
 pub struct AssistantMessageEventStream {
     source: Source,
     finished: bool,
+    producer: Producer,
 }
 
 enum Source {
@@ -84,9 +87,16 @@ impl AssistantMessageEventStream {
     /// Start setup immediately on Tokio, then read the provider's events directly.
     /// Dropping the stream detaches setup; a panic or cancellation of the task closes the stream.
     pub fn spawn_setup(setup: impl Future<Output = Self> + Send + 'static) -> Self {
-        Self { source: Source::Setup(tokio::spawn(setup)), finished: false }
+        Self { source: Source::Setup(tokio::spawn(setup)), finished: false, producer: Producer::default() }
     }
 
+    /// Run `task`, which sends this stream's events, as a spawned task would: it starts on Tokio
+    /// now and runs on if the stream is dropped. Once the stream is read, the reader drives it on
+    /// its own task, so the events it sends reach the reader without waking another thread.
+    pub fn with_producer(mut self, task: impl Future<Output = ()> + Send + 'static) -> Self {
+        self.producer = Producer::start(task);
+        self
+    }
 
     /// Drain the stream and return the final message. A stream that closes
     /// without a terminal event yields an `Error` message for `fallback`.
@@ -129,7 +139,11 @@ impl AssistantMessageEventStream {
                 return Poll::Ready(None);
             }
             let polled = match &mut self.source {
-                Source::Channel(receiver) => receiver.poll_recv(context),
+                Source::Channel(receiver) => match receiver.poll_recv(context) {
+                    // Nothing queued: run the producer here until it waits or has sent more.
+                    Poll::Pending if self.producer.drive(context) => receiver.poll_recv(context),
+                    polled => polled,
+                },
                 Source::Setup(task) => {
                     let Ok(stream) = ready!(Pin::new(task).poll(context)) else {
                         self.finished = true;
@@ -210,7 +224,8 @@ impl EventSender {
 
 pub fn event_channel() -> (EventSender, AssistantMessageEventStream) {
     let (sender, receiver) = mpsc::unbounded_channel();
-    (EventSender { sender }, AssistantMessageEventStream { source: Source::Channel(receiver), finished: false })
+    let source = Source::Channel(receiver);
+    (EventSender { sender }, AssistantMessageEventStream { source, finished: false, producer: Producer::default() })
 }
 
 /// A stream that fails immediately, for request setup errors.
@@ -915,6 +930,79 @@ mod tests {
         }
         assert_eq!(addresses.len(), 1);
         assert_eq!(replay.lock().unwrap().replicas(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_reader_drives_its_producer_after_the_first_read() {
+        let (sender, stream) = event_channel();
+        let (started, mut start) = tokio::sync::oneshot::channel();
+        let (release, gate) = tokio::sync::oneshot::channel::<()>();
+        let stream = stream.with_producer(async move {
+            let _ = started.send(());
+            let _ = gate.await;
+            for round in 0..200 {
+                tokio::task::yield_now().await;
+                let mut message = AssistantMessage::empty(&model());
+                message.response_id = tokio::task::try_id().map(|id| id.to_string());
+                let partial = message.into();
+                sender.push(AssistantMessageEvent::TextStart { content_index: round, partial });
+            }
+        });
+        // It starts as a spawned task, before anything reads the stream.
+        tokio::time::timeout(Duration::from_secs(5), &mut start).await.unwrap().unwrap();
+        let reader = tokio::spawn(async move {
+            let id = tokio::task::id().to_string();
+            let mut stream = stream;
+            let _ = release.send(());
+            let mut ids = Vec::new();
+            while let Some(event) = stream.next().await {
+                ids.push(event.partial().unwrap().response_id.clone().unwrap());
+            }
+            (id, ids)
+        });
+        let (id, ids) = reader.await.unwrap();
+        assert_eq!(ids.len(), 200);
+        assert!(ids.iter().all(|seen| *seen == id), "the producer ran outside the reader's task");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn producers_run_on_without_a_reader_and_after_one_stops() {
+        for read_first in [false, true] {
+            let (sender, stream) = event_channel();
+            let (done, finished) = tokio::sync::oneshot::channel();
+            let mut stream = stream.with_producer(async move {
+                for round in 0..50 {
+                    tokio::task::yield_now().await;
+                    let partial = AssistantMessage::empty(&model()).into();
+                    sender.push(AssistantMessageEvent::TextStart { content_index: round, partial });
+                }
+                let _ = done.send(());
+            });
+            if read_first {
+                assert!(stream.next().await.is_some());
+            }
+            drop(stream);
+            tokio::time::timeout(Duration::from_secs(5), finished).await.unwrap().unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_panicking_producer_ends_the_stream() {
+        let (sender, stream) = event_channel();
+        let mut stream = stream.with_producer(async move {
+            sender.push(AssistantMessageEvent::Start { partial: AssistantMessage::empty(&model()).into() });
+            tokio::task::yield_now().await;
+            panic!("producer failed");
+        });
+        assert!(matches!(stream.next().await, Some(AssistantMessageEvent::Start { .. })));
+        assert!(stream.next().await.is_none());
+        let (sender, stream) = event_channel();
+        let stream = stream.with_producer(async move {
+            let _sender = sender;
+            panic!("before any event");
+        });
+        let result = stream.result(&model()).await;
+        assert_eq!(result.error_message.as_deref(), Some("Provider stream ended without a final event"));
     }
 
     #[test]

@@ -79,7 +79,7 @@ pub(crate) fn spawn_provider_stream_with_fallback<H: SseHandler>(
     let mut handler = make_handler(sender.clone());
     let mut builder = MessageBuilder::new(model, sender);
     let (model, options) = (model.clone(), options.clone());
-    tokio::spawn(async move {
+    stream.with_producer(async move {
         let body = std::mem::take(&mut request.body);
         request.body = apply_payload_hook(body, options.on_payload.as_ref(), &model).await;
         let send = SendOptions {
@@ -115,8 +115,7 @@ pub(crate) fn spawn_provider_stream_with_fallback<H: SseHandler>(
             result = drive => result,
         };
         settle(builder, &handler, result, options.cancel.is_cancelled());
-    });
-    stream
+    })
 }
 
 type StreamEventHook<'a> = (&'a crate::registry::OnProviderStreamEventFn, &'a Model);

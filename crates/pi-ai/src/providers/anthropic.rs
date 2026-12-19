@@ -204,7 +204,7 @@ fn federated_stream(
 ) -> AssistantMessageEventStream {
     let (sender, stream) = event_channel();
     let model = model.clone();
-    tokio::spawn(async move {
+    stream.with_producer(async move {
         for retry in [false, true] {
             if retry {
                 invalidate(&model.base_url, &config);
@@ -230,6 +230,5 @@ fn federated_stream(
             inner.forward_after(sender, || std::future::ready(())).await;
             return;
         }
-    });
-    stream
+    })
 }

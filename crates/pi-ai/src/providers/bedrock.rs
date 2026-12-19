@@ -41,7 +41,7 @@ impl ApiProvider for BedrockConverseStream {
         let (sender, stream) = event_channel();
         let mut builder = MessageBuilder::new(model, sender);
         let (model, context) = (model.clone(), context.clone());
-        tokio::spawn(async move {
+        stream.with_producer(async move {
             let cancel = options.cancel.clone();
             let mut run = Run { events: BedrockEvents::new(model.cost.clone()), request_id: None };
             let result = tokio::select! {
@@ -62,8 +62,7 @@ impl ApiProvider for BedrockConverseStream {
                     builder.fail(StopReason::Error, failure.message);
                 }
             }
-        });
-        stream
+        })
     }
 }
 

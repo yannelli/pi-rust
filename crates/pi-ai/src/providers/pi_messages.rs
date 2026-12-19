@@ -48,7 +48,7 @@ impl ApiProvider for PiMessages {
         let url = messages_url(model, options.debug);
         let mut request = HttpRequest { url, headers, body: payload };
         let model = model.clone();
-        tokio::spawn(async move {
+        stream.with_producer(async move {
             let payload = std::mem::take(&mut request.body);
             request.body = apply_payload_hook(payload, options.on_payload.as_ref(), &model).await;
             let cancel = options.cancel.clone();
@@ -64,8 +64,7 @@ impl ApiProvider for PiMessages {
                 Ok(()) => {}
                 Err((message, diagnostics)) => sender.push(error_event(&model, message, false, diagnostics)),
             }
-        });
-        stream
+        })
     }
 }
 
