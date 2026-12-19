@@ -251,3 +251,36 @@ async fn shows_growing_partial_arguments_without_keeping_the_raw_text_on_the_blo
     assert_eq!(serde_json::Value::Object(call.arguments.clone()), arguments);
     assert!(started.elapsed() < std::time::Duration::from_secs(60), "took {:?}", started.elapsed());
 }
+
+#[tokio::test]
+async fn every_retained_partial_matches_the_message_at_its_delta() {
+    let pieces = ["{\"path\":\"a.txt\",", "\"n\":1", "2,", "\"flag\":tr", "ue,\"body\":\"x", "\\u00e9y\"}"];
+    let mut events = vec![
+        json!({"type": "start"}),
+        json!({"type": "text_start", "contentIndex": 0}),
+        json!({"type": "toolcall_start", "contentIndex": 1, "id": "c1", "toolName": "write"}),
+    ];
+    for step in 0..600 {
+        events.push(json!({"type": "text_delta", "contentIndex": 0, "delta": format!("{step} ")}));
+        if step % 100 == 0 {
+            events.push(json!({"type": "toolcall_delta", "contentIndex": 1, "delta": pieces[step / 100]}));
+        }
+    }
+    events.push(json!({"type": "done", "reason": "toolUse", "usage": usage()}));
+    let (url, _) = serve("200 OK", frames(&events)).await;
+    let (received, _) = collect(url, &Context::default()).await;
+    let (mut text, mut arguments, mut deltas) = (String::new(), pi_ai::ToolCallArgumentsStream::new(), 0);
+    for event in &received {
+        match event {
+            AssistantMessageEvent::TextDelta { delta, .. } => text.push_str(delta),
+            AssistantMessageEvent::ToolcallDelta { delta, .. } => _ = arguments.append(delta),
+            _ => continue,
+        }
+        deltas += 1;
+        let partial = event.partial().unwrap();
+        assert_eq!(partial.content[0], ContentBlock::text(&text), "after {deltas} deltas");
+        let ContentBlock::ToolCall(call) = &partial.content[1] else { panic!("no call") };
+        assert_eq!(&call.arguments, arguments.partial(), "after {deltas} deltas");
+    }
+    assert_eq!(deltas, 606);
+}

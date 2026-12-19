@@ -5,6 +5,7 @@ pub mod agent;
 pub mod agent_loop;
 pub mod described;
 pub mod hooks;
+pub mod loop_runtime;
 pub mod nested;
 pub mod proxy;
 pub mod registry;

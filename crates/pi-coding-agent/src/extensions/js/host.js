@@ -2,7 +2,7 @@
 // providers, and virtual models to the Rust extension host through `createHost()`.
 import { createEventBus, createExtension, createExtensionAPI, createRuntime } from "./api.js";
 import * as bridge from "./bridge.js";
-import { call, callAsync, errorMessage, optional, registerCallback, releaseCallback, signalFor } from "./bridge.js";
+import { call, callAsync, errorMessage, optional, registerCallback, releaseCallback, signalFor, streamEvents } from "./bridge.js";
 import { nativeFactory } from "./native.js";
 import { nativeCallbacks, setHostRuntime } from "./native_provider.js";
 import { Runner } from "./runner.js";
@@ -55,7 +55,12 @@ function modelCallbacks(runtime, createContext) {
 			const provider = runtime.providers.get(name)?.config;
 			if (!provider?.streamSimple) throw new Error(`Provider ${name} has no streamSimple`);
 			const stream = provider.streamSimple(model, context, { ...options, signal: signalFor(options.signal) });
-			for await (const event of stream) call("stream.event", sink, event);
+			const send = streamEvents(sink);
+			try {
+				for await (const event of stream) send(event);
+			} finally {
+				send.flush();
+			}
 			return null;
 		},
 		async providerRefreshModels(name, context) {
@@ -255,6 +260,8 @@ export function createHost(config) {
 		emitToolCall: (event) => runner.emitToolCall(event),
 		emitToolResult: (event) => runner.emitToolResult(event),
 		emitMessageEnd: (event, entryId) => runner.emitMessageEnd(event, optional(entryId)),
+		emitMessageUpdate: (update) => runner.emitMessageUpdate(update),
+		emitMessageDelta: (type, contentIndex, delta, meta, args) => runner.emitMessageDelta(type, contentIndex, delta, meta, args),
 		emitMessageDisplay: (event) => runner.emitMessageDisplay(event),
 		emitContext: (messages) => runner.emitContext(messages),
 		emitBeforeProviderRequest: (payload) => runner.emitBeforeProviderRequest(payload),
@@ -341,7 +348,12 @@ export function createHost(config) {
 			const provider = apiProviders.get(api)?.provider;
 			if (!provider) throw new Error(`No provider registered for API: ${api}`);
 			const stream = provider.streamSimple(model, context, { ...options, signal: signalFor(options.signal) });
-			for await (const event of stream) call("stream.event", sink, event);
+			const send = streamEvents(sink);
+			try {
+				for await (const event of stream) send(event);
+			} finally {
+				send.flush();
+			}
 			return null;
 		},
 		...modelCallbacks(runtime, () => runner.createContext()),

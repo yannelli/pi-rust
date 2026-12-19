@@ -54,7 +54,7 @@ impl ApiProvider for OpenAICodexResponses {
         let mut builder = MessageBuilder::new(model, sender);
         builder.message_mut().provider_thinking_level = configuration_update_effort(model, &options);
         let (model, context) = (model.clone(), context.clone());
-        tokio::spawn(async move {
+        stream.with_producer(async move {
             let cancel = options.cancel.clone();
             let result = tokio::select! {
                 biased;
@@ -68,8 +68,7 @@ impl ApiProvider for OpenAICodexResponses {
                 Ok(reason) => builder.finish(reason),
                 Err(error) => builder.fail(StopReason::Error, error.message()),
             }
-        });
-        stream
+        })
     }
 }
 

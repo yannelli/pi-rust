@@ -109,7 +109,7 @@ pub(crate) fn spawn_builder_stream<H: SseHandler>(
 ) -> AssistantMessageEventStream {
     let (sender, stream) = event_channel();
     let model = model.clone();
-    tokio::spawn(async move {
+    stream.with_producer(async move {
         // `request.body` is the payload `on_payload` sees; `wire` turns it into the sent body.
         let payload = std::mem::take(&mut request.body);
         request.body = wire(crate::request::apply_payload_hook(payload, options.on_payload.as_ref(), &model).await);
@@ -137,6 +137,5 @@ pub(crate) fn spawn_builder_stream<H: SseHandler>(
             Ok(reason) => builder.finish(reason),
             Err(error) => builder.fail(StopReason::Error, handler.error_message(error)),
         }
-    });
-    stream
+    })
 }

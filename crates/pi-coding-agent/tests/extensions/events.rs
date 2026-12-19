@@ -733,3 +733,57 @@ async fn a_continued_run_sends_the_prepare_loadout_result_of_the_new_loadout() {
         ]
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn message_update_handlers_see_the_message_as_it_was_at_each_event() {
+    let body = r#"
+	const seen = [];
+	pi.on("message_update", (event) => {
+		const e = event.assistantMessageEvent;
+		// Upstream hands out the live partial and a shallow copy of it.
+		if (e.partial.content !== event.message.content) seen.push("unshared");
+		seen.push(JSON.stringify(event.message.content));
+	});
+	pi.registerCommand("seen", { handler: async (_args, ctx) => ctx.ui.notify(JSON.stringify(seen)) });
+"#;
+    let content = vec![
+        pi_ai::ContentBlock::Thinking { thinking: "plan ".repeat(9), thinking_signature: None, redacted: false },
+        pi_ai::ContentBlock::text("🦀 crab ".repeat(30)),
+        pi_ai::ContentBlock::ToolCall(pi_ai::ToolCall {
+            id: "c1".into(),
+            name: "probe".into(),
+            arguments: json!({"text": "x".repeat(40), "n": [1, 2.5, true]}).as_object().unwrap().clone(),
+            ..Default::default()
+        }),
+    ];
+    let h = harness(Setup {
+        files: vec![("updates.ts", with_probe(body))],
+        load: vec!["updates.ts"],
+        responses: vec![
+            FauxResponse::Message { content: content.clone(), stop: StopReason::ToolUse },
+            FauxResponse::Message { content: content[1..2].to_vec(), stop: StopReason::Stop },
+        ],
+        ..Setup::default()
+    })
+    .await;
+    let expected = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = expected.clone();
+    h.session.subscribe(move |event| {
+        if let pi_coding_agent::agent_session::AgentSessionEvent::Agent(pi_agent::AgentEvent::MessageUpdate {
+            message,
+            ..
+        }) = event
+        {
+            sink.lock().unwrap().push(serde_json::to_value(message.as_ref()).unwrap()["content"].clone());
+        }
+    });
+    h.session.prompt("go", Vec::new()).await.unwrap();
+    h.session.prompt("/seen", Vec::new()).await.unwrap();
+    let calls = h.ui.calls();
+    let seen: Vec<String> = serde_json::from_str(calls[0].strip_prefix("notify(info): ").unwrap()).unwrap();
+    let seen: Vec<Value> = seen.iter().map(|content| serde_json::from_str(content).unwrap()).collect();
+    let expected = expected.lock().unwrap().clone();
+    assert!(expected.len() > 60, "{} updates", expected.len());
+    assert_eq!(seen, expected);
+    assert_eq!(h.errors(), Vec::<String>::new());
+}

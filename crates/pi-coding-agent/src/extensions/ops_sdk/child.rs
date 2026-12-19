@@ -227,7 +227,7 @@ fn state(session: &AgentSession) -> Value {
             "tools": tools,
             "messages": state.messages,
             "isStreaming": state.is_streaming,
-            "streamingMessage": state.streaming_message,
+            "streamingMessage": state.streaming_message.as_deref(),
             "pendingToolCalls": pending,
             "errorMessage": state.error_message,
         })

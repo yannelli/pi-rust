@@ -10,7 +10,9 @@ use futures::future::BoxFuture;
 use pi_agent::{
     AfterToolCall, AfterToolCallResult, AgentEvent, AgentEventHookFn, BeforeToolCall, BeforeToolCallResult,
 };
-use pi_ai::{AssistantMessage, Message, Model, StopReason, StreamOptions, ToolResultMessage};
+use pi_ai::{
+    AssistantMessage, AssistantMessageEvent, ContentBlock, Message, Model, StopReason, StreamOptions, ToolResultMessage,
+};
 use serde_json::{Value, json};
 
 use super::{AgentSession, lock};
@@ -152,6 +154,15 @@ fn outcome(message: &AssistantMessage) -> &'static str {
     }
 }
 
+/// The fields of `message` around its content, as JSON.
+fn content_free_json(message: &AssistantMessage) -> Value {
+    let mut meta = serde_json::to_value(message.without_content()).unwrap_or_default();
+    if let Some(fields) = meta.as_object_mut() {
+        fields.remove("content");
+    }
+    meta
+}
+
 impl AgentSession {
     pub(crate) fn install_request_hooks(&self, runner: &Arc<ExtensionRunner>) {
         *self.request_hooks.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::downgrade(runner));
@@ -164,6 +175,10 @@ impl AgentSession {
         let stateful =
             matches!(event, AgentEvent::AgentStart | AgentEvent::TurnEnd { .. } | AgentEvent::MessageEnd { .. });
         if !stateful && !runner.has_handlers(super::events::agent_event_kind(&event)) {
+            // Updates nobody saw leave the runtime's copy behind.
+            if matches!(event, AgentEvent::MessageUpdate { .. }) {
+                self.extensions.mirrored_run.store(0, Ordering::SeqCst);
+            }
             return None;
         }
         let state = &self.extensions;
@@ -193,11 +208,10 @@ impl AgentSession {
                 return None;
             }
             AgentEvent::MessageStart { message } => json!({"type": "message_start", "message": message}),
-            AgentEvent::MessageUpdate { message, assistant_message_event } => json!({
-                "type": "message_update",
-                "message": message,
-                "assistantMessageEvent": assistant_message_event,
-            }),
+            AgentEvent::MessageUpdate { message, assistant_message_event } => {
+                self.emit_message_update(&runner, &message, &assistant_message_event).await;
+                return None;
+            }
             AgentEvent::MessageEnd { message } => {
                 let handled = runner.has_handlers("message_end");
                 // The id of the `message` entry that `persist_message_end` appends; custom roles get none.
@@ -240,6 +254,69 @@ impl AgentSession {
         };
         runner.emit(event).await;
         None
+    }
+
+    /// `message_update` handlers see one live copy of the streaming message in the runtime, as
+    /// upstream's see the provider's own partial. Within a run of deltas the runtime gets the
+    /// delta, and the fields around the content only when they changed; otherwise, and when it
+    /// has no copy, the message.
+    async fn emit_message_update(&self, runner: &ExtensionRunner, message: &Message, event: &AssistantMessageEvent) {
+        let Message::Assistant(assistant) = message else { return };
+        let mirrored = &self.extensions.mirrored_run;
+        let run = event.partial().and_then(pi_ai::Partial::delta_run).unwrap_or(0);
+        let delta = match event {
+            AssistantMessageEvent::TextDelta { content_index, delta, .. } => {
+                Some(("text_delta", *content_index, delta))
+            }
+            AssistantMessageEvent::ThinkingDelta { content_index, delta, .. } => {
+                Some(("thinking_delta", *content_index, delta))
+            }
+            AssistantMessageEvent::ToolcallDelta { content_index, delta, .. } => {
+                Some(("toolcall_delta", *content_index, delta))
+            }
+            _ => None,
+        };
+        for _ in 0..2 {
+            let result = match delta {
+                Some((kind, index, text)) if run != 0 && mirrored.load(Ordering::SeqCst) == run => {
+                    let meta = {
+                        let mut sent = lock(&self.extensions.sent_meta);
+                        match sent.as_ref() {
+                            Some(previous) if previous.same_but_content(assistant) => Value::Null,
+                            _ => {
+                                *sent = Some(assistant.without_content());
+                                content_free_json(assistant)
+                            }
+                        }
+                    };
+                    let arguments = match assistant.content.get(index) {
+                        Some(ContentBlock::ToolCall(call)) => json!(call.arguments),
+                        _ => Value::Null,
+                    };
+                    let args = vec![json!(kind), json!(index), json!(text), meta, arguments];
+                    runner.call_json("emitMessageDelta", args).await
+                }
+                _ => {
+                    let mut event = serde_json::to_value(event).unwrap_or_default();
+                    if let Some(fields) = event.as_object_mut() {
+                        fields.remove("partial");
+                    }
+                    *lock(&self.extensions.sent_meta) = Some(assistant.without_content());
+                    mirrored.store(run, Ordering::SeqCst);
+                    runner
+                        .call_json(
+                            "emitMessageUpdate",
+                            vec![json!({"assistantMessageEvent": event, "message": message})],
+                        )
+                        .await
+                }
+            };
+            match result {
+                // A new runtime has no copy yet.
+                Ok(Value::Bool(false)) => mirrored.store(0, Ordering::SeqCst),
+                _ => return,
+            }
+        }
     }
 
     /// `tool_call` handlers: a throwing handler blocks the call; edits of `input` apply. The

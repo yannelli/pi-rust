@@ -4,6 +4,7 @@ pub(crate) mod convert;
 mod event_loop;
 mod handle;
 pub(crate) mod scope;
+mod spin;
 pub(crate) mod state;
 mod timers;
 

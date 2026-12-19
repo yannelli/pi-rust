@@ -162,12 +162,26 @@ impl AgentSessionEvent<'_> {
         self.is_upstream_event() || matches!(self, Self::RunLimit(_))
     }
 
+    /// [`to_json`](Self::to_json) as one JSONL record. A text, thinking, or tool call delta, the
+    /// bulk of a stream, is written straight from the event without building a value.
+    pub fn to_json_line(&self) -> String {
+        if let Self::Agent(AgentEvent::MessageUpdate { message, assistant_message_event }) = self
+            && let Message::Assistant(assistant) = message.as_ref()
+            && let Some(line) = delta_line(&assistant.usage, assistant_message_event)
+        {
+            return line;
+        }
+        let mut line = self.to_json().to_string();
+        line.push('\n');
+        line
+    }
+
     /// The JSON record for `--mode json` and RPC. `message_update` drops the cumulative
     /// `partial` snapshot and keeps the delta, the usage, and for `toolcall_start` the call id and name.
     pub fn to_json(&self) -> Value {
         match self {
             Self::Agent(AgentEvent::MessageUpdate { message, assistant_message_event }) => {
-                let usage = match message {
+                let usage = match message.as_ref() {
                     Message::Assistant(assistant) => serde_json::to_value(assistant.usage).unwrap_or(Value::Null),
                     _ => Value::Null,
                 };
@@ -299,6 +313,37 @@ fn agent_end(messages: &[Message], will_retry: bool) -> Value {
     json!({"type": "agent_end", "messages": messages, "willRetry": will_retry})
 }
 
+/// The `message_update` record of a delta, as `to_json` writes it.
+fn delta_line(usage: &pi_ai::Usage, event: &AssistantMessageEvent) -> Option<String> {
+    #[derive(serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Delta<'a> {
+        #[serde(rename = "type")]
+        kind: &'static str,
+        content_index: usize,
+        delta: &'a str,
+    }
+    #[derive(serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Record<'a> {
+        #[serde(rename = "type")]
+        kind: &'static str,
+        usage: &'a pi_ai::Usage,
+        assistant_message_event: Delta<'a>,
+    }
+    let (kind, content_index, delta) = match event {
+        AssistantMessageEvent::TextDelta { content_index, delta, .. } => ("text_delta", *content_index, delta),
+        AssistantMessageEvent::ThinkingDelta { content_index, delta, .. } => ("thinking_delta", *content_index, delta),
+        AssistantMessageEvent::ToolcallDelta { content_index, delta, .. } => ("toolcall_delta", *content_index, delta),
+        _ => return None,
+    };
+    let record =
+        Record { kind: "message_update", usage, assistant_message_event: Delta { kind, content_index, delta } };
+    let mut line = serde_json::to_string(&record).ok()?;
+    line.push('\n');
+    Some(line)
+}
+
 fn delta_event(event: &AssistantMessageEvent) -> Value {
     // Do not serialize an ever-growing partial just to remove it from each record.
     let delta = |kind: &str, index: usize, text: &str| json!({"type": kind, "contentIndex": index, "delta": text});
@@ -334,13 +379,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn delta_lines_match_the_json_records() {
+        use std::sync::Arc;
+        let mut partial = AssistantMessage::empty(&Model::default());
+        partial.usage.input = 12;
+        partial.usage.cost.total = 0.1 + 0.2;
+        let message = Arc::new(Message::Assistant(partial.clone()));
+        let partial: pi_ai::Partial = partial.into();
+        for event in [
+            AssistantMessageEvent::TextDelta {
+                content_index: 1,
+                delta: "π \"q\"\n\u{2028}".into(),
+                partial: partial.clone(),
+            },
+            AssistantMessageEvent::ThinkingDelta { content_index: 0, delta: "💡".into(), partial: partial.clone() },
+            AssistantMessageEvent::ToolcallDelta {
+                content_index: 2,
+                delta: r#"{"a":"#.into(),
+                partial: partial.clone(),
+            },
+            AssistantMessageEvent::TextStart { content_index: 1, partial },
+        ] {
+            let event = AgentEvent::MessageUpdate { message: message.clone(), assistant_message_event: event };
+            let session = AgentSessionEvent::Agent(&event);
+            assert_eq!(session.to_json_line(), format!("{}\n", session.to_json()));
+        }
+    }
+
+    #[test]
     fn compact_delta_records_match_serialized_events_without_partial() {
         use AssistantMessageEvent::*;
         let partial = AssistantMessage::empty(&Model::default());
         for event in [
-            TextDelta { content_index: 1, delta: "π".into(), partial: partial.clone() },
-            ThinkingDelta { content_index: 2, delta: "💡".into(), partial: partial.clone() },
-            ToolcallDelta { content_index: 3, delta: r#"{"a":"#.into(), partial },
+            TextDelta { content_index: 1, delta: "π".into(), partial: partial.clone().into() },
+            ThinkingDelta { content_index: 2, delta: "💡".into(), partial: partial.clone().into() },
+            ToolcallDelta { content_index: 3, delta: r#"{"a":"#.into(), partial: partial.into() },
         ] {
             let mut expected = serde_json::to_value(&event).unwrap();
             expected.as_object_mut().unwrap().remove("partial");
@@ -354,11 +427,11 @@ mod tests {
         partial.content.push(ContentBlock::text("Hel"));
         partial.usage.output = 3;
         let event = AgentEvent::MessageUpdate {
-            message: Message::Assistant(partial.clone()),
+            message: Message::Assistant(partial.clone()).into(),
             assistant_message_event: AssistantMessageEvent::TextDelta {
                 content_index: 0,
                 delta: "lo".into(),
-                partial: partial.clone(),
+                partial: partial.clone().into(),
             },
         };
         let value = AgentSessionEvent::Agent(&event).to_json();
@@ -370,8 +443,8 @@ mod tests {
         partial.content =
             vec![ContentBlock::ToolCall(ToolCall { id: "c1".into(), name: "bash".into(), ..Default::default() })];
         let start = AgentEvent::MessageUpdate {
-            message: Message::Assistant(partial.clone()),
-            assistant_message_event: AssistantMessageEvent::ToolcallStart { content_index: 0, partial },
+            message: Message::Assistant(partial.clone()).into(),
+            assistant_message_event: AssistantMessageEvent::ToolcallStart { content_index: 0, partial: partial.into() },
         };
         let value = AgentSessionEvent::Agent(&start).to_json();
         assert_eq!(

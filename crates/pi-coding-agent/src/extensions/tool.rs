@@ -78,7 +78,8 @@ impl ExtensionTool {
     fn blocking_call(&self, runner: &ExtensionRunner, method: &str, args: Vec<Value>) -> Result<Value, pi_js::JsError> {
         let (method, args) = self.host_call(method, args);
         let args = args.into_iter().map(Into::into).collect();
-        runner.host().blocking_call_method_within(method, args, HOOK_TIMEOUT).map(pi_js::HostValue::into_json)
+        let call = || runner.host().blocking_call_method_within(method, args, HOOK_TIMEOUT);
+        pi_agent::loop_runtime::blocking(call).map(pi_js::HostValue::into_json)
     }
 
     fn blocking_hook(&self, method: &str, args: Vec<Value>) -> Option<Value> {

@@ -261,9 +261,13 @@ impl EmbeddedSession {
         self.change_with(
             |state| {
                 match &event {
-                    AgentEvent::MessageStart { message: Message::Assistant(message) }
-                    | AgentEvent::MessageUpdate { message: Message::Assistant(message), .. } => {
+                    AgentEvent::MessageStart { message: Message::Assistant(message) } => {
                         state.partial = Some(message.clone());
+                    }
+                    AgentEvent::MessageUpdate { message, .. } => {
+                        if let Message::Assistant(message) = message.as_ref() {
+                            state.partial = Some(message.clone());
+                        }
                     }
                     AgentEvent::MessageEnd { message } => record_message(state, message, &tools)?,
                     _ => {}

@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use rquickjs::{Context, Ctx, Function, Persistent, Runtime, Value};
 
+use super::spin::{SPIN, spin_for};
 use super::state::{LoopState, Message, state};
 use super::{UncaughtKind, report_error, report_value};
 use crate::error::JsError;
@@ -81,6 +82,20 @@ pub(crate) fn run(runtime: &Runtime, context: &Context, receiver: &Receiver<Mess
         }
         let deadline = state.timers.borrow().next_deadline();
         let waiting = Instant::now();
+        // The next message often follows soon, as when Rust calls a handler for every streamed
+        // delta; sleeping at once would add the time this thread takes to wake to each.
+        let limit = deadline.map_or(SPIN, |deadline| deadline.saturating_duration_since(waiting).min(SPIN));
+        let polled = spin_for(limit, || match receiver.try_recv() {
+            Ok(message) => Some(Some(message)),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(None),
+        });
+        if let Some(polled) = polled {
+            let Some(message) = polled else { break };
+            state.idle_time.set(state.idle_time.get() + waiting.elapsed());
+            handle(message, runtime, context, state);
+            continue;
+        }
         let message = match deadline {
             Some(deadline) => match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
                 Ok(message) => message,

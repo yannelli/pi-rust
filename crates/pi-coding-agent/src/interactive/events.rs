@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use pi_ai::{ContentBlock, Message, StopReason};
 use serde_json::Value;
@@ -87,7 +88,6 @@ impl InteractiveMode {
                 self.clear_status_indicator(Some(StatusKind::Working));
                 let streaming = {
                     let mut state = self.state.borrow_mut();
-                    state.streaming_message = None;
                     state.pending_tools.clear();
                     state.streaming_component.take()
                 };
@@ -256,16 +256,15 @@ impl InteractiveMode {
                 self.add_to_chat(component.clone());
                 let mut state = self.state.borrow_mut();
                 state.streaming_component = Some(component);
-                state.streaming_message = Some(assistant.clone());
             }
             Message::System(_) | Message::ToolResult(_) => {}
         }
     }
 
-    fn on_message_update(&self, message: Message) {
-        let Message::Assistant(assistant) = message else { return };
+    fn on_message_update(&self, message: Arc<Message>) {
+        let Message::Assistant(assistant) = message.as_ref() else { return };
         let Some(streaming) = self.state.borrow().streaming_component.clone() else { return };
-        streaming.borrow_mut().update_content(&assistant, true);
+        streaming.borrow_mut().update_content(assistant, true);
         for block in &assistant.content {
             let ContentBlock::ToolCall(call) = block else { continue };
             let arguments = Value::Object(call.arguments.clone());
@@ -277,7 +276,6 @@ impl InteractiveMode {
                 }
             }
         }
-        self.state.borrow_mut().streaming_message = Some(assistant);
     }
 
     fn on_message_end(&self, message: Message) {
@@ -307,7 +305,6 @@ impl InteractiveMode {
         }
         let mut state = self.state.borrow_mut();
         state.streaming_component = None;
-        state.streaming_message = None;
     }
 
     fn on_compaction_end(

@@ -7,7 +7,8 @@ use futures::StreamExt;
 use futures::future::BoxFuture;
 use pi_ai::{
     AssistantMessage, AssistantMessageEvent, AssistantMessageEventStream, ClientIdentity, Context, Message, Model,
-    StopReason, StreamOptions, ThinkingLevel, ToolCall, ToolResultMessage, merge_client_identity, pi_attribution,
+    Partial, StopReason, StreamOptions, ThinkingLevel, ToolCall, ToolResultMessage, merge_client_identity,
+    pi_attribution,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -444,45 +445,54 @@ async fn stream_assistant_response(
     // The provider owns its request now. Don't hold another transcript throughout streaming.
     drop(request);
     let mut added_partial = false;
+    let mut slot = PartialSlot { context, latest: None };
     while let Some(event) = response.next().await {
-        match &event {
+        match event {
             AssistantMessageEvent::Start { partial } => {
-                context.messages.push(Message::Assistant(partial.clone()));
+                let message = Message::Assistant(partial.into_message());
+                slot.context.messages.push(message.clone());
                 added_partial = true;
-                emit(AgentEvent::MessageStart { message: Message::Assistant(partial.clone()) }).await;
+                emit(AgentEvent::MessageStart { message }).await;
             }
-            AssistantMessageEvent::Done { message, .. } | AssistantMessageEvent::Error { error: message, .. } => {
-                let mut message = message.clone();
+            AssistantMessageEvent::Done { mut message, .. }
+            | AssistantMessageEvent::Error { error: mut message, .. } => {
                 // Record the requested level, whichever stream function answered.
                 message.thinking_level = Some(config.reasoning.unwrap_or(ThinkingLevel::Off));
-                return finish_response(context, message, added_partial, emit).await;
+                slot.latest = None;
+                return finish_response(slot.context, message, added_partial, emit).await;
             }
-            AssistantMessageEvent::TextStart { partial, .. }
-            | AssistantMessageEvent::TextDelta { partial, .. }
-            | AssistantMessageEvent::TextEnd { partial, .. }
-            | AssistantMessageEvent::ThinkingStart { partial, .. }
-            | AssistantMessageEvent::ThinkingDelta { partial, .. }
-            | AssistantMessageEvent::ThinkingEnd { partial, .. }
-            | AssistantMessageEvent::ToolcallStart { partial, .. }
-            | AssistantMessageEvent::ToolcallDelta { partial, .. }
-            | AssistantMessageEvent::ToolcallEnd { partial, .. } => {
-                if added_partial {
-                    let message = Message::Assistant(partial.clone());
-                    // Public callers can inspect their context after dropping this future. Agent's
-                    // private snapshot dies with the run; its observable state updates in the sink.
-                    if keep_partial && let Some(last) = context.messages.last_mut() {
-                        *last = message.clone();
-                    }
-                    emit(AgentEvent::MessageUpdate { message, assistant_message_event: event }).await;
+            event => {
+                let Some(partial) = event.partial().filter(|_| added_partial) else { continue };
+                // The update shares the event's partial; nothing copies the message so far.
+                let message = Arc::clone(partial.message());
+                if keep_partial {
+                    slot.latest = Some(partial.clone());
                 }
+                emit(AgentEvent::MessageUpdate { message, assistant_message_event: event }).await;
             }
         }
     }
+    slot.latest = None;
     let mut message = AssistantMessage::empty(&config.model);
     message.stop_reason = if cancel.is_cancelled() { StopReason::Aborted } else { StopReason::Error };
     message.error_message = Some("Provider stream ended without a final event".into());
     message.thinking_level = Some(config.reasoning.unwrap_or(ThinkingLevel::Off));
-    finish_response(context, message, added_partial, emit).await
+    finish_response(slot.context, message, added_partial, emit).await
+}
+
+/// The context of a response. Public loops keep the newest partial in it when they are dropped
+/// while the response streams, so their callers can inspect it; the agent's own runs never do.
+struct PartialSlot<'a> {
+    context: &'a mut AgentContext,
+    latest: Option<Partial>,
+}
+
+impl Drop for PartialSlot<'_> {
+    fn drop(&mut self) {
+        if let (Some(partial), Some(last)) = (self.latest.take(), self.context.messages.last_mut()) {
+            *last = Message::Assistant(partial.into_message());
+        }
+    }
 }
 
 /// The assistant message of a request made after an abort, as providers report it.

@@ -4,7 +4,10 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use pi_ai::{AssistantMessage, AssistantMessageEvent, ContentBlock, Message, StopReason, StreamOptions, ThinkingLevel};
+use pi_ai::{
+    AssistantMessage, AssistantMessageEvent, ContentBlock, DeltaEvents, EventSender, Message, StopReason,
+    StreamOptions, ThinkingLevel,
+};
 use serde_json::{Map, Value, json};
 
 use crate::resources::{ContextFile, Skill, SourceInfo};
@@ -213,6 +216,82 @@ pub(crate) fn stream_options_to_json(options: &StreamOptions, signal: u64) -> Va
     value
 }
 
+/// The Rust end of a JavaScript provider's stream. The runtime sends an event whose partial
+/// changed only by its delta as that delta and the fields around the content (`streamEvents`):
+/// the sink applies it to its copy of the message, so the message is not copied for each event.
+pub(crate) struct JsSink {
+    sender: EventSender,
+    message: Option<AssistantMessage>,
+    deltas: DeltaEvents,
+}
+
+impl JsSink {
+    pub(crate) fn new(sender: EventSender) -> Self {
+        Self { sender, message: None, deltas: DeltaEvents::new() }
+    }
+
+    pub(crate) fn push(&mut self, value: &Value) {
+        let Some(event) = event_from_json(value) else { return };
+        self.message = event.partial().map(|partial| (**partial).clone());
+        self.deltas.reset();
+        self.sender.push(event);
+    }
+
+    /// A delta pushed without its partial, with the fields around the content only when they
+    /// changed; dropped, as an event with a malformed partial is, when there is no message to apply
+    /// it to.
+    pub(crate) fn push_delta(
+        &mut self,
+        kind: &str,
+        index: usize,
+        delta: &str,
+        meta: Option<&Value>,
+        arguments: Option<&Value>,
+    ) {
+        if !self.apply_meta(meta) {
+            return;
+        }
+        let Self { sender, message, deltas } = self;
+        let Some(message) = message else { return };
+        match kind {
+            "text_delta" => deltas.text(message, sender, index, delta),
+            "thinking_delta" => deltas.thinking(message, sender, index, delta),
+            "toolcall_delta" => {
+                let arguments = arguments.and_then(Value::as_object).cloned().unwrap_or_default();
+                deltas.tool_arguments_parsed(message, sender, index, arguments, delta)
+            }
+            _ => false,
+        };
+    }
+
+    /// Text and thinking deltas, `[type, content index, delta]` each, after the fields around the
+    /// content when they changed.
+    pub(crate) fn push_deltas(&mut self, batch: &[Value], meta: Option<&Value>) {
+        if !self.apply_meta(meta) {
+            return;
+        }
+        for delta in batch.chunks_exact(3) {
+            let index = delta[1].as_u64().and_then(|index| usize::try_from(index).ok());
+            if let (Some(kind), Some(index), Some(text)) = (delta[0].as_str(), index, delta[2].as_str()) {
+                self.push_delta(kind, index, text, None, None);
+            }
+        }
+    }
+
+    /// Replace the fields around the content of the copy with `meta`, unless it is absent or
+    /// `null`; `false`, dropping the deltas, when there is no copy or `meta` is malformed.
+    fn apply_meta(&mut self, meta: Option<&Value>) -> bool {
+        let Some(message) = &mut self.message else { return false };
+        let Some(meta) = meta.filter(|meta| !meta.is_null()) else { return true };
+        let mut meta = meta.clone();
+        meta["content"] = json!([]);
+        let Ok(mut fields) = serde_json::from_value::<AssistantMessage>(meta) else { return false };
+        fields.content = std::mem::take(&mut message.content);
+        *message = fields;
+        true
+    }
+}
+
 /// A stream event pushed by a JavaScript provider.
 pub(crate) fn event_from_json(value: &Value) -> Option<AssistantMessageEvent> {
     let partial = || serde_json::from_value::<AssistantMessage>(value["partial"].clone()).ok();
@@ -220,31 +299,43 @@ pub(crate) fn event_from_json(value: &Value) -> Option<AssistantMessageEvent> {
     let text = |key: &str| value[key].as_str().unwrap_or_default().to_string();
     let reason = || serde_json::from_value::<StopReason>(value["reason"].clone()).unwrap_or(StopReason::Stop);
     Some(match value["type"].as_str()? {
-        "start" => AssistantMessageEvent::Start { partial: partial()? },
-        "text_start" => AssistantMessageEvent::TextStart { content_index: index()?, partial: partial()? },
-        "text_delta" => {
-            AssistantMessageEvent::TextDelta { content_index: index()?, delta: text("delta"), partial: partial()? }
+        "start" => AssistantMessageEvent::Start { partial: partial()?.into() },
+        "text_start" => AssistantMessageEvent::TextStart { content_index: index()?, partial: partial()?.into() },
+        "text_delta" => AssistantMessageEvent::TextDelta {
+            content_index: index()?,
+            delta: text("delta"),
+            partial: partial()?.into(),
+        },
+        "text_end" => AssistantMessageEvent::TextEnd {
+            content_index: index()?,
+            content: text("content"),
+            partial: partial()?.into(),
+        },
+        "thinking_start" => {
+            AssistantMessageEvent::ThinkingStart { content_index: index()?, partial: partial()?.into() }
         }
-        "text_end" => {
-            AssistantMessageEvent::TextEnd { content_index: index()?, content: text("content"), partial: partial()? }
-        }
-        "thinking_start" => AssistantMessageEvent::ThinkingStart { content_index: index()?, partial: partial()? },
-        "thinking_delta" => {
-            AssistantMessageEvent::ThinkingDelta { content_index: index()?, delta: text("delta"), partial: partial()? }
-        }
+        "thinking_delta" => AssistantMessageEvent::ThinkingDelta {
+            content_index: index()?,
+            delta: text("delta"),
+            partial: partial()?.into(),
+        },
         "thinking_end" => AssistantMessageEvent::ThinkingEnd {
             content_index: index()?,
             content: text("content"),
-            partial: partial()?,
+            partial: partial()?.into(),
         },
-        "toolcall_start" => AssistantMessageEvent::ToolcallStart { content_index: index()?, partial: partial()? },
-        "toolcall_delta" => {
-            AssistantMessageEvent::ToolcallDelta { content_index: index()?, delta: text("delta"), partial: partial()? }
+        "toolcall_start" => {
+            AssistantMessageEvent::ToolcallStart { content_index: index()?, partial: partial()?.into() }
         }
+        "toolcall_delta" => AssistantMessageEvent::ToolcallDelta {
+            content_index: index()?,
+            delta: text("delta"),
+            partial: partial()?.into(),
+        },
         "toolcall_end" => AssistantMessageEvent::ToolcallEnd {
             content_index: index()?,
             tool_call: serde_json::from_value(value["toolCall"].clone()).ok()?,
-            partial: partial()?,
+            partial: partial()?.into(),
         },
         "done" => AssistantMessageEvent::Done {
             reason: reason(),

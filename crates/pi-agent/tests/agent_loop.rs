@@ -90,7 +90,8 @@ async fn dropping_the_loop_during_an_update_keeps_the_last_partial() {
     let seen = CancellationToken::new();
     let signal = seen.clone();
     let sink: EventSink = Arc::new(move |event| {
-        if let AgentEvent::MessageUpdate { message: Message::Assistant(message), .. } = event
+        if let AgentEvent::MessageUpdate { message, .. } = event
+            && let Message::Assistant(message) = message.as_ref()
             && !message.text().is_empty()
         {
             signal.cancel();

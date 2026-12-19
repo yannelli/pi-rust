@@ -92,6 +92,46 @@ pub struct ToolCallArgumentsStream {
     text: String,
     parser: StreamingJsonParser,
     empty: JsonObject,
+    /// The unterminated scalar shown in the caller's copy of the partial arguments.
+    shown: Option<parser::Overlay>,
+}
+
+/// What one piece of argument text changes in a copy of the partial arguments: take out the
+/// unterminated scalar shown last, apply the parser's changes, show the new one. A copy that
+/// applies every edit in order equals [`ToolCallArgumentsStream::partial`], at a cost linear in
+/// the piece rather than in the arguments.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ArgumentsEdit {
+    hide: Option<parser::Overlay>,
+    changes: Vec<JsonChange>,
+    show: Option<parser::Pending>,
+}
+
+impl ArgumentsEdit {
+    /// Append `text` to the string member `key`, as the raw input of a grammar tool grows.
+    pub(crate) fn append_string(key: &str, text: &str) -> Self {
+        let path: JsonPath = Arc::from([PathSegment::Key(key.to_owned())]);
+        Self { changes: vec![JsonChange::Append { path, text: text.to_owned() }], ..Self::default() }
+    }
+
+    /// Bring `arguments`, a copy that has seen every earlier edit, up to date.
+    pub(crate) fn apply(&self, arguments: &mut JsonObject) {
+        // Tool arguments show an object root only; any other root reads as no arguments, which an
+        // empty object reproduces: changes under it find no container and do nothing.
+        let mut root = Some(Value::Object(std::mem::take(arguments)));
+        if let Some(overlay) = &self.hide {
+            parser::hide(&mut root, overlay);
+        }
+        for change in &self.changes {
+            change.apply(&mut root);
+        }
+        if let Some(pending) = &self.show {
+            parser::show(&mut root, pending);
+        }
+        if let Some(Value::Object(members)) = root {
+            *arguments = members;
+        }
+    }
 }
 
 impl ToolCallArgumentsStream {
@@ -104,11 +144,21 @@ impl ToolCallArgumentsStream {
         &self.text
     }
 
-    /// Append a piece of argument text; returns the partial arguments.
+    /// Append a piece of argument text; returns the partial arguments. A caller that keeps a copy
+    /// of them and continues with [`append_edit`](Self::append_edit) must copy these.
     pub fn append(&mut self, delta: &str) -> &JsonObject {
         self.text.push_str(delta);
         self.parser.append(delta);
         self.partial()
+    }
+
+    /// Append a piece of argument text; returns how it changes the caller's copy of the partial
+    /// arguments, which must have followed every earlier piece.
+    pub(crate) fn append_edit(&mut self, delta: &str) -> ArgumentsEdit {
+        self.text.push_str(delta);
+        let (changes, show) = self.parser.append_showing(delta);
+        let hide = std::mem::replace(&mut self.shown, self.parser.overlay());
+        ArgumentsEdit { hide, changes, show }
     }
 
     /// Take the provider's complete argument text. When it continues the text so far, returns the
@@ -131,6 +181,8 @@ impl ToolCallArgumentsStream {
 
     /// The partial arguments. Tool arguments are an object; any other value shows as no arguments yet.
     pub fn partial(&mut self) -> &JsonObject {
+        self.parser.snapshot();
+        self.shown = self.parser.overlay();
         match self.parser.snapshot() {
             Some(Value::Object(arguments)) => arguments,
             _ => &self.empty,

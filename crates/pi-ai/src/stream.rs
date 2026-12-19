@@ -1,6 +1,9 @@
 //! Assistant event protocol and the builder that providers use to emit it.
 
-use std::collections::BTreeMap;
+mod partial;
+mod producer;
+mod replay;
+
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -13,29 +16,51 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::streaming_json::{StreamingJsonParser, ToolCallArgumentsStream};
+pub use partial::Partial;
+use producer::Producer;
+use replay::Edit;
+
+use crate::streaming_json::{ArgumentsEdit, ToolCallArgumentsStream};
 use crate::types::{AssistantMessage, ContentBlock, DeferredHandle, JsonObject, Model, StopReason, ToolCall};
 
 /// Streaming events. A stream emits `Start` first and ends with exactly one
-/// `Done` or `Error`; setup failures may emit `Error` without `Start`.
+/// `Done` or `Error`; setup failures may emit `Error` without `Start`. Each `partial` is the
+/// message right after the event, shared by every consumer that receives it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
 pub enum AssistantMessageEvent {
-    Start { partial: AssistantMessage },
-    TextStart { content_index: usize, partial: AssistantMessage },
-    TextDelta { content_index: usize, delta: String, partial: AssistantMessage },
-    TextEnd { content_index: usize, content: String, partial: AssistantMessage },
-    ThinkingStart { content_index: usize, partial: AssistantMessage },
-    ThinkingDelta { content_index: usize, delta: String, partial: AssistantMessage },
-    ThinkingEnd { content_index: usize, content: String, partial: AssistantMessage },
-    ToolcallStart { content_index: usize, partial: AssistantMessage },
-    ToolcallDelta { content_index: usize, delta: String, partial: AssistantMessage },
-    ToolcallEnd { content_index: usize, tool_call: ToolCall, partial: AssistantMessage },
+    Start { partial: Partial },
+    TextStart { content_index: usize, partial: Partial },
+    TextDelta { content_index: usize, delta: String, partial: Partial },
+    TextEnd { content_index: usize, content: String, partial: Partial },
+    ThinkingStart { content_index: usize, partial: Partial },
+    ThinkingDelta { content_index: usize, delta: String, partial: Partial },
+    ThinkingEnd { content_index: usize, content: String, partial: Partial },
+    ToolcallStart { content_index: usize, partial: Partial },
+    ToolcallDelta { content_index: usize, delta: String, partial: Partial },
+    ToolcallEnd { content_index: usize, tool_call: ToolCall, partial: Partial },
     Done { reason: StopReason, message: AssistantMessage },
     Error { reason: StopReason, error: AssistantMessage },
 }
 
 impl AssistantMessageEvent {
+    /// The partial every event but `Done` and `Error` carries.
+    pub fn partial(&self) -> Option<&Partial> {
+        match self {
+            Self::Start { partial }
+            | Self::TextStart { partial, .. }
+            | Self::TextDelta { partial, .. }
+            | Self::TextEnd { partial, .. }
+            | Self::ThinkingStart { partial, .. }
+            | Self::ThinkingDelta { partial, .. }
+            | Self::ThinkingEnd { partial, .. }
+            | Self::ToolcallStart { partial, .. }
+            | Self::ToolcallDelta { partial, .. }
+            | Self::ToolcallEnd { partial, .. } => Some(partial),
+            Self::Done { .. } | Self::Error { .. } => None,
+        }
+    }
+
     /// The final message carried by `Done` or `Error`.
     pub fn final_message(&self) -> Option<&AssistantMessage> {
         match self {
@@ -50,6 +75,9 @@ impl AssistantMessageEvent {
 pub struct AssistantMessageEventStream {
     source: Source,
     finished: bool,
+    producer: Producer,
+    /// Events come from another thread; see [`Self::fed_from_another_thread`].
+    remote: bool,
 }
 
 enum Source {
@@ -61,7 +89,28 @@ impl AssistantMessageEventStream {
     /// Start setup immediately on Tokio, then read the provider's events directly.
     /// Dropping the stream detaches setup; a panic or cancellation of the task closes the stream.
     pub fn spawn_setup(setup: impl Future<Output = Self> + Send + 'static) -> Self {
-        Self { source: Source::Setup(tokio::spawn(setup)), finished: false }
+        Self {
+            source: Source::Setup(tokio::spawn(setup)),
+            finished: false,
+            producer: Producer::default(),
+            remote: false,
+        }
+    }
+
+    /// Mark the stream as fed by another thread, such as a provider's written in JavaScript,
+    /// which sends each event sooner than the reader's thread could sleep and be woken for it:
+    /// the reader then polls for a moment before it waits.
+    pub fn fed_from_another_thread(mut self) -> Self {
+        self.remote = true;
+        self
+    }
+
+    /// Run `task`, which sends this stream's events, as a spawned task would: it starts on Tokio
+    /// now and runs on if the stream is dropped. Once the stream is read, the reader drives it on
+    /// its own task, so the events it sends reach the reader without waking another thread.
+    pub fn with_producer(mut self, task: impl Future<Output = ()> + Send + 'static) -> Self {
+        self.producer = Producer::start(task);
+        self
     }
 
     /// Drain the stream and return the final message. A stream that closes
@@ -78,7 +127,7 @@ impl AssistantMessageEventStream {
             }
         }
         let mut message = match last {
-            Some(AssistantMessageEvent::Start { partial }) => partial,
+            Some(AssistantMessageEvent::Start { partial }) => partial.into_message(),
             _ => AssistantMessage::empty(fallback),
         };
         message.stop_reason = StopReason::Error;
@@ -105,7 +154,12 @@ impl AssistantMessageEventStream {
                 return Poll::Ready(None);
             }
             let polled = match &mut self.source {
-                Source::Channel(receiver) => receiver.poll_recv(context),
+                Source::Channel(receiver) => match receiver.poll_recv(context) {
+                    // Nothing queued: run the producer here until it waits or has sent more.
+                    Poll::Pending if self.producer.drive(context) => receiver.poll_recv(context),
+                    Poll::Pending if self.remote => poll_briefly(receiver),
+                    polled => polled,
+                },
                 Source::Setup(task) => {
                     let Ok(stream) = ready!(Pin::new(task).poll(context)) else {
                         self.finished = true;
@@ -133,62 +187,38 @@ impl Stream for AssistantMessageEventStream {
     }
 }
 
-// Only the final receiver advances a run's content in channel order. Forwarders
-// can read event metadata, but the partial's content stays empty until resolve.
-type Replay = Arc<Mutex<ReplayState>>;
-
-struct ReplayState {
-    content: Vec<ContentBlock>,
-    tools: BTreeMap<usize, StreamingJsonParser>,
-}
+// Only the final receiver advances a run, in channel order. Forwarders can read event
+// metadata, but a delta's partial holds no content until it is resolved.
+type Replay = Arc<Mutex<replay::Replay>>;
 
 pub(crate) struct QueuedEvent {
     pub(crate) event: AssistantMessageEvent,
     replay: Option<Replay>,
-    // Only needed when a tool started before the current run (e.g. a late ID).
-    prefix: Option<String>,
+    /// The edit a tool call delta makes to the call's partial arguments.
+    edit: Option<Edit>,
 }
 
 impl QueuedEvent {
-    fn resolve(mut self) -> AssistantMessageEvent {
+    fn resolve(self) -> AssistantMessageEvent {
         use AssistantMessageEvent::*;
         let Some(replay) = self.replay else { return self.event };
-        let mut state = replay.lock().unwrap_or_else(|error| error.into_inner());
-        let ReplayState { content, tools } = &mut *state;
-        let partial = match &mut self.event {
+        let mut replay = replay.lock().unwrap_or_else(|error| error.into_inner());
+        match self.event {
             TextDelta { content_index, delta, partial } => {
-                OpenBlock::Text(*content_index).append(content, delta);
-                partial
+                let partial = replay.advance(Edit::Text(content_index, delta.clone()), partial.into_message());
+                TextDelta { content_index, delta, partial }
             }
             ThinkingDelta { content_index, delta, partial } => {
-                OpenBlock::Thinking(*content_index).append(content, delta);
-                partial
+                let partial = replay.advance(Edit::Thinking(content_index, delta.clone()), partial.into_message());
+                ThinkingDelta { content_index, delta, partial }
             }
             ToolcallDelta { content_index, delta, partial } => {
-                let parser = tools.entry(*content_index).or_insert_with(|| {
-                    let mut parser = StreamingJsonParser::new();
-                    if let Some(prefix) = self.prefix {
-                        parser.append(&prefix);
-                    }
-                    if let ContentBlock::ToolCall(call) = &mut content[*content_index] {
-                        call.arguments.clear();
-                    }
-                    parser
-                });
-                parser.append(delta);
-                partial
+                let edit = self.edit.unwrap_or_else(|| Edit::Arguments(content_index, ArgumentsEdit::default()));
+                let partial = replay.advance(edit, partial.into_message());
+                ToolcallDelta { content_index, delta, partial }
             }
             _ => unreachable!("only deltas have a replay buffer"),
-        };
-        partial.content = content.clone();
-        for (index, parser) in tools {
-            if let ContentBlock::ToolCall(call) = &mut partial.content[*index]
-                && let Some(Value::Object(arguments)) = parser.snapshot()
-            {
-                call.arguments = arguments.clone();
-            }
         }
-        self.event
     }
 }
 
@@ -200,7 +230,7 @@ pub struct EventSender {
 
 impl EventSender {
     pub fn push(&self, event: AssistantMessageEvent) {
-        self.push_queued(QueuedEvent { event, replay: None, prefix: None });
+        self.push_queued(QueuedEvent { event, replay: None, edit: None });
     }
 
     pub(crate) fn push_queued(&self, queued: QueuedEvent) {
@@ -210,7 +240,30 @@ impl EventSender {
 
 pub fn event_channel() -> (EventSender, AssistantMessageEventStream) {
     let (sender, receiver) = mpsc::unbounded_channel();
-    (EventSender { sender }, AssistantMessageEventStream { source: Source::Channel(receiver), finished: false })
+    let source = Source::Channel(receiver);
+    let stream = AssistantMessageEventStream { source, finished: false, producer: Producer::default(), remote: false };
+    (EventSender { sender }, stream)
+}
+
+/// Poll `receiver` for a moment before the reader waits. Pointless with a single CPU, where the
+/// sending thread cannot run meanwhile.
+fn poll_briefly(receiver: &mut mpsc::UnboundedReceiver<QueuedEvent>) -> Poll<Option<QueuedEvent>> {
+    /// Longer than a provider on another thread takes between events, shorter than a wait for
+    /// the network.
+    const REMOTE_POLL: std::time::Duration = std::time::Duration::from_micros(50);
+    static PAYS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*PAYS.get_or_init(|| std::thread::available_parallelism().is_ok_and(|cpus| cpus.get() > 1)) {
+        return Poll::Pending;
+    }
+    let start = Instant::now();
+    loop {
+        match receiver.try_recv() {
+            Ok(event) => return Poll::Ready(Some(event)),
+            Err(mpsc::error::TryRecvError::Disconnected) => return Poll::Ready(None),
+            Err(mpsc::error::TryRecvError::Empty) if start.elapsed() < REMOTE_POLL => std::hint::spin_loop(),
+            Err(mpsc::error::TryRecvError::Empty) => return Poll::Pending,
+        }
+    }
 }
 
 /// A stream that fails immediately, for request setup errors.
@@ -263,18 +316,15 @@ impl OpenBlock {
 #[derive(Default)]
 pub(crate) struct DeltaQueue {
     replay: Option<Replay>,
-    tools: Vec<usize>,
 }
 
 impl DeltaQueue {
-    fn snapshot(&mut self, message: &mut AssistantMessage) -> (AssistantMessage, Replay) {
-        let content = std::mem::take(&mut message.content);
-        let partial = message.clone();
-        message.content = content;
-        let replay = self.replay.get_or_insert_with(|| {
-            Arc::new(Mutex::new(ReplayState { content: message.content.clone(), tools: BTreeMap::new() }))
-        });
-        (partial, replay.clone())
+    /// The message's fields other than its content, and the run's replay.
+    fn snapshot(&mut self, message: &AssistantMessage) -> (Partial, Replay) {
+        let meta = Partial::new(message.without_content());
+        let replay =
+            self.replay.get_or_insert_with(|| Arc::new(Mutex::new(replay::Replay::new(message.content.clone()))));
+        (meta, replay.clone())
     }
 
     pub(crate) fn append(
@@ -293,7 +343,7 @@ impl DeltaQueue {
                 AssistantMessageEvent::ThinkingDelta { content_index, delta, partial }
             }
         };
-        sender.push_queued(QueuedEvent { event, replay: Some(replay), prefix: None });
+        sender.push_queued(QueuedEvent { event, replay: Some(replay), edit: None });
     }
 
     fn append_json(
@@ -304,27 +354,110 @@ impl DeltaQueue {
         arguments: &mut ToolCallArgumentsStream,
         delta: &str,
     ) {
-        // A single complete fragment needs no second parser. Repeated fragments
-        // share a run even when several calls are interleaved with text.
-        let first = self.replay.is_none() && arguments.text().is_empty();
-        let prefix = if first || self.tools.contains(&content_index) {
-            None
-        } else {
-            self.tools.push(content_index);
-            (!arguments.text().is_empty()).then(|| arguments.text().to_owned())
-        };
-        let parsed = arguments.append(delta);
-        if let ContentBlock::ToolCall(call) = &mut message.content[content_index] {
-            call.arguments = parsed.clone();
-        }
-        let delta = delta.to_owned();
-        if first {
-            sender.push(AssistantMessageEvent::ToolcallDelta { content_index, delta, partial: message.clone() });
+        // Most providers send a call's arguments in one piece: outside a run, a call's first piece
+        // goes out whole.
+        let run = self.replay.is_some() || !arguments.text().is_empty();
+        let edit = Edit::Arguments(content_index, arguments.append_edit(delta));
+        self.edit_tool_call(message, sender, content_index, delta.to_owned(), edit, run);
+    }
+
+    /// Apply `edit` to a call's arguments and emit it. A run starts from the content before it.
+    fn edit_tool_call(
+        &mut self,
+        message: &mut AssistantMessage,
+        sender: &EventSender,
+        content_index: usize,
+        delta: String,
+        edit: Edit,
+        run: bool,
+    ) {
+        let run = run.then(|| self.snapshot(message));
+        edit.apply(&mut message.content);
+        let Some((partial, replay)) = run else {
+            let partial = Partial::new(message.clone());
+            sender.push(AssistantMessageEvent::ToolcallDelta { content_index, delta, partial });
             return;
-        }
-        let (partial, replay) = self.snapshot(message);
+        };
         let event = AssistantMessageEvent::ToolcallDelta { content_index, delta, partial };
-        sender.push_queued(QueuedEvent { event, replay: Some(replay), prefix });
+        sender.push_queued(QueuedEvent { event, replay: Some(replay), edit: Some(edit) });
+    }
+}
+
+/// Emits the deltas of a message rebuilt from another event stream, such as a proxy's or a
+/// gateway's, without copying the message for each one. Call [`reset`](Self::reset) after any
+/// other change to the message.
+#[derive(Default)]
+pub struct DeltaEvents(DeltaQueue);
+
+impl DeltaEvents {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Start over after an edit other than these appends.
+    pub fn reset(&mut self) {
+        self.0 = DeltaQueue::default();
+    }
+
+    /// Append `delta` to the text block at `index` and emit `TextDelta`. `false`, emitting nothing,
+    /// when the block there is not text.
+    pub fn text(&mut self, message: &mut AssistantMessage, sender: &EventSender, index: usize, delta: &str) -> bool {
+        let is_text = matches!(message.content.get(index), Some(ContentBlock::Text { .. }));
+        if is_text {
+            self.0.append(message, sender, OpenBlock::Text(index), delta);
+        }
+        is_text
+    }
+
+    /// Append `delta` to the thinking block at `index` and emit `ThinkingDelta`. `false`, emitting
+    /// nothing, when the block there is not thinking.
+    pub fn thinking(
+        &mut self,
+        message: &mut AssistantMessage,
+        sender: &EventSender,
+        index: usize,
+        delta: &str,
+    ) -> bool {
+        let is_thinking = matches!(message.content.get(index), Some(ContentBlock::Thinking { .. }));
+        if is_thinking {
+            self.0.append(message, sender, OpenBlock::Thinking(index), delta);
+        }
+        is_thinking
+    }
+
+    /// Append `delta` to the arguments of the tool call at `index`, whose text `arguments` streams,
+    /// and emit `ToolcallDelta`. `false`, emitting nothing, when the block there is not a call.
+    pub fn tool_arguments(
+        &mut self,
+        message: &mut AssistantMessage,
+        sender: &EventSender,
+        index: usize,
+        arguments: &mut ToolCallArgumentsStream,
+        delta: &str,
+    ) -> bool {
+        let is_call = matches!(message.content.get(index), Some(ContentBlock::ToolCall(_)));
+        if is_call {
+            self.0.append_json(message, sender, index, arguments, delta);
+        }
+        is_call
+    }
+
+    /// Set the partial arguments of the tool call at `index`, parsed by the stream itself, and emit
+    /// `ToolcallDelta` with `delta`. `false`, emitting nothing, when the block there is not a call.
+    pub fn tool_arguments_parsed(
+        &mut self,
+        message: &mut AssistantMessage,
+        sender: &EventSender,
+        index: usize,
+        arguments: JsonObject,
+        delta: &str,
+    ) -> bool {
+        let is_call = matches!(message.content.get(index), Some(ContentBlock::ToolCall(_)));
+        if is_call {
+            let edit = Edit::SetArguments(index, arguments);
+            self.0.edit_tool_call(message, sender, index, delta.to_owned(), edit, true);
+        }
+        is_call
     }
 }
 
@@ -381,8 +514,14 @@ impl MessageBuilder {
         self.deltas.append_json(&mut self.message, &self.sender, index, arguments, delta);
     }
 
+    /// Append `text` to the string argument `key` of the call at `index`, emitting `delta`.
+    pub(crate) fn append_tool_string(&mut self, index: usize, key: &str, text: &str, delta: String) {
+        let edit = Edit::Arguments(index, ArgumentsEdit::append_string(key, text));
+        self.deltas.edit_tool_call(&mut self.message, &self.sender, index, delta, edit, true);
+    }
+
     pub fn start(&mut self) {
-        self.sender.push(AssistantMessageEvent::Start { partial: self.message.clone() });
+        self.sender.push(AssistantMessageEvent::Start { partial: Partial::new(self.message.clone()) });
     }
 
     pub fn text_delta(&mut self, delta: &str) {
@@ -396,8 +535,10 @@ impl MessageBuilder {
                 self.message_mut().content.push(ContentBlock::text(""));
                 let index = self.message.content.len() - 1;
                 self.open = Some(OpenBlock::Text(index));
-                self.sender
-                    .push(AssistantMessageEvent::TextStart { content_index: index, partial: self.message.clone() });
+                self.sender.push(AssistantMessageEvent::TextStart {
+                    content_index: index,
+                    partial: Partial::new(self.message.clone()),
+                });
                 index
             }
         };
@@ -444,7 +585,10 @@ impl MessageBuilder {
         });
         let index = self.message.content.len() - 1;
         self.open = Some(OpenBlock::Thinking(index));
-        self.sender.push(AssistantMessageEvent::ThinkingStart { content_index: index, partial: self.message.clone() });
+        self.sender.push(AssistantMessageEvent::ThinkingStart {
+            content_index: index,
+            partial: Partial::new(self.message.clone()),
+        });
         index
     }
 
@@ -456,7 +600,7 @@ impl MessageBuilder {
                 self.sender.push(AssistantMessageEvent::TextEnd {
                     content_index: index,
                     content,
-                    partial: self.message.clone(),
+                    partial: Partial::new(self.message.clone()),
                 });
             }
             Some(OpenBlock::Thinking(index)) => {
@@ -467,7 +611,7 @@ impl MessageBuilder {
                 self.sender.push(AssistantMessageEvent::ThinkingEnd {
                     content_index: index,
                     content,
-                    partial: self.message.clone(),
+                    partial: Partial::new(self.message.clone()),
                 });
             }
             None => {}
@@ -490,7 +634,8 @@ impl MessageBuilder {
             arguments: ToolCallArgumentsStream::new(),
             ended: false,
         });
-        self.sender.push(AssistantMessageEvent::ToolcallStart { content_index, partial: self.message.clone() });
+        self.sender
+            .push(AssistantMessageEvent::ToolcallStart { content_index, partial: Partial::new(self.message.clone()) });
         self.tool_calls.len() - 1
     }
 
@@ -547,7 +692,7 @@ impl MessageBuilder {
         self.sender.push(AssistantMessageEvent::ToolcallEnd {
             content_index,
             tool_call,
-            partial: self.message.clone(),
+            partial: Partial::new(self.message.clone()),
         });
     }
 
@@ -610,6 +755,8 @@ impl Drop for MessageBuilder {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use futures::StreamExt;
 
     use super::*;
@@ -751,7 +898,179 @@ mod tests {
         builder.finish(StopReason::ToolUse);
         let result = stream.result(&model()).await;
         assert_eq!(result.tool_calls().next().unwrap().arguments["data"], "🦀".repeat(1024));
-        assert!(replay.lock().unwrap().tools.is_empty());
+        assert_eq!(replay.lock().unwrap().replicas(), 0);
+    }
+
+    #[tokio::test]
+    async fn held_snapshots_never_change_and_released_ones_are_reused() {
+        let (sender, mut stream) = event_channel();
+        let mut builder = MessageBuilder::new(&model(), sender);
+        builder.start();
+        let call = builder.tool_call_start("c", "write");
+        builder.thinking_delta("plan");
+        let mut expected = Vec::new();
+        for step in 0..3000 {
+            match step % 3 {
+                0 => builder.thinking_delta(&format!(" {step}")),
+                1 => builder.tool_call_delta(call, if step == 1 { "{\"a\":[" } else { "1," }),
+                _ => builder.thinking_delta("\u{1f980}"),
+            }
+            expected.push(builder.message().clone());
+        }
+        builder.finish(StopReason::Stop);
+        let mut held = Vec::new();
+        let (mut seen, mut released) = (0, std::collections::HashSet::new());
+        while let Some(event) = stream.next().await {
+            let (AssistantMessageEvent::ThinkingDelta { partial, .. }
+            | AssistantMessageEvent::ToolcallDelta { partial, .. }) = event
+            else {
+                continue;
+            };
+            if seen == 0 {
+                // The block's first delta comes before the loop.
+                seen += 1;
+                continue;
+            }
+            assert_eq!(partial, expected[seen - 1], "delta {seen}");
+            if seen % 7 == 0 {
+                held.push((seen - 1, partial));
+            } else {
+                released.insert(Arc::as_ptr(partial.message()));
+            }
+            seen += 1;
+        }
+        assert_eq!(seen, 3001);
+        for (step, partial) in &held {
+            assert_eq!(partial, &expected[*step], "held snapshot {step} changed");
+        }
+        // Released snapshots come from a handful of replicas; each held one keeps its own.
+        assert!(released.len() <= 4 + held.len(), "{} allocations for {} held", released.len(), held.len());
+        assert!(released.len() < 3000 / 2);
+    }
+
+    #[tokio::test]
+    async fn a_reader_that_drops_each_snapshot_reuses_one_replica() {
+        let (sender, mut stream) = event_channel();
+        let mut builder = MessageBuilder::new(&model(), sender);
+        builder.start();
+        for step in 0..20_000 {
+            builder.text_delta(&format!("{step} "));
+        }
+        let replay = builder.deltas.replay.clone().unwrap();
+        builder.finish(StopReason::Stop);
+        let (mut text, mut addresses) = (String::new(), std::collections::HashSet::new());
+        while let Some(event) = stream.next().await {
+            if let AssistantMessageEvent::TextDelta { delta, partial, .. } = event {
+                text.push_str(&delta);
+                assert_eq!(partial.text(), text);
+                addresses.insert(Arc::as_ptr(partial.message()));
+            }
+        }
+        assert_eq!(addresses.len(), 1);
+        assert_eq!(replay.lock().unwrap().replicas(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stream_fed_from_another_thread_delivers_every_event_in_order_and_ends() {
+        let (sender, stream) = event_channel();
+        let mut stream = stream.fed_from_another_thread();
+        let model = model();
+        let feeder = std::thread::spawn(move || {
+            let mut builder = MessageBuilder::new(&model, sender);
+            builder.start();
+            for index in 0..500 {
+                builder.text_delta(&format!("{index} "));
+                if index % 50 == 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+            }
+            builder.finish(StopReason::Stop);
+        });
+        let mut text = String::new();
+        let mut last = None;
+        while let Some(event) = stream.next().await {
+            if let AssistantMessageEvent::TextDelta { delta, .. } = &event {
+                text.push_str(delta);
+            }
+            last = Some(event);
+        }
+        feeder.join().unwrap();
+        let expected: String = (0..500).map(|index| format!("{index} ")).collect();
+        assert_eq!(text, expected);
+        assert!(matches!(last, Some(AssistantMessageEvent::Done { .. })));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_reader_drives_its_producer_after_the_first_read() {
+        let (sender, stream) = event_channel();
+        let (started, mut start) = tokio::sync::oneshot::channel();
+        let (release, gate) = tokio::sync::oneshot::channel::<()>();
+        let stream = stream.with_producer(async move {
+            let _ = started.send(());
+            let _ = gate.await;
+            for round in 0..200 {
+                tokio::task::yield_now().await;
+                let mut message = AssistantMessage::empty(&model());
+                message.response_id = tokio::task::try_id().map(|id| id.to_string());
+                let partial = message.into();
+                sender.push(AssistantMessageEvent::TextStart { content_index: round, partial });
+            }
+        });
+        // It starts as a spawned task, before anything reads the stream.
+        tokio::time::timeout(Duration::from_secs(5), &mut start).await.unwrap().unwrap();
+        let reader = tokio::spawn(async move {
+            let id = tokio::task::id().to_string();
+            let mut stream = stream;
+            let _ = release.send(());
+            let mut ids = Vec::new();
+            while let Some(event) = stream.next().await {
+                ids.push(event.partial().unwrap().response_id.clone().unwrap());
+            }
+            (id, ids)
+        });
+        let (id, ids) = reader.await.unwrap();
+        assert_eq!(ids.len(), 200);
+        assert!(ids.iter().all(|seen| *seen == id), "the producer ran outside the reader's task");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn producers_run_on_without_a_reader_and_after_one_stops() {
+        for read_first in [false, true] {
+            let (sender, stream) = event_channel();
+            let (done, finished) = tokio::sync::oneshot::channel();
+            let mut stream = stream.with_producer(async move {
+                for round in 0..50 {
+                    tokio::task::yield_now().await;
+                    let partial = AssistantMessage::empty(&model()).into();
+                    sender.push(AssistantMessageEvent::TextStart { content_index: round, partial });
+                }
+                let _ = done.send(());
+            });
+            if read_first {
+                assert!(stream.next().await.is_some());
+            }
+            drop(stream);
+            tokio::time::timeout(Duration::from_secs(5), finished).await.unwrap().unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_panicking_producer_ends_the_stream() {
+        let (sender, stream) = event_channel();
+        let mut stream = stream.with_producer(async move {
+            sender.push(AssistantMessageEvent::Start { partial: AssistantMessage::empty(&model()).into() });
+            tokio::task::yield_now().await;
+            panic!("producer failed");
+        });
+        assert!(matches!(stream.next().await, Some(AssistantMessageEvent::Start { .. })));
+        assert!(stream.next().await.is_none());
+        let (sender, stream) = event_channel();
+        let stream = stream.with_producer(async move {
+            let _sender = sender;
+            panic!("before any event");
+        });
+        let result = stream.result(&model()).await;
+        assert_eq!(result.error_message.as_deref(), Some("Provider stream ended without a final event"));
     }
 
     #[test]
@@ -838,7 +1157,7 @@ mod tests {
             builder.start();
             builder.text_delta("Hi");
             builder.finish(StopReason::Stop);
-            sender.push(AssistantMessageEvent::Start { partial: AssistantMessage::empty(&model()) });
+            sender.push(AssistantMessageEvent::Start { partial: AssistantMessage::empty(&model()).into() });
             stream
         });
         let events: Vec<_> = stream.collect().await;
