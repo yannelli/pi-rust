@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use crate::stream::{AssistantMessageEvent, DeltaQueue, EventSender, OpenBlock};
+use crate::stream::{AssistantMessageEvent, DeltaQueue, EventSender, OpenBlock, Partial};
 use crate::types::{AssistantMessage, ContentBlock, Model, StopReason};
 
 pub(crate) struct Emitter {
@@ -26,8 +26,8 @@ impl Emitter {
     }
 
     /// Push an event built from a snapshot of the current message.
-    pub fn emit(&self, event: impl FnOnce(AssistantMessage) -> AssistantMessageEvent) {
-        self.sender.push(event(self.message.clone()));
+    pub fn emit(&self, event: impl FnOnce(Partial) -> AssistantMessageEvent) {
+        self.sender.push(event(Partial::new(self.message.clone())));
     }
 
     pub fn start(&self) {

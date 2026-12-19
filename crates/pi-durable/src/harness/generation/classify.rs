@@ -228,7 +228,7 @@ fn into_partial(event: AssistantMessageEvent) -> Option<AssistantMessage> {
         | AssistantMessageEvent::ThinkingEnd { partial, .. }
         | AssistantMessageEvent::ToolcallStart { partial, .. }
         | AssistantMessageEvent::ToolcallDelta { partial, .. }
-        | AssistantMessageEvent::ToolcallEnd { partial, .. } => Some(partial),
+        | AssistantMessageEvent::ToolcallEnd { partial, .. } => Some(partial.into_message()),
         _ => None,
     }
 }

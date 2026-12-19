@@ -220,6 +220,48 @@ pub struct DeferredHandle {
 }
 
 impl AssistantMessage {
+    /// A copy of every field but the content, which stays empty.
+    pub fn without_content(&self) -> Self {
+        let Self {
+            content: _,
+            api,
+            provider,
+            model,
+            response_model,
+            response_id,
+            provider_thinking_level,
+            thinking_level,
+            diagnostics,
+            usage,
+            stop_reason,
+            deferred,
+            error_message,
+            raw_stop_reason,
+            end_turn,
+            timestamp,
+            duration_ms,
+        } = self;
+        Self {
+            content: Vec::new(),
+            api: api.clone(),
+            provider: provider.clone(),
+            model: model.clone(),
+            response_model: response_model.clone(),
+            response_id: response_id.clone(),
+            provider_thinking_level: provider_thinking_level.clone(),
+            thinking_level: *thinking_level,
+            diagnostics: diagnostics.clone(),
+            usage: *usage,
+            stop_reason: *stop_reason,
+            deferred: deferred.clone(),
+            error_message: error_message.clone(),
+            raw_stop_reason: raw_stop_reason.clone(),
+            end_turn: *end_turn,
+            timestamp: *timestamp,
+            duration_ms: *duration_ms,
+        }
+    }
+
     /// An empty pending response for `model`.
     pub fn empty(model: &Model) -> Self {
         Self {

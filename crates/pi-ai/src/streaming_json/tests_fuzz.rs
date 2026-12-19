@@ -407,3 +407,75 @@ fn reads_every_json_test_suite_document_serde_json_accepts_exactly_like_it() {
         }
     }
 }
+
+/// Edits keep a copy of the partial tool arguments equal to the stream's own after every piece,
+/// unterminated numbers and literals included, whatever the document.
+#[test]
+fn edits_keep_a_copy_of_the_partial_arguments_equal_after_every_piece() {
+    use super::ToolCallArgumentsStream;
+    use crate::types::JsonObject;
+
+    let mut random = Random(11);
+    let noise = ["\"", "\\", "{", "}", "[", "]", ",", ":", "x", "1", "-", "\n", "t", "e", "."];
+    let mut documents = random_documents(12, 150, true);
+    documents.extend(random_documents(13, 150, false));
+    // Tool arguments are objects: wrap documents so their values show, and corrupt some.
+    for text in random_documents(14, 200, true) {
+        let mut characters: Vec<String> =
+            format!("{{\"v\":{text},\"w\":[{text}]}}").chars().map(String::from).collect();
+        for _ in 0..random.below(4) {
+            let at = random.below(characters.len() + 1);
+            if random.next() < 0.5 && at < characters.len() {
+                characters.remove(at);
+            } else {
+                characters.insert(at, random.pick(&noise).to_string());
+            }
+        }
+        documents.push(characters.concat());
+    }
+    let deep = format!("{{\"d\":{}1{}}}", "[".repeat(40), "]".repeat(40));
+    documents.extend([
+        deep.clone(),
+        deep[..deep.len() - 20].to_string(),
+        format!("{{\"n\":{}", "1".repeat(80)),
+        "{\"k\":\"v\",\"k\":12".into(),
+        "{\"k\":[1,2],\"k\":tru".into(),
+        "{\"a\":[1,-2.5e3,nul".into(),
+        "-12.5e".into(),
+        "{\"a\":{\"b\":fals}".into(),
+    ]);
+    // Unterminated scalars show, replace a duplicate key's value, and go again.
+    let (mut stream, mut copy) = (ToolCallArgumentsStream::new(), JsonObject::new());
+    for (piece, expected) in [
+        ("{\"k\":\"v\",\"k\":1", json!({"k": 1})),
+        ("2", json!({"k": 12})),
+        (",\"z\":[tr", json!({"k": 12, "z": [true]})),
+        ("ue,-", json!({"k": 12, "z": [true]})),
+        ("3", json!({"k": 12, "z": [true, -3]})),
+    ] {
+        stream.append_edit(piece).apply(&mut copy);
+        assert_eq!(Value::Object(copy.clone()), expected, "after {piece:?}");
+    }
+    for text in &documents {
+        for size in chunk_sizes(text) {
+            let mut stream = ToolCallArgumentsStream::new();
+            let mut copy = JsonObject::new();
+            for piece in pieces(text, size) {
+                stream.append_edit(piece).apply(&mut copy);
+                assert_eq!(&copy, stream.partial(), "{text:?} in pieces of {size}");
+            }
+        }
+        // A copy taken from a snapshot can continue with edits.
+        let pieces = pieces(text, 3);
+        let (head, tail) = pieces.split_at(pieces.len() / 2);
+        let mut stream = ToolCallArgumentsStream::new();
+        let mut copy = JsonObject::new();
+        for piece in head {
+            copy = stream.append(piece).clone();
+        }
+        for piece in tail {
+            stream.append_edit(piece).apply(&mut copy);
+            assert_eq!(&copy, stream.partial(), "{text:?} after a snapshot");
+        }
+    }
+}

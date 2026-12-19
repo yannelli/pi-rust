@@ -52,7 +52,8 @@ pub use registry::{
 };
 pub use request::RequestOptions;
 pub use stream::{
-    AssistantMessageEvent, AssistantMessageEventStream, EventSender, MessageBuilder, error_stream, event_channel,
+    AssistantMessageEvent, AssistantMessageEventStream, DeltaEvents, EventSender, MessageBuilder, Partial,
+    error_stream, event_channel,
 };
 pub use streaming_json::{JsonChange, JsonPath, PathSegment, StreamingJsonParser, ToolCallArgumentsStream};
 pub use telemetry::AI_TELEMETRY_SCHEMA;

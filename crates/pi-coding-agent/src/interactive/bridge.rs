@@ -28,7 +28,8 @@ pub enum UiEvent {
     AgentStart,
     TurnStart,
     MessageStart(Message),
-    MessageUpdate(Message),
+    /// The latest partial, shared with the agent: the UI copies only what it renders.
+    MessageUpdate(Arc<Message>),
     MessageEnd(Message),
     ToolStart {
         id: String,
@@ -160,7 +161,7 @@ impl UiEvent {
             AgentEvent::AgentStart => UiEvent::AgentStart,
             AgentEvent::TurnStart => UiEvent::TurnStart,
             AgentEvent::MessageStart { message } => UiEvent::MessageStart(message.clone()),
-            AgentEvent::MessageUpdate { message, .. } => UiEvent::MessageUpdate(message.clone()),
+            AgentEvent::MessageUpdate { message, .. } => UiEvent::MessageUpdate(Arc::clone(message)),
             AgentEvent::MessageEnd { message } => UiEvent::MessageEnd(message.clone()),
             AgentEvent::ToolExecutionStart { tool_call_id, tool_name, args, parent_tool_call_id } => {
                 UiEvent::ToolStart {
@@ -210,15 +211,20 @@ impl EventBridge {
 
     /// Queue `event` and wake the UI loop. A message update replaces a queued one right before it.
     pub fn push(&self, event: UiEvent) {
-        {
+        let wake = {
             let mut state = self.lock();
             let generation = state.generation;
-            Self::push_locked(&mut state, generation, event);
+            Self::push_locked(&mut state, generation, event)
+        };
+        if wake {
+            self.waker.wake();
         }
-        self.waker.wake();
     }
 
-    fn push_locked(state: &mut State, generation: u64, event: UiEvent) {
+    /// Queue `event`. True when the queue was empty: the UI drains the whole queue, so a queue that
+    /// already holds events has a wake on its way, and a burst of events wakes it once.
+    fn push_locked(state: &mut State, generation: u64, event: UiEvent) -> bool {
+        let wake = state.queue.is_empty();
         if let UiEvent::MessageUpdate(_) = &event
             && let Some((queued_generation, UiEvent::MessageUpdate(_))) = state.queue.back()
             && *queued_generation == generation
@@ -226,6 +232,7 @@ impl EventBridge {
             state.queue.pop_back();
         }
         state.queue.push_back((generation, event));
+        wake
     }
 
     /// Listen to `session` instead of the session listened to so far.
@@ -240,8 +247,9 @@ impl EventBridge {
         let id = session.subscribe(move |event| {
             let Some(bridge) = bridge.upgrade() else { return };
             let Some(event) = UiEvent::from_session(event) else { return };
-            Self::push_locked(&mut bridge.lock(), generation, event);
-            bridge.waker.wake();
+            if Self::push_locked(&mut bridge.lock(), generation, event) {
+                bridge.waker.wake();
+            }
         });
         state.subscription = Some((session.clone(), id));
     }

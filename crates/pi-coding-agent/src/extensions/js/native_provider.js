@@ -4,7 +4,7 @@
 // of the SDK `ModelRuntime` it was registered with.
 import { defaultProviderAuthContext } from "../pi-ai/src/auth/context.ts";
 import { normalizeContext } from "../pi-ai/src/utils/transcript.ts";
-import { call, callAsync, optional, registerCallback, releaseCallback, signalFor, signalId } from "./bridge.js";
+import { call, callAsync, optional, registerCallback, releaseCallback, signalFor, signalId, streamEvents } from "./bridge.js";
 import { withoutNulls } from "./provider_oauth.js";
 import { unsupportedError } from "./unsupported.js";
 
@@ -151,8 +151,9 @@ export function nativeCallbacks(runtime) {
 			const request = { ...options, headers: requestHeaders(options.headers), signal };
 			const stream = provider.streamSimple(providerModel(provider, model), normalizeContext(context), request);
 			let ended = false;
+			const send = streamEvents(sink);
 			for await (const event of stream) {
-				call("stream.event", sink, event);
+				send(event);
 				if (event.type === "done" || event.type === "error") ended = true;
 			}
 			return ended;

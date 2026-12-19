@@ -9,9 +9,9 @@ use futures::StreamExt;
 use pi_ai::stream::EventSender;
 use pi_ai::transcript::normalize_context;
 use pi_ai::{
-    AssistantMessage, AssistantMessageEvent, AssistantMessageEventStream, CacheRetention, ContentBlock, Context, Model,
-    StopReason, StreamOptions, ThinkingBudgets, ThinkingLevel, ToolCall, ToolCallArgumentsStream, Transport, Usage,
-    event_channel,
+    AssistantMessage, AssistantMessageEvent, AssistantMessageEventStream, CacheRetention, ContentBlock, Context,
+    DeltaEvents, Model, StopReason, StreamOptions, ThinkingBudgets, ThinkingLevel, ToolCall, ToolCallArgumentsStream,
+    Transport, Usage, event_channel,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -128,6 +128,8 @@ struct PartialMessage {
     message: AssistantMessage,
     /// Argument streams of tool calls still streaming, by content index, kept off the content blocks.
     tool_arguments: HashMap<usize, ToolCallArgumentsStream>,
+    /// Deltas go out without copying the message; other events change its blocks and start over.
+    deltas: DeltaEvents,
 }
 
 impl PartialMessage {
@@ -141,26 +143,52 @@ impl PartialMessage {
         }
     }
 
-    fn apply(&mut self, event: ProxyAssistantMessageEvent) -> Result<Option<AssistantMessageEvent>, String> {
+    /// Apply `event`. Deltas go out through `sender` here; the caller sends the other events.
+    fn apply(
+        &mut self,
+        event: ProxyAssistantMessageEvent,
+        sender: &EventSender,
+    ) -> Result<Option<AssistantMessageEvent>, String> {
+        use ProxyAssistantMessageEvent as Proxy;
+        let Self { message, tool_arguments, deltas } = self;
+        match event {
+            Proxy::TextDelta { content_index, delta } => match deltas.text(message, sender, content_index, &delta) {
+                true => Ok(None),
+                false => Err("Received text_delta for non-text content".into()),
+            },
+            Proxy::ThinkingDelta { content_index, delta } => {
+                match deltas.thinking(message, sender, content_index, &delta) {
+                    true => Ok(None),
+                    false => Err("Received thinking_delta for non-thinking content".into()),
+                }
+            }
+            Proxy::ToolcallDelta { content_index, delta } => {
+                let arguments = tool_arguments.entry(content_index).or_default();
+                match deltas.tool_arguments(message, sender, content_index, arguments, &delta) {
+                    true => Ok(None),
+                    false => Err("Received toolcall_delta for non-toolCall content".into()),
+                }
+            }
+            event => {
+                deltas.reset();
+                self.apply_whole(event)
+            }
+        }
+    }
+
+    fn apply_whole(&mut self, event: ProxyAssistantMessageEvent) -> Result<Option<AssistantMessageEvent>, String> {
         use ProxyAssistantMessageEvent as Proxy;
         let event = match event {
-            Proxy::Start => AssistantMessageEvent::Start { partial: self.message.clone() },
+            Proxy::Start => AssistantMessageEvent::Start { partial: self.message.clone().into() },
             Proxy::TextStart { content_index } => {
                 self.set_block(content_index, ContentBlock::text(""));
-                AssistantMessageEvent::TextStart { content_index, partial: self.message.clone() }
+                AssistantMessageEvent::TextStart { content_index, partial: self.message.clone().into() }
             }
-            Proxy::TextDelta { content_index, delta } => match self.message.content.get_mut(content_index) {
-                Some(ContentBlock::Text { text, .. }) => {
-                    text.push_str(&delta);
-                    AssistantMessageEvent::TextDelta { content_index, delta, partial: self.message.clone() }
-                }
-                _ => return Err("Received text_delta for non-text content".into()),
-            },
             Proxy::TextEnd { content_index, content_signature } => match self.message.content.get_mut(content_index) {
                 Some(ContentBlock::Text { text, text_signature }) => {
                     *text_signature = content_signature;
                     let content = text.clone();
-                    AssistantMessageEvent::TextEnd { content_index, content, partial: self.message.clone() }
+                    AssistantMessageEvent::TextEnd { content_index, content, partial: self.message.clone().into() }
                 }
                 _ => return Err("Received text_end for non-text content".into()),
             },
@@ -168,21 +196,18 @@ impl PartialMessage {
                 let block =
                     ContentBlock::Thinking { thinking: String::new(), thinking_signature: None, redacted: false };
                 self.set_block(content_index, block);
-                AssistantMessageEvent::ThinkingStart { content_index, partial: self.message.clone() }
+                AssistantMessageEvent::ThinkingStart { content_index, partial: self.message.clone().into() }
             }
-            Proxy::ThinkingDelta { content_index, delta } => match self.message.content.get_mut(content_index) {
-                Some(ContentBlock::Thinking { thinking, .. }) => {
-                    thinking.push_str(&delta);
-                    AssistantMessageEvent::ThinkingDelta { content_index, delta, partial: self.message.clone() }
-                }
-                _ => return Err("Received thinking_delta for non-thinking content".into()),
-            },
             Proxy::ThinkingEnd { content_index, content_signature } => {
                 match self.message.content.get_mut(content_index) {
                     Some(ContentBlock::Thinking { thinking, thinking_signature, .. }) => {
                         *thinking_signature = content_signature;
                         let content = thinking.clone();
-                        AssistantMessageEvent::ThinkingEnd { content_index, content, partial: self.message.clone() }
+                        AssistantMessageEvent::ThinkingEnd {
+                            content_index,
+                            content,
+                            partial: self.message.clone().into(),
+                        }
                     }
                     _ => return Err("Received thinking_end for non-thinking content".into()),
                 }
@@ -191,21 +216,21 @@ impl PartialMessage {
                 let call = ToolCall { id, name: tool_name, ..Default::default() };
                 self.set_block(content_index, ContentBlock::ToolCall(call));
                 self.tool_arguments.insert(content_index, ToolCallArgumentsStream::new());
-                AssistantMessageEvent::ToolcallStart { content_index, partial: self.message.clone() }
+                AssistantMessageEvent::ToolcallStart { content_index, partial: self.message.clone().into() }
             }
-            Proxy::ToolcallDelta { content_index, delta } => match self.message.content.get_mut(content_index) {
-                Some(ContentBlock::ToolCall(call)) => {
-                    call.arguments = self.tool_arguments.entry(content_index).or_default().append(&delta).clone();
-                    AssistantMessageEvent::ToolcallDelta { content_index, delta, partial: self.message.clone() }
-                }
-                _ => return Err("Received toolcall_delta for non-toolCall content".into()),
-            },
+            Proxy::TextDelta { .. } | Proxy::ThinkingDelta { .. } | Proxy::ToolcallDelta { .. } => {
+                unreachable!("apply sends deltas")
+            }
             Proxy::ToolcallEnd { content_index, tool_call } => match self.message.content.get_mut(content_index) {
                 Some(ContentBlock::ToolCall(call)) => {
                     // The end event carries the complete call, including fields such as `namespace`.
                     *call = tool_call.clone();
                     self.tool_arguments.remove(&content_index);
-                    AssistantMessageEvent::ToolcallEnd { content_index, tool_call, partial: self.message.clone() }
+                    AssistantMessageEvent::ToolcallEnd {
+                        content_index,
+                        tool_call,
+                        partial: self.message.clone().into(),
+                    }
                 }
                 _ => return Ok(None),
             },
@@ -240,7 +265,11 @@ impl PartialMessage {
 /// Stream a response through the proxy's `/api/stream` endpoint.
 pub fn stream_proxy(model: &Model, context: &Context, options: ProxyStreamOptions) -> AssistantMessageEventStream {
     let (sender, stream) = event_channel();
-    let mut partial = PartialMessage { message: AssistantMessage::empty(model), tool_arguments: HashMap::new() };
+    let mut partial = PartialMessage {
+        message: AssistantMessage::empty(model),
+        tool_arguments: HashMap::new(),
+        deltas: DeltaEvents::new(),
+    };
     let body = json!({
         "model": model,
         "context": { "messages": normalize_context(context) },
@@ -295,7 +324,7 @@ async fn run(
             return Ok(());
         }
         let event: ProxyAssistantMessageEvent = serde_json::from_str(data).map_err(|error| error.to_string())?;
-        if let Some(event) = partial.apply(event)? {
+        if let Some(event) = partial.apply(event, sender)? {
             terminal |= event.final_message().is_some();
             sender.push(event);
         }

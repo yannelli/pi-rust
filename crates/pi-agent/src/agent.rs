@@ -64,7 +64,8 @@ pub struct AgentState {
     pub tools: Vec<SharedTool>,
     pub messages: Vec<Message>,
     pub is_streaming: bool,
-    pub streaming_message: Option<Message>,
+    /// The message being delivered; while an assistant message streams, its latest partial, shared.
+    pub streaming_message: Option<Arc<Message>>,
     pub pending_tool_calls: HashSet<String>,
     pub error_message: Option<String>,
 }
@@ -550,9 +551,8 @@ impl Agent {
 fn reduce(inner: &Inner, event: &AgentEvent) {
     let mut state = lock(&inner.state);
     match event {
-        AgentEvent::MessageStart { message } | AgentEvent::MessageUpdate { message, .. } => {
-            state.streaming_message = Some(message.clone());
-        }
+        AgentEvent::MessageStart { message } => state.streaming_message = Some(Arc::new(message.clone())),
+        AgentEvent::MessageUpdate { message, .. } => state.streaming_message = Some(Arc::clone(message)),
         AgentEvent::MessageEnd { message } => {
             state.streaming_message = None;
             state.messages.push(message.clone());

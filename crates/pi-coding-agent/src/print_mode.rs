@@ -30,7 +30,7 @@ fn bind_json_output(runtime: &AgentSessionRuntime) {
         }
         let id = session.subscribe(|event| {
             if event.is_json_event() {
-                write_line(&event.to_json().to_string());
+                let _ = crate::diagnostics::write_raw_stdout(&event.to_json_line());
             }
         });
         *current = Some((session.clone(), id));

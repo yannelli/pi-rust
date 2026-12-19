@@ -42,7 +42,7 @@ impl ApiProvider for JsApiProvider {
         };
         let (sender, stream) = pi_ai::event_channel();
         let key = runner.next_id();
-        lock(&runner.sinks).insert(key, sender.clone());
+        lock(&runner.sinks).insert(key, super::convert::JsSink::new(sender.clone()));
         let signal = runner.signal_for(&options.cancel);
         let (method, mut args) = match &self.target {
             StreamTarget::Provider(name) => ("providerStream", vec![json!(name)]),

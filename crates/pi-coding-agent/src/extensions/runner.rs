@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 
 use futures::future::BoxFuture;
 use pi_agent::{ToolContext, ToolUpdateCallback};
-use pi_ai::{ApiProvider, EventSender};
+use pi_ai::ApiProvider;
 use pi_js::{HostFunction, HostValue, JsBackend, JsError, JsHandle, JsRef, JsRuntime, JsRuntimeOptions};
 use pi_mcp::McpServerRegistry;
 use serde_json::{Value, json};
@@ -100,7 +100,7 @@ pub struct ExtensionRunner {
     ids: AtomicU64,
     pub(crate) signals: Mutex<HashMap<u64, CancellationToken>>,
     pub(crate) updates: Mutex<HashMap<u64, ToolUpdateCallback>>,
-    pub(crate) sinks: Mutex<HashMap<u64, EventSender>>,
+    pub(crate) sinks: Mutex<HashMap<u64, super::convert::JsSink>>,
     pub(crate) custom_done: Mutex<HashMap<u64, oneshot::Sender<Value>>>,
     pub(crate) data: Mutex<HashMap<u64, DataFn>>,
     pub(crate) nested: Mutex<HashMap<String, ToolContext>>,

@@ -251,3 +251,47 @@ async fn streams_thinking_and_serializes_image_context() {
     assert_eq!(messages[0], json!({"role": "system", "content": "Be brief", "timestamp": 0}));
     assert_eq!(messages[1]["content"][1], json!({"type": "image", "data": "aGVsbG8=", "mimeType": "image/png"}));
 }
+
+#[tokio::test]
+async fn retained_partials_match_the_message_at_each_delta_and_mismatched_deltas_keep_their_handling() {
+    let mut events = vec![
+        json!({"type": "start"}),
+        json!({"type": "thinking_start", "contentIndex": 0}),
+        json!({"type": "text_start", "contentIndex": 1}),
+        json!({"type": "toolcall_start", "contentIndex": 2, "id": "c", "toolName": "write"}),
+    ];
+    let pieces = ["{\"a\":", "-1", "2,\"b\":[nu", "ll,\"x"];
+    for step in 0..400 {
+        events.push(json!({"type": "text_delta", "contentIndex": 1, "delta": format!("{step},")}));
+        events.push(json!({"type": "thinking_delta", "contentIndex": 0, "delta": "🦀"}));
+        if step % 100 == 0 {
+            events.push(json!({"type": "toolcall_delta", "contentIndex": 2, "delta": pieces[step / 100]}));
+        }
+    }
+    // A text delta into the thinking block appends to it, as upstream does.
+    events.push(json!({"type": "text_delta", "contentIndex": 0, "delta": "!"}));
+    events.push(json!({"type": "done", "reason": "stop", "usage": usage()}));
+    let server = MockHttp::start(vec![wire(&events)]).await;
+    let stream = PiMessages.stream(&model(&server.base_url), &context(), keyed());
+    let (received, last) = collect(stream).await;
+    let (mut thinking, mut text, mut arguments) =
+        (String::new(), String::new(), crate::streaming_json::ToolCallArgumentsStream::new());
+    let mut deltas = 0;
+    for event in &received {
+        match event {
+            AssistantMessageEvent::TextDelta { content_index: 1, delta, .. } => text.push_str(delta),
+            AssistantMessageEvent::TextDelta { content_index: 0, delta, .. }
+            | AssistantMessageEvent::ThinkingDelta { delta, .. } => thinking.push_str(delta),
+            AssistantMessageEvent::ToolcallDelta { delta, .. } => _ = arguments.append(delta),
+            _ => continue,
+        }
+        deltas += 1;
+        let partial = event.partial().unwrap();
+        let ContentBlock::Thinking { thinking: shown, .. } = &partial.content[0] else { panic!("thinking") };
+        assert_eq!((shown, &partial.content[1]), (&thinking, &ContentBlock::text(&text)), "delta {deltas}");
+        let ContentBlock::ToolCall(call) = &partial.content[2] else { panic!("call") };
+        assert_eq!(&call.arguments, arguments.partial(), "delta {deltas}");
+    }
+    assert_eq!(deltas, 805);
+    assert_eq!(last.content[1], ContentBlock::text(&text));
+}

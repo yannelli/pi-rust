@@ -14,6 +14,10 @@ use crate::tool_model::{
     ToolAnnotations, ToolExposure, ToolLoadout, ToolLoadoutChanges, ToolNamespace, ToolReach, ToolReplay,
 };
 
+fn serialize_shared<S: serde::Serializer>(message: &Arc<Message>, serializer: S) -> Result<S::Ok, S::Error> {
+    message.as_ref().serialize(serializer)
+}
+
 /// Result of one tool execution.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -238,8 +242,10 @@ pub enum AgentEvent {
     MessageStart {
         message: Message,
     },
+    /// `message` is the event's partial, shared: neither copies the message so far.
     MessageUpdate {
-        message: Message,
+        #[serde(serialize_with = "serialize_shared")]
+        message: Arc<Message>,
         assistant_message_event: AssistantMessageEvent,
     },
     MessageEnd {

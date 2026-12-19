@@ -43,6 +43,8 @@ pub(crate) struct ExtensionState {
     /// The entry id for the message of the last `message_end`. The extension runtime puts the
     /// message object its handlers saw in that entry, as upstream entries hold that object.
     pub(crate) message_entry_id: Mutex<Option<String>>,
+    /// The run of deltas whose message the extension runtime keeps a live copy of; 0 for none.
+    pub(crate) mirrored_run: AtomicU64,
 }
 
 impl Default for ExtensionState {
@@ -59,6 +61,7 @@ impl Default for ExtensionState {
             after_start: Mutex::default(),
             start_switch: Mutex::default(),
             message_entry_id: Mutex::default(),
+            mirrored_run: AtomicU64::new(0),
         }
     }
 }

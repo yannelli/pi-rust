@@ -8,7 +8,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use pi_ai::{AssistantMessage, ContentBlock};
+use pi_ai::ContentBlock;
 use pi_tui::{ComponentRef, Container, EditorOptions, ProcessTerminal, TerminalRef, Tui, component, ui_loop};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
@@ -66,7 +66,6 @@ pub(super) struct ModeState {
     pub startup_notices_shown: bool,
     pub last_status: Option<LastStatus>,
     pub streaming_component: Option<Rc<RefCell<AssistantMessageComponent>>>,
-    pub streaming_message: Option<AssistantMessage>,
     pub pending_tools: Vec<(String, Rc<RefCell<ToolExecutionComponent>>)>,
     pub boundary_rendered_entries: HashSet<String>,
     pub tool_output_expanded: bool,
@@ -107,7 +106,6 @@ impl ModeState {
             startup_notices_shown: false,
             last_status: None,
             streaming_component: None,
-            streaming_message: None,
             pending_tools: Vec::new(),
             boundary_rendered_entries: HashSet::new(),
             tool_output_expanded: false,

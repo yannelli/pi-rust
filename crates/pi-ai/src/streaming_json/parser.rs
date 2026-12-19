@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 
 use super::scalars::{is_delimiter, scalar_value, simple_escape};
 use super::{JsonChange, JsonPath, PathSegment, append_at, set_at, set_item};
-use pending::Overlay;
+pub(crate) use pending::{Overlay, Pending, hide, show};
 
 mod pending;
 
@@ -123,6 +123,19 @@ impl StreamingJsonParser {
             self.show_pending_scalar();
         }
         self.value.as_ref()
+    }
+
+    /// [`append`](Self::append), then show the unterminated scalar as [`snapshot`](Self::snapshot)
+    /// does. Returns the changes and the scalar shown, for copies that follow the same pieces.
+    pub(crate) fn append_showing(&mut self, text: &str) -> (Vec<JsonChange>, Option<Pending>) {
+        let changes = self.append(text).to_vec();
+        self.shown = true;
+        (changes, self.show_pending_scalar())
+    }
+
+    /// Where the last snapshot shows the unterminated scalar.
+    pub(crate) fn overlay(&self) -> Option<Overlay> {
+        self.overlay.clone()
     }
 
     /// Read string bytes from `start` until the string ends or the text does; returns the next index.

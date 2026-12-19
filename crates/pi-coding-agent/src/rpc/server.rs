@@ -106,7 +106,7 @@ impl RpcServer {
                 if !event.is_json_event() {
                     return;
                 }
-                output.send(&event.to_json());
+                output.send_line(event.to_json_line());
                 if matches!(event, AgentSessionEvent::AgentSettled { .. }) {
                     shutdown.check();
                 }

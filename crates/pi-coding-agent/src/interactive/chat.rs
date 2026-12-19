@@ -460,7 +460,6 @@ impl InteractiveMode {
             let mut state = self.state.borrow_mut();
             state.compaction_queue.clear();
             state.streaming_component = None;
-            state.streaming_message = None;
             state.pending_tools.clear();
             state.last_status = None;
         }

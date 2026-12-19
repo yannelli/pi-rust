@@ -243,9 +243,8 @@ pub(crate) fn sync(runner: &ExtensionRunner, op: &str, args: &Args) -> Result<Ho
         }
         "mcp.list" => runner.mcp_servers_json(),
         "stream.event" => {
-            let sender = lock(&runner.sinks).get(&args.u64(0)).cloned();
-            if let (Some(sender), Some(event)) = (sender, super::convert::event_from_json(&args.json(1))) {
-                sender.push(event);
+            if let Some(sink) = lock(&runner.sinks).get_mut(&args.u64(0)) {
+                sink.push(&args.json(1));
             }
             Value::Null
         }

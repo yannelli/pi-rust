@@ -14,7 +14,9 @@ use crate::registry::{ApiProvider, CacheRetention, StreamOptions};
 use crate::request::{apply_payload_hook, build_headers};
 use crate::retry::ProviderRequestError;
 use crate::simple_options::provider_env_value;
-use crate::stream::{AssistantMessageEvent, AssistantMessageEventStream, EventSender, event_channel};
+use crate::stream::{
+    AssistantMessageEvent, AssistantMessageEventStream, DeltaEvents, EventSender, Partial, event_channel,
+};
 use crate::streaming_json::ToolCallArgumentsStream;
 use crate::transcript::normalize_context;
 use crate::types::{
@@ -133,7 +135,7 @@ async fn run(
         let wire: Value =
             serde_json::from_str(data).map_err(|error| (format!("Invalid pi-messages event: {error}"), Vec::new()))?;
         check_content_index(&wire, converter.partial.content.len()).map_err(|error| (error, Vec::new()))?;
-        if let Some(event) = converter.convert(&wire) {
+        if let Some(event) = converter.convert(&wire, sender) {
             let terminal = event.final_message().is_some();
             sender.push(event);
             if terminal {
@@ -205,11 +207,13 @@ struct Converter {
     partial: AssistantMessage,
     /// Argument streams of open tool calls by content index, kept off the content blocks.
     tool_arguments: std::collections::HashMap<usize, ToolCallArgumentsStream>,
+    /// Deltas go out without copying the message; other events start over.
+    deltas: DeltaEvents,
 }
 
 impl Converter {
     fn new(model: &Model) -> Self {
-        Self { partial: AssistantMessage::empty(model), tool_arguments: Default::default() }
+        Self { partial: AssistantMessage::empty(model), tool_arguments: Default::default(), deltas: DeltaEvents::new() }
     }
 
     /// The block at `index`, padding with empty text blocks for indices the wire skipped.
@@ -235,10 +239,34 @@ impl Converter {
         }
     }
 
-    fn convert(&mut self, event: &Value) -> Option<AssistantMessageEvent> {
+    /// The event for `event`; deltas go out through `sender` here instead.
+    fn convert(&mut self, event: &Value, sender: &EventSender) -> Option<AssistantMessageEvent> {
         let content_index = event["contentIndex"].as_u64().unwrap_or_default() as usize;
         let text = |key: &str| event[key].as_str().unwrap_or_default().to_string();
         let kind = event["type"].as_str()?;
+        let delta = event["delta"].as_str().unwrap_or_default();
+        let Self { partial, tool_arguments, deltas } = self;
+        let sent = match kind {
+            "text_delta" => deltas.text(partial, sender, content_index, delta),
+            "thinking_delta" => deltas.thinking(partial, sender, content_index, delta),
+            "toolcall_delta" => {
+                let is_call = matches!(partial.content.get(content_index), Some(ContentBlock::ToolCall(_)));
+                is_call
+                    && deltas.tool_arguments(
+                        partial,
+                        sender,
+                        content_index,
+                        tool_arguments.entry(content_index).or_default(),
+                        delta,
+                    )
+            }
+            _ => false,
+        };
+        if sent {
+            return None;
+        }
+        // Other events change blocks; a delta into a block of another kind keeps upstream's handling.
+        deltas.reset();
         match kind {
             "done" | "error" => {
                 let reason = serde_json::from_value(event["reason"].clone()).unwrap_or(StopReason::Error);
@@ -288,13 +316,13 @@ impl Converter {
                 self.tool_arguments.remove(&content_index);
                 let tool_call: ToolCall = serde_json::from_value(event["toolCall"].clone()).unwrap_or_default();
                 *self.slot(content_index) = ContentBlock::ToolCall(tool_call.clone());
-                let partial = self.partial.clone();
+                let partial = self.partial.clone().into();
                 return Some(AssistantMessageEvent::ToolcallEnd { content_index, tool_call, partial });
             }
             "start" => {}
             _ => return None,
         }
-        let partial = self.partial.clone();
+        let partial = Partial::new(self.partial.clone());
         Some(match kind {
             "start" => AssistantMessageEvent::Start { partial },
             "text_start" => AssistantMessageEvent::TextStart { content_index, partial },
