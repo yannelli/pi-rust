@@ -45,6 +45,8 @@ export { uuidv7 } from "../pi-ai/src/utils/uuid.ts";
 export * from "../pi-ai/src/utils/validation.ts";
 export * from "../pi-ai/src/utils/version.ts";
 
+export const CACHE_WARMING_MAX_IDLE_AGE_MS = 30 * 60_000;
+
 /** API providers registered from JavaScript (`registerApiProvider`), by API id. */
 export const apiProviders = new Map();
 

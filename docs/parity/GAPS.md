@@ -50,6 +50,8 @@ These commits are older than the synced commit, so the report no longer lists th
 
 ## Extension runtime (pi-js)
 
+QuickJS implements `Intl.ListFormat` with English (`en`, `en-US`) list patterns. The Node backend uses the locales available in the installed Node runtime.
+
 QuickJS handles these DNS record queries locally, including when an extension calls `setServers()`. Names under `localhost` resolve to loopback. Loopback PTR queries return `localhost`, or the hosts-file aliases when the system checks that file first. The `onion` and `invalid` zones return `ENOTFOUND`. These rules apply after decoding DNS labels. A hostname that fails IDNA conversion returns `EBADNAME`. The root name `.` remains valid.
 
 QuickJS accepts messages marked as DNS responses and ignores UDP datagrams that lack the pending query's transaction ID. A malformed reply with the matching ID returns `EBADRESP`. QuickJS keeps an empty system server list when discovery finds none. A query that requires a server then returns `UNKNOWN_ARES_ERROR`.

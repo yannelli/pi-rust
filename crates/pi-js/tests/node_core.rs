@@ -129,6 +129,46 @@ async fn util_mime_type_parses_like_node() {
     assert_same_keys(&actual, &expected);
 }
 
+const LIST_FORMAT_SCRIPT: &str = r#"
+const tools = ["Read", "Bash", "Write"];
+const list = new Intl.ListFormat("en", { type: "conjunction" });
+const error = (fn) => { try { return fn(); } catch (e) { return String(e); } };
+return {
+  options: list.resolvedOptions(),
+  lists: [list.format(), list.format(["Read"]), list.format(tools.slice(0, 2)), list.format(new Set(tools))],
+  parts: list.formatToParts(tools),
+  styles: ["conjunction", "disjunction", "unit"].map(type =>
+    ["long", "short", "narrow"].map(style => new Intl.ListFormat("en-US", { type, style }).format(tools))),
+  errors: [error(() => list.format(["Read", 1])), error(() => new Intl.ListFormat("en", { style: "wide" }))],
+};
+"#;
+
+#[tokio::test]
+async fn english_list_format_matches_node() {
+    let (_dir, root) = tempdir();
+    let (runtime, _capture) = runtime(&root);
+    let actual = run_cjs(&runtime, &root, LIST_FORMAT_SCRIPT).await;
+    let expected = serde_json::json!({
+        "options": { "locale": "en", "type": "conjunction", "style": "long" },
+        "lists": ["", "Read", "Read and Bash", "Read, Bash, and Write"],
+        "parts": [
+            { "type": "element", "value": "Read" }, { "type": "literal", "value": ", " },
+            { "type": "element", "value": "Bash" }, { "type": "literal", "value": ", and " },
+            { "type": "element", "value": "Write" }
+        ],
+        "styles": [
+            ["Read, Bash, and Write", "Read, Bash, & Write", "Read, Bash, Write"],
+            ["Read, Bash, or Write", "Read, Bash, or Write", "Read, Bash, or Write"],
+            ["Read, Bash, Write", "Read, Bash, Write", "Read Bash Write"]
+        ],
+        "errors": [
+            "TypeError: Iterable yielded 1 which is not a string",
+            "RangeError: Value wide out of range for Intl.ListFormat options property style"
+        ],
+    });
+    assert_eq!(actual, expected);
+}
+
 const LOCALE_SCRIPT: &str = r##"
 const format = Number.prototype.toLocaleString;
 const error = (fn) => { try { return fn(); } catch (e) { return `${e.constructor.name}: ${e.message}`; } };

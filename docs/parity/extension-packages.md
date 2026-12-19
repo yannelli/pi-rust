@@ -20,16 +20,18 @@ Before this audit, 50 of the 70 packages behaved as in upstream pi. These change
 | pi-deferred-context-engine | Its `prepareLoadout` hook could not read the tools: errors at startup and a deadlock on the JavaScript thread. | Run the hooks before each request, outside the session locks. |
 | pi-provider-litellm | `VERSION` was the pi-rust version, so its upstream version check failed. | Report the upstream parity version; add `PI_RUST_VERSION`. |
 
-Now 59 of 70 behave as in upstream pi. The other 11:
+In that audit, 59 of 70 behaved as in upstream pi. The other 11:
 
 | Package | Difference |
 | --- | --- |
 | pi-deltabox, @ff-labs/pi-fff, @onkernel/browser-loop | They load native addons (`process.dlopen`, `ffi-rs`, `sharp`). Use `--extension-runtime auto` or `node`. |
-| pi-context-view | It imports the cache warming exports of `@earendil-works/pi-ai`, ported on the `parity/lane-ai` branch. |
+| pi-context-view | It needed `CACHE_WARMING_MAX_IDLE_AGE_MS` from `@earendil-works/pi-ai`. The SDK now exports the same 30-minute limit as the Rust cache warmer. |
 | @explyt/ai-agent | It fails on upstream pi too: it imports `@earendil-works/pi-ai` subpaths that the package does not export. On pi-rust it also needs `module.stripTypeScriptTypes`. |
-| billion-context, pi-harness-runtime | pi-js prints the `node:sqlite` and `punycode` warnings of Node 22. Upstream ran on Node 24, which does not print them. |
+| billion-context, pi-harness-runtime | pi-js printed the Node 22 `node:sqlite` and `punycode` warnings. Since [#397](https://github.com/yannelli/pi-rust/pull/397), the extension host silences process warnings as upstream does. |
 | pi-mcp-adapter, pi-mcp-extension, gentle-pi | They replace the built-in `/mcp` or `codemode`. The warning has different words, and `pi.getCommands()` lists the built-in `/mcp` only in upstream. |
 | @plannotator/pi-extension | It warns about the Node version, which is `v22.12.0` in pi-js. |
+
+In a follow-up check for [#395](https://github.com/yannelli/pi-rust/issues/395), `pi-context-view` 0.10.0 and `pi-claude-marketplace` 0.24.0 loaded together on QuickJS and Node. RPC `get_commands` listed `/context` and `/claude:plugin` with their npm packages as the source. Marketplace uses `Intl.ListFormat` to list tool names.
 
 ### Repeat the comparison
 

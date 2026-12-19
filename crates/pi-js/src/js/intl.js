@@ -1,5 +1,5 @@
 // Intl: the subset extensions and pi-tui use. Segmenter follows Unicode segmentation (UAX #29);
-// NumberFormat, DateTimeFormat, PluralRules, and Collator implement en-US behavior only.
+// formatters, PluralRules, and Collator implement en-US behavior only.
 const encoding = native.encoding;
 const WORD_LIKE = /[\p{L}\p{N}]/u;
 
@@ -48,6 +48,65 @@ class Segmenter {
   }
   static supportedLocalesOf() {
     return ["en-US"];
+  }
+}
+
+class ListFormat {
+  #locale;
+  #type;
+  #style;
+  constructor(locales = [], options = {}) {
+    this.#locale = ListFormat.supportedLocalesOf(locales)[0] ?? "en-US";
+    if (Object(options) !== options) throw new TypeError("invalid_argument");
+    const option = (key, values) => {
+      const value = options[key];
+      if (value === undefined) return values[0];
+      const text = String(value);
+      if (!values.includes(text)) {
+        throw new RangeError(`Value ${text} out of range for Intl.ListFormat options property ${key}`);
+      }
+      return text;
+    };
+    option("localeMatcher", ["best fit", "lookup"]);
+    this.#type = option("type", ["conjunction", "disjunction", "unit"]);
+    this.#style = option("style", ["long", "short", "narrow"]);
+  }
+  format(list) {
+    return this.formatToParts(list).map((part) => part.value).join("");
+  }
+  formatToParts(list = []) {
+    const items = [];
+    for (const item of list) {
+      if (typeof item !== "string") throw new TypeError(`Iterable yielded ${item} which is not a string`);
+      items.push(item);
+    }
+    const separator = this.#type === "unit" && this.#style === "narrow" ? " " : ", ";
+    let word;
+    if (this.#type === "disjunction") word = "or";
+    if (this.#type === "conjunction" && this.#style !== "narrow") word = this.#style === "short" ? "&" : "and";
+    const parts = [];
+    for (let i = 0; i < items.length; i++) {
+      if (i > 0) {
+        let value = separator;
+        if (word && i === items.length - 1) value = (i > 1 ? ", " : " ") + word + " ";
+        const last = parts.at(-1);
+        if (last?.type === "literal") last.value += value;
+        else parts.push({ type: "literal", value });
+      }
+      if (items[i]) parts.push({ type: "element", value: items[i] });
+    }
+    return parts;
+  }
+  resolvedOptions() {
+    return { locale: this.#locale, type: this.#type, style: this.#style };
+  }
+  static supportedLocalesOf(locales = []) {
+    const supported = new Set();
+    for (const locale of [].concat(locales)) {
+      const tag = String(locale).toLowerCase();
+      if (tag === "en" || tag === "en-us") supported.add(tag === "en" ? "en" : "en-US");
+    }
+    return [...supported];
   }
 }
 
@@ -174,6 +233,7 @@ class Collator {
 
 module.exports = {
   Segmenter,
+  ListFormat,
   NumberFormat,
   DateTimeFormat,
   PluralRules,
