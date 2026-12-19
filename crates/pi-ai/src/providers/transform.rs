@@ -306,6 +306,101 @@ mod tests {
         assert!(matches!(transformed_messages(&messages, &model, &normalize), Cow::Owned(_)));
     }
 
+    /// Every transcript of up to 4 messages built from these shapes: the fast path may only
+    /// borrow a history that `transform_messages` would return unchanged.
+    #[test]
+    fn borrowed_transcripts_always_match_the_full_transform() {
+        fn reply(content: Vec<ContentBlock>, model: &str, stop_reason: StopReason) -> Message {
+            Message::Assistant(AssistantMessage {
+                content,
+                api: "api".into(),
+                provider: "provider".into(),
+                model: model.into(),
+                stop_reason,
+                ..Default::default()
+            })
+        }
+        fn call(id: &str) -> ContentBlock {
+            ContentBlock::ToolCall(ToolCall {
+                id: id.into(),
+                name: "read".into(),
+                thought_signature: Some("sig".into()),
+                ..Default::default()
+            })
+        }
+        fn result(id: &str, content: ContentBlock) -> Message {
+            Message::ToolResult(ToolResultMessage {
+                tool_call_id: id.into(),
+                content: vec![content],
+                ..Default::default()
+            })
+        }
+        let image = || ContentBlock::Image { data: "a".into(), mime_type: "image/png".into() };
+        let thinking = |text: &str, signature: Option<&str>| ContentBlock::Thinking {
+            thinking: text.into(),
+            thinking_signature: signature.map(Into::into),
+            redacted: false,
+        };
+        let shapes = [
+            Message::user("hi"),
+            Message::User(crate::types::UserMessage {
+                content: UserContent::Blocks(vec![ContentBlock::text("look"), image()]),
+                timestamp: 1,
+            }),
+            system("update"),
+            reply(vec![ContentBlock::text("done")], "m", StopReason::Stop),
+            reply(vec![call("c1")], "m", StopReason::ToolUse),
+            reply(vec![call("c1"), call("c2")], "m", StopReason::ToolUse),
+            reply(vec![ContentBlock::text("partial"), call("c1")], "m", StopReason::Length),
+            result("c1", ContentBlock::text("ok")),
+            result("c2", ContentBlock::text("ok")),
+            result("c1", image()),
+            result("orphan", ContentBlock::text("ok")),
+            result("c1|x", ContentBlock::text("ok")),
+            reply(vec![thinking("plan", Some("sig")), call("c1")], "m", StopReason::ToolUse),
+            reply(vec![thinking(" ", None), ContentBlock::text("done")], "m", StopReason::Stop),
+            reply(vec![ContentBlock::text("done"), call("c1|x")], "other", StopReason::ToolUse),
+            reply(vec![call("c1")], "m", StopReason::Aborted),
+            reply(vec![ContentBlock::text("oops")], "m", StopReason::Error),
+            Message::Custom(crate::types::CustomMessage::new("bashExecution", Default::default())),
+        ];
+        let normalize = |id: &str, _: &AssistantMessage| id.replace('|', "_");
+        for input in [vec![], vec!["text".to_string(), "image".to_string()]] {
+            let model =
+                Model { provider: "provider".into(), api: "api".into(), id: "m".into(), input, ..Default::default() };
+            let (mut borrowed, mut owned) = (0, 0);
+            let mut indices = Vec::new();
+            loop {
+                let messages: Vec<Message> = indices.iter().map(|&i: &usize| shapes[i].clone()).collect();
+                if let Cow::Borrowed(history) = transformed_messages(&messages, &model, &normalize) {
+                    assert_eq!(history, transform_messages(&messages, &model, &normalize), "{messages:#?}");
+                    borrowed += 1;
+                } else {
+                    owned += 1;
+                }
+                // Next sequence in shortlex order; stop after the last one of length 4.
+                let mut position = indices.len();
+                loop {
+                    if position == 0 {
+                        indices.insert(0, 0);
+                        break;
+                    }
+                    position -= 1;
+                    indices[position] += 1;
+                    if indices[position] < shapes.len() {
+                        break;
+                    }
+                    indices[position] = 0;
+                }
+                if indices.len() > 4 {
+                    break;
+                }
+            }
+            // Both paths ran on a real share of the inputs.
+            assert!(borrowed > 1_000 && owned > 1_000, "borrowed {borrowed}, owned {owned}");
+        }
+    }
+
     #[test]
     fn adds_missing_tool_results_and_drops_failed_turns() {
         let model = crate::providers::faux::FauxProvider::model();
