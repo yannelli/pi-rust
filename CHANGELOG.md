@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.67] - 2026-12-18
+
+### Changed
+
+- **read:** bound local text scans while preserving full-file metadata ([3ea9242](https://github.com/yannelli/pi-rust/commit/3ea9242ed2f7129e04eca706772740b0207c8c12))
+
 ## [0.12.66] - 2026-12-18
 
 ### Changed
