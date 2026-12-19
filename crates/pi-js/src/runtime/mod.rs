@@ -292,9 +292,15 @@ fn thread_main(
 }
 
 /// Whether stdin is a terminal, decided once per process: pi never rebinds fd 0 after startup, so
-/// the answer is fixed for the life of the process. On Windows, probing a piped stdin waits while
-/// another thread blocks reading it (the RPC reader), so the probe must not run lazily.
-pub(crate) fn stdin_is_tty() -> bool {
+/// the answer is fixed for the life of the process.
+///
+/// Hosts should fill this before starting any stdin reader. On Windows, std's fallback for pipes
+/// queries the pipe name with `GetFileInformationByHandleEx`, and that query waits while another
+/// thread blocks reading the same pipe. The ACP and RPC readers hold stdin exactly that way while
+/// extensions load, so a probe there deadlocks every piped-stdin client (Emacs agent-shell,
+/// Node.js, ...). The pi binary fills the cache from `main` before either reader starts, which
+/// also keeps MSYS and Cygwin PTY detection working.
+pub fn stdin_is_tty() -> bool {
     static STDIN_IS_TTY: OnceLock<bool> = OnceLock::new();
     *STDIN_IS_TTY.get_or_init(|| std::io::stdin().is_terminal())
 }
