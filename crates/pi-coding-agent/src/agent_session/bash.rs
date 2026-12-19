@@ -3,10 +3,10 @@
 //! the full output. Results become `bashExecution` messages.
 
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::LazyLock;
 use std::time::Duration;
 
+use pi_durable::env::local::{SessionChild, SessionCommand};
 use regex::Regex;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
@@ -128,7 +128,7 @@ fn spawn_reader(mut stream: impl AsyncRead + Unpin + Send + 'static, sender: mps
     });
 }
 
-async fn kill_process_tree(child: &mut tokio::process::Child) {
+async fn kill_process_tree(child: &mut SessionChild) {
     #[cfg(unix)]
     if let Some(pid) = child.id() {
         crate::signals::kill_process_tree(pid);
@@ -187,7 +187,7 @@ pub async fn execute_bash_command(
 ) -> anyhow::Result<BashResult> {
     let config = crate::tools::bash_shell_config(shell_path)?;
     let from_stdin = config.transport == crate::tools::CommandTransport::Stdin;
-    let mut process = tokio::process::Command::new(&config.shell);
+    let mut process = SessionCommand::new(&config.shell);
     for name in SESSION_VARIABLES {
         process.env_remove(name);
     }
@@ -195,15 +195,7 @@ pub async fn execute_bash_command(
     if !from_stdin {
         process.arg(command);
     }
-    process
-        .current_dir(cwd)
-        .envs(pi_ai::env::child_process_env())
-        .stdin(if from_stdin { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    #[cfg(unix)]
-    pi_durable::env::local::run_in_new_session(&mut process);
+    process.current_dir(cwd).envs(pi_ai::env::child_process_env()).piped_stdin(from_stdin).kill_on_drop(true);
     let mut child = process.spawn().map_err(|error| anyhow::anyhow!("Failed to start shell: {error}"))?;
     let _tracked = crate::signals::DetachedChildGuard::new(child.id());
     if let Some(mut stdin) = child.stdin.take() {

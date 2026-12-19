@@ -5,6 +5,7 @@ mod fs;
 mod paths;
 mod process;
 mod readers;
+mod session;
 mod shell;
 mod spill;
 mod watch;
@@ -15,6 +16,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 #[cfg(unix)]
 pub use process::run_in_new_session;
+pub use session::{ChildInput, ChildOutput, SessionChild, SessionCommand};
 pub use watch::LocalFileWatcher;
 
 /// How a `LocalExecutionEnv` watches.
