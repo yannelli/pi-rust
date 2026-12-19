@@ -643,7 +643,28 @@ async fn start(raw: Vec<String>) -> anyhow::Result<i32> {
 /// only 1 MiB, which deep debug-build futures overflow.
 const STACK_SIZE: usize = 8 * 1024 * 1024;
 
+/// Grow the file descriptor table while this process still has one thread. Linux grows the full
+/// table of a process with several threads only after an RCU grace period, so the thread that
+/// opens the 65th, 129th, ... descriptor (the pipes of parallel tool processes, sockets) stalls
+/// for tens of milliseconds. Grown now, to 1024 slots or the soft limit, it costs microseconds and
+/// a few KiB. Closing the probe keeps the table's size.
+#[cfg(target_os = "linux")]
+fn reserve_descriptor_table() {
+    const SLOTS: u64 = 1024;
+    let limit = rustix::process::getrlimit(rustix::process::Resource::Nofile).current.unwrap_or(SLOTS);
+    let Ok(highest) = i32::try_from(limit.min(SLOTS).saturating_sub(1)) else { return };
+    if highest < 64 {
+        return;
+    }
+    if let Ok(null) = std::fs::File::open("/dev/null") {
+        // The lowest free descriptor at or above `highest`, which grows the table to hold it.
+        drop(rustix::io::fcntl_dupfd_cloexec(&null, highest));
+    }
+}
+
 fn main() {
+    #[cfg(target_os = "linux")]
+    reserve_descriptor_table();
     // child_process.fork in an extension starts this binary to run a script like node.
     if let Some(code) = pi_js::runner::child_main() {
         std::process::exit(code);
@@ -675,6 +696,23 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn reserving_grows_the_descriptor_table_and_leaves_no_descriptor_open() {
+        let open = || std::fs::read_dir("/proc/self/fd").unwrap().count();
+        let slots = || {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap();
+            let line = status.lines().find_map(|line| line.strip_prefix("FDSize:")).unwrap();
+            line.trim().parse::<u64>().unwrap()
+        };
+        let before = open();
+        reserve_descriptor_table();
+        let limit = rustix::process::getrlimit(rustix::process::Resource::Nofile).current.unwrap_or(1024);
+        assert!(slots() >= limit.min(1024), "{} slots", slots());
+        // Other tests' threads may open descriptors meanwhile; a leak would show as two more.
+        assert!(open() < before + 2);
+    }
 
     #[test]
     fn reports_a_deleted_startup_directory() {
