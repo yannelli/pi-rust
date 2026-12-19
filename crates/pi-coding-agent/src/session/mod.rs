@@ -517,6 +517,22 @@ impl SessionManager {
         context::context_of_path(self.get_branch(None))
     }
 
+    /// Whether `messages`, as the session would store them, are the finalized model context for
+    /// the current leaf. A stored message went through JSON, which reads a `null` option as
+    /// absent. A check for tests and debug builds: it copies every message.
+    pub(crate) fn session_context_is(&self, messages: &[pi_ai::Message]) -> bool {
+        let stored = |message: &pi_ai::Message| {
+            serde_json::to_value(message).ok().and_then(|value| entry::parse_message_lenient(&value))
+        };
+        let projection = self.build_shared_projection();
+        let mut expected = messages.iter().map(stored);
+        projection
+            .iter()
+            .flat_map(context::shared_messages)
+            .all(|message| expected.next() == Some(Some(message.clone())))
+            && expected.next().is_none()
+    }
+
     /// Alias of [`Self::build_session_context`].
     pub fn context(&self) -> SessionContext {
         self.build_session_context()
@@ -558,5 +574,33 @@ mod trial_tests {
         let kept = manager.append_custom_entry("kept", None).unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains(&kept) && !text.contains(&drafted), "later entries are written as before");
+    }
+
+    #[test]
+    fn compares_messages_with_the_context_in_place() {
+        let mut manager = SessionManager::in_memory(Path::new("/tmp"));
+        let mut assistant = pi_ai::AssistantMessage::default();
+        assistant.content.push(pi_ai::ContentBlock::Text { text: "hi".into(), text_signature: None });
+        let mut loop_messages = vec![user("hello"), Message::Assistant(assistant)];
+        for message in &loop_messages {
+            manager.append_message(message).unwrap();
+        }
+        assert!(manager.session_context_is(&loop_messages));
+        assert_eq!(manager.build_session_context().messages, loop_messages);
+        // A missing, extra, or different message, or a message the projection adds, differs.
+        assert!(!manager.session_context_is(&loop_messages[..1]));
+        assert!(!manager.session_context_is(&[loop_messages.clone(), vec![user("more")]].concat()));
+        assert!(!manager.session_context_is(&[user("hello"), user("hi")]));
+        let id =
+            manager.append_custom_message_entry("note", UserContent::Text("noted".into()), Some(true), None).unwrap();
+        assert!(!manager.session_context_is(&loop_messages));
+        loop_messages = manager.build_session_context().messages;
+        assert!(manager.session_context_is(&loop_messages));
+        // So does an edit of an earlier entry.
+        let first = manager.entries()[0].id().to_string();
+        manager.append_context_edit(&first, None).unwrap();
+        assert!(!manager.session_context_is(&loop_messages));
+        assert!(manager.session_context_is(&manager.build_session_context().messages));
+        assert!(manager.get_entry(&id).is_some());
     }
 }
