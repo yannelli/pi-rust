@@ -173,7 +173,8 @@ impl FooterComponent {
         {
             let manager = session.session_manager();
             for entry in manager.entries() {
-                match entry.data() {
+                let Some(data) = entry.metadata_view() else { continue };
+                match data {
                     EntryData::Usage(usage) => totals.add(&usage.usage),
                     EntryData::Message(Message::Assistant(assistant)) => {
                         let usage = &assistant.usage;
