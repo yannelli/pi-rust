@@ -69,3 +69,16 @@ fn selection_materializes_only_the_kept_tool_results() {
     assert!(cached(&m, "off") && !cached(&m, "pre"));
     assert_eq!(m.to_jsonl(), saved);
 }
+
+#[test]
+fn branch_model_search_skips_cold_results_on_both_sides_of_the_response() {
+    let before = Entry::from_loaded(tool("before", None));
+    let after = Entry::from_loaded(tool("after", None));
+    let assistant = Entry::from_raw(object(
+        json!({"type":"message", "message": {"role":"assistant", "api":"faux", "provider":"physical", "model":"small", "timestamp":2,"content":[]}}),
+    ));
+    let change = Entry::from_raw(object(json!({"type":"model_change","provider":"router","modelId":"missing"})));
+    let selected = crate::virtual_models::get_branch_selection(&[&change, &before, &assistant, &after], &|_, _| None);
+    assert_eq!(selected, Some(("physical".into(), "small".into())));
+    assert!(before.metadata_view().is_none() && after.metadata_view().is_none());
+}
