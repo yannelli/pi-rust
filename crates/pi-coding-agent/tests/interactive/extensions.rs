@@ -415,3 +415,77 @@ export default function (pi) {
     })
     .await;
 }
+
+const SIDE_PANEL: &str = r#"import { Text } from "@earendil-works/pi-tui";
+export default function (pi) {
+    pi.on("session_start", (_event, ctx) => {
+        ctx.ui.setSidePanel((_tui, _theme) => new Text("SIDE-PANEL", 1, 0));
+        ctx.ui.setBottomBar((_tui, _theme) => new Text("BOTTOM-BAR", 1, 0));
+    });
+    pi.registerCommand("clear-slots", {
+        description: "Clear both layout slots",
+        handler: async (_args, ctx) => {
+            ctx.ui.setSidePanel(undefined);
+            ctx.ui.setBottomBar(undefined);
+        },
+    });
+}
+"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn side_panel_and_bottom_bar_appear_in_fullscreen_mode() {
+    local(async {
+        let ui = start(Options {
+            files: vec![(".pi/extensions/slots.ts", SIDE_PANEL)],
+            tui_mode: pi_coding_agent::settings::schema::TuiMode::Fullscreen,
+            ..Options::default()
+        })
+        .await;
+        ui.wait_for("SIDE-PANEL").await;
+        ui.wait_for("BOTTOM-BAR").await;
+        let screen = ui.screen();
+        // The bottom bar must appear below the side panel row in the rendered output.
+        let rows: Vec<&str> = screen.lines().collect();
+        let row = |text: &str| rows.iter().position(|line| line.contains(text));
+        let panel_row = row("SIDE-PANEL").expect("SIDE-PANEL visible");
+        let bar_row = row("BOTTOM-BAR").expect("BOTTOM-BAR visible");
+        assert!(bar_row > panel_row, "bottom bar must be below the side panel: {screen}");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn side_panel_and_bottom_bar_clear_when_unset() {
+    local(async {
+        let ui = start(Options {
+            files: vec![(".pi/extensions/slots.ts", SIDE_PANEL)],
+            tui_mode: pi_coding_agent::settings::schema::TuiMode::Fullscreen,
+            ..Options::default()
+        })
+        .await;
+        ui.wait_for("SIDE-PANEL").await;
+        ui.submit("/clear-slots").await;
+        ui.wait_until("slots cleared", |ui| !ui.screen().contains("SIDE-PANEL") && !ui.screen().contains("BOTTOM-BAR"))
+            .await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn side_panel_and_bottom_bar_absent_in_regular_mode() {
+    local(async {
+        // In regular mode the slots are built but their containers stay empty.
+        let ui = start(Options {
+            files: vec![(".pi/extensions/slots.ts", SIDE_PANEL)],
+            tui_mode: pi_coding_agent::settings::schema::TuiMode::Regular,
+            ..Options::default()
+        })
+        .await;
+        // Wait long enough that the extension session_start has run.
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let screen = ui.screen();
+        assert!(!screen.contains("SIDE-PANEL"), "side panel must not appear in regular mode: {screen}");
+        assert!(!screen.contains("BOTTOM-BAR"), "bottom bar must not appear in regular mode: {screen}");
+    })
+    .await;
+}

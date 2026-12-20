@@ -24,6 +24,10 @@ pub enum ComponentKind {
     Header,
     /// `(tui, editorTheme, keybindings)`; the result is an editor component.
     Editor,
+    /// `(tui, theme)` — placed to the right of the transcript in fullscreen mode.
+    SidePanel,
+    /// `(tui, theme)` — placed below the transcript/status area in fullscreen mode.
+    BottomBar,
 }
 
 /// A component factory an extension handed to the UI. Building runs JavaScript.

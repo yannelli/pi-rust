@@ -285,6 +285,14 @@ pub trait ExtensionUi: Send + Sync {
     /// Replace (or restore with `None`) the input editor.
     fn set_editor_component(&self, _factory: Option<ComponentFactory>) {}
 
+    /// Set (or clear with `None`) a side panel to the right of the transcript (fullscreen only).
+    /// In regular mode the component is built but not shown; it is disposed when cleared.
+    fn set_side_panel(&self, _factory: Option<ComponentFactory>) {}
+
+    /// Set (or clear with `None`) a bottom bar below the transcript/status area (fullscreen only).
+    /// In regular mode the component is built but not shown; it is disposed when cleared.
+    fn set_bottom_bar(&self, _factory: Option<ComponentFactory>) {}
+
     /// Wrap the editor's autocomplete provider; the factory receives the current one.
     fn add_autocomplete_provider(&self, _factory: ComponentFactory) {}
 

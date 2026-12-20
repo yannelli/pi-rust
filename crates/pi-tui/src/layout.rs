@@ -227,11 +227,16 @@ fn layout_component(
                 })
                 .collect();
             let widths = allocate_stack_sizes(&entries, &intrinsic, Some(safe_width as usize), stack.gap);
-            let heights: Vec<i64> = entries
-                .iter()
-                .zip(&widths)
-                .map(|(entry, &w)| context.measure_height(&entry.component, (w as i64).max(1)))
-                .collect();
+            // Skip height measurement when Stretch - the heights are unused in that case.
+            let heights: Vec<i64> = if stack.align == StackAlign::Stretch {
+                vec![0; entries.len()]
+            } else {
+                entries
+                    .iter()
+                    .zip(&widths)
+                    .map(|(entry, &w)| context.measure_height(&entry.component, (w as i64).max(1)))
+                    .collect()
+            };
             let allocated = height.map_or_else(|| heights.iter().copied().max().unwrap_or(0), |h| h.max(0));
             let rect = LayoutRect { x, y, width: safe_width, height: allocated };
             let mut layout_box = leaf_box(component, rect, intersect(clip, rect));

@@ -133,7 +133,7 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
   - As in upstream pi, `getEntries()` and `getBranch()` of the extension's own session return the same entry objects on each call, and a message entry holds the message object that the `message_end` handlers received. The `context` of `turn_end` and `agent_before_settle` holds these objects too.
   - `getBranch()` follows the `parentId` that each entry had when it was read from the session. If an extension changes `parentId` on a returned entry, later paths in upstream pi follow the new value, but paths in pi-rust do not.
   - The other reads, such as `getEntry()` and `getLeafEntry()`, return new copies on each call. Changes to returned entries do not change the session.
-- The `tui` object of extension component factories has `mode`, but not `layoutRoot`, the fullscreen layout tree that upstream keeps private. Extensions that change that tree to place components beside the chat, such as the gentle-pi sidebar, cannot do it in pi-rust. See [Deferred work](docs/parity/GAPS.md#deferred-work).
+- The `tui` object of extension component factories has `mode`, but not `layoutRoot`, the fullscreen layout tree that upstream keeps private. Extensions can use `ctx.ui.setSidePanel()` and `ctx.ui.setBottomBar()` to place components beside the chat in fullscreen mode. See [Fullscreen layout slots](#fullscreen-layout-slots-pi-rust-extension).
 - The extension SDK still has gaps in child sessions, resource loading, and model runtimes.
   - A `DefaultResourceLoader` with extensions serves one child session for each `reload()`. Its factories run in the caller's extension host.
   - `SettingsManager` supports custom storage and queued writes, with limits on JSON values and live object references.
@@ -183,6 +183,10 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
 
   See [Settings](crates/pi-coding-agent/docs/settings.md#git-worktrees).
 - Extension and login `select` menus show at most 10 options, with a `(n/total)` counter, so the selected option stays visible. Short terminals show fewer options. Upstream pi shows all options.
+- Fullscreen layout slots ([#320](https://github.com/yannelli/pi-rust/issues/320)). In fullscreen mode, extensions can use `ctx.ui.setSidePanel()` and `ctx.ui.setBottomBar()` to place components beside the chat. The slots are built but not shown in regular mode.
+  - `setSidePanel(componentFactory)`: Places a component to the right of the transcript in fullscreen. The factory receives `(tui, theme)`, like `setFooter`.
+  - `setBottomBar(componentFactory)`: Places a component below the status bar in fullscreen. The factory receives `(tui, theme)`.
+  - Both methods accept `null` or `undefined` to clear the slot; the component is disposed.
 - An MCP server name in `mcp.json` or `pi.registerMcpServer` can have any characters except control characters and spaces at either end, for example `"Google Drive"` from a Claude Code plugin. In tool names and the server namespace, each character other than an ASCII letter, an ASCII digit, or `_` changes to one `_` for each UTF-16 unit (`😀` gives `__`), so `Google Drive` gives `mcp__Google_Drive`. pi rejects a server whose name gives the same namespace as an earlier server. `/mcp login`, `/mcp logout`, and `/mcp reconnect` use the rest of the line as the server name. Upstream pi accepts only letters, digits, `_`, and `-` in server names.
 
 ### Additions

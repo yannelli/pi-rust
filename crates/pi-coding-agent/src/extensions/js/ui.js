@@ -204,6 +204,8 @@ export function createUiContext(target, prompt) {
 		},
 		setFooter: (factory) => factoryCall("ui.setFooter", "footer", factory),
 		setHeader: (factory) => factoryCall("ui.setHeader", "header", factory),
+		setSidePanel: (factory) => factoryCall("ui.setSidePanel", "sidePanel", factory),
+		setBottomBar: (factory) => factoryCall("ui.setBottomBar", "bottomBar", factory),
 		setTitle: (title) => call("ui.setTitle", target, String(title)),
 		writeTerminal: (data, options) => call("ui.writeTerminal", target, String(data), options ?? null),
 		pasteToEditor: (text) => call("ui.pasteToEditor", target, String(text)),

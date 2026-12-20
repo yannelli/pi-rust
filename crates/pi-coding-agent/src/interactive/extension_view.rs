@@ -70,6 +70,10 @@ pub(super) struct ExtensionUiState {
     next_generation: u64,
     footer: Option<Mounted>,
     header: Option<Mounted>,
+    /// Side panel to the right of the transcript (fullscreen only).
+    side_panel: Option<Mounted>,
+    /// Bottom bar below the transcript/status area (fullscreen only).
+    bottom_bar: Option<Mounted>,
     pub editor: Option<SharedJs>,
     pub default_editor: Option<ComponentRef>,
     pub terminal_listener: Option<pi_tui::TuiListenerId>,
@@ -335,6 +339,38 @@ impl InteractiveMode {
         self.request_render();
     }
 
+    pub(super) fn set_extension_side_panel(&self, factory: Option<ComponentFactory>) {
+        if let Some(old) = self.extensions_state().side_panel.take() {
+            old.dispose();
+        }
+        self.ui.side_panel.borrow_mut().clear();
+        match factory {
+            Some(factory) => self.build_component("side_panel".into(), factory, |mode, js| {
+                let mounted = Mounted::js(js);
+                mode.ui.side_panel.borrow_mut().add_child(mounted.component.clone());
+                mode.extensions_state().side_panel = Some(mounted);
+            }),
+            None => drop(self.extensions_state().bump("side_panel")),
+        }
+        self.request_render();
+    }
+
+    pub(super) fn set_extension_bottom_bar(&self, factory: Option<ComponentFactory>) {
+        if let Some(old) = self.extensions_state().bottom_bar.take() {
+            old.dispose();
+        }
+        self.ui.bottom_bar.borrow_mut().clear();
+        match factory {
+            Some(factory) => self.build_component("bottom_bar".into(), factory, |mode, js| {
+                let mounted = Mounted::js(js);
+                mode.ui.bottom_bar.borrow_mut().add_child(mounted.component.clone());
+                mode.extensions_state().bottom_bar = Some(mounted);
+            }),
+            None => drop(self.extensions_state().bump("bottom_bar")),
+        }
+        self.request_render();
+    }
+
     pub(super) fn invalidate_extension_tool(&self, tool_call_id: &str) {
         let invalidate = self.state.borrow().extensions.tool_invalidators.get(tool_call_id).cloned();
         if let Some(invalidate) = invalidate {
@@ -351,6 +387,8 @@ impl InteractiveMode {
         self.set_extension_terminal_input(false);
         self.set_extension_footer(None);
         self.set_extension_header(None);
+        self.set_extension_side_panel(None);
+        self.set_extension_bottom_bar(None);
         let keys: Vec<String> = {
             let state = &self.state.borrow().extensions;
             state.widgets_above.iter().chain(&state.widgets_below).map(|(key, _)| key.clone()).collect()

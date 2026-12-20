@@ -172,6 +172,14 @@ pub(crate) fn sync(runner: &ExtensionRunner, name: &str, args: &Args) -> Result<
             ui.set_editor_component(factory(runner, target, &args.json(1), ComponentKind::Editor));
             Value::Null
         }
+        "setSidePanel" => {
+            ui.set_side_panel(factory(runner, target, &args.json(1), ComponentKind::SidePanel));
+            Value::Null
+        }
+        "setBottomBar" => {
+            ui.set_bottom_bar(factory(runner, target, &args.json(1), ComponentKind::BottomBar));
+            Value::Null
+        }
         "addAutocompleteProvider" => {
             if let Some(factory) = factory(runner, target, &args.json(1), ComponentKind::Widget) {
                 ui.add_autocomplete_provider(factory);
