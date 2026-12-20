@@ -100,6 +100,15 @@ pub(super) fn read_manager(manager: &SessionManager, method: &str, args: &Args) 
         }
         "getHeader" => serde_json::to_value(manager.header_raw()).unwrap_or(Value::Null),
         "getEntries" => manager.entries().iter().map(entry_json).collect(),
+        "findCustomMessageIds" => {
+            let custom_type = args.str(2)?;
+            let ids = args.json(3);
+            let ids = ids
+                .as_array()
+                .filter(|ids| ids.iter().all(Value::is_string))
+                .ok_or_else(|| JsError::type_error("Expected an array of string IDs"))?;
+            json!(manager.find_custom_message_ids(&custom_type, ids.iter().filter_map(Value::as_str)))
+        }
         "entriesSince" => entries_since(manager, args),
         "getTree" => tree_json(manager),
         "getSessionName" => json!(manager.session_name()),

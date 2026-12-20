@@ -188,6 +188,8 @@ async function piCall(state, { target, method, args = [] }) {
 	return toJson(await member.apply(object, args));
 }
 
+export const CUSTOM_MESSAGE_IDS = "session.findCustomMessageIds";
+
 const CTX_METHODS = new Set([
 	"ui.notify",
 	"ui.select",
@@ -208,6 +210,7 @@ const CTX_METHODS = new Set([
 	"ui.setFooter",
 	"ui.custom",
 	"session.getEntries",
+	CUSTOM_MESSAGE_IDS,
 	"session.getBranch",
 	"model.get",
 	"model.set",
@@ -270,6 +273,7 @@ export function hostMethods(state) {
 		"session.sendUserMessage": (p) => (pi.sendUserMessage(p.content, { deliverAs: p.deliverAs }), done()),
 		"session.appendEntry": (p) => (pi.appendEntry(p.customType, p.data), done()),
 		"session.getEntries": () => toJson(ctx().sessionManager.getEntries()),
+		[CUSTOM_MESSAGE_IDS]: (p) => ctx().sessionManager.findCustomMessageIds(p.customType ?? null, p.ids ?? null),
 		"event.context": (p) => {
 			const event = state.boundaryEvents.get(p.eventId);
 			if (!event) throw rpcError(-32602, `No turn_end or agent_before_settle event ${p.eventId} is in progress`);
