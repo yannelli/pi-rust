@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.71] - 2026-12-20
+
+### Fixed
+
+- **session:** keep tool results deferred during model and tool restoration ([7a7cbf9](https://github.com/yannelli/pi-rust/commit/7a7cbf9a3b94d3d77688c87cc87a9720b6e1f3ae))
+
 ## [0.12.70] - 2026-12-20
 
 ### Added
