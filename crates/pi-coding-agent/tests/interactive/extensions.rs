@@ -393,3 +393,25 @@ async fn context_breakdown_lists_the_parts_of_the_next_request() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn quiet_startup_still_shows_an_extension_header() {
+    const HEADER: &str = r#"import { Text } from "@earendil-works/pi-tui";
+export default function (pi) {
+	pi.on("session_start", (_event, ctx) => ctx.ui.setHeader(() => new Text("QUIET-HEADER", 1, 0)));
+	pi.registerCommand("restore-header", { handler: async (_args, ctx) => ctx.ui.setHeader(undefined) });
+}
+"#;
+    local(async {
+        let ui = start(Options {
+            settings: serde_json::json!({"quietStartup": true}),
+            files: vec![(".pi/extensions/header.ts", HEADER)],
+            ..Options::default()
+        })
+        .await;
+        ui.wait_for("QUIET-HEADER").await;
+        ui.submit("/restore-header").await;
+        ui.wait_until("header restored", |ui| !ui.screen().contains("QUIET-HEADER")).await;
+    })
+    .await;
+}
