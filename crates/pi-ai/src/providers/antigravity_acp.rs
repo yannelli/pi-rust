@@ -265,6 +265,10 @@ async fn drive(
                 return Ok(StopReason::ToolUse);
             }
             reply = &mut prompt => {
+                // The reader queues updates before the reply, but they can land after this select polled `incoming`.
+                while let Ok(event) = incoming.try_recv() {
+                    handle(out, runtime, &connection, event);
+                }
                 let reply = reply.map_err(|_| "Antigravity ACP prompt ended".to_string())?.map_err(rpc)?;
                 runtime.seen = total;
                 return finish(out, runtime, &reply, cost);

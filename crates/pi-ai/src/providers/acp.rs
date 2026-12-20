@@ -16,7 +16,7 @@ mod terminal;
 mod updates;
 
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -24,6 +24,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 pub use self::auth::{AuthMethod, TerminalLogin, auth_methods, auth_methods_of, authenticate};
+use self::connection::{Connection, Incoming};
 pub use self::host::{
     AcpHost, AgentCommand, AgentLaunch, Choice, FileChange, McpProxy, PermissionRequest, PlanEntry, PriorFile,
     ProxyTool, Selector, SessionInfo, agent, set_agents, set_host,
@@ -313,8 +314,7 @@ async fn drive(
             }
             () = grace => return Err(ABORTED.into()),
             event = incoming.recv() => match event {
-                Some(event) if event.id.is_some() => client::handle(&connection, &runtime.client, event, turn.clone()),
-                Some(event) => update(out, runtime, &mut transcript, &event.params),
+                Some(event) => dispatch(out, runtime, &connection, &mut transcript, event, &turn),
                 None => {
                     let reason = connection.closed_reason().unwrap_or_else(|| format!("{} exited", runtime.agent.name));
                     let stderr = runtime.process.stderr_tail();
@@ -322,6 +322,10 @@ async fn drive(
                 }
             },
             reply = &mut prompt => {
+                // The reader queues updates before the reply, but they can land after this select polled `incoming`.
+                while let Ok(event) = incoming.try_recv() {
+                    dispatch(out, runtime, &connection, &mut transcript, event, &turn);
+                }
                 transcript.flush_plan(out);
                 let reply = reply.map_err(|error| rpc(&runtime.agent.name, error))?;
                 let previous = runtime.cost_usd;
@@ -329,6 +333,21 @@ async fn drive(
                 return finish(out, &transcript, &reply, cost, previous);
             }
         }
+    }
+}
+
+/// An agent request goes to the client; a notification updates the reply.
+fn dispatch(
+    out: &mut MessageBuilder,
+    runtime: &mut Runtime,
+    connection: &Arc<Connection>,
+    transcript: &mut Transcript,
+    event: Incoming,
+    turn: &CancellationToken,
+) {
+    match event.id {
+        Some(_) => client::handle(connection, &runtime.client, event, turn.clone()),
+        None => update(out, runtime, transcript, &event.params),
     }
 }
 
