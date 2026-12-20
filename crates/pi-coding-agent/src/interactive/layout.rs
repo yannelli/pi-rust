@@ -17,6 +17,7 @@ use pi_tui::{
 };
 
 use super::components::fullscreen_chat::FullscreenChat;
+use super::components::slot_panel::SlotPanel;
 use super::mode::InteractiveMode;
 use crate::interactive_components::key_display_text;
 use crate::settings::SettingsManager;
@@ -36,8 +37,10 @@ pub(super) struct Layout {
     pub editor: Rc<RefCell<Container>>,
     pub widgets_below: Rc<RefCell<Container>>,
     pub footer: Rc<RefCell<Container>>,
-    /// Side panel slot: shown to the right of the transcript in fullscreen mode.
+    /// Side panel slot: extension children, shown to the right of the transcript in fullscreen.
     pub side_panel: Rc<RefCell<Container>>,
+    /// The side panel between the transcript and the extensions: draws them at the slot width.
+    pub side_panel_slot: Rc<RefCell<SlotPanel>>,
     /// Bottom bar slot: shown below the transcript/dock area in fullscreen mode.
     pub bottom_bar: Rc<RefCell<Container>>,
     /// Fullscreen layout: the transcript scroll view above the fixed input dock.
@@ -66,6 +69,7 @@ impl Layout {
         let (pending, status, footer) = (shared_container(), shared_container(), shared_container());
         let (widgets_above, widgets_below) = (shared_container(), shared_container());
         let side_panel = shared_container();
+        let side_panel_slot = Rc::new(RefCell::new(SlotPanel::new(side_panel.clone())));
         let bottom_bar = shared_container();
         let transcript = ScrollView::new(
             fullscreen.clone(),
@@ -110,7 +114,7 @@ impl Layout {
             ..Default::default()
         };
         let transcript_row = HStack::new(
-            vec![entry(component(transcript), transcript_options), entry(side_panel.clone(), side_panel_options)],
+            vec![entry(component(transcript), transcript_options), entry(side_panel_slot.clone(), side_panel_options)],
             StackOptions::default(),
         );
         // Transcript row grows to fill; dock and bottom bar are auto-sized.
@@ -155,6 +159,7 @@ impl Layout {
             widgets_below,
             footer,
             side_panel,
+            side_panel_slot,
             bottom_bar,
             root: component(root),
             transcript: transcript_handle,

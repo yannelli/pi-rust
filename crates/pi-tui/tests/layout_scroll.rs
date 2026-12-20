@@ -269,3 +269,20 @@ fn measures_nested_scroll_content_from_constrained_child_geometry() {
     assert_eq!(outer_state.scroll_by(10), 9);
     assert_eq!(outer_state.scroll_top(), 1);
 }
+
+#[test]
+fn keeps_the_height_of_a_stretch_h_stack_in_a_scroll_view() {
+    // An HStack laid out without a height (as ScrollView content) takes the height of its tallest
+    // child even though Stretch children fill their box.
+    let row: ComponentRef = component(HStack::new(
+        vec![StackChild::Component(text("left")), StackChild::Component(text("right"))],
+        StackOptions::default(),
+    ));
+    let root: ComponentRef = component(ScrollView::new(row, ScrollViewOptions::default()));
+    let laid_out = frame(&root, 20, 4);
+    // Before the fix the measured heights were 0, so the row collapsed to no rows at all.
+    assert_eq!(laid_out.root.children[0].rect.height, 1);
+    let line = &visible_lines(&laid_out.lines)[0];
+    assert!(line.starts_with("left"), "{line:?}");
+    assert!(line.trim_end().ends_with("right"), "{line:?}");
+}

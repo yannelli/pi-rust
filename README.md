@@ -133,7 +133,7 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
   - As in upstream pi, `getEntries()` and `getBranch()` of the extension's own session return the same entry objects on each call, and a message entry holds the message object that the `message_end` handlers received. The `context` of `turn_end` and `agent_before_settle` holds these objects too.
   - `getBranch()` follows the `parentId` that each entry had when it was read from the session. If an extension changes `parentId` on a returned entry, later paths in upstream pi follow the new value, but paths in pi-rust do not.
   - The other reads, such as `getEntry()` and `getLeafEntry()`, return new copies on each call. Changes to returned entries do not change the session.
-- The `tui` object of extension component factories has `mode`, but not `layoutRoot`, the fullscreen layout tree that upstream keeps private. Extensions can use `ctx.ui.setSidePanel()` and `ctx.ui.setBottomBar()` to place components beside the chat in fullscreen mode. See [Fullscreen layout slots](#fullscreen-layout-slots-pi-rust-extension).
+- The `tui` object of extension component factories has `mode`, but not `layoutRoot`, the fullscreen layout tree that upstream keeps private. pi-rust has layout slots for extension components instead (see Additions).
 - The extension SDK still has gaps in child sessions, resource loading, and model runtimes.
   - A `DefaultResourceLoader` with extensions serves one child session for each `reload()`. Its factories run in the caller's extension host.
   - `SettingsManager` supports custom storage and queued writes, with limits on JSON values and live object references.
@@ -183,10 +183,6 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
 
   See [Settings](crates/pi-coding-agent/docs/settings.md#git-worktrees).
 - Extension and login `select` menus show at most 10 options, with a `(n/total)` counter, so the selected option stays visible. Short terminals show fewer options. Upstream pi shows all options.
-- Fullscreen layout slots ([#320](https://github.com/yannelli/pi-rust/issues/320)). In fullscreen mode, extensions can use `ctx.ui.setSidePanel()` and `ctx.ui.setBottomBar()` to place components beside the chat. The slots are built but not shown in regular mode.
-  - `setSidePanel(componentFactory)`: Places a component to the right of the transcript in fullscreen. The factory receives `(tui, theme)`, like `setFooter`.
-  - `setBottomBar(componentFactory)`: Places a component below the status bar in fullscreen. The factory receives `(tui, theme)`.
-  - Both methods accept `null` or `undefined` to clear the slot; the component is disposed.
 - An MCP server name in `mcp.json` or `pi.registerMcpServer` can have any characters except control characters and spaces at either end, for example `"Google Drive"` from a Claude Code plugin. In tool names and the server namespace, each character other than an ASCII letter, an ASCII digit, or `_` changes to one `_` for each UTF-16 unit (`😀` gives `__`), so `Google Drive` gives `mcp__Google_Drive`. pi rejects a server whose name gives the same namespace as an earlier server. `/mcp login`, `/mcp logout`, and `/mcp reconnect` use the rest of the line as the server name. Upstream pi accepts only letters, digits, `_`, and `-` in server names.
 
 ### Additions
@@ -240,6 +236,7 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
 | MCP elicitation: servers can ask the user for form data or to open a URL. The extension events `mcp_elicitation` and `mcp_elicitation_result` can answer a request or change the answer of the user. | Has no MCP elicitation | [MCP elicitation events](docs/extensions/native-protocol.md#mcp-elicitation-events) |
 | The extension event `message_display` replaces the text of an assistant message on the screen in the TUI. The session and the model context keep the original text. | Has no display-only event. `registerMarkdownTransformer` changes the Markdown at each render. | [Events](docs/extensions/native-protocol.md#events) |
 | Deferred context: the `contextExposure` setting and the skill frontmatter `exposure: deferred` keep skills and extension context entries, such as agent configs, out of the system prompt. `tool_search` finds them. | Lists every skill in the system prompt. Only tools can be deferred. | [Deferred context](crates/pi-coding-agent/docs/deferred-context.md) |
+| Fullscreen layout slots ([#320](https://github.com/yannelli/pi-rust/issues/320)): `ctx.ui.setSidePanel(factory, { width })` places an extension component to the right of the transcript and `ctx.ui.setBottomBar(factory)` one below the dock, in fullscreen mode. The panel is drawn at `width` columns, or 30% of the terminal without it, so a panel that fills its width leaves the transcript the rest of the row. `null` or `undefined` clears a slot. | Keeps `tui.layoutRoot` private, so an extension cannot place components beside the chat | [#320](https://github.com/yannelli/pi-rust/issues/320) |
 | A choice of extension engine: the `extensionRuntime` setting, `--extension-runtime`, and `PI_EXTENSION_RUNTIME` (`quickjs`, `node`, or `auto`) | Always runs extensions on Node | [Extension runtime](crates/pi-coding-agent/docs/cli.md#extension-runtime) |
 
 ### Bug fixes that are open upstream

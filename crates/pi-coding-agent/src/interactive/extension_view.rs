@@ -15,6 +15,7 @@ use pi_tui::{
 use serde_json::Value;
 
 use super::components::ThemedText;
+use super::components::slot_panel::SlotWidth;
 use super::extension_ui::UiMirror;
 use super::mode::InteractiveMode;
 use super::widget_stack::{SharedWidgetStack, WidgetStack};
@@ -72,6 +73,8 @@ pub(super) struct ExtensionUiState {
     header: Option<Mounted>,
     /// Side panel to the right of the transcript (fullscreen only).
     side_panel: Option<Mounted>,
+    /// Width the side panel takes; the extension's `{ width }` or a share of the terminal.
+    side_panel_width: SlotWidth,
     /// Bottom bar below the transcript/status area (fullscreen only).
     bottom_bar: Option<Mounted>,
     pub editor: Option<SharedJs>,
@@ -339,7 +342,11 @@ impl InteractiveMode {
         self.request_render();
     }
 
-    pub(super) fn set_extension_side_panel(&self, factory: Option<ComponentFactory>) {
+    pub(super) fn set_extension_side_panel(&self, factory: Option<ComponentFactory>, width: Option<usize>) {
+        self.extensions_state().side_panel_width = match width {
+            Some(width) => SlotWidth::Columns(width),
+            None => SlotWidth::default(),
+        };
         if let Some(old) = self.extensions_state().side_panel.take() {
             old.dispose();
         }
@@ -352,7 +359,17 @@ impl InteractiveMode {
             }),
             None => drop(self.extensions_state().bump("side_panel")),
         }
+        self.apply_slot_widths();
         self.request_render();
+    }
+
+    /// Gives the side panel the width its extension asked for, or its share of the terminal. Runs
+    /// when a slot is set and when the terminal is resized.
+    pub(super) fn apply_slot_widths(&self) {
+        let columns = self.terminal.borrow().columns();
+        let width = self.state.borrow().extensions.side_panel_width;
+        let width = width.resolve(columns).min(columns.saturating_sub(1));
+        self.ui.side_panel_slot.borrow().set_width(width);
     }
 
     pub(super) fn set_extension_bottom_bar(&self, factory: Option<ComponentFactory>) {
@@ -387,7 +404,7 @@ impl InteractiveMode {
         self.set_extension_terminal_input(false);
         self.set_extension_footer(None);
         self.set_extension_header(None);
-        self.set_extension_side_panel(None);
+        self.set_extension_side_panel(None, None);
         self.set_extension_bottom_bar(None);
         let keys: Vec<String> = {
             let state = &self.state.borrow().extensions;

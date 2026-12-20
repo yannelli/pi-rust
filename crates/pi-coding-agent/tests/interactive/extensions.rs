@@ -489,3 +489,77 @@ async fn side_panel_and_bottom_bar_absent_in_regular_mode() {
     })
     .await;
 }
+
+/// A side panel that fills whatever width it is drawn at, like a bordered sidebar, at a fixed
+/// column count.
+const FILLING_SIDE_PANEL: &str = r#"const fill = (width) => "[" + "=".repeat(Math.max(0, width - 2)) + "]";
+export default function (pi) {
+    pi.on("session_start", (_event, ctx) => {
+        ctx.ui.setSidePanel((_tui, _theme) => ({ render: (drawWidth) => [fill(drawWidth)] }), { width: 20 });
+    });
+}
+"#;
+
+/// The same panel without a width, which takes the default share of the terminal.
+const FILLING_SIDE_PANEL_NO_WIDTH: &str = r#"const fill = (width) => "[" + "=".repeat(Math.max(0, width - 2)) + "]";
+export default function (pi) {
+    pi.on("session_start", (_event, ctx) => {
+        ctx.ui.setSidePanel((_tui, _theme) => ({ render: (drawWidth) => [fill(drawWidth)] }));
+    });
+}
+"#;
+
+/// The column of the panel's left edge in the first row that draws it, or `None`.
+fn side_panel_column(screen: &str) -> Option<usize> {
+    screen.lines().find(|line| line.contains("[==="))?.find("[===")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_filling_side_panel_is_drawn_at_the_requested_width() {
+    local(async {
+        let ui = start(Options {
+            files: vec![(".pi/extensions/slots.ts", FILLING_SIDE_PANEL)],
+            tui_mode: pi_coding_agent::settings::schema::TuiMode::Fullscreen,
+            ..Options::default()
+        })
+        .await;
+        ui.wait_for("[===").await;
+        // A 100 column terminal: a 20 column panel leaves the transcript 80 columns.
+        ui.wait_until("panel at column 80", |ui| side_panel_column(&ui.screen()) == Some(80)).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_filling_side_panel_without_width_takes_a_share_of_the_terminal() {
+    local(async {
+        let ui = start(Options {
+            files: vec![(".pi/extensions/slots.ts", FILLING_SIDE_PANEL_NO_WIDTH)],
+            tui_mode: pi_coding_agent::settings::schema::TuiMode::Fullscreen,
+            ..Options::default()
+        })
+        .await;
+        ui.wait_for("[===").await;
+        // The default share is 30% of the 100 column terminal.
+        ui.wait_until("panel at column 70", |ui| side_panel_column(&ui.screen()) == Some(70)).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shared_side_panel_keeps_its_share_when_the_terminal_resizes() {
+    local(async {
+        let ui = start(Options {
+            files: vec![(".pi/extensions/slots.ts", FILLING_SIDE_PANEL_NO_WIDTH)],
+            tui_mode: pi_coding_agent::settings::schema::TuiMode::Fullscreen,
+            ..Options::default()
+        })
+        .await;
+        ui.wait_for("[===").await;
+        ui.wait_until("panel at column 70", |ui| side_panel_column(&ui.screen()) == Some(70)).await;
+        ui.terminal.borrow_mut().resize(60, 30);
+        // The share follows the terminal: 30% of 60 columns.
+        ui.wait_until("panel at column 42", |ui| side_panel_column(&ui.screen()) == Some(42)).await;
+    })
+    .await;
+}

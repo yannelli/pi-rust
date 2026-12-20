@@ -227,8 +227,10 @@ fn layout_component(
                 })
                 .collect();
             let widths = allocate_stack_sizes(&entries, &intrinsic, Some(safe_width as usize), stack.gap);
-            // Skip height measurement when Stretch - the heights are unused in that case.
-            let heights: Vec<i64> = if stack.align == StackAlign::Stretch {
+            // With a height, Stretch children fill it and the measured heights are unused. Without
+            // one (an HStack inside a ScrollView) the allocated height comes from them.
+            let stretch_heights = stack.align == StackAlign::Stretch && height.is_some();
+            let heights: Vec<i64> = if stretch_heights {
                 vec![0; entries.len()]
             } else {
                 entries
