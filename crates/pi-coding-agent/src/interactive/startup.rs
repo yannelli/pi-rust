@@ -144,7 +144,11 @@ impl InteractiveMode {
     fn build_header(&self) {
         let mut header = self.ui.header.borrow_mut();
         if !self.should_show_startup_header() {
-            header.add_child(component(Text::new("", 0, 0)));
+            // Still the built-in header, so extensions can replace it with `setHeader`.
+            let empty = Rc::new(std::cell::RefCell::new(ExpandableText::new(String::new, String::new, false, 0, 0)));
+            header.add_child(empty.clone());
+            drop(header);
+            self.state.borrow_mut().header = Some(empty);
             return;
         }
         let show_details = self.should_show_startup_details();
