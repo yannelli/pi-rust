@@ -133,17 +133,7 @@ impl AgentSession {
     /// applied. Extension tools the branch never added or removed were registered after it recorded
     /// its loadout, so they are activated like newly registered tools.
     pub(crate) fn restore_tools_from_transcript(&self, modifiers: &[String]) {
-        // Every system message on the branch, including those before a compaction.
-        let systems: Vec<Message> = {
-            let session = self.session_manager();
-            let branch = session.get_branch(None);
-            branch
-                .into_iter()
-                .filter_map(|entry| entry.message())
-                .filter(|message| message.role() == "system")
-                .cloned()
-                .collect()
-        };
+        let systems = branch_system_messages(&self.session_manager());
         if systems.is_empty() {
             let mut tools = lock(&self.tools);
             tools.pending.clear();
@@ -243,5 +233,38 @@ impl AgentSession {
             tools_removed: (!removed.is_empty()).then_some(removed),
             timestamp: pi_ai::now_ms(),
         })
+    }
+}
+
+fn branch_system_messages(session: &crate::session::SessionManager) -> Vec<Message> {
+    session
+        .get_branch(None)
+        .into_iter()
+        .filter(|entry| entry.is_message_role("system"))
+        .filter_map(|entry| entry.message())
+        .cloned()
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::SessionManager;
+    use serde_json::json;
+
+    #[test]
+    fn tool_restore_scan_leaves_loaded_results_cold() {
+        let entries = [
+            json!({"type":"session","version":3,"id":"s","timestamp":"t","cwd":"."}),
+            json!({"type":"message","id":"tool","parentId":null,"timestamp":"t","message":{"role":"toolResult","toolCallId":"t","toolName":"read","isError":false,"timestamp":1,"content":[{"type":"text","text":"x".repeat(8192)}]}}),
+            json!({"type":"message","id":"unknown","parentId":"tool","message":{"role":"extension","toolsAdded":[]}}),
+            json!({"type":"custom","id":"other","parentId":"unknown","message":{"role":"system"}}),
+            json!({"type":"message","id":"system","parentId":"other","message":{"role":"system","content":"accepted","timestamp":1}}),
+        ].into_iter().map(|row| row.as_object().unwrap().clone()).collect();
+        let manager = SessionManager::in_memory_with(std::path::Path::new("."), Default::default(), entries).unwrap();
+        let cold = manager.get_entry("tool").unwrap();
+        assert!(cold.metadata_view().is_none());
+        assert_eq!(branch_system_messages(&manager), [manager.get_entry("system").unwrap().message().unwrap().clone()]);
+        assert!(cold.metadata_view().is_none(), "tool restore materialized an unrelated result");
     }
 }

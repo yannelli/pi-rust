@@ -132,3 +132,23 @@ async fn explicit_tool_options_replace_the_recorded_loadout() {
     let builtinless = Select { no_tools: Some(NoTools::Builtin), ..Select::default() };
     assert_eq!(resume(changed, builtinless).await, ["active_tool"]);
 }
+
+#[tokio::test]
+async fn restores_changes_on_both_sides_of_compaction_before_modifiers() {
+    let session = |h: &Harness| {
+        let mut manager = changed(h);
+        let kept = user_message(&mut manager, "keep");
+        manager.append_compaction("summary", &kept, 1000).unwrap();
+        record_change(&mut manager, &["active_tool"], &["grep"]);
+        manager
+    };
+    let modified = Select { tools: Some(vec!["-active_tool", "+write"]), ..Select::default() };
+    assert_eq!(resume(session, modified).await, ["inactive_tool", "read", "write"]);
+}
+
+#[tokio::test]
+async fn an_empty_recorded_loadout_is_not_an_absent_loadout() {
+    let absent = resume(|h| SessionManager::in_memory(&h.cwd), Select::default()).await;
+    assert!(absent.iter().any(|tool| tool == "read"));
+    assert_eq!(resume(|h| recorded(h, &[]), Select::default()).await, ["active_tool"]);
+}

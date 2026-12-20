@@ -212,11 +212,12 @@ pub fn get_branch_selection(
     get_model: &dyn Fn(&str, &str) -> Option<Model>,
 ) -> Option<(String, String)> {
     for (index, entry) in branch.iter().enumerate().rev() {
-        match entry.data() {
+        let Some(data) = entry.metadata_view() else { continue };
+        match data {
             EntryData::ModelChange { provider, model_id } => return Some((provider.clone(), model_id.clone())),
             EntryData::Message(Message::Assistant(message)) if !is_virtual_message(message) => {
                 let response = (message.provider.clone(), message.model.clone());
-                let change = branch[..index].iter().rev().find_map(|entry| match entry.data() {
+                let change = branch[..index].iter().rev().find_map(|entry| match entry.metadata_view()? {
                     EntryData::ModelChange { provider, model_id } => Some((provider.clone(), model_id.clone())),
                     _ => None,
                 });
