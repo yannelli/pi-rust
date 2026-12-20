@@ -527,10 +527,12 @@ async fn start(raw: Vec<String>) -> anyhow::Result<i32> {
     }
     time("createRuntime");
     let runtime = create_app_runtime(options, session_manager).await?;
-    let session = runtime.session();
     time("createAgentSessionRuntime");
-    crash_context.set_session_file(session.session_file().as_deref());
-    configure_http_from_settings(session.settings());
+    {
+        let session = runtime.session();
+        crash_context.set_session_file(session.session_file().as_deref());
+        configure_http_from_settings(session.settings());
+    }
     let mut stdin_content = None;
     if mode != AppMode::Rpc && !std::io::stdin().is_terminal() {
         let mut piped = String::new();
@@ -573,7 +575,7 @@ async fn start(raw: Vec<String>) -> anyhow::Result<i32> {
         return Ok(1);
     }
     time("createAgentSession");
-    if mode != AppMode::Interactive && session.model().is_none() {
+    if mode != AppMode::Interactive && runtime.session().model().is_none() {
         eprintln!("Error: {}", format_no_models_available_message());
         runtime.dispose().await;
         return Ok(1);
@@ -583,7 +585,7 @@ async fn start(raw: Vec<String>) -> anyhow::Result<i32> {
         AppMode::Rpc => {
             print_timings();
             // Upstream refreshes catalogs in the background for RPC; interactive mode starts its own refresh.
-            session.model_runtime().refresh_in_background();
+            runtime.session().model_runtime().refresh_in_background();
             let options =
                 RpcModeOptions { extension_host: Some(ExtensionRpcHost::shared()), ..RpcModeOptions::default() };
             Ok(run_rpc_mode(Arc::new(runtime), options).await)
@@ -595,6 +597,7 @@ async fn start(raw: Vec<String>) -> anyhow::Result<i32> {
             Ok(run_print_mode(&runtime, output, initial_message, files.images, args.messages, output_schema).await)
         }
         _ => {
+            let session = runtime.session();
             session.model_runtime().refresh_in_background();
             let has_messages = session.with_state(|state| !state.messages.is_empty());
             let changelog = startup_changelog_once(session.settings(), has_messages);

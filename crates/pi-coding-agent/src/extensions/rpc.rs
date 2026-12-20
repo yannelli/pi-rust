@@ -30,7 +30,7 @@ impl RpcExtensionHost for ExtensionRpcHost {
         }
         session.mark_binding_extensions();
         let shutdown = binding.shutdown.clone();
-        let reporter = binding.clone();
+        let reporter = binding.output.clone();
         let bindings = ExtensionBindings {
             ui: binding.ui.clone(),
             mode: binding.mode(),
