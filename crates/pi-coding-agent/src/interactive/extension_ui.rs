@@ -379,6 +379,14 @@ impl ExtensionUi for TuiExtensionUi {
         self.run(move |mode| mode.set_custom_editor(factory));
     }
 
+    fn set_side_panel(&self, factory: Option<ComponentFactory>, width: Option<usize>) {
+        self.run(move |mode| mode.set_extension_side_panel(factory, width));
+    }
+
+    fn set_bottom_bar(&self, factory: Option<ComponentFactory>) {
+        self.run(move |mode| mode.set_extension_bottom_bar(factory));
+    }
+
     fn set_terminal_input_listening(&self, listening: bool) {
         self.run(move |mode| mode.set_extension_terminal_input(listening));
     }

@@ -33,6 +33,12 @@ fn factory(runner: &ExtensionRunner, target: u64, id: &Value, kind: ComponentKin
     id.as_u64().map(|id| ComponentFactory::new(&runner.this(), id, target, kind))
 }
 
+/// The `{ width }` option of `setSidePanel` as a column count, if it is a usable one.
+fn side_panel_width(options: &Value) -> Option<usize> {
+    let width = options["width"].as_f64().filter(|width| width.is_finite() && *width >= 1.0)?;
+    Some(width.round() as usize)
+}
+
 /// Dialog options from `{ timeout, signal, prefill, secret, blockedKind }`.
 pub(crate) fn dialog_options(runner: &ExtensionRunner, value: &Value) -> DialogOptions {
     let timeout = value["timeout"].as_f64().filter(|ms| *ms > 0.0).map(|ms| Duration::from_millis(ms as u64));
@@ -170,6 +176,17 @@ pub(crate) fn sync(runner: &ExtensionRunner, name: &str, args: &Args) -> Result<
         }
         "setEditorComponent" => {
             ui.set_editor_component(factory(runner, target, &args.json(1), ComponentKind::Editor));
+            Value::Null
+        }
+        "setSidePanel" => {
+            ui.set_side_panel(
+                factory(runner, target, &args.json(1), ComponentKind::SidePanel),
+                side_panel_width(&args.json(2)),
+            );
+            Value::Null
+        }
+        "setBottomBar" => {
+            ui.set_bottom_bar(factory(runner, target, &args.json(1), ComponentKind::BottomBar));
             Value::Null
         }
         "addAutocompleteProvider" => {

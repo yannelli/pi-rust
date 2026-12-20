@@ -287,6 +287,7 @@ impl InteractiveMode {
         };
         // A render after a resize can run before this sync and read the old size.
         if mirror.set_size(columns, rows) {
+            self.apply_slot_widths();
             self.request_render();
         }
         let mut footer = self.footer_data.borrow_mut();

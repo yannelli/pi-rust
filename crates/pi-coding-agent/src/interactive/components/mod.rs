@@ -10,6 +10,7 @@ pub mod footer;
 pub(super) mod fullscreen_chat;
 pub mod messages;
 pub mod pi_logo;
+pub(super) mod slot_panel;
 pub mod status_indicator;
 pub mod summaries;
 pub mod themed_text;
