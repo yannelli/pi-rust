@@ -6,6 +6,7 @@ import { call, callAsync, optional, signalId } from "./bridge.js";
 import { createModelRegistry } from "./context.js";
 import { sdkLoginMethods, sdkProviderMethods } from "./native_provider.js";
 import { bindExtensions, loadExtensions } from "./sdk_extensions.js";
+import { createExtensionRuntime } from "./sdk_runtime.js";
 import { SettingsManager } from "./sdk_storage.js";
 import { sessionStream } from "./stream.js";
 import { Theme } from "./theme.js";
@@ -109,7 +110,7 @@ export class DefaultResourceLoader {
 		this.agentsFilesOverride = options.agentsFilesOverride;
 		this.systemPromptOverride = options.systemPromptOverride;
 		this.appendSystemPromptOverride = options.appendSystemPromptOverride;
-		this.extensionsResult = { extensions: [], errors: [], runtime: undefined };
+		this.extensionsResult = { extensions: [], errors: [], runtime: createExtensionRuntime() };
 		this.skills = [];
 		this.skillDiagnostics = [];
 		this.prompts = [];

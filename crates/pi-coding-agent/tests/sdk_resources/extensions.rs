@@ -321,3 +321,36 @@ async fn extension_runner_emits_to_the_extensions_of_a_child_session() {
     assert_eq!(data["bare"], json!([false, null]));
     assert!(h.provider.requests().is_empty());
 }
+
+const EMPTY_RUNTIME: &str = r#"
+    const loader = new DefaultResourceLoader({ cwd: ctx.cwd, agentDir, noExtensions: true });
+    const pending = (runtime) => [runtime.pendingProviderRegistrations, runtime.pendingNativeProviderRegistrations]
+      .map((list) => Array.isArray(list) && list.length);
+    result.beforeReload = pending(loader.getExtensions().runtime);
+    await loader.reload();
+    const first = loader.getExtensions().runtime;
+    result.afterReload = pending(first);
+    result.same = loader.getExtensions().runtime === first;
+    // pi-subagents' flushQueuedProviderRegistrations, before it starts a child session on the loader.
+    for (const { name } of first.pendingProviderRegistrations) result.flushed = name;
+    first.pendingProviderRegistrations = [];
+    await loader.reload();
+    result.fresh = loader.getExtensions().runtime !== first;
+    const { session } = await child(loader);
+    await session.prompt('hello');
+    session.dispose();
+"#;
+
+/// Upstream `loadExtensions` returns a runtime even when there are no extensions. pi-subagents reads its
+/// pending provider registrations before each child session, so `undefined` failed every background run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_loader_without_extensions_still_has_a_runtime() {
+    let body = [UNTIL, EMPTY_RUNTIME].concat();
+    let (h, _root, data) = run(&body, |h, _root| h.provider.push(FauxResponse::text("done"))).await;
+    assert_eq!(data["beforeReload"], json!([0, 0]), "{data}");
+    assert_eq!(data["afterReload"], json!([0, 0]), "{data}");
+    assert_eq!(data["same"], true);
+    assert_eq!(data["fresh"], true, "each reload gets its own runtime, as upstream");
+    assert!(data.get("flushed").is_none(), "{data}");
+    assert_eq!(h.provider.requests().len(), 1);
+}
