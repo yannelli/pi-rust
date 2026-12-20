@@ -403,6 +403,26 @@ async fn strict_tools_send_the_full_schema_only_when_supported() {
 }
 
 #[tokio::test]
+async fn non_strict_tools_keep_local_schema_references_resolvable() {
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "message": {"$ref": "#/$defs/Message"},
+            "format": {"anyOf": [{"$ref": "#/definitions/Format"}, {"type": "null"}]}
+        },
+        "required": ["message"],
+        "$defs": {"Message": {"oneOf": [
+            {"type": "object", "properties": {"kind": {"const": "advisory"}, "text": {"type": "string"}}, "required": ["kind", "text"]},
+            {"type": "object", "properties": {"kind": {"const": "stop"}, "text": {"type": "string"}}, "required": ["kind", "text"]}
+        ]}},
+        "definitions": {"Format": {"type": "string", "enum": ["routing", "raw"]}}
+    });
+    let tool = first_tool(Tool::new("send", "Send a message", schema.clone())).await;
+    assert!(tool.get("strict").is_none());
+    assert_eq!(tool["input_schema"], schema);
+}
+
+#[tokio::test]
 async fn copilot_models_use_bearer_auth_and_dynamic_headers() {
     let mut copilot = test_model(API, "github-copilot", UNREACHABLE);
     copilot.headers.insert("X-Initiator".into(), "model".into());
