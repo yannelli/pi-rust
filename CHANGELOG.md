@@ -2,6 +2,21 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.70] - 2026-12-20
+
+### Added
+
+- **extensions:** query saved custom-message IDs without loading history ([09b131f](https://github.com/yannelli/pi-rust/commit/09b131ffd306b1b8415643e436b0fe347a904de1))
+
+### Fixed
+
+- **ai:** keep root $defs in Anthropic non-strict tool schemas (upstream 4a6a58eb5) (#418) ([2b50383](https://github.com/yannelli/pi-rust/commit/2b50383673b33da3844107656d2d8eade1f4e755))
+- **interactive:** let extensions set a header when quiet startup is on ([4317223](https://github.com/yannelli/pi-rust/commit/4317223fb1b9ff6ef16efb0d79cbb33906eca2df))
+- **acp:** fill the stdin tty cache from main before the readers start ([3c497d3](https://github.com/yannelli/pi-rust/commit/3c497d3d93dd53de48260039a4f67f491cff421a))
+- **session:** release unused typed tool results after loading history ([4c38a6a](https://github.com/yannelli/pi-rust/commit/4c38a6af2a780df23190c444d7d6591ac215131f))
+- **extensions:** preserve structured MCP error data ([e1b9fb3](https://github.com/yannelli/pi-rust/commit/e1b9fb374acfbd02cef13cdac3dabdc5c53bc806))
+- **rpc:** release replaced extension sessions ([bad3649](https://github.com/yannelli/pi-rust/commit/bad3649aeb559da1178878ed5b6ae059cb876eac))
+
 ## [0.12.69] - 2026-12-19
 
 ### Fixed
