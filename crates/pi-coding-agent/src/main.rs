@@ -433,7 +433,8 @@ async fn start(raw: Vec<String>) -> anyhow::Result<i32> {
         args.mode = None;
     }
     let acp = args.mode == Some(OutputMode::Acp);
-    let mut mode = app_mode(&args, std::io::stdin().is_terminal(), std::io::stdout().is_terminal());
+    // Fills the stdin tty cache in pi-js before any stdin reader starts; see `pi_js::runtime::stdin_is_tty`.
+    let mut mode = app_mode(&args, pi_js::runtime::stdin_is_tty(), std::io::stdout().is_terminal());
     if mode != AppMode::Interactive && !acp && !is_plain_runtime_metadata_command(&args) {
         take_over_stdout()?;
     }

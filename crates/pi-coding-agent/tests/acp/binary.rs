@@ -118,6 +118,36 @@ async fn new_session_requires_auth_without_models() {
     assert_eq!(exit(child, client).await, Some(0));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn new_session_answers_with_a_quickjs_extension_and_piped_stdin() {
+    let root = tempfile::tempdir().unwrap();
+    setup(root.path(), "http://127.0.0.1:9/v1");
+    // The `node:process` facade reads `process.stdin`, and the QuickJS runtime that evaluates it
+    // starts while the ACP reader waits on stdin. The stdin tty probe must already be cached by
+    // then: std's Windows fallback would otherwise block on the pipe and hang `session/new`.
+    let extension = root.path().join("work/extension.js");
+    std::fs::write(
+        &extension,
+        r#"
+import process from "node:process";
+if (process.stdin.fd !== 0) throw new Error("stdin.fd");
+export default function () {}
+"#,
+    )
+    .unwrap();
+    let work = root.path().join("work");
+    let extension = extension.to_str().unwrap();
+    let (child, mut client) = spawn(
+        root.path(),
+        &["--mode", "acp", "--extension-runtime", "quickjs", "--extension", extension, "--model", "mock-model"],
+    );
+    client.request("initialize", json!({"protocolVersion": 1})).await;
+    let created = client.request("session/new", json!({"cwd": work, "mcpServers": []})).await;
+    let session_id = created["result"]["sessionId"].as_str().expect("session id");
+    assert!(!session_id.is_empty(), "{created}");
+    assert_eq!(exit(child, client).await, Some(0));
+}
+
 /// A made-up openai-codex login whose token names a test account and expires far ahead.
 fn codex_login() -> (String, Value) {
     let claims = json!({"https://api.openai.com/auth": {"chatgpt_account_id": "acct-test"}});
