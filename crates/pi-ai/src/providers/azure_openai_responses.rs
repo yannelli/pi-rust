@@ -64,8 +64,10 @@ impl ApiProvider for AzureOpenAIResponses {
             timeout: options.timeout_ms.map(|ms| (ms, "Request timed out.".to_string())),
             report: ResponseReport::SuccessOnly,
         };
-        let handler = ResponsesStream::new(model).with_grammar_tool_input_properties(grammar);
-        if body_is_persistent(&request.body) {
+        let persistent = body_is_persistent(&request.body);
+        let handler =
+            ResponsesStream::new(model).with_grammar_tool_input_properties(grammar).with_persistent(persistent);
+        if persistent {
             return spawn_background_stream(model, &options, request, handler, azure_error);
         }
         spawn_builder_stream(model, options, request, std::convert::identity, config, azure_error, handler)

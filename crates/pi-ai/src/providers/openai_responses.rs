@@ -25,6 +25,7 @@ use crate::stream::{AssistantMessageEventStream, error_stream};
 use crate::transcript::{normalize_context_view, resolve_transcript_view};
 use crate::types::{Context, Model, StopReason};
 
+pub use self::background::settle_background_responses;
 pub(crate) use self::background::spawn_background_stream;
 pub(crate) use self::convert::{
     ConvertOptions, ConvertedInput, convert_input, convert_messages, responses_tool_support,
@@ -80,7 +81,8 @@ impl ApiProvider for OpenAIResponses {
         let handler = ResponsesStream::new(model)
             .with_grammar_tool_input_properties(grammar)
             .with_service_tier_pricing(model, service_tier(model, &options))
-            .with_provider_thinking_level(configuration_update_effort(model, &options, &compat));
+            .with_provider_thinking_level(configuration_update_effort(model, &options, &compat))
+            .with_persistent(persistent_wire(model, &options).is_some());
         if persistent_wire(model, &options) == Some(Wire::Hosted) {
             return background::spawn_background_stream(model, &options, request, handler, |error| error.message);
         }

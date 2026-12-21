@@ -243,6 +243,7 @@ async fn a_background_stream_resumes_after_the_connection_drops() {
     let (_, reply) = collect(OpenAIResponses.stream(&model, &context(), persistent("sk-test"))).await;
     assert_eq!(reply.stop_reason, StopReason::Stop, "{:?}", reply.error_message);
     assert_eq!(reply.content.last().and_then(ContentBlock::as_text), Some("Hello"));
+    assert_eq!(reply.thinking_level, Some(ThinkingLevel::Persistent), "later requests find the persistent turn");
     let paths: Vec<String> = server.requests().into_iter().map(|request| request.path).collect();
     assert_eq!(paths, ["/responses", "/responses/resp_1?stream=true&starting_after=2"]);
     let requests = server.requests();
@@ -356,4 +357,49 @@ async fn a_cut_frame_resumes_and_a_failed_stream_cancels_the_response() {
     assert_eq!(reply.stop_reason, StopReason::Error);
     let paths: Vec<String> = server.requests().into_iter().map(|request| request.path).collect();
     assert_eq!(paths, ["/responses", "/responses/resp_2/cancel"], "a failed background response is cancelled");
+}
+
+#[tokio::test]
+async fn an_abort_before_the_response_headers_still_cancels_the_response() {
+    let frames = text_frames(
+        &mut 0,
+        vec![json!({"type": "response.created", "response": {"id": "resp_3", "status": "queued"}})],
+    );
+    let delayed =
+        MockResponse::Delayed(std::time::Duration::from_millis(500), Box::new(MockResponse::SseThenHang(frames)));
+    let mut server =
+        MockServer::routed(
+            move |request| {
+                if request.path == "/responses" { delayed.clone() } else { MockResponse::json(&json!({})) }
+            },
+        )
+        .await;
+    let model = server_model(&server.base_url);
+    let options = persistent("sk-test");
+    let cancel = options.cancel.clone();
+    let stream = OpenAIResponses.stream(&model, &context(), options);
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        cancel.cancel();
+    });
+    let (_, reply) = collect(stream).await;
+    assert_eq!(reply.stop_reason, StopReason::Aborted);
+    assert_eq!(server.request().await.path, "/responses");
+    assert_eq!(
+        server.request().await.path,
+        "/responses/resp_3/cancel",
+        "the response the server accepted is cancelled"
+    );
+    crate::settle_background_responses(std::time::Duration::from_secs(1)).await;
+}
+
+#[test]
+fn a_chatgpt_token_on_an_aliased_openai_provider_takes_the_harness_wire() {
+    let model =
+        Model { provider: "openai-work".into(), base_url: "https://api.openai.com/v1/".into(), ..catalog("openai") };
+    let request = body(&model, &[user(START_MS)], &persistent("chatgpt-oauth-token"));
+    assert_eq!(request["reasoning"], json!({"effort": "disabled", "summary": "auto"}));
+    assert!(request.get("tools").is_none() && request.get("background").is_none());
+    let hosted = body(&model, &[user(START_MS)], &persistent("sk-test"));
+    assert_eq!(hosted["background"], true);
 }

@@ -79,7 +79,11 @@ pub fn summarization_failure(response: &AssistantMessage, label: &str) -> Option
 
 /// Summary requests set no `max_tokens`: the provider sizes output from the request, as for normal turns.
 pub(crate) fn request_options(model: &Model, options: &SummarizationOptions) -> StreamOptions {
-    let reasoning = options.thinking_level.filter(|level| model.reasoning && *level != ThinkingLevel::Off);
+    // A summary is one request, so a thinking mode reasons at its effort.
+    let reasoning = options
+        .thinking_level
+        .map(|level| pi_ai::simple_options::effort_thinking_level(model, level))
+        .filter(|level| model.reasoning && *level != ThinkingLevel::Off);
     StreamOptions {
         api_key: options.api_key.clone(),
         cancel: options.cancel.clone(),

@@ -108,9 +108,10 @@ pub fn kill_process_tree(pid: u32) {
 #[cfg(not(any(unix, windows)))]
 pub fn kill_process_tree(_pid: u32) {}
 
-/// Exit codes after a stop signal: 143 for SIGTERM, 129 for SIGHUP.
+/// Exit codes after a stop signal: 143 for SIGTERM, 129 for SIGHUP, 130 for SIGINT.
 pub const SIGTERM_EXIT_CODE: i32 = 143;
 pub const SIGHUP_EXIT_CODE: i32 = 129;
+pub const SIGINT_EXIT_CODE: i32 = 130;
 
 /// Wait for SIGTERM (143) or SIGHUP (129). Never resolves when the handlers cannot be installed.
 #[cfg(unix)]

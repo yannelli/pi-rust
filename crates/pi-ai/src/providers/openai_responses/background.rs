@@ -5,10 +5,13 @@
 //! it on the server before the stream ends.
 
 use std::pin::Pin;
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use futures::{Stream, StreamExt};
 use serde_json::Value;
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use super::ResponsesStream;
@@ -29,6 +32,44 @@ const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(30);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 
 type Events = Pin<Box<dyn Stream<Item = Result<SseEvent, String>> + Send>>;
+
+/// Background streams still running, so that an exiting process can let their cleanup finish.
+static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+static SETTLED: LazyLock<Notify> = LazyLock::new(Notify::new);
+
+struct Active;
+
+impl Active {
+    fn start() -> Self {
+        ACTIVE.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for Active {
+    fn drop(&mut self) {
+        if ACTIVE.fetch_sub(1, Ordering::SeqCst) == 1 {
+            SETTLED.notify_waiters();
+        }
+    }
+}
+
+/// Wait up to `timeout` for running background responses to finish, including the cancel request
+/// an abort sends. Call it after aborting the session and before the process exits.
+pub async fn settle_background_responses(timeout: Duration) {
+    let settled = async {
+        loop {
+            let notified = SETTLED.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if ACTIVE.load(Ordering::SeqCst) == 0 {
+                return;
+            }
+            notified.await;
+        }
+    };
+    let _ = tokio::time::timeout(timeout, settled).await;
+}
 
 fn events_of(response: reqwest::Response) -> Events {
     Box::pin(sse_events(Box::pin(response.bytes_stream())))
@@ -86,28 +127,41 @@ pub(crate) fn spawn_background_stream(
     stream.with_producer(async move {
         let body = std::mem::take(&mut request.body);
         request.body = apply_payload_hook(body, options.on_payload.as_ref(), &model).await;
+        let _active = Active::start();
+        // No header timeout and no abort inside the request: a request the server accepted after a
+        // timeout or an abort would run on with nothing to cancel it.
+        let keep_sending = CancellationToken::new();
         let send = SendOptions {
             env: &options.env,
-            cancel: &options.cancel,
-            timeout_ms: options.timeout_ms,
+            cancel: &keep_sending,
+            timeout_ms: None,
             max_retries: options.max_retries.unwrap_or(0),
             max_retry_delay_ms: options.max_retry_delay_ms,
             no_retry_statuses: &[],
             label: None,
         };
+        let client = client_for_env(&options.env);
         let cancel = options.cancel.clone();
-        // An abort before the response headers leaves no response id to cancel.
-        let response = match send_request(&request, &send).await {
-            Ok(response) => response,
-            Err(_) if cancel.is_cancelled() => return builder.fail(StopReason::Aborted, "Request was aborted"),
-            Err(error) => return builder.fail(StopReason::Error, handler.error_message(format(error))),
+        let sending = send_request(&request, &send);
+        tokio::pin!(sending);
+        let response = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => {
+                if let Ok(Ok(response)) = tokio::time::timeout(CLEANUP_TIMEOUT, &mut sending).await {
+                    cancel_response(&client, &request, None, &mut events_of(response)).await;
+                }
+                return builder.fail(StopReason::Aborted, "Request was aborted");
+            }
+            result = &mut sending => match result {
+                Ok(response) => response,
+                Err(error) => return builder.fail(StopReason::Error, handler.error_message(format(error))),
+            },
         };
         if let Some(hook) = &options.on_response {
             hook(&provider_response(&response), &model);
         }
         handler.start(&mut builder);
         builder.start();
-        let client = client_for_env(&options.env);
         let mut events = events_of(response);
         let exit = follow(&mut events, &mut builder, &mut handler, &client, &request, &options, &model).await;
         if !matches!(exit, Exit::Finished) {

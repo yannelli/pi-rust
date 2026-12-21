@@ -191,8 +191,8 @@ pub(crate) fn convert_input(
         _ if options.harness_deadlines => Some(PersistentWire::Harness),
         wire => wire,
     };
-    let mut deadlines =
-        wire.map(|wire| DeadlineItems::new(wire, &transformed, instruction_role, options.persistent.is_some()));
+    let active = options.persistent.is_some();
+    let mut deadlines = wire.map(|wire| DeadlineItems::new(wire, &messages, &transformed, instruction_role, active));
     let mut items = Vec::new();
     let mut efforts = EffortUpdates { baseline_initial: options.effort_baseline_initial, ..EffortUpdates::default() };
     let mut message_index = 0;

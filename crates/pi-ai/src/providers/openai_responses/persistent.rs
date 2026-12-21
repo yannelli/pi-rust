@@ -89,23 +89,30 @@ pub(crate) struct DeadlineItems {
 }
 
 impl DeadlineItems {
-    /// `active` when this request is persistent, which makes its turn persistent.
+    /// `raw` is the transcript before conversion, which keeps the aborted and failed replies that
+    /// end a turn; `messages` is the converted transcript the items are placed in. `active` when
+    /// this request is persistent, which makes its turn persistent.
     pub(crate) fn new(
         wire: PersistentWire,
+        raw: &[Message],
         messages: &[Message],
         instruction_role: &'static str,
         active: bool,
     ) -> Self {
-        let mut turns: Vec<(usize, bool)> = Vec::new();
-        let mut open = false;
-        for (index, message) in messages.iter().enumerate() {
+        // Turns by the ordinal of their first user message; conversion keeps every user message.
+        let mut raw_turns: Vec<(usize, bool)> = Vec::new();
+        let (mut open, mut users) = (false, 0);
+        for message in raw {
             match message {
-                Message::User(_) if !open => {
-                    turns.push((index, false));
-                    open = true;
+                Message::User(_) => {
+                    if !open {
+                        raw_turns.push((users, false));
+                        open = true;
+                    }
+                    users += 1;
                 }
                 Message::Assistant(assistant) => {
-                    if let Some(turn) = turns.last_mut() {
+                    if let Some(turn) = raw_turns.last_mut() {
                         turn.1 |= persistent_reply(assistant);
                     }
                     open = assistant.stop_reason == StopReason::ToolUse;
@@ -113,9 +120,15 @@ impl DeadlineItems {
                 _ => {}
             }
         }
-        if let Some(turn) = turns.last_mut() {
+        if let Some(turn) = raw_turns.last_mut() {
             turn.1 |= active;
         }
+        let user_indexes = messages.iter().enumerate().filter(|(_, message)| matches!(message, Message::User(_)));
+        let user_indexes: Vec<usize> = user_indexes.map(|(index, _)| index).collect();
+        let turns = raw_turns
+            .into_iter()
+            .filter_map(|(ordinal, persistent)| Some((*user_indexes.get(ordinal)?, persistent)))
+            .collect();
         Self { wire, instruction_role, turns, next_turn: 0, window_start: None }
     }
 

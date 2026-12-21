@@ -7,6 +7,7 @@ use serde_json::{Map, Value, json};
 
 use super::convert::{ConvertOptions, convert_messages, responses_tool_support};
 use super::persistent::{DISABLED_EFFORT, PersistentWire, add_clock_tool, hosted_reasoning};
+use crate::identity::matches_host;
 use crate::provider_options::ReasoningSummary;
 use crate::providers::common::{compat_bool, compat_str};
 use crate::providers::constrained_sampling::{
@@ -83,10 +84,14 @@ pub(crate) fn configuration_update_effort(model: &Model, options: &StreamOptions
 }
 
 /// How persistent reasoning travels when the request uses it: Sign in with ChatGPT rejects the
-/// hosted clock, so it takes the harness wire; an API key takes the hosted deadline.
+/// hosted clock, so it takes the harness wire; an API key takes the hosted deadline. Any provider
+/// id on the OpenAI API host counts, as persistent support does.
 pub(crate) fn persistent_wire(model: &Model, options: &StreamOptions) -> Option<PersistentWire> {
-    (reasoning_effort(model, options)? == ThinkingLevel::Persistent)
-        .then(|| if chatgpt_sign_in(model, options) { PersistentWire::Harness } else { PersistentWire::Hosted })
+    (reasoning_effort(model, options)? == ThinkingLevel::Persistent).then(|| {
+        let first_party = model.provider == "openai" || matches_host(&model.base_url, "api.openai.com");
+        let api_key = options.api_key.as_deref().is_some_and(|key| key.starts_with("sk-"));
+        if first_party && !api_key { PersistentWire::Harness } else { PersistentWire::Hosted }
+    })
 }
 
 /// The `reasoning.effort` value of `level`. Persistent reasoning on the harness wire is
@@ -138,7 +143,8 @@ pub(crate) fn build_body(
         tool_options,
         configuration_update_effort: configuration_update_effort(model, options, compat),
         persistent: persistent_wire(model, options),
-        harness_deadlines: chatgpt_sign_in(model, options),
+        harness_deadlines: persistent_wire(model, options) == Some(PersistentWire::Harness)
+            || chatgpt_sign_in(model, options),
         ..ConvertOptions::default()
     };
     let retention = resolve_cache_retention(options.cache_retention, &options.env);

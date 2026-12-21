@@ -375,11 +375,17 @@ impl ExtensionRunner {
         &self,
         model: &Model,
         context: &Context,
-        options: StreamOptions,
+        mut options: StreamOptions,
     ) -> AssistantMessageEventStream {
         let previous = lock(&self.apis).get(&model.api).map(|(previous, _)| previous.clone());
         match previous {
-            Some(Some(provider)) => provider.stream(model, context, options),
+            Some(Some(provider)) => {
+                // A direct provider call skips pi-ai's dispatch, which does this.
+                if let Some(level) = options.reasoning.filter(|level| level.is_mode()) {
+                    options.reasoning = Some(pi_ai::simple_options::request_thinking_level(model, level));
+                }
+                provider.stream(model, context, options)
+            }
             Some(None) => {
                 error_stream(model, StopReason::Error, format!("No provider registered for API: {}", model.api))
             }

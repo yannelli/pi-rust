@@ -533,6 +533,15 @@ mod persistent_turn_tests {
         }
         assert_eq!(budgets(&input(model, &[user("one", START_MS), earlier, user("two", START_MS + 1)])), 1);
 
+        // An aborted reply ends its turn, so the next prompt starts a new deadline.
+        let aborted = [user("one", START_MS), reply(model, "", StopReason::Aborted), user("two", START_MS + 3_600_000)];
+        let items = input(model, &aborted);
+        let budget =
+            items.iter().filter_map(|item| item["content"].as_str()).rfind(|text| text.starts_with("# Instructions"));
+        let deadline = crate::usage::iso_from_unix((START_MS + 3_600_000) / 1000 + 86_400);
+        assert!(budget.unwrap().ends_with(&format!("The task deadline is {deadline}.")), "{budget:?}");
+        assert_eq!(budgets(&items), 2);
+
         // Leaving persistent keeps the budget of the persistent turn, so the earlier input stays.
         let options = StreamOptions { reasoning: Some(ThinkingLevel::High), ..StreamOptions::default() };
         let high = build_body(model, &second, &options, None, &BTreeMap::new()).unwrap();

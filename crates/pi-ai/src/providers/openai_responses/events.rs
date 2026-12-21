@@ -12,7 +12,7 @@ use crate::providers::constrained_sampling::{
 };
 use crate::sse::SseEvent;
 use crate::stream::MessageBuilder;
-use crate::types::{ContentBlock, JsonObject, Model, ModelCost, StopReason, Usage};
+use crate::types::{ContentBlock, JsonObject, Model, ModelCost, StopReason, ThinkingLevel, Usage};
 
 const CHATGPT_USAGE_URL: &str = "https://chatgpt.com/settings/usage";
 const CHATGPT_WORKSPACE_LIMIT_HINT: &str = "You've reached your ChatGPT workspace's usage limit. Ask your workspace admin to increase it at admin.openai.com → Workspace → Usage limits.";
@@ -84,6 +84,8 @@ pub(crate) struct ResponsesStream {
     provider_thinking_level: Option<String>,
     /// `sequence_number` of the last stored event, where a background stream resumes.
     sequence: Option<u64>,
+    /// The request uses persistent reasoning.
+    persistent: bool,
 }
 
 /// Cost multiplier of an OpenAI service tier.
@@ -108,7 +110,13 @@ impl ResponsesStream {
             service_tier_pricing: None,
             provider_thinking_level: None,
             sequence: None,
+            persistent: false,
         }
+    }
+
+    pub(crate) fn with_persistent(mut self, persistent: bool) -> Self {
+        self.persistent = persistent;
+        self
     }
 
     pub(crate) fn last_sequence(&self) -> Option<u64> {
@@ -140,7 +148,12 @@ impl ResponsesStream {
 
 impl SseHandler for ResponsesStream {
     fn start(&mut self, builder: &mut MessageBuilder) {
-        builder.message_mut().provider_thinking_level = self.provider_thinking_level.clone();
+        let message = builder.message_mut();
+        message.provider_thinking_level = self.provider_thinking_level.clone();
+        // Later requests find persistent turns by this level, also without the agent loop.
+        if self.persistent {
+            message.thinking_level.get_or_insert(ThinkingLevel::Persistent);
+        }
     }
 
     fn event(&mut self, builder: &mut MessageBuilder, event: SseEvent) -> Result<bool, String> {

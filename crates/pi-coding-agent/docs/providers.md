@@ -89,7 +89,7 @@ Three thinking levels after `max` change how the agent works, not only how much 
 
 | Level | Models | Effort that pi sends | Instructions |
 | --- | --- | --- | --- |
-| `ultra` | GPT-6.3 Astra, GPT-6.2 Sol and Astra, GPT-6.1 Sol and Terra, GPT-6 Astra and Sol, and GPT-5.6 Sol and Terra, on each provider that serves them | The effort that Codex uses for Ultra: `xhigh` for GPT-6.1 and later and for GPT-6 Astra, `max` for the others | Delegate parallel work to other agents without an explicit request, as Codex Ultra does |
+| `ultra` | GPT-6.3 Astra, GPT-6.2 Sol and Astra, GPT-6.1 Sol and Terra, GPT-6 Astra and Sol, and GPT-5.6 Sol and Terra, on each provider that serves them | The effort that Codex uses for Ultra: `xhigh` for GPT-6.1 and later and for GPT-6 Astra, `max` for the others, clamped to the highest effort that the provider offers | Delegate parallel work to other agents without an explicit request, as Codex Ultra does |
 | `ultracode` | Claude models with `xhigh` effort, on each provider that serves them | `xhigh`, as `claude --effort ultracode` does | Orchestrate a workflow for each substantive task, as Claude Code ultracode does |
 | `persistent` | GPT-6.3 Astra on OpenAI's own APIs: `openai`, `azure`, and `openai-codex` | A 24-hour deadline instead of an effort (see below) | Keep working, improve, and verify until the goal is met, as Codex Persistent mode does |
 
