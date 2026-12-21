@@ -78,12 +78,39 @@ pub(crate) fn start(shared: &Arc<Shared>, roots: impl IntoIterator<Item = PathBu
     }
 }
 
-/// Frees the slot of a worker thread when it ends, also by a panic.
-struct Worker<'a>(&'a Prefetch);
+/// A worker thread's slot in the pool. It frees the slot when it finds no more work, under the
+/// lock that `start` counts workers with, or when the thread ends by a panic.
+struct Worker<'a> {
+    prefetch: &'a Prefetch,
+    retired: bool,
+}
+
+impl Worker<'_> {
+    /// The next file, waiting while busy workers may still queue some; `None` once the queue is
+    /// done or the runtime stopped.
+    fn next(&mut self, shared: &Shared) -> Option<PathBuf> {
+        let mut state = self.prefetch.lock();
+        loop {
+            let alive = shared.alive.load(Ordering::SeqCst);
+            if alive && let Some(file) = state.queue.pop_front() {
+                state.active += 1;
+                return Some(file);
+            }
+            if !alive || state.active == 0 {
+                state.workers -= 1;
+                self.retired = true;
+                return None;
+            }
+            state = self.prefetch.changed.wait(state).unwrap_or_else(|poison| poison.into_inner());
+        }
+    }
+}
 
 impl Drop for Worker<'_> {
     fn drop(&mut self) {
-        self.0.lock().workers -= 1;
+        if !self.retired {
+            self.prefetch.lock().workers -= 1;
+        }
     }
 }
 
@@ -109,27 +136,10 @@ impl Prefetch {
     }
 
     fn run(&self, shared: &Shared) {
-        let _worker = Worker(self);
-        while let Some(file) = self.next(shared) {
+        let mut worker = Worker { prefetch: self, retired: false };
+        while let Some(file) = worker.next(shared) {
             let mut turn = Turn { prefetch: self, requested: Vec::new() };
             turn.requested = requested_files(shared, &self.resolver, &file);
-        }
-    }
-
-    /// The next file, waiting while busy workers may still queue some; `None` once the queue is
-    /// done or the runtime stopped.
-    fn next(&self, shared: &Shared) -> Option<PathBuf> {
-        let mut state = self.lock();
-        loop {
-            let alive = shared.alive.load(Ordering::SeqCst);
-            if alive && let Some(file) = state.queue.pop_front() {
-                state.active += 1;
-                return Some(file);
-            }
-            if !alive || state.active == 0 {
-                return None;
-            }
-            state = self.changed.wait(state).unwrap_or_else(|poison| poison.into_inner());
         }
     }
 }
@@ -241,13 +251,22 @@ mod tests {
             assert!(shared.prefetch.lock().workers <= limit);
         }
         idle(&shared);
-        if limit > 0 {
-            assert_eq!(shared.transpiler.len(), before + 40);
+        std::fs::write(root.join("next.ts"), "export const next = 1;\n").unwrap();
+        start(&shared, [root.join("next.ts")]);
+        idle(&shared);
+        let done = if limit > 0 { 41 } else { 0 };
+        assert_eq!(shared.transpiler.len(), before + done, "a start after the workers ended runs again");
+        for index in 40..240 {
+            let source = format!("import \"./m{}\";\nexport const n{index} = {index};\n", index + 1);
+            std::fs::write(root.join(format!("m{index}.ts")), source).unwrap();
         }
+        start(&shared, [root.join("m40.ts")]);
         drop(runtime);
+        idle(&shared);
         std::fs::write(root.join("late.ts"), "export const late = 1;\n").unwrap();
+        let stopped = shared.transpiler.len();
         start(&shared, [root.join("late.ts")]);
         idle(&shared);
-        assert_eq!(shared.transpiler.len(), before + if limit > 0 { 40 } else { 0 }, "nothing runs after shutdown");
+        assert_eq!(shared.transpiler.len(), stopped, "nothing runs after shutdown");
     }
 }

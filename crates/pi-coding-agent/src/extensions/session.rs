@@ -118,8 +118,9 @@ async fn start_and_load(
 }
 
 /// Whether `runner` of `first` can take the rest of `entries`: `first` is unfinished, loaded the
-/// same inline extensions and the start of `entries` unchanged, in the same mode, on the engine a
-/// new load would pick, in the same cwd and model runtime, and no load call failed.
+/// same inline extensions and the start of `entries` unchanged, in the same mode and with the same
+/// requested runtime, on the engine a new load would pick, in the same cwd and model runtime, and
+/// no load call failed.
 fn continues(
     first: &LoadedExtensions,
     runner: &ExtensionRunner,
@@ -134,6 +135,7 @@ fn continues(
         && same_inline
         && entries.starts_with(&first.entries)
         && runner.load_mode() == options.mode
+        && runner.requested_runtime() == options.runtime
         && runner.cwd() == services.cwd
         && Arc::ptr_eq(runner.model_runtime(), &services.model_runtime)
         && runner.wants_node() == Some(super::backend::wants_node_backend(runtime, entries))
