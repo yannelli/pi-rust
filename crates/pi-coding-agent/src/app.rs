@@ -98,8 +98,8 @@ pub struct AppOptions {
 
 /// The `project_trust` pass over the extensions that load without project trust: the decision
 /// of their handlers and the loaded extensions, which the session of the same cwd keeps when its
-/// extension list starts with them (upstream `preTrustExtensions`). Dropped unused, it shuts
-/// them down.
+/// extension list still has them (upstream `preTrustExtensions`). Dropped unused, it shuts them
+/// down.
 pub struct PreTrustExtensions {
     cwd: PathBuf,
     decision: Option<ExtensionTrustDecision>,

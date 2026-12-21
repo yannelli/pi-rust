@@ -119,6 +119,8 @@ export function createHost(config) {
 	});
 	setHostRuntime(runtime);
 	const runner = new Runner(runtime, sessionStream);
+	/** Loads whose registrations `load` held back, by extension. */
+	const uncommitted = new Map();
 	const eventBus = createEventBus();
 	let loading;
 	// Upstream `setupCli` replaces `process.emitWarning` with a no-op in the process extensions run
@@ -168,8 +170,11 @@ export function createHost(config) {
 
 	const host = {
 		runner,
-		/** Load extension files in order; failures are collected, not thrown. */
-		async load(entries) {
+		/**
+		 * Load extension files in order; failures are collected, not thrown. With `hold`, flag
+		 * defaults, providers, and MCP servers register in `commit`, in the order it gets.
+		 */
+		async load(entries, hold) {
 			// Upstream installs the app keybindings at startup; component key hints read them.
 			ui.appKeybindings();
 			const errors = [];
@@ -189,7 +194,8 @@ export function createHost(config) {
 					const load = createExtensionAPI(extension, runtime, config.cwd, eventBus);
 					try {
 						await factory(load.api);
-						load.commit();
+						if (hold) uncommitted.set(extension, load);
+						else load.commit();
 					} catch (error) {
 						load.discard();
 						throw error;
@@ -201,6 +207,30 @@ export function createHost(config) {
 				}
 			}
 			loading = undefined;
+			dirty = true;
+			host.flush();
+			return errors;
+		},
+		/**
+		 * Order the extensions as `paths`, after inline ones, and register what `load` held back. An
+		 * extension that now conflicts with one before it fails as it would have in `load`.
+		 */
+		commit(paths) {
+			const order = new Map(paths.map((path, index) => [path, index]));
+			const position = (extension) => order.get(extension.path) ?? -1;
+			const errors = [];
+			for (const extension of runner.extensions.splice(0).sort((a, b) => position(a) - position(b))) {
+				const load = uncommitted.get(extension);
+				try {
+					load?.check();
+					load?.commit();
+					runner.extensions.push(extension);
+				} catch (error) {
+					load.discard();
+					errors.push({ path: extension.path, error: `Failed to load extension: ${errorMessage(error)}` });
+				}
+			}
+			uncommitted.clear();
 			dirty = true;
 			host.flush();
 			return errors;

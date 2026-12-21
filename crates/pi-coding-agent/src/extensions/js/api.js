@@ -310,6 +310,7 @@ export function createExtension(path, resolvedPath, sourceInfo) {
 export function createExtensionAPI(extension, runtime, cwd, eventBus) {
 	const pendingFlags = new Map();
 	const pendingChanges = [];
+	const pendingChecks = [];
 	const loadingUnsubscribers = [];
 	let state = "loading";
 	const assertActive = () => {
@@ -511,8 +512,12 @@ export function createExtensionAPI(extension, runtime, cwd, eventBus) {
 				if (error) throw new Error(error);
 			};
 			if (state !== "loading") return register();
-			const invalid = call("mcp.check", extension.path, name, config ?? null);
-			if (invalid) throw new Error(invalid);
+			const check = () => {
+				const invalid = call("mcp.check", extension.path, name, config ?? null);
+				if (invalid) throw new Error(invalid);
+			};
+			check();
+			pendingChecks.push(check);
 			pendingChanges.push(register);
 		},
 		unregisterMcpServer(name) {
@@ -574,6 +579,10 @@ export function createExtensionAPI(extension, runtime, cwd, eventBus) {
 	};
 	return {
 		api,
+		/** Throws what the factory would have thrown had the extensions before it committed. */
+		check() {
+			for (const check of pendingChecks) check();
+		},
 		commit() {
 			if (state !== "loading") return;
 			runtime.assertActive();

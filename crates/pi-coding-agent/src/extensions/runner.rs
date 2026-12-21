@@ -349,7 +349,7 @@ impl ExtensionRunner {
     /// Load extension files in order. Failures are kept as [`Self::load_errors`].
     pub async fn load_entries(&self, entries: &[super::loader::LoadEntry]) {
         self.prefetch(entries);
-        self.load_prefetched(entries).await;
+        self.load_prefetched(entries, false).await;
         self.end_prefetch();
     }
 
@@ -362,10 +362,15 @@ impl ExtensionRunner {
         self.js.end_prefetch();
     }
 
-    /// [`Self::load_entries`] during a prefetch.
-    pub(crate) async fn load_prefetched(&self, entries: &[super::loader::LoadEntry]) {
+    /// [`Self::load_entries`] during a prefetch. With `hold`, flag defaults, providers, and MCP
+    /// servers wait for [`Self::commit`].
+    pub(crate) async fn load_prefetched(&self, entries: &[super::loader::LoadEntry], hold: bool) {
         let entries: Vec<Value> = entries.iter().map(super::loader::LoadEntry::to_json).collect();
-        let errors = match self.call_json("load", vec![Value::Array(entries)]).await {
+        self.record_load_errors(self.call_json("load", vec![Value::Array(entries), json!(hold)]).await);
+    }
+
+    fn record_load_errors(&self, result: Result<Value, JsError>) {
+        let errors = match result {
             Ok(Value::Array(errors)) => errors
                 .iter()
                 .map(|error| ExtensionLoadError {
@@ -379,6 +384,12 @@ impl ExtensionRunner {
             }
         };
         lock(&self.load_errors).extend(errors);
+    }
+
+    /// Order the extensions as `entries` and register what held loads left out, in that order.
+    pub(crate) async fn commit(&self, entries: &[super::loader::LoadEntry]) {
+        let paths: Vec<&str> = entries.iter().map(|entry| entry.path.as_str()).collect();
+        self.record_load_errors(self.call_json("commit", vec![json!(paths)]).await);
     }
 
     pub fn load_errors(&self) -> Vec<ExtensionLoadError> {
