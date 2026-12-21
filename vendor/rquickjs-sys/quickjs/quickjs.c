@@ -39939,9 +39939,6 @@ static JSValue JS_ReadModule(BCReaderState *s)
     m = js_new_module_def(ctx, module_name);
     if (!m)
         goto fail;
-    /* js_resolve_module() of a module that imports this one back must not walk the requests
-       that are read below, and JS_FREE_MODULE_NOT_RESOLVED must not free this module. */
-    m->resolved = true;
     obj = js_dup(JS_MKPTR(JS_TAG_MODULE, m));
     if (bc_get_leb128_int(s, &m->req_module_entries_count))
         goto fail;

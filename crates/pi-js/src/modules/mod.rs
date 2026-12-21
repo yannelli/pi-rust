@@ -2,11 +2,11 @@
 //! and value-backed virtual modules load through facades that re-export an object's keys.
 
 pub(crate) mod cjs;
-mod compile;
 pub(crate) mod prefetch;
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
@@ -16,7 +16,7 @@ use crate::error::JsError;
 use crate::resolve::{ModuleResolver, ResolveKind, Resolved, normalize};
 use crate::runtime::convert::{caught, throw};
 use crate::runtime::state::{LoopState, Shared, state};
-use crate::transpile::{FreeGlobals, ModuleFormat, Transpiled, register_source_map};
+use crate::transpile::{FreeGlobals, ModuleFormat, register_source_map};
 use crate::virtual_modules::VirtualModule;
 
 pub(crate) fn install_loader(runtime: &Runtime) {
@@ -207,21 +207,14 @@ fn hooked_load<'js>(ctx: &Ctx<'js>, key: &str) -> Result<Option<Module<'js, Decl
 }
 
 fn load_source<'js>(ctx: &Ctx<'js>, key: &str, path: &Path, source: &str) -> Result<Module<'js, Declared>, JsError> {
-    let shared = state().shared.clone();
-    let transpiled = shared.transpiler.get_or_transpile(path, source)?;
+    let transpiled = state().shared.transpiler.get_or_transpile(path, source)?;
     match transpiled.format {
         ModuleFormat::Esm => {
-            let compiled = shared.prefetch.compiled.take(key, &transpiled);
-            let (text, offset) = match &compiled {
-                Some(_) => (String::new(), esm_prefix(key, &transpiled.free_globals).chars().count()),
-                None => esm_text(key, &transpiled),
-            };
-            register_source_map(key, transpiled.map.is_some().then_some(transpiled), offset as u32);
-            match compiled {
-                Some(code) => code.load(ctx),
-                None => Module::declare(ctx.clone(), key, text),
-            }
-            .map_err(|error| caught(ctx, error))
+            let prefix = esm_prefix(key, &transpiled.free_globals);
+            let map = transpiled.map.clone().map(Rc::new);
+            register_source_map(key, map, prefix.chars().count() as u32);
+            Module::declare(ctx.clone(), key, format!("{prefix}{}", embeddable(&transpiled.code)))
+                .map_err(|error| caught(ctx, error))
         }
         ModuleFormat::CommonJs => facade(ctx, key, "cjsFacade", (key.to_string(),)),
     }
@@ -280,13 +273,6 @@ pub(crate) fn embeddable(code: &str) -> Cow<'_, str> {
 
 fn js_string(text: &str) -> String {
     serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into())
-}
-
-/// The text QuickJS compiles for an ES module, and the characters put before its code.
-fn esm_text(key: &str, transpiled: &Transpiled) -> (String, usize) {
-    let prefix = esm_prefix(key, &transpiled.free_globals);
-    let offset = prefix.chars().count();
-    (prefix + &embeddable(&transpiled.code), offset)
 }
 
 /// One line put before an ES module: `import.meta` fields and any CommonJS globals it reads.

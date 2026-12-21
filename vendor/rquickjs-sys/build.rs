@@ -117,9 +117,6 @@ fn main() {
         println!("cargo:rerun-if-env-changed={}", feature_to_cargo(feature));
     }
     println!("cargo:rerun-if-env-changed=CARGO_CFG_SANITIZE");
-    // pi-rust patches the C sources, which cargo does not watch once a build script names a file.
-    println!("cargo:rerun-if-changed=quickjs");
-    println!("cargo:rerun-if-changed=quickjs.bind.h");
 
     let src_dir = Path::new("quickjs");
 
