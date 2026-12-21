@@ -87,6 +87,8 @@ pub struct ExtensionRunner {
     backend: JsBackend,
     /// The `--extension-runtime` choice, passed on to the runner a reload starts.
     requested_runtime: OnceLock<ExtensionRuntime>,
+    /// Whether the load that started the runner asked for Node, before any fallback to QuickJS.
+    wants_node: OnceLock<bool>,
     /// The mode the session binds later; `config.info` reports it while extensions load.
     load_mode: OnceLock<crate::extension_ui::ExtensionMode>,
     cwd: PathBuf,
@@ -202,6 +204,7 @@ impl ExtensionRunner {
                 host: OnceLock::new(),
                 backend,
                 requested_runtime: OnceLock::new(),
+                wants_node: OnceLock::new(),
                 load_mode: OnceLock::new(),
                 cwd: cwd.clone(),
                 agent_dir,
@@ -285,6 +288,14 @@ impl ExtensionRunner {
 
     pub(crate) fn set_requested_runtime(&self, runtime: ExtensionRuntime) {
         let _ = self.requested_runtime.set(runtime);
+    }
+
+    pub(crate) fn wants_node(&self) -> Option<bool> {
+        self.wants_node.get().copied()
+    }
+
+    pub(crate) fn set_wants_node(&self, node: bool) {
+        let _ = self.wants_node.set(node);
     }
 
     pub fn cwd(&self) -> &Path {

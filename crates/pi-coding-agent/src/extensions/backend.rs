@@ -193,7 +193,9 @@ pub(crate) async fn start_runner(
 ) -> (anyhow::Result<Arc<ExtensionRunner>>, Vec<RuntimeDiagnostic>) {
     let (runtime, env_warning) = requested_runtime(services, requested);
     let mut diagnostics: Vec<RuntimeDiagnostic> = env_warning.into_iter().map(RuntimeDiagnostic::warning).collect();
-    let backend = select_backend(runtime, entries).unwrap_or_else(|reason| {
+    let node = wants_node_backend(runtime, entries);
+    let backend = if node { node_backend() } else { Ok(JsBackend::QuickJs) };
+    let backend = backend.unwrap_or_else(|reason| {
         diagnostics.push(fallback_warning(&reason));
         JsBackend::QuickJs
     });
@@ -206,8 +208,11 @@ pub(crate) async fn start_runner(
         }
         started => started,
     };
-    if let (Ok(runner), Some(requested)) = (&started, requested) {
-        runner.set_requested_runtime(requested);
+    if let Ok(runner) = &started {
+        runner.set_wants_node(node);
+        if let Some(requested) = requested {
+            runner.set_requested_runtime(requested);
+        }
     }
     (started, diagnostics)
 }

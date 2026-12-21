@@ -205,18 +205,6 @@ export function createHost(config) {
 			host.flush();
 			return errors;
 		},
-		/** Order the loaded extensions by `paths` and drop the ones it does not list. */
-		arrange(paths) {
-			const pending = [...runner.extensions];
-			const ordered = [];
-			for (const path of paths) {
-				const index = pending.findIndex((ext) => ext.path === path);
-				if (index >= 0) ordered.push(...pending.splice(index, 1));
-			}
-			runner.extensions.splice(0, runner.extensions.length, ...ordered);
-			dirty = true;
-			host.flush();
-		},
 		bindModels: () => runtime.bindModels(),
 		contextProvider: (method, name, config) => plain(runtime.contextProvider(method, name, config), method) ?? null,
 		flagValues: () => Object.fromEntries(runtime.flagValues),
