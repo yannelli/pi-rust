@@ -1,19 +1,27 @@
-//! Transpiling a module graph ahead of the JavaScript thread. Worker threads follow the static
-//! imports, and the `require` calls outside functions, of the files an import is about to load
-//! and fill the transpile cache, so the loader finds those files transpiled. The cache is keyed
-//! by content, so this work cannot change what a module evaluates.
+//! Transpiling and compiling a module graph ahead of the JavaScript thread. Worker threads follow
+//! the static imports, and the `require` calls outside functions, of the files an import is about
+//! to load. They fill the transpile cache and compile ES modules to bytecode. The JavaScript
+//! thread still reads and resolves each file itself, and uses a result only for the same content.
 
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-use crate::resolve::{ModuleResolver, ResolveKind, normalize};
-use crate::runtime::THREAD_STACK_BYTES;
+use super::compile::{CompiledModules, Compiler};
+use crate::resolve::{ModuleResolver, ResolveKind, canonical, normalize};
 use crate::runtime::state::Shared;
+use crate::runtime::{DEFAULT_MAX_JS_STACK_BYTES, THREAD_STACK_BYTES};
+use crate::transpile::{ModuleFormat, transpile};
+use crate::virtual_modules::VirtualModule;
 
 /// The most worker threads of one runtime; more mostly contend for memory bandwidth.
 const MAX_WORKERS: usize = 4;
+
+/// What the workers read between [`start`] and [`Prefetch::end`] at most. An import of more loads
+/// the rest on the JavaScript thread.
+const MAX_FILES: usize = 8192;
+const MAX_SOURCE_BYTES: usize = 64 * 1024 * 1024;
 
 /// File extensions the loader transpiles; other files on disk load without the transpile cache.
 const SCRIPT_EXTENSIONS: [&str; 8] = ["js", "mjs", "cjs", "ts", "mts", "cts", "tsx", "jsx"];
@@ -26,30 +34,42 @@ pub(crate) struct Prefetch {
     /// A package cache of its own, so a lookup made early cannot decide what an import finds
     /// after an extension changed a `package.json`.
     resolver: ModuleResolver,
+    pub(crate) compiled: CompiledModules,
 }
 
 #[derive(Default)]
 struct PrefetchState {
-    queue: VecDeque<PathBuf>,
-    seen: HashSet<PathBuf>,
-    /// Workers transpiling a file, which may queue more.
+    /// Keys of modules to visit: absolute paths and names of virtual modules.
+    queue: VecDeque<String>,
+    seen: HashSet<String>,
+    /// Workers visiting a module, which may queue more.
     active: usize,
     /// Running worker threads.
     workers: usize,
+    /// Files and source bytes visited since the last [`start`] after an [`Prefetch::end`].
+    files: usize,
+    bytes: usize,
+    ended: bool,
 }
 
 impl PrefetchState {
-    fn add(&mut self, files: impl IntoIterator<Item = PathBuf>) {
-        for file in files {
-            if self.seen.insert(file.clone()) {
-                self.queue.push_back(file);
+    /// Queue unseen `keys` before the queued ones, so workers visit modules in about the order an
+    /// import loads them: depth first.
+    fn add(&mut self, keys: Vec<String>) {
+        for key in keys.into_iter().rev() {
+            if self.seen.insert(key.clone()) {
+                self.queue.push_front(key);
             }
         }
     }
+
+    fn over_budget(&self) -> bool {
+        self.files >= MAX_FILES || self.bytes >= MAX_SOURCE_BYTES
+    }
 }
 
-/// Transpile `roots` and the modules they request on background threads. On a single core the
-/// threads would only take time from the JavaScript thread, so nothing starts there.
+/// Visit `roots` and the modules they request on background threads. On a single core the threads
+/// would only take time from the JavaScript thread, so nothing starts there.
 pub(crate) fn start(shared: &Arc<Shared>, roots: impl IntoIterator<Item = PathBuf>) {
     let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get());
     let limit = cores.saturating_sub(1).min(MAX_WORKERS);
@@ -59,8 +79,13 @@ pub(crate) fn start(shared: &Arc<Shared>, roots: impl IntoIterator<Item = PathBu
     let prefetch = &shared.prefetch;
     let spawn = {
         let mut state = prefetch.lock();
-        state.add(roots.into_iter().map(|root| normalize(&root)));
-        let spawn = state.queue.len().min(limit.saturating_sub(state.workers));
+        if std::mem::take(&mut state.ended) {
+            (state.files, state.bytes) = (0, 0);
+        }
+        // The key an import resolves to, with symbolic links followed.
+        state.add(roots.into_iter().map(|root| canonical(&normalize(&root)).display().to_string()).collect());
+        // One root usually leads to many modules, so the pool does not wait for them to queue.
+        let spawn = if state.queue.is_empty() { 0 } else { limit.saturating_sub(state.workers) };
         state.workers += spawn;
         spawn
     };
@@ -86,17 +111,21 @@ struct Worker<'a> {
 }
 
 impl Worker<'_> {
-    /// The next file, waiting while busy workers may still queue some; `None` once the queue is
+    /// The next module, waiting while busy workers may still queue some; `None` once the queue is
     /// done or the runtime stopped.
-    fn next(&mut self, shared: &Shared) -> Option<PathBuf> {
+    fn next(&mut self, shared: &Shared) -> Option<String> {
         let mut state = self.prefetch.lock();
         loop {
             let alive = shared.alive.load(Ordering::SeqCst);
-            if alive && let Some(file) = state.queue.pop_front() {
+            if alive
+                && !state.over_budget()
+                && let Some(key) = state.queue.pop_front()
+            {
                 state.active += 1;
-                return Some(file);
+                state.files += 1;
+                return Some(key);
             }
-            if !alive || state.active == 0 {
+            if !alive || state.active == 0 || state.over_budget() {
                 state.workers -= 1;
                 self.retired = true;
                 return None;
@@ -114,19 +143,13 @@ impl Drop for Worker<'_> {
     }
 }
 
-/// Ends the turn of a worker, also when transpiling panicked: queues what the file requests.
-struct Turn<'a> {
-    prefetch: &'a Prefetch,
-    requested: Vec<PathBuf>,
-}
+/// Ends the visit of a worker, also when it panicked.
+struct Visit<'a>(&'a Prefetch);
 
-impl Drop for Turn<'_> {
+impl Drop for Visit<'_> {
     fn drop(&mut self) {
-        let mut state = self.prefetch.lock();
-        state.active -= 1;
-        state.add(std::mem::take(&mut self.requested));
-        drop(state);
-        self.prefetch.changed.notify_all();
+        self.0.lock().active -= 1;
+        self.0.changed.notify_all();
     }
 }
 
@@ -135,44 +158,93 @@ impl Prefetch {
         self.state.lock().unwrap_or_else(|poison| poison.into_inner())
     }
 
+    /// The import the prefetch was for is done: drop the modules nobody loaded and queue no more.
+    pub(crate) fn end(&self) {
+        let mut state = self.lock();
+        state.ended = true;
+        for key in std::mem::take(&mut state.queue) {
+            state.seen.remove(&key);
+        }
+        drop(state);
+        self.compiled.clear();
+    }
+
+    fn queue(&self, keys: Vec<String>, bytes: usize) {
+        let mut state = self.lock();
+        state.bytes += bytes;
+        if !state.ended {
+            state.add(keys);
+        }
+        drop(state);
+        self.changed.notify_all();
+    }
+
     fn run(&self, shared: &Shared) {
         let mut worker = Worker { prefetch: self, retired: false };
-        while let Some(file) = worker.next(shared) {
-            let mut turn = Turn { prefetch: self, requested: Vec::new() };
-            turn.requested = requested_files(shared, &self.resolver, &file);
+        let mut compiler = None;
+        while let Some(key) = worker.next(shared) {
+            let _visit = Visit(self);
+            self.visit(shared, &key, &mut compiler);
         }
     }
-}
 
-/// Transpile `file` into the cache and resolve the files it requests that the loader transpiles.
-fn requested_files(shared: &Shared, resolver: &ModuleResolver, file: &Path) -> Vec<PathBuf> {
-    let key = file.display().to_string();
-    let source = match super::registered_source(shared, &key) {
-        Some(source) => source.to_string(),
-        None if is_script(&key) => match std::fs::read_to_string(file) {
-            Ok(source) => source,
-            Err(_) => return Vec::new(),
-        },
-        None => return Vec::new(),
-    };
-    let Ok(transpiled) = shared.transpiler.get_or_transpile(file, &source) else { return Vec::new() };
-    let resolve = |specifier: &String, kind| match super::resolve_in(
-        shared,
-        resolver,
-        &shared.config.cwd,
-        &|_| false,
-        specifier,
-        Some(&key),
-        kind,
-    ) {
-        Ok(("file", found)) if is_script(&found) || super::registered_source(shared, &found).is_some() => {
-            Some(PathBuf::from(found))
+    /// Transpile the module `key` into the cache, queue the modules it requests, and compile it.
+    fn visit(&self, shared: &Shared, key: &str, compiler: &mut Option<Compiler>) {
+        let registered = super::registered_source(shared, key);
+        let modules = shared.virtual_modules.read().unwrap_or_else(|poison| poison.into_inner());
+        if registered.is_none()
+            && let Some(module) = modules.get(key)
+        {
+            // The loader compiles the few lines of a virtual module; its imports are the work.
+            if let VirtualModule::Source(source) = module
+                && let Ok(transpiled) = transpile(Path::new("virtual.mjs"), source, shared.transpiler.options())
+            {
+                drop(modules);
+                self.queue(self.requested(shared, None, &transpiled.requests.imports, &[]), 0);
+            }
+            return;
         }
-        _ => None,
-    };
-    let requests = &transpiled.requests;
-    let imports = requests.imports.iter().filter_map(|specifier| resolve(specifier, ResolveKind::Import));
-    imports.chain(requests.requires.iter().filter_map(|specifier| resolve(specifier, ResolveKind::Require))).collect()
+        drop(modules);
+        let source = match registered {
+            Some(source) => source.to_string(),
+            None if is_script(key) => match std::fs::read_to_string(key) {
+                Ok(source) => source,
+                Err(_) => return,
+            },
+            None => return,
+        };
+        let Ok(transpiled) = shared.transpiler.get_or_transpile(Path::new(key), &source) else { return };
+        let requests = &transpiled.requests;
+        self.queue(self.requested(shared, Some(key), &requests.imports, &requests.requires), source.len());
+        // Bytecode does not keep import attributes, which tell two loads of one file apart.
+        if transpiled.format != ModuleFormat::Esm || requests.attributes {
+            return;
+        }
+        let Some(claim) = self.compiled.claim(key) else { return };
+        if compiler.is_none() {
+            *compiler = Compiler::new(DEFAULT_MAX_JS_STACK_BYTES).ok();
+        }
+        let text = super::esm_text(key, &transpiled).0;
+        if let Some(code) = compiler.as_mut().and_then(|compiler| compiler.compile(key, text)) {
+            claim.finish(transpiled, code);
+        }
+    }
+
+    /// The modules among `imports` and `requires` of the module `from` that the workers can visit.
+    fn requested(&self, shared: &Shared, from: Option<&str>, imports: &[String], requires: &[String]) -> Vec<String> {
+        let resolve = |specifier: &String, kind| {
+            let cwd = &shared.config.cwd;
+            match super::resolve_in(shared, &self.resolver, cwd, &|_| false, specifier, from, kind) {
+                Ok(("virtual", name)) => Some(name),
+                Ok(("file", found)) if is_script(&found) || super::registered_source(shared, &found).is_some() => {
+                    Some(found)
+                }
+                _ => None,
+            }
+        };
+        let imports = imports.iter().filter_map(|specifier| resolve(specifier, ResolveKind::Import));
+        imports.chain(requires.iter().filter_map(|specifier| resolve(specifier, ResolveKind::Require))).collect()
+    }
 }
 
 fn is_script(file: &str) -> bool {
@@ -183,90 +255,5 @@ fn is_script(file: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::runtime::{JsRuntime, JsRuntimeOptions};
-
-    #[test]
-    fn follows_imports_and_requires_to_the_files_the_loader_transpiles() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let files = [
-            (
-                "a.ts",
-                "import type { T } from \"./types\";\nimport { b } from \"./b\";\nimport data from \"./data.json\" with { type: \"json\" };\nimport { readFileSync } from \"node:fs\";\nexport const a: T = b + require(\"./c.cjs\") + data.n + readFileSync.length;\n",
-            ),
-            ("b.ts", "export const b = 1;\n"),
-            ("c.cjs", "module.exports = require(\"./d.js\");\nexports.later = () => require(\"./e.js\");\n"),
-            ("d.js", "module.exports = 2;\n"),
-            ("e.js", "module.exports = 3;\n"),
-            ("types.ts", "export type T = number;\n"),
-            ("data.json", "{\"n\": 1}"),
-        ];
-        for (name, source) in files {
-            std::fs::write(root.join(name), source).unwrap();
-        }
-        let runtime = JsRuntime::new(JsRuntimeOptions::new(root)).unwrap();
-        let shared = runtime.handle().shared().clone();
-        let before = shared.transpiler.len();
-        let prefetch = &shared.prefetch;
-        {
-            let mut state = prefetch.lock();
-            state.add([normalize(&root.join("a.ts"))]);
-            state.workers += 1;
-        }
-        prefetch.run(&shared);
-        let state = prefetch.lock();
-        let mut seen: Vec<String> =
-            state.seen.iter().map(|file| file.file_name().unwrap().to_string_lossy().into_owned()).collect();
-        seen.sort();
-        assert_eq!(seen, ["a.ts", "b.ts", "c.cjs", "d.js"]);
-        assert_eq!((state.active, state.workers), (0, 0));
-        assert_eq!(shared.transpiler.len(), before + 4);
-    }
-
-    #[test]
-    fn workers_share_one_pool_and_stop_with_the_runtime() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        for index in 0..40 {
-            let import = if index < 39 { format!("import \"./m{}\";\n", index + 1) } else { String::new() };
-            let source = format!("{import}export const n{index}: number = {index};\n");
-            std::fs::write(root.join(format!("m{index}.ts")), source).unwrap();
-        }
-        let runtime = JsRuntime::new(JsRuntimeOptions::new(root)).unwrap();
-        let shared = runtime.handle().shared().clone();
-        let before = shared.transpiler.len();
-        let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get());
-        let limit = cores.saturating_sub(1).min(MAX_WORKERS);
-        let idle = |shared: &Shared| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-            while shared.prefetch.lock().workers > 0 {
-                assert!(std::time::Instant::now() < deadline, "the workers end");
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-        };
-        for _ in 0..3 {
-            start(&shared, [root.join("m0.ts"), root.join("m20.ts")]);
-            assert!(shared.prefetch.lock().workers <= limit);
-        }
-        idle(&shared);
-        std::fs::write(root.join("next.ts"), "export const next = 1;\n").unwrap();
-        start(&shared, [root.join("next.ts")]);
-        idle(&shared);
-        let done = if limit > 0 { 41 } else { 0 };
-        assert_eq!(shared.transpiler.len(), before + done, "a start after the workers ended runs again");
-        for index in 40..240 {
-            let source = format!("import \"./m{}\";\nexport const n{index} = {index};\n", index + 1);
-            std::fs::write(root.join(format!("m{index}.ts")), source).unwrap();
-        }
-        start(&shared, [root.join("m40.ts")]);
-        drop(runtime);
-        idle(&shared);
-        std::fs::write(root.join("late.ts"), "export const late = 1;\n").unwrap();
-        let stopped = shared.transpiler.len();
-        start(&shared, [root.join("late.ts")]);
-        idle(&shared);
-        assert_eq!(shared.transpiler.len(), stopped, "nothing runs after shutdown");
-    }
-}
+#[path = "prefetch_tests.rs"]
+mod tests;

@@ -31,7 +31,7 @@ use crate::virtual_modules::VirtualModules;
 
 /// Native stack of the JavaScript thread, and the part QuickJS may use before a `RangeError`.
 pub(crate) const THREAD_STACK_BYTES: usize = 16 * 1024 * 1024;
-const DEFAULT_MAX_JS_STACK_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const DEFAULT_MAX_JS_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputStream {
