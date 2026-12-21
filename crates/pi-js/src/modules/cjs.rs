@@ -1,7 +1,6 @@
 //! Native functions behind the CommonJS loader in the bootstrap.
 
 use std::path::Path;
-use std::rc::Rc;
 
 use rquickjs::context::EvalOptions;
 use rquickjs::function::Opt;
@@ -81,7 +80,11 @@ fn compile<'js>(ctx: Ctx<'js>, filename: String, source: Opt<String>) -> rquickj
         result.set("format", "esm")?;
         return Ok(result);
     }
-    register_source_map(&filename, transpiled.map.clone().map(Rc::new), WRAPPER.chars().count() as u32);
+    register_source_map(
+        &filename,
+        transpiled.map.is_some().then(|| transpiled.clone()),
+        WRAPPER.chars().count() as u32,
+    );
     let mut options = EvalOptions::default();
     options.strict = false;
     options.filename = Some(filename.clone());
