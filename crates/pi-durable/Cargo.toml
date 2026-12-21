@@ -24,7 +24,7 @@ pi-ai.workspace = true
 pi-chord = { path = "../pi-chord" }
 pi-codemode = { path = "../pi-codemode" }
 pi-telemetry.workspace = true
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 ring.workspace = true
 serde.workspace = true
 serde_json.workspace = true

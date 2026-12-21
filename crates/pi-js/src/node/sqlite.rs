@@ -105,10 +105,10 @@ pub(crate) fn sql_error(ctx: &Ctx<'_>, error: rusqlite::Error) -> rquickjs::Erro
     }
     let error = match error {
         rusqlite::Error::SqliteFailure(failure, message) => {
-            let code = failure.extended_code;
+            let code = failure.extended_code.get();
             sqlite_failure(message.unwrap_or_else(|| errstr(code).to_string()), code)
         }
-        rusqlite::Error::SqlInputError { error, msg, .. } => sqlite_failure(msg, error.extended_code),
+        rusqlite::Error::SqlInputError { error, msg, .. } => sqlite_failure(msg, error.extended_code.get()),
         rusqlite::Error::InvalidPath(_) | rusqlite::Error::NulError(_) => {
             JsError::type_error("The \"path\" argument must be a string, Uint8Array, or URL without null bytes.")
                 .with_code("ERR_INVALID_ARG_TYPE")
@@ -376,9 +376,9 @@ fn columns<'js>(ctx: Ctx<'js>, id: u64, sql: String) -> rquickjs::Result<Array<'
     let db = database(&ctx, id)?;
     let stmt = db.conn.prepare_cached(&sql).map_err(|error| sql_error(&ctx, error))?;
     let types: Vec<Option<String>> =
-        stmt.columns().iter().map(|column| column.decl_type().map(str::to_string)).collect();
+        stmt.columns().map(|column| column.decl_type().map(str::to_string)).collect();
     let list = Array::new(ctx.clone())?;
-    for (index, meta) in stmt.columns_with_metadata().iter().enumerate() {
+    for (index, meta) in stmt.columns_with_metadata().enumerate() {
         let entry = Object::new(ctx.clone())?;
         entry.set_prototype(None)?;
         let text = |value: Option<&str>| -> rquickjs::Result<Value<'js>> {
