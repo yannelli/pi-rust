@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.75] - 2026-12-21
+
+### Fixed
+
+- **sdk:** give DefaultResourceLoader a runtime when it has file extensions ([86b5629](https://github.com/yannelli/pi-rust/commit/86b56299349c6117d104a0520898b08476277cb8))
+
 ## [0.12.74] - 2026-12-21
 
 ### Changed
