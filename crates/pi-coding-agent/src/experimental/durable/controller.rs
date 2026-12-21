@@ -235,10 +235,8 @@ impl DurableController {
             if !model.reasoning {
                 return Err(DurableError::Error("Current model does not support thinking".into()));
             }
-            let levels = supported_thinking_levels(&model);
             let level = agent_of(&state.store.current().conversation).thinking_level.unwrap_or(ThinkingLevel::Off);
-            let index = levels.iter().position(|each| *each == level).map_or(0, |index| (index + 1) % levels.len());
-            let next = levels.get(index).copied().unwrap_or(ThinkingLevel::Off);
+            let next = crate::agent_session::next_cycle_level(&supported_thinking_levels(&model), level);
             let change = AgentChange { thinking_level: Change::Set(next), ..AgentChange::default() };
             state.current().configure(change, &BACKGROUND_CONTEXT).await
         }))

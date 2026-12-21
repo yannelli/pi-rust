@@ -85,7 +85,11 @@ pub struct BugReportSummaryOptions<'a> {
 pub async fn generate_bug_report_summary(options: BugReportSummaryOptions<'_>) -> Result<String, String> {
     let model = options.model.ok_or("No model selected")?;
     let prompt = bug_summary_prompt(options.messages, options.hint, model.context_window);
-    let reasoning = options.thinking_level.filter(|level| model.reasoning && *level != ThinkingLevel::Off);
+    // One request, so a thinking mode reasons at its effort.
+    let reasoning = options
+        .thinking_level
+        .map(|level| pi_ai::simple_options::effort_thinking_level(model, level))
+        .filter(|level| model.reasoning && *level != ThinkingLevel::Off);
     let max_tokens = if model.max_tokens > 0 { model.max_tokens.min(4096) } else { 4096 };
     let stream_options = StreamOptions {
         api_key: options.api_key,

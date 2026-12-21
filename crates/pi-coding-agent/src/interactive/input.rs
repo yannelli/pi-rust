@@ -147,9 +147,10 @@ impl InteractiveMode {
                 if !session.supports_thinking() {
                     return mode.show_status("Current model does not support thinking");
                 }
-                let levels = session.available_thinking_levels();
-                let index = levels.iter().position(|level| *level == session.thinking_level()).map_or(0, |i| i + 1);
-                let next = levels[index % levels.len()];
+                let next = crate::agent_session::next_cycle_level(
+                    &session.available_thinking_levels(),
+                    session.thinking_level(),
+                );
                 if let Some(confirmed) = mode.set_acp_thinking_level(next).await {
                     mode.finish_thinking_level(confirmed, true);
                 }

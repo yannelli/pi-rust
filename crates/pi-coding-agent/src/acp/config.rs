@@ -54,6 +54,9 @@ fn thinking_name(level: &str) -> &str {
         "high" => "High",
         "xhigh" => "Extra High",
         "max" => "Max",
+        "ultra" => "Ultra",
+        "ultracode" => "Ultracode",
+        "persistent" => "Persistent",
         other => other,
     }
 }

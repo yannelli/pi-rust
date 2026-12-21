@@ -319,7 +319,9 @@ impl Theme {
             ThinkingLevel::Medium => ThemeColor::ThinkingMedium,
             ThinkingLevel::High => ThemeColor::ThinkingHigh,
             ThinkingLevel::Xhigh => ThemeColor::ThinkingXhigh,
-            ThinkingLevel::Max => ThemeColor::ThinkingMax,
+            ThinkingLevel::Max | ThinkingLevel::Ultra | ThinkingLevel::Ultracode | ThinkingLevel::Persistent => {
+                ThemeColor::ThinkingMax
+            }
         }
     }
 

@@ -285,3 +285,36 @@ async fn blocks_images_when_configured() {
     assert!(h.session.messages().iter().any(|message| matches!(message, Message::User(user)
         if matches!(&user.content, pi_ai::UserContent::Blocks(blocks) if blocks.len() > 1))));
 }
+
+#[tokio::test]
+async fn thinking_modes_add_their_prompt_section_and_cycling_skips_them() {
+    use pi_ai::ThinkingLevel::{High, Off, Ultra};
+    let h = harness(Options {
+        responses: vec![FauxResponse::text("one"), FauxResponse::text("two")],
+        tiny: json!({"thinkingLevelMap": {"ultra": "high"}}),
+        ..Options::default()
+    })
+    .await;
+    let session = Arc::clone(&h.session);
+    assert_eq!(session.available_thinking_levels().last(), Some(&Ultra));
+    session.set_thinking_level(Ultra, false);
+    session.prompt("first", Vec::new()).await.unwrap();
+    let system = h.requests()[0].system_prompt.clone().unwrap();
+    assert!(system.contains("<thinking_mode>\nProactive multi-agent delegation is active"), "{system}");
+
+    session.set_thinking_level(High, false);
+    session.prompt("second", Vec::new()).await.unwrap();
+    let system = h.requests()[1].system_prompt.clone().unwrap();
+    assert!(!system.contains("thinking_mode"), "{system}");
+    let patch = session.messages().into_iter().rev().find_map(|message| match message {
+        Message::System(system) => system.sections,
+        _ => None,
+    });
+    assert_eq!(patch.unwrap()["thinking_mode"], serde_json::Value::Null, "the transcript removes the section");
+
+    session.set_thinking_level(Ultra, false);
+    assert_eq!(session.cycle_thinking_level(false), Some(Off), "a mode cycles to the first effort");
+    assert_eq!(session.cycle_thinking_level(false).map(|level| level.as_str()), Some("minimal"));
+    session.set_thinking_level(High, false);
+    assert_eq!(session.cycle_thinking_level(false), Some(Off), "cycling wraps before the mode");
+}

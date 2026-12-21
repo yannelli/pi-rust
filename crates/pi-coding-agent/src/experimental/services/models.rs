@@ -238,10 +238,8 @@ impl ModelsRuntime {
 #[async_trait]
 impl Models for ModelsRuntime {
     async fn cycle_thinking(&self, context: &Context) -> ChordResult<()> {
-        let levels = self.thinking_levels();
         let current = agent_state(&self.agent).thinking_level.unwrap_or_default();
-        let index = levels.iter().position(|level| *level == current).map_or(0, |index| index + 1);
-        let next = levels.get(index % levels.len()).copied().unwrap_or_default();
+        let next = crate::agent_session::next_cycle_level(&self.thinking_levels(), current);
         self.configure(AgentChange { thinking_level: Change::Set(next), ..AgentChange::default() }, context).await
     }
     async fn get_thinking_levels(&self, _context: &Context) -> ChordResult<Vec<ThinkingLevel>> {

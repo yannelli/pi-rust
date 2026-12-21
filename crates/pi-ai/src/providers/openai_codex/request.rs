@@ -10,7 +10,9 @@ use crate::identity::identity_headers;
 use crate::provider_options::ReasoningSummary;
 use crate::providers::common::compat_bool;
 use crate::providers::constrained_sampling::{ResponsesToolOptions, convert_responses_tools};
-use crate::providers::openai_responses::{ConvertOptions, ConvertedInput, convert_input, responses_tool_support};
+use crate::providers::openai_responses::{
+    ConvertOptions, ConvertedInput, DISABLED_EFFORT, PersistentWire, convert_input, responses_tool_support,
+};
 use crate::registry::{CacheRetention, StreamOptions};
 use crate::simple_options::{
     clamp_max_tokens_to_context, clamp_openai_prompt_cache_key, clamp_thinking_level, supports_fast,
@@ -194,6 +196,10 @@ fn resolve_reasoning_effort(model: &Model, level: ThinkingLevel) -> Option<Strin
     match (level, mapped) {
         (ThinkingLevel::Off, None) => Some("none".into()),
         (ThinkingLevel::Off, Some(value)) => value.clone(),
+        // Codex sends persistent reasoning as the effort `disabled` with a deadline in the input.
+        (ThinkingLevel::Persistent, mapped) => Some(
+            mapped.cloned().flatten().filter(|value| value != level.as_str()).unwrap_or_else(|| DISABLED_EFFORT.into()),
+        ),
         (_, mapped) => Some(mapped.cloned().flatten().unwrap_or_else(|| level.as_str().to_string())),
     }
 }
@@ -214,6 +220,7 @@ pub(super) fn codex_input(
     compat: Compat,
     grammar: &BTreeMap<String, String>,
     configuration_update_effort: Option<String>,
+    persistent: Option<PersistentWire>,
 ) -> Result<ConvertedInput, String> {
     let options = ConvertOptions {
         supports_mid_convo_system_messages: compat.supports_mid_convo_system_messages,
@@ -225,6 +232,8 @@ pub(super) fn codex_input(
         // On the Codex backend, medium plus a high update can reason less than request-level high
         // (upstream #12361), so the request pins the initial effort and items carry later changes.
         effort_baseline_initial: true,
+        persistent,
+        harness_deadlines: true,
         ..ConvertOptions::default()
     };
     convert_input(model, messages, &options)
@@ -240,8 +249,10 @@ pub(super) fn build_body(
 ) -> Result<Value, String> {
     let compat = Compat::resolve(model);
     let update_effort = configuration_update_effort(model, options);
+    let persistent =
+        (requested_effort(model, options) == Some(ThinkingLevel::Persistent)).then_some(PersistentWire::Harness);
     let ConvertedInput { items: input, request_effort_baseline } =
-        codex_input(model, messages, compat, grammar, update_effort.clone())?;
+        codex_input(model, messages, compat, grammar, update_effort.clone(), persistent)?;
     let mut body = Map::new();
     body.insert("model".into(), json!(model.id));
     body.insert("store".into(), json!(false));
@@ -373,5 +384,162 @@ mod summary_tests {
         assert_eq!(body["input"][0]["tools"][0]["name"], "read");
         assert_eq!(body["input"][1], json!({"role": "developer", "content": "prompt"}));
         assert_eq!(body["input"].as_array().unwrap().len(), 3);
+    }
+}
+
+#[cfg(test)]
+mod persistent_tests {
+    use super::*;
+    use crate::types::{
+        AssistantMessage, ContentBlock, StopReason, ToolCall, ToolResultMessage, UserContent, UserMessage,
+    };
+    use crate::usage::iso_from_unix;
+
+    const HOUR_MS: i64 = 3_600_000;
+    const START_MS: i64 = 1_798_000_000_000;
+
+    fn iso(ms: i64) -> String {
+        iso_from_unix(ms / 1000)
+    }
+
+    fn transcript(model: &Model, tool_finished_at: i64) -> Vec<Message> {
+        let call = ToolCall { id: "call_1|fc_1".into(), name: "bash".into(), ..ToolCall::default() };
+        vec![
+            Message::User(UserMessage { content: UserContent::Text("Fix the build".into()), timestamp: START_MS }),
+            Message::Assistant(AssistantMessage {
+                content: vec![ContentBlock::ToolCall(call)],
+                api: model.api.clone(),
+                provider: model.provider.clone(),
+                model: model.id.clone(),
+                stop_reason: StopReason::ToolUse,
+                ..AssistantMessage::default()
+            }),
+            Message::ToolResult(ToolResultMessage {
+                tool_call_id: "call_1|fc_1".into(),
+                tool_name: "bash".into(),
+                content: vec![ContentBlock::text("ok")],
+                details: None,
+                usage: None,
+                nested_calls: None,
+                is_error: false,
+                timestamp: tool_finished_at,
+                duration_ms: None,
+            }),
+        ]
+    }
+
+    #[test]
+    fn codex_sends_disabled_and_renews_the_deadline_every_twelve_hours() {
+        let model = crate::models::builtin_models()
+            .iter()
+            .find(|model| model.provider == "openai-codex" && model.id == "gpt-6.3-astra")
+            .unwrap();
+        let options = StreamOptions { reasoning: Some(ThinkingLevel::Persistent), ..StreamOptions::default() };
+        let body = |at: i64| build_body(model, &transcript(model, at), &options, None, &BTreeMap::new()).unwrap();
+        let developer = |body: &Value| -> Vec<String> {
+            let input = body["input"].as_array().unwrap();
+            input.iter().filter(|item| item["role"] == "developer").map(|item| item["content"].to_string()).collect()
+        };
+
+        let early = body(START_MS + 11 * HOUR_MS);
+        assert_eq!(early["reasoning"]["effort"], "disabled");
+        let budget = developer(&early);
+        assert_eq!(budget.len(), 1, "no renewal before 12 hours: {budget:?}");
+        assert!(budget[0].contains(&format!("The task deadline is {}.", iso(START_MS + 24 * HOUR_MS))));
+
+        let late = body(START_MS + 13 * HOUR_MS);
+        let input = late["input"].as_array().unwrap();
+        assert_eq!(
+            input.last().unwrap()["content"],
+            format!(
+                "The task deadline is now {}. Current time: {}.",
+                iso(START_MS + 37 * HOUR_MS),
+                iso(START_MS + 13 * HOUR_MS)
+            )
+        );
+        // The renewal follows the tool result, so the input before it is unchanged.
+        assert_eq!(input[input.len() - 2]["type"], "function_call_output");
+        assert_eq!(input[..input.len() - 1], early["input"].as_array().unwrap()[..]);
+    }
+
+    #[test]
+    fn ultra_reaches_codex_as_its_agent_effort() {
+        let model = crate::models::builtin_models()
+            .iter()
+            .find(|model| model.provider == "openai-codex" && model.id == "gpt-6.3-astra")
+            .unwrap();
+        let level = crate::simple_options::request_thinking_level(model, ThinkingLevel::Ultra);
+        let options = StreamOptions { reasoning: Some(level), ..StreamOptions::default() };
+        let body = build_body(model, &[Message::user("hi")], &options, None, &BTreeMap::new()).unwrap();
+        assert_eq!(body["reasoning"]["effort"], "xhigh");
+    }
+}
+
+#[cfg(test)]
+mod persistent_turn_tests {
+    use super::*;
+    use crate::types::{AssistantMessage, ContentBlock, StopReason, UserContent, UserMessage};
+
+    const START_MS: i64 = 1_798_000_000_000;
+
+    fn user(text: &str, at: i64) -> Message {
+        Message::User(UserMessage { content: UserContent::Text(text.into()), timestamp: at })
+    }
+
+    fn reply(model: &Model, text: &str, stop_reason: StopReason) -> Message {
+        Message::Assistant(AssistantMessage {
+            content: vec![ContentBlock::text(text)],
+            api: model.api.clone(),
+            provider: model.provider.clone(),
+            model: model.id.clone(),
+            thinking_level: Some(ThinkingLevel::Persistent),
+            stop_reason,
+            ..AssistantMessage::default()
+        })
+    }
+
+    fn input(model: &Model, messages: &[Message]) -> Vec<Value> {
+        let options = StreamOptions { reasoning: Some(ThinkingLevel::Persistent), ..StreamOptions::default() };
+        let body = build_body(model, messages, &options, None, &BTreeMap::new()).unwrap();
+        body["input"].as_array().unwrap().clone()
+    }
+
+    fn budgets(items: &[Value]) -> usize {
+        let budget = |item: &&Value| item["content"].as_str().is_some_and(|text| text.starts_with("# Instructions"));
+        items.iter().filter(budget).count()
+    }
+
+    #[test]
+    fn each_persistent_turn_keeps_its_budget_so_earlier_input_is_unchanged() {
+        let model = crate::models::builtin_models()
+            .iter()
+            .find(|model| model.provider == "openai-codex" && model.id == "gpt-6.3-astra")
+            .unwrap();
+        let first = [user("one", START_MS)];
+        let second = [user("one", START_MS), reply(model, "done", StopReason::Stop), user("two", START_MS + 60_000)];
+        let (before, after) = (input(model, &first), input(model, &second));
+        assert_eq!(budgets(&after), 2);
+        assert_eq!(after[..before.len()], before[..], "the first turn's input stays the same");
+
+        // A steering message within a turn keeps the turn's deadline.
+        let steered =
+            [user("one", START_MS), reply(model, "working", StopReason::ToolUse), user("also this", START_MS + 1)];
+        assert_eq!(budgets(&input(model, &steered)), 1);
+
+        // A turn that ran at another level gets no budget later.
+        let mut earlier = reply(model, "done", StopReason::Stop);
+        if let Message::Assistant(assistant) = &mut earlier {
+            assistant.thinking_level = Some(ThinkingLevel::High);
+        }
+        assert_eq!(budgets(&input(model, &[user("one", START_MS), earlier, user("two", START_MS + 1)])), 1);
+
+        // Leaving persistent keeps the budget of the persistent turn, so the earlier input stays.
+        let options = StreamOptions { reasoning: Some(ThinkingLevel::High), ..StreamOptions::default() };
+        let high = build_body(model, &second, &options, None, &BTreeMap::new()).unwrap();
+        let high = high["input"].as_array().unwrap();
+        assert_eq!(budgets(high), 1);
+        let persistent_input = input(model, &second);
+        let shared = persistent_input.iter().zip(high.iter()).take_while(|(a, b)| a == b).count();
+        assert!(shared >= before.len(), "the first turn's input stays when the level changes");
     }
 }

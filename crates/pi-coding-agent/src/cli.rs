@@ -240,7 +240,8 @@ pub fn parse_args(raw: &[String]) -> Args {
                     match level.parse() {
                         Ok(level) => args.thinking = Some(level),
                         Err(_) => args.warnings.push(format!(
-                            "Invalid thinking level \"{level}\". Valid values: off, minimal, low, medium, high, xhigh, max"
+                            "Invalid thinking level \"{level}\". Valid values: {}",
+                            table::THINKING_LEVELS.join(", ")
                         )),
                     }
                 }

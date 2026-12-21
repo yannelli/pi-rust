@@ -231,8 +231,11 @@ fn dispatch_stream(model: &Model, context: &Context, mut options: StreamOptions)
         options.api_key = get_env_api_key(&model.provider);
     }
     add_opencode_session_header(model, &mut options);
-    let (model, options) = providers::cloudflare::prepare_cloudflare_request(model, options);
+    let (model, mut options) = providers::cloudflare::prepare_cloudflare_request(model, options);
     let model = model.as_ref();
+    if let Some(level) = options.reasoning.filter(|level| level.is_mode()) {
+        options.reasoning = Some(crate::simple_options::request_thinking_level(model, level));
+    }
     let has_system = context.messages.iter().any(|message| matches!(message, crate::types::Message::System(_)));
     if has_system && !provider.supports_system_messages() {
         return provider.stream(model, &crate::transcript::flatten_context(context), options);

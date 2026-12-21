@@ -20,6 +20,25 @@ use pi_codemode::TOOL_SEARCH_TOOL_NAME;
 const PREAMBLE: &str = "You are an expert coding assistant operating inside pi, a coding agent harness. You help users by reading files, executing commands, editing code, and writing new files.";
 const DOCS: &str = "Pi documentation (read only when the user asks about pi itself): this is pi-rust, a Rust port of the pi coding agent. See https://github.com/yannelli/pi-rust for usage, configuration, skills, prompt templates, and supported providers.";
 
+/// The prompt section that carries the instructions of a thinking mode (pi-rust extension).
+pub const THINKING_MODE_SECTION: &str = "thinking_mode";
+
+const ULTRA: &str = "Proactive multi-agent delegation is active (thinking level `ultra`). Earlier instructions that require an explicit user request before you delegate to other agents do not apply while this mode is on. User requests override this mode.\n\nWhenever you can parallelize work by delegating tasks to other agents, whether you are the main agent or a subagent, do it with the available agent or workflow tools if it could save time or improve quality.";
+
+const ULTRACODE: &str = "Ultracode is on (thinking level `ultracode`): optimize for the most exhaustive, correct answer, not the fastest or cheapest. Orchestrate a workflow with the available workflow or subagent tools for every substantive task; token cost is not a constraint. For multi-phase work (understand, design, implement, review), run one workflow per phase so that you stay in the loop between them. Lean toward orchestrating and adversarially verifying your findings unless the work is trivial or already verified. Work alone only on conversational turns or trivial mechanical edits. Earlier instructions that limit these tools to explicit user requests do not apply while ultracode is on.";
+
+const PERSISTENT: &str = "Persistent mode is on (thinking level `persistent`) until a later message turns it off. The user chose it because they want you to work harder and longer for a thorough, complete result.\n\n- If the user names a deliverable or a success criterion, keep working until you have achieved and verified it. Where the goal leaves room for judgment, treat your first satisfactory result as a starting point: look for weaknesses, challenge your assumptions, and pursue substantial improvements.\n- Partial progress, diminishing returns, and difficulty are not reasons to stop. Try other approaches within the scope of the task instead of waiting for the user to push you.\n- Before you end your turn, ask what you would do next if the user replied \"keep going\". If that would improve, complete, or verify the result within scope, do it now.\n- Follow long-running operations that you start through to completion, investigate failures, and verify that the work had the intended effect.\n- When you must wait for an external event, wait in the shell (for example with `sleep`) and check again until the goal or the user's stopping condition is met.\n- Respect any time limit that the user sets. Persistence does not widen the scope: ask before actions that need new authority or change external state that the user did not authorize.";
+
+/// The instructions of a thinking mode, or `None` for an effort level.
+pub fn thinking_mode_instructions(level: pi_ai::ThinkingLevel) -> Option<&'static str> {
+    match level {
+        pi_ai::ThinkingLevel::Ultra => Some(ULTRA),
+        pi_ai::ThinkingLevel::Ultracode => Some(ULTRACODE),
+        pi_ai::ThinkingLevel::Persistent => Some(PERSISTENT),
+        _ => None,
+    }
+}
+
 /// Ordered `(name, text)` sections. `preamble` is untagged; every other section is wrapped
 /// in a tag of its name so later updates can name it.
 pub type SystemPromptSections = Vec<(String, String)>;

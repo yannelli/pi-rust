@@ -543,11 +543,36 @@ pub enum ThinkingLevel {
     High,
     Xhigh,
     Max,
+    /// Codex Ultra (pi-rust extension): a high effort plus standing multi-agent delegation.
+    Ultra,
+    /// Claude Code ultracode (pi-rust extension): `xhigh` plus standing workflow orchestration.
+    Ultracode,
+    /// GPT-6.3 Astra persistent reasoning (pi-rust extension): a 24-hour deadline instead of an effort.
+    Persistent,
 }
 
 impl ThinkingLevel {
-    pub const ALL: [ThinkingLevel; 7] =
+    pub const ALL: [ThinkingLevel; 10] = [
+        Self::Off,
+        Self::Minimal,
+        Self::Low,
+        Self::Medium,
+        Self::High,
+        Self::Xhigh,
+        Self::Max,
+        Self::Ultra,
+        Self::Ultracode,
+        Self::Persistent,
+    ];
+
+    /// The effort ladder, without the modes.
+    pub const EFFORTS: [ThinkingLevel; 7] =
         [Self::Off, Self::Minimal, Self::Low, Self::Medium, Self::High, Self::Xhigh, Self::Max];
+
+    /// Whether the level is a mode that changes how the agent works, not only how much it reasons.
+    pub fn is_mode(self) -> bool {
+        matches!(self, Self::Ultra | Self::Ultracode | Self::Persistent)
+    }
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -558,6 +583,9 @@ impl ThinkingLevel {
             Self::High => "high",
             Self::Xhigh => "xhigh",
             Self::Max => "max",
+            Self::Ultra => "ultra",
+            Self::Ultracode => "ultracode",
+            Self::Persistent => "persistent",
         }
     }
 }

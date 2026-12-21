@@ -23,6 +23,7 @@ pub mod sse;
 pub mod stream;
 pub mod streaming_json;
 pub mod telemetry;
+pub mod thinking_modes;
 pub mod transcript;
 pub mod types;
 pub mod usage;

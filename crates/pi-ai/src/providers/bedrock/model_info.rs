@@ -94,8 +94,9 @@ pub(super) fn gpt_effort(model: &Model, level: ThinkingLevel) -> Option<String> 
             ThinkingLevel::Off | ThinkingLevel::Minimal | ThinkingLevel::Low => "low",
             ThinkingLevel::Medium => "medium",
             ThinkingLevel::High => "high",
-            ThinkingLevel::Xhigh => "xhigh",
-            ThinkingLevel::Max => "max",
+            // Requests carry `ultra` and `ultracode` as their effort; these arms only keep the match total.
+            ThinkingLevel::Xhigh | ThinkingLevel::Ultra | ThinkingLevel::Ultracode => "xhigh",
+            ThinkingLevel::Max | ThinkingLevel::Persistent => "max",
         }
         .into()
     }))

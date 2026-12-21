@@ -237,3 +237,28 @@ async fn reasoning_summary_and_endpoint_options() {
     assert_eq!(body["model"], "option-deploy");
     assert_eq!(body["reasoning"], json!({"effort": "medium", "summary": "detailed"}));
 }
+
+#[tokio::test]
+async fn persistent_reasoning_streams_a_hosted_background_response() {
+    let server = MockHttp::start(vec![text_stream("Planned", json!([]))]).await;
+    let target = crate::models::builtin_models()
+        .iter()
+        .find(|model| model.provider == "azure" && model.id == "gpt-6.3-astra")
+        .cloned()
+        .unwrap();
+    let options = StreamOptions { reasoning: Some(ThinkingLevel::Persistent), ..keyed(&server) };
+    let tool = Tool::new("read", "Read a file", json!({"type": "object", "properties": {"path": {"type": "string"}}}));
+    let context = Context { tools: vec![tool], ..context() };
+    let (_, message) = collect(AzureOpenAIResponses.stream(&target, &context, options)).await;
+    assert_eq!(
+        (message.stop_reason, message.text().as_str()),
+        (StopReason::Stop, "Planned"),
+        "{:?}",
+        message.error_message
+    );
+    let body = server.request(0).json();
+    assert_eq!(body["reasoning"], json!({"experimental": {"persistent": {"deadline": "24h"}}, "summary": "auto"}));
+    assert_eq!(body["background"], true);
+    assert_eq!(body["tools"][0]["name"], "read");
+    assert_eq!(body["tools"][1], json!({"type": "clock"}));
+}

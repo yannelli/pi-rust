@@ -27,6 +27,9 @@ pub(super) fn thinking_description(level: ThinkingLevel) -> &'static str {
         ThinkingLevel::High => "Deep reasoning (~16k tokens)",
         ThinkingLevel::Xhigh => "Extra-high reasoning (~32k tokens)",
         ThinkingLevel::Max => "Maximum reasoning",
+        ThinkingLevel::Ultra => "Maximum reasoning with automatic task delegation",
+        ThinkingLevel::Ultracode => "Extra-high reasoning that orchestrates a workflow for each task",
+        ThinkingLevel::Persistent => "Keeps working on long-running tasks for up to 24 hours",
     }
 }
 
