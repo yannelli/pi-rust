@@ -13,7 +13,8 @@ use crate::agent_session::{
 };
 use crate::cli::FlagValue;
 use crate::extensions::{
-    ExtensionBindings, ExtensionRunner, LoadOptions, LoadedExtensions, load_extensions, load_extensions_after,
+    ExtensionBindings, ExtensionRunner, LoadOptions, LoadedExtensions, load_extensions_after,
+    load_extensions_unfinished,
 };
 use crate::output_schema::OutputSchema;
 use crate::resources::trust::ExtensionTrustDecision;
@@ -132,7 +133,7 @@ pub(super) async fn trust_pass(
     let inline: Vec<_> = options.inline_extensions.iter().filter(|extension| !extension.builtin()).cloned().collect();
     let load_options =
         LoadOptions { inline, runtime: options.extension_runtime, mode: options.bind_mode, ..LoadOptions::default() };
-    let loaded = load_extensions(&services, &load_options).await;
+    let loaded = load_extensions_unfinished(&services, &load_options).await;
     let (decision, diagnostics) = match &loaded.runner {
         Some(runner) if runner.has_handlers("project_trust") => emit_project_trust(options, runner, cwd).await,
         _ => (None, Vec::new()),

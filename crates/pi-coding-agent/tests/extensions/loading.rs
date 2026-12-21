@@ -9,7 +9,7 @@ use pi_coding_agent::app::{AppOptions, TrustPassSlot, extension_trust_decision, 
 use pi_coding_agent::extension_ui::ExtensionMode;
 use pi_coding_agent::extensions::{
     LoadEntry, LoadOptions, discover_extensions_in_dir, load_extensions, load_extensions_after,
-    resolve_extension_entries,
+    load_extensions_unfinished, resolve_extension_entries,
 };
 use pi_coding_agent::session::SessionManager;
 use pi_coding_agent::settings::SettingsManager;
@@ -249,7 +249,7 @@ fn read_log(log: &std::path::Path) -> Vec<String> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_later_pass_keeps_a_runner_that_loaded_the_start_of_its_list() {
+async fn a_load_continues_an_unfinished_load_of_the_start_of_its_list() {
     let root = tempfile::tempdir().unwrap();
     let (cwd, agent_dir, log) = (root.path().join("work"), root.path().join("agent"), root.path().join("log"));
     std::fs::create_dir_all(&cwd).unwrap();
@@ -265,20 +265,77 @@ async fn a_later_pass_keeps_a_runner_that_loaded_the_start_of_its_list() {
         ..LoadOptions::default()
     };
     let services = create_agent_session_services(CreateServicesOptions::new(&cwd, &agent_dir)).await;
-    let first = load_extensions(&services, &load(&[&a, &b])).await;
+    let first = load_extensions_unfinished(&services, &load(&[&a, &b])).await;
     let runner = first.runner.clone().expect("runner");
     let kept = load_extensions_after(&services, &load(&[&a, &b, &c]), first).await;
     assert!(kept.diagnostics.is_empty(), "{:?}", kept.diagnostics);
     assert!(Arc::ptr_eq(kept.runner.as_ref().unwrap(), &runner), "the runner takes the rest");
     assert_eq!(runner.extension_paths(), [a.path.clone(), b.path.clone(), c.path.clone()]);
     assert_eq!(read_log(&log), ["a", "b", "c"]);
+    runner.shutdown();
+    std::fs::remove_file(&log).unwrap();
 
-    let reordered = load_extensions_after(&services, &load(&[&c, &a]), kept).await;
-    let fresh = reordered.runner.expect("runner");
-    assert!(!Arc::ptr_eq(&fresh, &runner), "another order loads again");
-    assert_eq!(fresh.extension_paths(), [c.path.clone(), a.path.clone()]);
-    assert_eq!(read_log(&log), ["a", "b", "c", "c", "a"]);
-    fresh.shutdown();
+    let first = load_extensions_unfinished(&services, &load(&[&a])).await;
+    let reordered = load_extensions_after(&services, &load(&[&c, &a]), first).await.runner.expect("runner");
+    assert_eq!(reordered.extension_paths(), [c.path.clone(), a.path.clone()]);
+    assert_eq!(read_log(&log), ["a", "c", "a"], "another order loads again");
+    reordered.shutdown();
+    std::fs::remove_file(&log).unwrap();
+
+    let finished = load_extensions(&services, &load(&[&b])).await;
+    let again = load_extensions_after(&services, &load(&[&b, &c]), finished).await.runner.expect("runner");
+    assert_eq!(read_log(&log), ["b", "b", "c"], "a finished load registered its providers already");
+    again.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_continued_load_registers_providers_in_the_order_of_a_single_load() {
+    let root = tempfile::tempdir().unwrap();
+    let (cwd, agent_dir) = (root.path().join("work"), root.path().join("agent"));
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir_all(&agent_dir).unwrap();
+    let model = |id: &str| {
+        format!(
+            "{{ id: \"{id}\", name: \"{id}\", api: \"dup-api\", provider: \"dup\", baseUrl: \"http://127.0.0.1:9/v1\", \
+             reasoning: false, input: [\"text\"], cost: {{ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }}, \
+             contextWindow: 4096, maxTokens: 256 }}"
+        )
+    };
+    let unused = "() => { throw new Error(\"unused\"); }";
+    let native = format!(
+        "export default function (pi) {{\n\tpi.registerProvider({{ id: \"dup\", name: \"Dup\", \
+         baseUrl: \"http://127.0.0.1:9/v1\", getModels: () => [{}], stream: {unused}, streamSimple: {unused} }});\n}}\n",
+        model("from-native")
+    );
+    let config = format!(
+        "export default function (pi) {{\n\tpi.registerProvider(\"dup\", {{ baseUrl: \"http://127.0.0.1:9/v1\", \
+         api: \"openai-completions\", apiKey: \"k\", models: [{}] }});\n}}\n",
+        model("from-config")
+    );
+    std::fs::write(root.path().join("native.ts"), native).unwrap();
+    std::fs::write(root.path().join("config.ts"), config).unwrap();
+    let (native, config) =
+        (LoadEntry::file(root.path().join("native.ts")), LoadEntry::file(root.path().join("config.ts")));
+    let load = |entries: &[&LoadEntry]| LoadOptions {
+        entries: Some(entries.iter().map(|entry| (*entry).clone()).collect()),
+        ..LoadOptions::default()
+    };
+    let models = |services: &pi_coding_agent::agent_session::AgentSessionServices| -> Vec<String> {
+        let all = services.model_runtime.all_models();
+        all.into_iter().filter(|model| model.provider == "dup").map(|model| model.id).collect()
+    };
+    let services = create_agent_session_services(CreateServicesOptions::new(&cwd, &agent_dir)).await;
+    let single = load_extensions(&services, &load(&[&native, &config])).await;
+    assert!(single.diagnostics.is_empty(), "{:?}", single.diagnostics);
+    let expected = models(&services);
+    single.runner.unwrap().shutdown();
+    let services = create_agent_session_services(CreateServicesOptions::new(&cwd, &agent_dir)).await;
+    let first = load_extensions_unfinished(&services, &load(&[&native])).await;
+    assert_eq!(models(&services), Vec::<String>::new(), "an unfinished load registers no provider");
+    let continued = load_extensions_after(&services, &load(&[&native, &config]), first).await;
+    assert!(!expected.is_empty());
+    assert_eq!(models(&services), expected);
+    continued.runner.unwrap().shutdown();
 }
 
 /// A cwd whose `.pi/settings.json` needs a trust decision, and a user extension whose

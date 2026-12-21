@@ -50,6 +50,6 @@ pub use registry::{
 pub use runner::{
     ExtensionBindings, ExtensionError, ExtensionErrorFn, ExtensionLoadError, ExtensionRunner, ShutdownFn,
 };
-pub use session::{LoadOptions, LoadedExtensions, load_extensions, load_extensions_after};
+pub use session::{LoadOptions, LoadedExtensions, load_extensions, load_extensions_after, load_extensions_unfinished};
 pub use tool::ExtensionTool;
 pub use tui_hooks::{MESSAGE_DISPLAY_LIMIT, TerminalInputVerdict, ToolRenderRequest, ToolRendererInfo};
