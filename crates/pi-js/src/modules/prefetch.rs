@@ -10,8 +10,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use super::compile::{CompiledModules, Compiler};
 use crate::resolve::{ModuleResolver, ResolveKind, canonical, normalize};
+use crate::runtime::THREAD_STACK_BYTES;
 use crate::runtime::state::Shared;
-use crate::runtime::{DEFAULT_MAX_JS_STACK_BYTES, THREAD_STACK_BYTES};
 use crate::transpile::{ModuleFormat, transpile};
 use crate::virtual_modules::VirtualModule;
 
@@ -233,7 +233,7 @@ impl Prefetch {
         }
         let Some(claim) = self.compiled.claim(key, round) else { return };
         if compiler.is_none() {
-            *compiler = Compiler::new(DEFAULT_MAX_JS_STACK_BYTES).ok();
+            *compiler = Compiler::new(shared.config.max_stack_size).ok();
         }
         let text = super::esm_text(key, &transpiled).0;
         if let Some(code) = compiler.as_mut().and_then(|compiler| compiler.compile(key, text)) {

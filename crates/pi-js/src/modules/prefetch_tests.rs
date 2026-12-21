@@ -360,3 +360,16 @@ export {};
         assert_eq!(import(&runtime, dir.path(), "main.ts"), expected, "{from_source} from source");
     }
 }
+
+#[test]
+fn workers_compile_with_the_stack_limit_of_the_runtime() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), &[("deep.js", &format!("export default {}1{};\n", "(".repeat(180), ")".repeat(180)))]);
+    for (limit, compiled) in [(128 * 1024, 0), (8 * 1024 * 1024, 1)] {
+        let mut options = JsRuntimeOptions::new(dir.path());
+        options.max_stack_size = limit;
+        let runtime = JsRuntime::new(options).unwrap();
+        prefetch_here(runtime.handle().shared(), dir.path(), &["deep.js"]);
+        assert_eq!(runtime.handle().shared().prefetch.compiled.ready(), compiled, "{limit}");
+    }
+}

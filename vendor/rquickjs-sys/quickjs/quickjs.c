@@ -31389,14 +31389,14 @@ static int js_resolve_module(JSContext *ctx, JSModuleDef *m)
     return -1;
 }
 
-static void js_throw_module_loading(JSContext *ctx)
+static void js_throw_module_error(JSContext *ctx, const char *code,
+                                  const char *message)
 {
     JSValue error;
 
-    JS_ThrowReferenceError(ctx, "cannot import a module that is still loading");
+    JS_ThrowReferenceError(ctx, "%s", message);
     error = JS_GetException(ctx);
-    JS_DefinePropertyValueStr(ctx, error, "code",
-                              JS_NewString(ctx, "ERR_MODULE_STILL_LOADING"),
+    JS_DefinePropertyValueStr(ctx, error, "code", JS_NewString(ctx, code),
                               JS_PROP_C_W_E);
     JS_Throw(ctx, error);
 }
@@ -31429,7 +31429,8 @@ static int js_check_module_graph(JSContext *ctx, JSModuleDef *m,
     }
     return 0;
  fail:
-    js_throw_module_loading(ctx);
+    js_throw_module_error(ctx, "ERR_MODULE_STILL_LOADING",
+                          "cannot import a module that is still loading");
     return -1;
 }
 
@@ -31899,10 +31900,14 @@ static JSValue js_load_module_fulfilled(JSContext *ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
+static void js_settle_module_load(JSContext *ctx, JSModuleDef *m,
+                                  JSValueConst evaluate_promise,
+                                  JSValueConst *resolving_funcs);
+
 static void JS_LoadModuleInternal(JSContext *ctx, const char *basename,
                                   const char *filename,
                                   JSValueConst *resolving_funcs,
-                                  JSValueConst attributes)
+                                  JSValueConst attributes, bool settle)
 {
     JSValue evaluate_promise;
     JSModuleDef *m;
@@ -31941,7 +31946,53 @@ static void JS_LoadModuleInternal(JSContext *ctx, const char *basename,
     JS_FreeValue(ctx, ret);
     JS_FreeValue(ctx, evaluate_resolving_funcs[0]);
     JS_FreeValue(ctx, evaluate_resolving_funcs[1]);
+    if (settle)
+        js_settle_module_load(ctx, m, evaluate_promise, resolving_funcs);
     JS_FreeValue(ctx, evaluate_promise);
+}
+
+/* The caller of JS_LoadModule() may run jobs until the promise settles, as
+   require() of an ES module does while its importer is evaluated. Settle
+   it now when the evaluation is done, so that no other job runs early.
+   Jobs must not finish an async module while a module that waits for it
+   is still being evaluated. */
+static void js_settle_module_load(JSContext *ctx, JSModuleDef *m,
+                                  JSValueConst evaluate_promise,
+                                  JSValueConst *resolving_funcs)
+{
+    struct list_head *el;
+    JSValue value, ret;
+    int func_idx = 1;
+
+    switch(JS_PromiseState(ctx, evaluate_promise)) {
+    case JS_PROMISE_FULFILLED:
+        value = JS_GetModuleNamespace(ctx, m);
+        if (JS_IsException(value))
+            value = JS_GetException(ctx);
+        else
+            func_idx = 0;
+        break;
+    case JS_PROMISE_REJECTED:
+        value = JS_PromiseResult(ctx, evaluate_promise);
+        break;
+    default:
+        list_for_each(el, &ctx->loaded_modules) {
+            JSModuleDef *m1 = list_entry(el, JSModuleDef, link);
+            if (m1->status == JS_MODULE_STATUS_EVALUATING &&
+                m1->pending_async_dependencies > 0)
+                break;
+        }
+        if (el == &ctx->loaded_modules)
+            return;
+        js_throw_module_error(ctx, "ERR_REQUIRE_ASYNC_MODULE",
+                              "cannot wait for a module with top-level await "
+                              "while its importer runs");
+        value = JS_GetException(ctx);
+        break;
+    }
+    ret = JS_Call(ctx, resolving_funcs[func_idx], JS_UNDEFINED, 1, vc(&value));
+    JS_FreeValue(ctx, ret);
+    JS_FreeValue(ctx, value);
 }
 
 /* Return a promise or an exception in case of memory error. Used by
@@ -31954,7 +32005,7 @@ JSValue JS_LoadModule(JSContext *ctx, const char *basename,
     promise = JS_NewPromiseCapability(ctx, resolving_funcs);
     if (JS_IsException(promise))
         return JS_EXCEPTION;
-    JS_LoadModuleInternal(ctx, basename, filename, vc(resolving_funcs), JS_UNDEFINED);
+    JS_LoadModuleInternal(ctx, basename, filename, vc(resolving_funcs), JS_UNDEFINED, true);
     JS_FreeValue(ctx, resolving_funcs[0]);
     JS_FreeValue(ctx, resolving_funcs[1]);
     return promise;
@@ -31982,7 +32033,7 @@ static JSValue js_dynamic_import_job(JSContext *ctx,
     if (!filename)
         goto exception;
 
-    JS_LoadModuleInternal(ctx, basename, filename, resolving_funcs, attributes);
+    JS_LoadModuleInternal(ctx, basename, filename, resolving_funcs, attributes, false);
     JS_FreeCString(ctx, filename);
     JS_FreeCString(ctx, basename);
     return JS_UNDEFINED;

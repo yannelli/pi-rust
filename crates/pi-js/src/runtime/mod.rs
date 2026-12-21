@@ -31,7 +31,7 @@ use crate::virtual_modules::VirtualModules;
 
 /// Native stack of the JavaScript thread, and the part QuickJS may use before a `RangeError`.
 pub(crate) const THREAD_STACK_BYTES: usize = 16 * 1024 * 1024;
-pub(crate) const DEFAULT_MAX_JS_STACK_BYTES: usize = 8 * 1024 * 1024;
+const DEFAULT_MAX_JS_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputStream {
@@ -163,6 +163,7 @@ pub(crate) struct RuntimeConfig {
     pub env: BTreeMap<String, String>,
     pub on_uncaught: Option<UncaughtCallback>,
     pub on_exit: Option<ExitCallback>,
+    pub max_stack_size: usize,
 }
 
 /// Owns the JavaScript thread. Dropping it stops the event loop and joins the thread.
@@ -207,6 +208,7 @@ impl JsRuntime {
                 env,
                 on_uncaught: options.on_uncaught.clone(),
                 on_exit: options.on_exit.clone(),
+                max_stack_size: options.max_stack_size,
             },
             output: options.output.clone(),
         });
