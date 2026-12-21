@@ -12,7 +12,8 @@ use super::tools::{ActiveSelection, ToolInfo, ToolSource, default_tool_names, pr
 use super::{AgentSession, lock};
 use crate::settings::tools::apply_tool_modifiers;
 use crate::system_prompt::{
-    BuildSystemPromptOptions, build_system_prompt_sections, diff_system_prompt_sections, render_system_prompt,
+    BuildSystemPromptOptions, THINKING_MODE_SECTION, build_system_prompt_sections, diff_system_prompt_sections,
+    render_system_prompt, thinking_mode_instructions,
 };
 
 impl AgentSession {
@@ -184,6 +185,10 @@ impl AgentSession {
         tools.apply_to_prompt(&mut options);
         drop(tools);
         options.context_exposure = self.settings().context_exposure();
+        options.sections.retain(|(name, _)| name != THINKING_MODE_SECTION);
+        if let Some(instructions) = thinking_mode_instructions(self.thinking_level()) {
+            options.sections.push((THINKING_MODE_SECTION.into(), instructions.into()));
+        }
         options
     }
 

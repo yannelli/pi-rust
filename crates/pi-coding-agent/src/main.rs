@@ -681,7 +681,13 @@ fn main() {
             .thread_stack_size(STACK_SIZE)
             .build()
             .expect("tokio runtime");
-        let code = match runtime.block_on(run(raw)) {
+        let run = async {
+            let code = run(raw).await;
+            // An aborted background response sends its cancel request before the process exits.
+            pi_ai::settle_background_responses(std::time::Duration::from_secs(15)).await;
+            code
+        };
+        let code = match runtime.block_on(run) {
             Ok(code) => code,
             Err(error) => {
                 eprintln!("Error: {error:#}");

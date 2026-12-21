@@ -189,6 +189,15 @@ pub(crate) fn sync(runner: &ExtensionRunner, op: &str, args: &Args) -> Result<Ho
         "tools.builtinInfo" => builtin_info(runner, &args.str(0)?)?,
         "ai.catalog" => catalog(&args.str(0)?, args),
         "ai.credentialEnvVars" => json!(pi_ai::env::credential_env_vars()),
+        "ai.requestThinkingLevel" => {
+            let level = args.str(1)?;
+            match (serde_json::from_value::<pi_ai::Model>(args.json(0)), level.parse::<pi_ai::ThinkingLevel>()) {
+                (Ok(model), Ok(parsed)) => {
+                    json!(pi_ai::simple_options::request_thinking_level(&model, parsed).as_str())
+                }
+                _ => json!(level),
+            }
+        }
         "ai.hasApi" => {
             let api = args.str(0)?;
             json!(pi_ai::api_provider(&api).is_some() || runner.has_js_api(&api))

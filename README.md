@@ -106,6 +106,8 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
 
 ### Runtime
 
+- Sessions, settings, and RPC can carry the thinking levels `ultra`, `ultracode`, and `persistent` (see Additions). Upstream pi does not read them.
+- In print mode (`pi -p`), Ctrl+C stops the run as SIGTERM does: pi aborts the agent, disposes the runtime, and exits with code 130. Before any exit, pi waits up to 15 seconds for a background persistent response to be cancelled on the server. Upstream pi exits on Ctrl+C at once.
 - New Kimi Code OAuth logins use the global `.ai` endpoints.
   - For a mainland China login, set `KIMI_CODE_OAUTH_HOST=https://auth.kimi.com`.
   - A new login stores its OAuth and API endpoints for later refreshes. Older logins without this metadata keep their mainland endpoints.
@@ -197,6 +199,7 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
 | Ctrl+Enter (`app.message.interrupt`) stops the agent, also during a long tool call, and sends the queued messages and the editor text as one prompt | Needs Esc, which moves the queue to the editor, and then Enter | [Interactive commands](crates/pi-coding-agent/docs/commands.md) |
 | Esc clears the input draft when the agent is idle. Undo restores the draft. | | |
 | Submitted slash commands join prompts and shell commands in the Up and Down history | | |
+| Thinking modes after `max`: `ultra` (Codex Ultra), `ultracode` (Claude Code ultracode), and `persistent` (GPT-6.3 Astra persistent reasoning, with background streams that resume after a dropped connection and cancel on abort) | Thinking levels stop at `max` | [Thinking modes](crates/pi-coding-agent/docs/providers.md#thinking-modes-pi-rust-extension) |
 | `pi completion` and `pi doctor` | Has neither command | [CLI](crates/pi-coding-agent/docs/cli.md) |
 | `pi sessions` and `pi stats` | Lists and deletes sessions only in its session picker (`pi -r` and `/resume`). Shows usage only for the current session (`/session`). | [Sessions](crates/pi-coding-agent/docs/cli.md#sessions) |
 | `pi extensions` lists, installs, removes, enables, and disables extensions through the package and resource settings | | [Extensions](crates/pi-coding-agent/docs/cli.md#extensions) |

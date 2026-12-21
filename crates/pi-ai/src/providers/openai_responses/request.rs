@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value, json};
 
 use super::convert::{ConvertOptions, convert_messages, responses_tool_support};
+use super::persistent::{DISABLED_EFFORT, PersistentWire, add_clock_tool, hosted_reasoning};
+use crate::identity::matches_host;
 use crate::provider_options::ReasoningSummary;
 use crate::providers::common::{compat_bool, compat_str};
 use crate::providers::constrained_sampling::{
@@ -72,12 +74,34 @@ fn chatgpt_sign_in(model: &Model, options: &StreamOptions) -> bool {
 
 /// Effort to send in `configuration_update` items, or `None` to send it as `reasoning.effort`.
 /// Sign in with ChatGPT rejects the items.
+/// Hosted persistent reasoning has no effort to carry.
 pub(crate) fn configuration_update_effort(model: &Model, options: &StreamOptions, compat: &Compat) -> Option<String> {
     if !compat.supports_mid_convo_effort || chatgpt_sign_in(model, options) {
         return None;
     }
-    let level = reasoning_effort(model, options)?;
-    Some(provider_thinking_value(model, level).unwrap_or_else(|| level.as_str().to_string()))
+    let level = reasoning_effort(model, options).filter(|level| *level != ThinkingLevel::Persistent)?;
+    Some(effort_value(model, level))
+}
+
+/// How persistent reasoning travels when the request uses it: Sign in with ChatGPT rejects the
+/// hosted clock, so it takes the harness wire; an API key takes the hosted deadline. Any provider
+/// id on the OpenAI API host counts, as persistent support does.
+pub(crate) fn persistent_wire(model: &Model, options: &StreamOptions) -> Option<PersistentWire> {
+    (reasoning_effort(model, options)? == ThinkingLevel::Persistent).then(|| {
+        let first_party = model.provider == "openai" || matches_host(&model.base_url, "api.openai.com");
+        let api_key = options.api_key.as_deref().is_some_and(|key| key.starts_with("sk-"));
+        if first_party && !api_key { PersistentWire::Harness } else { PersistentWire::Hosted }
+    })
+}
+
+/// The `reasoning.effort` value of `level`. Persistent reasoning on the harness wire is
+/// `disabled` unless the map names another wire value.
+fn effort_value(model: &Model, level: ThinkingLevel) -> String {
+    match (level, mapped_thinking_level(model, level)) {
+        (ThinkingLevel::Persistent, MappedLevel::Value(value)) if value != level.as_str() => value.to_string(),
+        (ThinkingLevel::Persistent, _) => DISABLED_EFFORT.to_string(),
+        _ => provider_thinking_value(model, level).unwrap_or_else(|| level.as_str().to_string()),
+    }
 }
 
 /// The effort to request: the clamped level, `None` when off.
@@ -118,6 +142,9 @@ pub(crate) fn build_body(
         grammar_tool_input_properties: grammar.clone(),
         tool_options,
         configuration_update_effort: configuration_update_effort(model, options, compat),
+        persistent: persistent_wire(model, options),
+        harness_deadlines: persistent_wire(model, options) == Some(PersistentWire::Harness)
+            || chatgpt_sign_in(model, options),
         ..ConvertOptions::default()
     };
     let retention = resolve_cache_retention(options.cache_retention, &options.env);
@@ -162,10 +189,17 @@ pub(crate) fn build_body(
     let summary_only = effort.is_none() && options.reasoning_summary.is_some();
     if model.reasoning {
         match effort {
+            Some(_) if convert.persistent == Some(PersistentWire::Hosted) => {
+                body.insert("reasoning".into(), hosted_reasoning(summary));
+                body.insert("include".into(), json!(["reasoning.encrypted_content"]));
+                add_clock_tool(&mut body);
+                // A background response streams keepalives and resumes after a dropped connection.
+                body.insert("background".into(), json!(true));
+            }
             Some(level) => {
                 let effort = match convert.configuration_update_effort {
                     Some(_) => CONFIGURATION_UPDATE_REQUEST_EFFORT.to_string(),
-                    None => provider_thinking_value(model, level).unwrap_or_else(|| level.as_str().to_string()),
+                    None => effort_value(model, level),
                 };
                 body.insert("reasoning".into(), json!({"effort": effort, "summary": summary}));
                 body.insert("include".into(), json!(["reasoning.encrypted_content"]));

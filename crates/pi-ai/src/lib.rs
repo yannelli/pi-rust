@@ -23,6 +23,7 @@ pub mod sse;
 pub mod stream;
 pub mod streaming_json;
 pub mod telemetry;
+pub mod thinking_modes;
 pub mod transcript;
 pub mod types;
 pub mod usage;
@@ -45,6 +46,7 @@ pub use provider_options::{
     AzureOptions, BedrockOptions, MfaCodeProvider, MfaPrompt, ReasoningSummary, ThinkingDisplay, VertexOptions,
     set_mfa_code_provider,
 };
+pub use providers::openai_responses::settle_background_responses;
 pub use registry::{
     ApiProvider, CacheRetention, DeferredOptions, ProviderResponse, StreamOptions, ThinkingBudgets, Transport,
     api_provider, cancel_deferred, complete, fetch_deferred, http_client, payload_hook, register_api_provider, stream,

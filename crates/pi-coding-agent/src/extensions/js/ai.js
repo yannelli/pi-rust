@@ -110,11 +110,22 @@ function withEnvApiKey(model, options) {
 	return { ...options, apiKey };
 }
 
+const THINKING_MODES = new Set(["ultra", "ultracode", "persistent"]);
+
+/** pi-rust thinking modes reach a provider as the level it sends: `ultra` and `ultracode` as their effort. */
+function withRequestThinkingLevel(model, options) {
+	if (!THINKING_MODES.has(options?.reasoning)) return options;
+	return { ...options, reasoning: call("ai.requestThinkingLevel", model, options.reasoning) };
+}
+
 /** Registered JavaScript providers get upstream's normalized transcript and env key; Rust APIs normalize themselves. */
 function dispatch(method) {
 	return (model, context, options) => {
 		const registered = apiProviders.get(model?.api)?.provider;
-		if (registered) return registered[method](model, normalizeContext(context), withEnvApiKey(model, options));
+		if (registered) {
+			const prepared = withRequestThinkingLevel(model, withEnvApiKey(model, options));
+			return registered[method](model, normalizeContext(context), prepared);
+		}
 		if (model && !call("ai.hasApi", model.api)) throw new Error(`No API provider registered for api: ${model.api}`);
 		return builtinApi(model?.api)[method](model, context, options);
 	};

@@ -11,7 +11,9 @@ use crate::resources::Skill;
 use crate::resources::context::load_project_context_files;
 use crate::resources::skills::{LoadSkillsOptions, load_skills};
 use crate::settings::{ResourceKind, SettingsManager};
-use crate::system_prompt::{BuildSystemPromptOptions, build_system_prompt_sections};
+use crate::system_prompt::{
+    BuildSystemPromptOptions, THINKING_MODE_SECTION, build_system_prompt_sections, thinking_mode_instructions,
+};
 
 /// pi's section order; `build_system_prompt_sections` omits the ones without content.
 const KEYS: [&str; 7] = ["preamble", "tools", "rules", "docs", "project_context", "skills", "cwd"];
@@ -90,5 +92,49 @@ pub fn create_pi_prompt(settings: Arc<SettingsManager>, agent_dir: PathBuf, fall
             Some(false),
         ));
     }
-    extension
+    // The thinking mode follows the agent's level on each request, so it is not built with the rest.
+    extension.section(section(
+        THINKING_MODE_SECTION,
+        |input, _| {
+            let text = thinking_mode_instructions(input.agent.thinking_level)
+                .map(|text| format!("<{THINKING_MODE_SECTION}>\n{text}\n</{THINKING_MODE_SECTION}>"));
+            async move { Ok(text) }
+        },
+        Some(false),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use pi_ai::ThinkingLevel;
+    use pi_chord::BACKGROUND_CONTEXT;
+    use pi_durable::harness::{Agent, PromptInput};
+    use pi_durable::session::{SessionOptions, create_session};
+    use pi_durable::storage::MemoryStorage;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn the_thinking_mode_section_follows_the_agent_level() {
+        let settings = Arc::new(SettingsManager::in_memory(serde_json::json!({})));
+        let prompt = create_pi_prompt(settings, PathBuf::from("/nonexistent-agent"), "/work".into());
+        let section = prompt.sections.iter().find(|section| section.key == THINKING_MODE_SECTION).unwrap().clone();
+        let render = |level: ThinkingLevel| {
+            let read = create_session(Arc::new(MemoryStorage::new()), SessionOptions::default());
+            let agent = Agent { thinking_level: level, ..Agent::default() };
+            let input = PromptInput {
+                conversation_id: pi_durable::ROOT_CONVERSATION_ID,
+                agent,
+                env: None,
+                shown: Default::default(),
+                read,
+            };
+            (section.render)(input, BACKGROUND_CONTEXT.clone())
+        };
+        let ultracode = render(ThinkingLevel::Ultracode).await.unwrap().unwrap();
+        assert!(ultracode.starts_with("<thinking_mode>\nUltracode is on"), "{ultracode}");
+        assert_eq!(render(ThinkingLevel::High).await.unwrap(), None, "the same tools and directory drop the section");
+    }
 }

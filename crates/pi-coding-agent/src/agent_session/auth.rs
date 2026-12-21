@@ -201,6 +201,10 @@ pub fn auth_stream_fn(
                 Err(message) => return error_stream(&model, StopReason::Error, message),
             };
             apply_request_settings(&mut options, &request, &settings);
+            // Native providers and custom stream functions skip pi-ai's dispatch, which does this.
+            if let Some(level) = options.reasoning.filter(|level| level.is_mode()) {
+                options.reasoning = Some(pi_ai::simple_options::request_thinking_level(&request.model, level));
+            }
             super::extension_hooks::apply_header_hooks(&hooks, &mut options).await;
             let observers = super::extension_hooks::install_request_observers(&hooks, &mut options);
             // A native provider streams each of its models itself (upstream `Provider.streamSimple`).

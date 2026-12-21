@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use crate::estimate::estimate_context_tokens;
 use crate::identity::matches_host;
 use crate::registry::{CacheRetention, ThinkingBudgets};
+use crate::thinking_modes;
 use crate::types::{JsonObject, Message, Model, ThinkingLevel};
 
 /// Tokens kept free below the context window when capping the output.
@@ -58,27 +59,53 @@ pub fn provider_thinking_value(model: &Model, level: ThinkingLevel) -> Option<St
 }
 
 /// Levels `model` accepts: `off` only without reasoning; `xhigh` and `max` need a map entry.
+/// Modes need a map entry or a model the [`crate::thinking_modes`] tables list.
 pub fn supported_thinking_levels(model: &Model) -> Vec<ThinkingLevel> {
     if !model.reasoning {
         return vec![ThinkingLevel::Off];
     }
-    ThinkingLevel::ALL
+    let mut levels: Vec<ThinkingLevel> = ThinkingLevel::EFFORTS
         .into_iter()
         .filter(|level| match mapped_thinking_level(model, *level) {
             MappedLevel::Unsupported => false,
             MappedLevel::Default => !matches!(level, ThinkingLevel::Xhigh | ThinkingLevel::Max),
             MappedLevel::Value(_) => true,
         })
-        .collect()
+        .collect();
+    let modes = ThinkingLevel::ALL.into_iter().filter(|level| level.is_mode());
+    let offered: Vec<ThinkingLevel> = modes
+        .filter(|mode| match mapped_thinking_level(model, *mode) {
+            MappedLevel::Unsupported => false,
+            MappedLevel::Default => thinking_modes::offers_mode(model, *mode, &levels),
+            // Only the Responses APIs can send persistent reasoning.
+            MappedLevel::Value(_) => *mode != ThinkingLevel::Persistent || thinking_modes::persistent_api(model),
+        })
+        .collect();
+    levels.extend(offered);
+    levels
 }
 
-/// The nearest supported level: the requested one, else the next higher, else the next lower.
+/// The nearest supported level: the requested one, else the next higher effort, else the next
+/// lower. A mode the model lacks becomes its sibling mode, else the effort it reasons at; an
+/// effort never becomes a mode.
 pub fn clamp_thinking_level(model: &Model, level: ThinkingLevel) -> ThinkingLevel {
     let available = supported_thinking_levels(model);
     if available.contains(&level) {
         return level;
     }
-    let all = ThinkingLevel::ALL;
+    let effort = if level.is_mode() {
+        if let Some(sibling) = thinking_modes::sibling_mode(level).filter(|sibling| available.contains(sibling)) {
+            return sibling;
+        }
+        thinking_modes::mode_effort(model, level)
+    } else {
+        level
+    };
+    nearest_effort(&available, effort)
+}
+
+fn nearest_effort(available: &[ThinkingLevel], level: ThinkingLevel) -> ThinkingLevel {
+    let all = ThinkingLevel::EFFORTS;
     let index = all.iter().position(|candidate| *candidate == level).unwrap_or_default();
     all[index..]
         .iter()
@@ -86,6 +113,32 @@ pub fn clamp_thinking_level(model: &Model, level: ThinkingLevel) -> ThinkingLeve
         .find(|candidate| available.contains(candidate))
         .copied()
         .unwrap_or(ThinkingLevel::Off)
+}
+
+/// The level a provider receives for `level`: the clamped level, with `ultra` and `ultracode`
+/// replaced by the effort they reason at, unless the map gives the mode a native value.
+/// `persistent` stays: the Responses APIs send it themselves.
+pub fn request_thinking_level(model: &Model, level: ThinkingLevel) -> ThinkingLevel {
+    let level = clamp_thinking_level(model, level);
+    if !matches!(level, ThinkingLevel::Ultra | ThinkingLevel::Ultracode)
+        || thinking_modes::native_mode_value(model, level)
+    {
+        return level;
+    }
+    effort_thinking_level(model, level)
+}
+
+/// `level` for a one-shot request such as a summary: a mode becomes the effort it reasons at on
+/// `model`; an effort level stays as it is.
+pub fn effort_thinking_level(model: &Model, level: ThinkingLevel) -> ThinkingLevel {
+    if !level.is_mode() {
+        return level;
+    }
+    let level = clamp_thinking_level(model, level);
+    if !level.is_mode() {
+        return level;
+    }
+    nearest_effort(&supported_thinking_levels(model), thinking_modes::mode_effort(model, level))
 }
 
 /// Anthropic models with fast mode (`speed: "fast"`) on the Claude API.
@@ -173,10 +226,14 @@ pub fn resolve_sampling_params(
     Some(merged)
 }
 
-/// `xhigh` and `max` map to `high` for budget-based thinking.
+/// `xhigh`, `max`, and the modes map to `high` for budget-based thinking.
 pub fn clamp_reasoning(level: ThinkingLevel) -> ThinkingLevel {
     match level {
-        ThinkingLevel::Xhigh | ThinkingLevel::Max => ThinkingLevel::High,
+        ThinkingLevel::Xhigh
+        | ThinkingLevel::Max
+        | ThinkingLevel::Ultra
+        | ThinkingLevel::Ultracode
+        | ThinkingLevel::Persistent => ThinkingLevel::High,
         level => level,
     }
 }

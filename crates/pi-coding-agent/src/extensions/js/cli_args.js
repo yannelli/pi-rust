@@ -1,7 +1,7 @@
 // `parseArgs` from upstream `packages/coding-agent/src/cli/args.ts`. Extensions call it
 // while they load, before a session exists, so it stays a pure function.
 
-const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "ultracode", "persistent"];
 
 function isToolModifier(entry) {
 	return typeof entry === "string" && (entry.startsWith("+") || entry.startsWith("-"));

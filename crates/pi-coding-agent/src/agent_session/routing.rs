@@ -5,6 +5,7 @@
 use std::sync::{Arc, Weak};
 
 use pi_agent::{AgentContext, AgentRequestUpdate, StreamFn};
+use pi_ai::simple_options::effort_thinking_level;
 use pi_ai::{Message, Model, StopReason, ThinkingLevel, error_stream};
 use tokio_util::sync::CancellationToken;
 
@@ -154,8 +155,9 @@ impl AgentSession {
         model: &Model,
         cancel: &CancellationToken,
     ) -> anyhow::Result<(Model, ThinkingLevel)> {
+        // A summary is one request, so a thinking mode reasons at its effort.
         if !is_virtual_model(model) {
-            return Ok((model.clone(), self.thinking_level()));
+            return Ok((model.clone(), effort_thinking_level(model, self.thinking_level())));
         }
         let mut options = RouteOptions::new(ModelRouteReason::Direct, self.thinking_level());
         options.cancel = cancel.clone();
@@ -163,7 +165,8 @@ impl AgentSession {
         let route = self.model_runtime().resolve_model(model, messages, options).await?;
         let routed = RoutedModel { model: route.model.clone(), thinking_level: Some(route.thinking_level) };
         self.emit(&AgentSessionEvent::ModelRouted { route: &routed, reason: ModelRouteReason::Direct });
-        Ok((route.model, route.thinking_level))
+        let thinking_level = effort_thinking_level(&route.model, route.thinking_level);
+        Ok((route.model, thinking_level))
     }
 
     /// The agent loop's stream function: requests whose routing failed end with that error, and

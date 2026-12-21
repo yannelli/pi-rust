@@ -15,6 +15,8 @@ use crate::transcript::{
 };
 use crate::types::{AssistantMessage, ContentBlock, Message, Model, SystemMessage, UserContent};
 
+use super::persistent::{DeadlineItems, PersistentWire, is_timing_item};
+
 /// Providers whose `call_id|item_id` tool call ids are replayed with their item id.
 const TOOL_CALL_PROVIDERS: &[&str] = &["openai", "openai-codex", "opencode"];
 
@@ -41,6 +43,11 @@ pub(crate) struct ConvertOptions {
     /// the earliest retained same-model reply, or this request's effort when there is none. Items are
     /// added only where the level changes. The baseline is in [`ConvertedInput::request_effort_baseline`].
     pub effort_baseline_initial: bool,
+    /// How persistent reasoning travels, when the request uses it.
+    pub persistent: Option<PersistentWire>,
+    /// The wire carries deadlines in developer messages (Codex, Sign in with ChatGPT), so earlier
+    /// persistent turns keep theirs whatever this request uses.
+    pub harness_deadlines: bool,
 }
 
 /// Input items plus the request-level effort chosen by [`ConvertOptions::effort_baseline_initial`].
@@ -60,6 +67,8 @@ impl Default for ConvertOptions {
             tool_options: ResponsesToolOptions::default(),
             configuration_update_effort: None,
             effort_baseline_initial: false,
+            persistent: None,
+            harness_deadlines: false,
         }
     }
 }
@@ -177,6 +186,13 @@ pub(crate) fn convert_input(
     let mut system_index = 0;
     let developer = model.reasoning && compat_bool(model, "supportsDeveloperRole") != Some(false);
     let instruction_role = if developer { "developer" } else { "system" };
+    let wire = match options.persistent {
+        Some(PersistentWire::Hosted) => Some(PersistentWire::Hosted),
+        _ if options.harness_deadlines => Some(PersistentWire::Harness),
+        wire => wire,
+    };
+    let active = options.persistent.is_some();
+    let mut deadlines = wire.map(|wire| DeadlineItems::new(wire, &messages, &transformed, instruction_role, active));
     let mut items = Vec::new();
     let mut efforts = EffortUpdates { baseline_initial: options.effort_baseline_initial, ..EffortUpdates::default() };
     let mut message_index = 0;
@@ -220,6 +236,9 @@ pub(crate) fn convert_input(
                     UserContent::Blocks(blocks) => blocks.iter().filter_map(input_part).collect(),
                 };
                 if content.is_empty() {
+                    // The turn's deadline still belongs after it.
+                    let next = transformed.get(source_index + 1);
+                    items.extend(deadlines.as_mut().and_then(|deadlines| deadlines.after(source_index, message, next)));
                     continue;
                 }
                 items.push(json!({"role": "user", "content": content}));
@@ -250,6 +269,12 @@ pub(crate) fn convert_input(
                 );
             }
             Message::Custom(_) => continue,
+        }
+        if let Some(item) = deadlines
+            .as_mut()
+            .and_then(|deadlines| deadlines.after(source_index, message, transformed.get(source_index + 1)))
+        {
+            items.push(item);
         }
         if !leading {
             message_index += 1;
@@ -368,7 +393,11 @@ fn convert_assistant(
     for block in &assistant.content {
         match block {
             ContentBlock::Thinking { thinking_signature: Some(signature), .. } if !signature.is_empty() => {
-                if let Ok(item) = serde_json::from_str::<Value>(signature) {
+                // Timing items need the hosted clock, which only hosted persistent requests declare.
+                if let Ok(item) = serde_json::from_str::<Value>(signature)
+                    && (options.persistent == Some(PersistentWire::Hosted)
+                        || !item["type"].as_str().is_some_and(is_timing_item))
+                {
                     output.push(item);
                 }
             }

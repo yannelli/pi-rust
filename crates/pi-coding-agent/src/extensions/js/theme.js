@@ -99,6 +99,9 @@ export class Theme {
 			high: "thinkingHigh",
 			xhigh: "thinkingXhigh",
 			max: "thinkingMax",
+			ultra: "thinkingMax",
+			ultracode: "thinkingMax",
+			persistent: "thinkingMax",
 		};
 		const token = tokens[level] ?? "thinkingOff";
 		return (text) => this.fg(token, text);

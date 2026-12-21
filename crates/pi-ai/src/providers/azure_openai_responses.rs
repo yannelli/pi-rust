@@ -17,7 +17,10 @@ use crate::providers::constrained_sampling::{
     ResponsesToolOptions, convert_responses_tools, resolve_grammar_constrained_sampling,
 };
 use crate::providers::http_stream::{ResponseReport, SendConfig, spawn_builder_stream};
-use crate::providers::openai_responses::{ConvertOptions, ResponsesStream, convert_messages, responses_tool_support};
+use crate::providers::openai_responses::{
+    ConvertOptions, PersistentWire, ResponsesStream, add_clock_tool, convert_messages, hosted_reasoning,
+    responses_tool_support, spawn_background_stream,
+};
 use crate::registry::{ApiProvider, StreamOptions};
 use crate::request::{MAX_PROVIDER_ERROR_BODY_CHARS, truncate_error_text};
 use crate::retry::ProviderRequestError;
@@ -61,9 +64,18 @@ impl ApiProvider for AzureOpenAIResponses {
             timeout: options.timeout_ms.map(|ms| (ms, "Request timed out.".to_string())),
             report: ResponseReport::SuccessOnly,
         };
-        let handler = ResponsesStream::new(model).with_grammar_tool_input_properties(grammar);
+        let persistent = body_is_persistent(&request.body);
+        let handler =
+            ResponsesStream::new(model).with_grammar_tool_input_properties(grammar).with_persistent(persistent);
+        if persistent {
+            return spawn_background_stream(model, &options, request, handler, azure_error);
+        }
         spawn_builder_stream(model, options, request, std::convert::identity, config, azure_error, handler)
     }
+}
+
+fn body_is_persistent(body: &Value) -> bool {
+    body.pointer("/reasoning/experimental/persistent").is_some()
 }
 
 /// Upstream `formatProviderError(error, "Azure OpenAI API error")` over an OpenAI SDK error.
@@ -119,6 +131,9 @@ fn build_body(
         (flag("supportsStrictMode", true), flag("supportsOpenAIGrammarTools", false));
     let (additional_tools, tool_search) = (flag("supportsAdditionalTools", false), flag("supportsToolSearch", false));
     let mid_convo = flag("supportsMidConvoSystemMessages", false);
+    let effort =
+        options.reasoning.map(|level| clamp_thinking_level(model, level)).filter(|level| *level != ThinkingLevel::Off);
+    let persistent = (model.reasoning && effort == Some(ThinkingLevel::Persistent)).then_some(PersistentWire::Hosted);
     let messages = resolve_transcript_view(normalize_context_view(context), mid_convo);
     let grammar = grammar_properties(&messages, supports_grammar)?;
     let tools = resolve_transcript_tools(&messages, responses_tool_support(mid_convo, additional_tools, tool_search));
@@ -133,6 +148,7 @@ fn build_body(
             supports_openai_grammar_tools: supports_grammar,
             ..ResponsesToolOptions::default()
         },
+        persistent,
         ..ConvertOptions::default()
     };
     let mut body = Map::new();
@@ -166,12 +182,16 @@ fn build_body(
     if let Some(choice) = &options.tool_choice {
         body.insert("tool_choice".into(), json!(choice));
     }
-    let effort =
-        options.reasoning.map(|level| clamp_thinking_level(model, level)).filter(|level| *level != ThinkingLevel::Off);
     let summary = options.reasoning_summary.map_or("auto", ReasoningSummary::as_str);
     let summary_only = effort.is_none() && options.reasoning_summary.is_some();
     if model.reasoning {
         match effort {
+            Some(_) if persistent.is_some() => {
+                body.insert("reasoning".into(), hosted_reasoning(summary));
+                body.insert("include".into(), json!(["reasoning.encrypted_content"]));
+                add_clock_tool(&mut body);
+                body.insert("background".into(), json!(true));
+            }
             Some(level) => {
                 let value = provider_thinking_value(model, level).unwrap_or_else(|| level.as_str().to_string());
                 body.insert("reasoning".into(), json!({"effort": value, "summary": summary}));

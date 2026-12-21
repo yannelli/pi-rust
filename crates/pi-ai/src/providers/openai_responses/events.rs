@@ -5,13 +5,14 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{Value, json};
 
+use super::persistent::{is_timing_item, timing_item_text};
 use crate::providers::common::{SseHandler, as_u64};
 use crate::providers::constrained_sampling::{
     GrammarToolInputJsonBuffer, append_grammar_tool_input_json_delta, close_grammar_tool_input_json,
 };
 use crate::sse::SseEvent;
 use crate::stream::MessageBuilder;
-use crate::types::{ContentBlock, JsonObject, Model, ModelCost, StopReason, Usage};
+use crate::types::{ContentBlock, JsonObject, Model, ModelCost, StopReason, ThinkingLevel, Usage};
 
 const CHATGPT_USAGE_URL: &str = "https://chatgpt.com/settings/usage";
 const CHATGPT_WORKSPACE_LIMIT_HINT: &str = "You've reached your ChatGPT workspace's usage limit. Ask your workspace admin to increase it at admin.openai.com → Workspace → Usage limits.";
@@ -81,6 +82,10 @@ pub(crate) struct ResponsesStream {
     service_tier_pricing: Option<(String, Option<String>)>,
     /// Recorded on the reply so later requests replay its `configuration_update` unchanged.
     provider_thinking_level: Option<String>,
+    /// `sequence_number` of the last stored event, where a background stream resumes.
+    sequence: Option<u64>,
+    /// The request uses persistent reasoning.
+    persistent: bool,
 }
 
 /// Cost multiplier of an OpenAI service tier.
@@ -104,7 +109,23 @@ impl ResponsesStream {
             terminal: None,
             service_tier_pricing: None,
             provider_thinking_level: None,
+            sequence: None,
+            persistent: false,
         }
+    }
+
+    pub(crate) fn with_persistent(mut self, persistent: bool) -> Self {
+        self.persistent = persistent;
+        self
+    }
+
+    pub(crate) fn last_sequence(&self) -> Option<u64> {
+        self.sequence
+    }
+
+    /// Whether a terminal response event arrived.
+    pub(crate) fn finished(&self) -> bool {
+        self.terminal.is_some()
     }
 
     pub(crate) fn with_provider_thinking_level(mut self, level: Option<String>) -> Self {
@@ -127,7 +148,12 @@ impl ResponsesStream {
 
 impl SseHandler for ResponsesStream {
     fn start(&mut self, builder: &mut MessageBuilder) {
-        builder.message_mut().provider_thinking_level = self.provider_thinking_level.clone();
+        let message = builder.message_mut();
+        message.provider_thinking_level = self.provider_thinking_level.clone();
+        // Later requests find persistent turns by this level, also without the agent loop.
+        if self.persistent {
+            message.thinking_level.get_or_insert(ThinkingLevel::Persistent);
+        }
     }
 
     fn event(&mut self, builder: &mut MessageBuilder, event: SseEvent) -> Result<bool, String> {
@@ -137,6 +163,12 @@ impl SseHandler for ResponsesStream {
         let data: Value =
             serde_json::from_str(&event.data).map_err(|error| format!("Invalid stream event: {error}"))?;
         let kind = data["type"].as_str().or(event.event.as_deref()).unwrap_or_default().to_string();
+        // Keepalives count connection traffic, not stored events.
+        if kind != "keepalive"
+            && let Some(sequence) = data["sequence_number"].as_u64()
+        {
+            self.sequence = Some(sequence);
+        }
         let output_index = data["output_index"].as_u64().unwrap_or_default();
         let delta = data["delta"].as_str().unwrap_or_default();
         match kind.as_str() {
@@ -327,6 +359,14 @@ impl ResponsesStream {
             (Some(slot), _) => {
                 self.slots.insert(output_index, slot);
             }
+            (None, Some(kind)) if is_timing_item(kind) => {
+                // Persistent reasoning asks for its timing items back in order; a signed thinking
+                // block replays them and other models drop them.
+                builder.close_open_block();
+                builder.thinking_delta(&timing_item_text(item));
+                builder.thinking_signature(item.to_string(), false);
+                builder.close_open_block();
+            }
             (None, _) => {}
         }
         Ok(())
@@ -391,6 +431,9 @@ impl ResponsesStream {
         self.terminal = Some(match (status, reason) {
             (None | Some("completed" | "in_progress" | "queued"), _) => Ok(StopReason::Stop),
             (Some("incomplete"), Some("max_output_tokens")) => Ok(StopReason::Length),
+            (Some("incomplete"), Some("reasoning_deadline_exceeded")) => Err(
+                "Persistent reasoning reached its 24-hour deadline (reasoning_deadline_exceeded). Send a message to continue with a new deadline.".into(),
+            ),
             (Some("incomplete"), Some(reason)) => Err(format!("Response incomplete: {reason}")),
             (Some("incomplete"), None) => Err("Response incomplete without a provider reason".into()),
             (Some("failed" | "cancelled"), _) => Err("An unknown error occurred".into()),

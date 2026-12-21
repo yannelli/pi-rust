@@ -98,21 +98,29 @@ pub async fn run_print_mode(
             None => anyhow::Ok(Outcome::Plain),
         }
     };
-    // SIGTERM and SIGHUP (Ctrl+Break and console close on Windows) stop the run. The prompts
-    // keep running while the runtime is disposed, so the abort can settle the agent loop.
+    // SIGTERM and SIGHUP (Ctrl+Break and console close on Windows) and Ctrl+C stop the run. The
+    // prompts keep running while the runtime is disposed, so the abort can settle the agent loop,
+    // and a background response gets its cancel request out. A second Ctrl+C exits at once.
     let mut work = std::pin::pin!(result);
     let result = tokio::select! {
         biased;
-        code = crate::signals::termination_signal() => {
+        code = stop_signal() => {
             crate::signals::kill_tracked_detached_children();
             runtime.set_rebind_session(None);
-            let mut dispose = std::pin::pin!(runtime.dispose());
-            let mut work_done = false;
-            loop {
-                tokio::select! {
-                    () = &mut dispose => break,
-                    _ = &mut work, if !work_done => work_done = true,
+            let cleanup = async {
+                let mut dispose = std::pin::pin!(runtime.dispose());
+                let mut work_done = false;
+                loop {
+                    tokio::select! {
+                        () = &mut dispose => break,
+                        _ = &mut work, if !work_done => work_done = true,
+                    }
                 }
+                pi_ai::settle_background_responses(BACKGROUND_SETTLE_TIMEOUT).await;
+            };
+            tokio::select! {
+                () = cleanup => {}
+                _ = tokio::signal::ctrl_c() => {}
             }
             let _ = crate::diagnostics::flush_raw_stdout();
             std::process::exit(code);
@@ -220,4 +228,15 @@ fn print_final_response(session: &AgentSession) -> i32 {
         return 1;
     }
     0
+}
+
+/// Long enough for an aborted background response to be cancelled on the server.
+const BACKGROUND_SETTLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// A stop signal and its exit code: SIGTERM, SIGHUP, or Ctrl+C (130).
+async fn stop_signal() -> i32 {
+    tokio::select! {
+        code = crate::signals::termination_signal() => code,
+        Ok(()) = tokio::signal::ctrl_c() => crate::signals::SIGINT_EXIT_CODE,
+    }
 }

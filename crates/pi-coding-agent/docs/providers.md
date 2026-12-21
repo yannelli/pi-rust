@@ -83,6 +83,49 @@ To mark a model in `models.json`, set `compat.fastMode`. `true` gives the model 
 }
 ```
 
+## Thinking modes (pi-rust extension)
+
+Three thinking levels after `max` change how the agent works, not only how much the model reasons. Codex calls the first and the last Ultra and Persistent, and Claude Code calls the second ultracode. Upstream pi does not have them. Cursor, Google Antigravity, and ACP agents offer only the levels of their own service.
+
+| Level | Models | Effort that pi sends | Instructions |
+| --- | --- | --- | --- |
+| `ultra` | GPT-6.3 Astra, GPT-6.2 Sol and Astra, GPT-6.1 Sol and Terra, GPT-6 Astra and Sol, and GPT-5.6 Sol and Terra, on each provider that serves them | The effort that Codex uses for Ultra: `xhigh` for GPT-6.1 and later and for GPT-6 Astra, `max` for the others, clamped to the highest effort that the provider offers | Delegate parallel work to other agents without an explicit request, as Codex Ultra does |
+| `ultracode` | Claude models with `xhigh` effort, on each provider that serves them | `xhigh`, as `claude --effort ultracode` does | Orchestrate a workflow for each substantive task, as Claude Code ultracode does |
+| `persistent` | GPT-6.3 Astra on OpenAI's own APIs: `openai`, `azure`, and `openai-codex` | A 24-hour deadline instead of an effort (see below) | Keep working, improve, and verify until the goal is met, as Codex Persistent mode does |
+
+pi puts the instructions of a mode in the `thinking_mode` section of the system prompt. When the level changes, pi sends a system update that adds, replaces, or removes the section. On APIs that take system messages mid-conversation, such as OpenAI and Codex, the prompt cache stays. Other APIs get the changed prompt at the start, so their cache starts again.
+
+`ultra` and `ultracode` use the agent tools of your extensions, such as the `subagent` tool of `marketplace:subagents` and the `workflow` tool of `marketplace:workflows`. Without such a tool, the model works alone at the effort of the mode. A child agent of these extensions that inherits a mode runs at its effort instead: `xhigh` for `ultra` and `ultracode`, `max` for `persistent`.
+
+### Persistent reasoning
+
+pi sends persistent reasoning in one of two ways:
+
+- With an OpenAI API key, and on Azure, pi sends `reasoning.experimental.persistent.deadline: "24h"` with the hosted `clock` tool and no effort. The request runs in background mode: the stream sends keepalives, a dropped connection continues from the last event, and an abort cancels the response on the server. pi keeps the timing items of each reply (the deadline and the clock checks), shows them as thinking, and sends them back in order. When one turn runs longer than 12 hours, pi renews the deadline with a `configuration_update` item.
+- With Sign in with ChatGPT and with `openai-codex`, the API does not accept the hosted clock. pi sends the effort `disabled` as the Codex CLI does, and a developer message with the Codex turn budget and a deadline 24 hours after your prompt. pi renews the deadline every 12 hours.
+
+Each turn gets its own 24-hour window. A turn starts with your prompt; steering messages during the turn keep its deadline. When a turn passes its deadline, the reply ends with an error. Send a message to start a new window. If you abort a hosted persistent turn, or its stream fails, pi cancels the background response so that it stops on the server.
+
+### Choose a mode
+
+- Select the mode in the thinking selector or with `/thinking ultra`. The selector lists the modes of the current model after `max`. Shift+Tab cycles through the effort levels only and skips the modes.
+- `--thinking persistent`, a model suffix such as `--model openai/gpt-6.3-astra:persistent`, `defaultThinkingLevel`, `modelThinkingLevels`, RPC `set_thinking_level`, and the ACP Thinking option also accept the modes.
+- On a model without the mode, `ultra` and `ultracode` stand in for each other. Otherwise pi uses the effort of the mode, clamped to the model.
+- Compaction and branch summaries are single requests, so they run at the effort of the mode.
+
+To turn a mode on or off for a model in `models.json`, add it to `thinkingLevelMap`. `null` turns the mode off. An effort level name turns it on and sets the effort that the mode uses. `persistent` works only on the Responses APIs; there, a value other than `persistent` is the effort that the Codex wire sends instead of `disabled`.
+
+```json
+{
+  "providers": {
+    "my-gateway": {
+      "api": "anthropic-messages",
+      "models": [{ "id": "claude-opus-5-5", "thinkingLevelMap": { "ultracode": "max" } }]
+    }
+  }
+}
+```
+
 ## Remember the last model (pi-rust extension)
 
 When the global setting `rememberLastModel` is `true` (the default), each model you switch to becomes the default model. pi saves it as `defaultProvider` and `defaultModel` in the global `settings.json`. These switches save it:

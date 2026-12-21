@@ -3,16 +3,19 @@
 //! tools declare every tool in `additional_tools` items and announce removals as text; tool
 //! search models anchor additions as client tool search items.
 
+mod background;
 mod convert;
 mod events;
+mod persistent;
 mod request;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_transcript;
 
+use self::persistent::PersistentWire as Wire;
 pub(crate) use self::request::{Compat, build_body, grammar_properties};
-use self::request::{configuration_update_effort, service_tier};
+use self::request::{configuration_update_effort, persistent_wire, service_tier};
 use crate::identity::identity_headers;
 use crate::providers::common::{HttpRequest, endpoint, has_header, header_map_with, spawn_provider_stream};
 use crate::providers::github_copilot::copilot_dynamic_headers;
@@ -22,10 +25,13 @@ use crate::stream::{AssistantMessageEventStream, error_stream};
 use crate::transcript::{normalize_context_view, resolve_transcript_view};
 use crate::types::{Context, Model, StopReason};
 
+pub use self::background::settle_background_responses;
+pub(crate) use self::background::spawn_background_stream;
 pub(crate) use self::convert::{
     ConvertOptions, ConvertedInput, convert_input, convert_messages, responses_tool_support,
 };
 pub(crate) use self::events::{ResponsesStream, service_tier_multiplier};
+pub(crate) use self::persistent::{DISABLED_EFFORT, PersistentWire, add_clock_tool, hosted_reasoning};
 
 pub struct OpenAIResponses;
 
@@ -75,7 +81,11 @@ impl ApiProvider for OpenAIResponses {
         let handler = ResponsesStream::new(model)
             .with_grammar_tool_input_properties(grammar)
             .with_service_tier_pricing(model, service_tier(model, &options))
-            .with_provider_thinking_level(configuration_update_effort(model, &options, &compat));
+            .with_provider_thinking_level(configuration_update_effort(model, &options, &compat))
+            .with_persistent(persistent_wire(model, &options).is_some());
+        if persistent_wire(model, &options) == Some(Wire::Hosted) {
+            return background::spawn_background_stream(model, &options, request, handler, |error| error.message);
+        }
         spawn_provider_stream(model, &options, request, handler)
     }
 }

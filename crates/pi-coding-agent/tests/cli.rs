@@ -471,3 +471,75 @@ fn spawned_pi_does_not_inherit_provider_credentials() {
     assert!(output.status.success(), "{stdout}{}", String::from_utf8_lossy(&output.stderr));
     assert!(stdout.contains("test cli::isolation_probe ... ok"), "the probe ran: {stdout}");
 }
+
+/// A hosted persistent run is a background response that a closed connection does not stop, so
+/// Ctrl+C aborts the run, cancels the response on the server, and exits 130.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn print_mode_ctrl_c_cancels_a_background_persistent_response() {
+    use std::sync::{Arc, Mutex};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let paths: Arc<Mutex<Vec<String>>> = Arc::default();
+    let seen = paths.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else { return };
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                let mut buffer = vec![0u8; 65536];
+                let read = socket.read(&mut buffer).await.unwrap_or_default();
+                let head = String::from_utf8_lossy(&buffer[..read]).into_owned();
+                let path = head.split_whitespace().nth(1).unwrap_or_default().to_string();
+                seen.lock().unwrap().push(path.clone());
+                if path.ends_with("/cancel") {
+                    let body = r#"{"status":"cancelled"}"#;
+                    let reply =
+                        format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                    let _ = socket.write_all(reply.as_bytes()).await;
+                    return;
+                }
+                let created = r#"{"type":"response.created","sequence_number":0,"response":{"id":"resp_bg","status":"queued","background":true}}"#;
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+                let _ =
+                    socket.write_all(format!("{head}event: response.created\ndata: {created}\n\n").as_bytes()).await;
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            });
+        }
+    });
+    let root = tempfile::tempdir().unwrap();
+    setup(root.path(), &url);
+    let models = json!({"providers": {"hosted": {"baseUrl": url, "api": "openai-responses", "apiKey": "sk-test",
+        "models": [{"id": "gpt-6.3-astra", "reasoning": true, "contextWindow": 100000, "maxTokens": 4000,
+            "thinkingLevelMap": {"persistent": "persistent"}}]}}});
+    std::fs::write(root.path().join("agent/models.json"), models.to_string()).unwrap();
+    cli_support::assert_models_file_loads(&root.path().join("agent/models.json"));
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"));
+    cli_support::isolate(command.as_std_mut(), root.path());
+    let mut child = command
+        .args(["--model", "hosted/gpt-6.3-astra", "--thinking", "persistent", "--no-session", "-p", "Work on it"])
+        .current_dir(root.path().join("work"))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while !paths.lock().unwrap().iter().any(|path| path == "/responses") {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the persistent request started");
+    // The stream is open once `response.created` arrived; give the client a moment to read it.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let pid = child.id().unwrap().to_string();
+    assert!(tokio::process::Command::new("kill").args(["-INT", &pid]).status().await.unwrap().success());
+    let status = tokio::time::timeout(std::time::Duration::from_secs(30), child.wait()).await.unwrap().unwrap();
+    assert_eq!(status.code(), Some(130));
+    let paths = paths.lock().unwrap().clone();
+    assert_eq!(paths, ["/responses", "/responses/resp_bg/cancel"]);
+}

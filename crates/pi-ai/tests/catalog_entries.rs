@@ -3,7 +3,7 @@
 //! and `classifier-models` tests).
 
 use pi_ai::Model;
-use pi_ai::ThinkingLevel::{High, Low, Max, Medium, Minimal, Xhigh};
+use pi_ai::ThinkingLevel::{High, Low, Max, Medium, Minimal, Persistent, Ultra, Xhigh};
 use pi_ai::models::builtin_models;
 use pi_ai::simple_options::supported_thinking_levels;
 use serde_json::json;
@@ -56,8 +56,12 @@ fn gpt_6_2_and_6_3_reject_off_and_minimal_with_official_metadata() {
     for (id, (input, output, cache_read, cache_write), codex_context_window, azure_context_window) in models {
         for provider in ["openai", "azure", "openai-codex"] {
             let model = find(provider, id, "chat");
-            let expected =
+            let mut expected =
                 if provider == "openai-codex" { [&[Minimal][..], &levels].concat() } else { levels.to_vec() };
+            expected.push(Ultra);
+            if id == "gpt-6.3-astra" {
+                expected.push(Persistent);
+            }
             assert_eq!(supported_thinking_levels(model), expected, "{provider}/{id}");
             assert_eq!(level(model, "off"), Some(None), "{provider}/{id}");
             let cost = &model.cost;

@@ -32,9 +32,10 @@ use self::websocket::{Continuation, DEFAULT_CONNECT_TIMEOUT_MS, Lease};
 use crate::providers::constrained_sampling::grammar_tool_input_properties;
 use crate::providers::openai_responses::ResponsesStream;
 use crate::registry::{ApiProvider, StreamOptions, Transport};
+use crate::simple_options::clamp_thinking_level;
 use crate::stream::{AssistantMessageEventStream, MessageBuilder, diagnostic, error_stream, event_channel};
 use crate::transcript::{declared_tools, normalize_context_view, resolve_transcript_view};
-use crate::types::{Context, Message, Model, StopReason};
+use crate::types::{Context, Message, Model, StopReason, ThinkingLevel};
 
 const CONNECTION_LIMIT_REACHED: &str = "websocket_connection_limit_reached";
 const PREVIOUS_RESPONSE_NOT_FOUND: &str = "previous_response_not_found";
@@ -53,6 +54,10 @@ impl ApiProvider for OpenAICodexResponses {
         let (sender, stream) = event_channel();
         let mut builder = MessageBuilder::new(model, sender);
         builder.message_mut().provider_thinking_level = configuration_update_effort(model, &options);
+        // Later requests find persistent turns by this level, also without the agent loop.
+        if options.reasoning.map(|level| clamp_thinking_level(model, level)) == Some(ThinkingLevel::Persistent) {
+            builder.message_mut().thinking_level.get_or_insert(ThinkingLevel::Persistent);
+        }
         let (model, context) = (model.clone(), context.clone());
         stream.with_producer(async move {
             let cancel = options.cancel.clone();
@@ -280,7 +285,7 @@ async fn websocket_request(
 /// Output items of this response as they appear in the next request's input.
 fn response_items(prepared: &Prepared, builder: &MessageBuilder) -> Vec<Value> {
     let output = [Message::Assistant(builder.message().clone())];
-    codex_input(&prepared.model, &output, prepared.compat, &prepared.grammar, None)
+    codex_input(&prepared.model, &output, prepared.compat, &prepared.grammar, None, None)
         .map(|input| input.items)
         .unwrap_or_default()
         .into_iter()

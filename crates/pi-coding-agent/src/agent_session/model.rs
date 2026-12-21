@@ -279,10 +279,7 @@ impl AgentSession {
         if !self.supports_thinking() {
             return None;
         }
-        let levels = self.available_thinking_levels();
-        let current = self.thinking_level();
-        let index = levels.iter().position(|level| *level == current).map_or(0, |index| index + 1);
-        let next = levels[index % levels.len()];
+        let next = next_cycle_level(&self.available_thinking_levels(), self.thinking_level());
         self.set_thinking_level(next, persist);
         Some(next)
     }
@@ -309,4 +306,12 @@ impl AgentSession {
     pub(crate) fn sync_queue_modes(&self) {
         self.agent.set_queue_modes(self.settings().steering_mode(), self.settings().follow_up_mode());
     }
+}
+
+/// The effort level after `current` in `levels`. Cycling skips the modes, which the thinking
+/// selector offers; from a mode it starts over at the first effort.
+pub(crate) fn next_cycle_level(levels: &[ThinkingLevel], current: ThinkingLevel) -> ThinkingLevel {
+    let efforts: Vec<ThinkingLevel> = levels.iter().copied().filter(|level| !level.is_mode()).collect();
+    let index = efforts.iter().position(|level| *level == current).map_or(0, |index| index + 1);
+    efforts.get(index % efforts.len().max(1)).copied().unwrap_or(ThinkingLevel::Off)
 }

@@ -94,7 +94,7 @@
                   },
                   "thinkingLevelMap": {
                     "$ref": "#/$defs/ThinkingLevelMap",
-                    "description": "Provider value sent for each thinking level. null marks a level unsupported. Levels the model does not map use the provider's default value through high; xhigh and max are unsupported."
+                    "description": "Provider value sent for each thinking level. null marks a level unsupported. Levels the model does not map use the provider's default value through high; xhigh and max are unsupported. The modes ultra, ultracode, and persistent (pi-rust) take an effort level name as the effort they reason at, or null to turn them off; without an entry, pi-rust's own model tables decide."
                   },
                   "input": {
                     "type": "array",
@@ -218,7 +218,7 @@
                     },
                     "thinkingLevelMap": {
                       "$ref": "#/$defs/ThinkingLevelMap",
-                      "description": "Provider value sent for each thinking level. null marks a level unsupported. Levels the model does not map use the provider's default value through high; xhigh and max are unsupported."
+                      "description": "Provider value sent for each thinking level. null marks a level unsupported. Levels the model does not map use the provider's default value through high; xhigh and max are unsupported. The modes ultra, ultracode, and persistent (pi-rust) take an effort level name as the effort they reason at, or null to turn them off; without an entry, pi-rust's own model tables decide."
                     },
                     "input": {
                       "type": "array",
@@ -1196,6 +1196,36 @@
           ]
         },
         "max": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ultra": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ultracode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "persistent": {
           "anyOf": [
             {
               "type": "string"

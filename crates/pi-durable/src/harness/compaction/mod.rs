@@ -217,7 +217,9 @@ async fn summarize_phase(task: TaskRecord, runtime: TaskRuntime, context: Contex
         cache_retention: Some(pi_ai::CacheRetention::None),
         max_tokens: Some(request.max_tokens),
         session_id: Some(ensure_provider_session_id(&runtime, &context).await?),
-        reasoning: (request.thinking_level != ThinkingLevel::Off).then_some(request.thinking_level),
+        // One request, so a thinking mode reasons at its effort.
+        reasoning: Some(pi_ai::simple_options::effort_thinking_level(&model, request.thinking_level))
+            .filter(|level| *level != ThinkingLevel::Off),
         ..SimpleStreamOptions::default()
     };
     let context_request = pi_ai::Context { system_prompt: None, messages, tools: Vec::new() };
