@@ -61,6 +61,7 @@ icu_segmenter = { version = "2.1", default-features = false, features = ["compil
 #   (ECMA-262 AsyncModuleExecutionFulfilled), so a later dynamic import of it settles.
 # - A module that fails to load leaves no pointer to it in the modules that import it, and they
 #   load again on the next import. A module graph that is still loading fails to evaluate.
+#   JS_LoadModule settles at once when the module ran, so `require` of it runs no other jobs.
 # - A module read from bytecode loads its imports as one compiled from source does, and its
 #   template objects are frozen. Bytecode keeps the local names of exports, which tell whether
 #   two `export *` name one binding. Writing bytecode fails when memory runs out.
