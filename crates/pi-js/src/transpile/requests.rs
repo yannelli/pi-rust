@@ -1,7 +1,10 @@
 //! The modules a file asks for: static `import` and `export ... from` specifiers, and string
 //! literals passed to `require`. Prefetching follows them to transpile a module graph early.
 
-use oxc_ast::ast::{Argument, ArrowFunctionExpression, CallExpression, Expression, Function, Program, Statement};
+use oxc_ast::ast::{
+    Argument, ArrowFunctionExpression, CallExpression, ConditionalExpression, Expression, Function, IfStatement,
+    LogicalExpression, Program, Statement, SwitchStatement,
+};
 use oxc_ast_visit::{Visit, walk};
 use oxc_semantic::ScopeFlags;
 use serde::{Deserialize, Serialize};
@@ -11,7 +14,8 @@ use serde::{Deserialize, Serialize};
 pub struct ModuleRequests {
     /// Static `import` and `export ... from` specifiers that remain at run time.
     pub imports: Vec<String>,
-    /// `require("...")` specifiers outside functions, which run when the module loads.
+    /// `require("...")` specifiers outside functions and conditions, which run when the module
+    /// loads.
     pub requires: Vec<String>,
 }
 
@@ -44,6 +48,22 @@ impl<'a> Visit<'a> for RequireCalls {
     fn visit_function(&mut self, _function: &Function<'a>, _flags: ScopeFlags) {}
 
     fn visit_arrow_function_expression(&mut self, _arrow: &ArrowFunctionExpression<'a>) {}
+
+    fn visit_if_statement(&mut self, statement: &IfStatement<'a>) {
+        self.visit_expression(&statement.test);
+    }
+
+    fn visit_conditional_expression(&mut self, expression: &ConditionalExpression<'a>) {
+        self.visit_expression(&expression.test);
+    }
+
+    fn visit_logical_expression(&mut self, expression: &LogicalExpression<'a>) {
+        self.visit_expression(&expression.left);
+    }
+
+    fn visit_switch_statement(&mut self, statement: &SwitchStatement<'a>) {
+        self.visit_expression(&statement.discriminant);
+    }
 
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
         if let Expression::Identifier(callee) = &call.callee

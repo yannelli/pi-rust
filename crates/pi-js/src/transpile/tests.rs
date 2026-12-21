@@ -81,11 +81,13 @@ import "./a";
 const c = require("./c.cjs"), dynamic = require(name), two = require("x", "y");
 function later() { return require("./later"); }
 const lazy = () => require("./lazy-cjs");
+if (process.platform === "win32") require("./windows");
+const native = process.env.NATIVE ? require("./native") : null, optional = globalThis.x || require("./fallback");
 export const value: T = a + c + (await import("./lazy"));
 "#;
     let requests = run("/ext/index.ts", source).requests;
     assert_eq!(requests.imports, ["./b", "./a"]);
-    assert_eq!(requests.requires, ["./c.cjs"], "calls inside functions run later, if at all");
+    assert_eq!(requests.requires, ["./c.cjs"], "calls inside functions and conditions may not run");
     assert_eq!(run("/ext/plain.js", "export default 1;").requests, ModuleRequests::default());
 }
 

@@ -78,6 +78,15 @@ pub(crate) fn start(shared: &Arc<Shared>, roots: impl IntoIterator<Item = PathBu
     }
 }
 
+/// Frees the slot of a worker thread when it ends, also by a panic.
+struct Worker<'a>(&'a Prefetch);
+
+impl Drop for Worker<'_> {
+    fn drop(&mut self) {
+        self.0.lock().workers -= 1;
+    }
+}
+
 /// Ends the turn of a worker, also when transpiling panicked: queues what the file requests.
 struct Turn<'a> {
     prefetch: &'a Prefetch,
@@ -100,14 +109,15 @@ impl Prefetch {
     }
 
     fn run(&self, shared: &Shared) {
+        let _worker = Worker(self);
         while let Some(file) = self.next(shared) {
             let mut turn = Turn { prefetch: self, requested: Vec::new() };
             turn.requested = requested_files(shared, &self.resolver, &file);
         }
     }
 
-    /// The next file, waiting while busy workers may still queue some; `None` ends the worker,
-    /// once the queue is done or the runtime stopped.
+    /// The next file, waiting while busy workers may still queue some; `None` once the queue is
+    /// done or the runtime stopped.
     fn next(&self, shared: &Shared) -> Option<PathBuf> {
         let mut state = self.lock();
         loop {
@@ -117,7 +127,6 @@ impl Prefetch {
                 return Some(file);
             }
             if !alive || state.active == 0 {
-                state.workers -= 1;
                 return None;
             }
             state = self.changed.wait(state).unwrap_or_else(|poison| poison.into_inner());
@@ -204,5 +213,41 @@ mod tests {
         assert_eq!(seen, ["a.ts", "b.ts", "c.cjs", "d.js"]);
         assert_eq!((state.active, state.workers), (0, 0));
         assert_eq!(shared.transpiler.len(), before + 4);
+    }
+
+    #[test]
+    fn workers_share_one_pool_and_stop_with_the_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for index in 0..40 {
+            let import = if index < 39 { format!("import \"./m{}\";\n", index + 1) } else { String::new() };
+            let source = format!("{import}export const n{index}: number = {index};\n");
+            std::fs::write(root.join(format!("m{index}.ts")), source).unwrap();
+        }
+        let runtime = JsRuntime::new(JsRuntimeOptions::new(root)).unwrap();
+        let shared = runtime.handle().shared().clone();
+        let before = shared.transpiler.len();
+        let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get());
+        let limit = cores.saturating_sub(1).min(MAX_WORKERS);
+        let idle = |shared: &Shared| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while shared.prefetch.lock().workers > 0 {
+                assert!(std::time::Instant::now() < deadline, "the workers end");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        for _ in 0..3 {
+            start(&shared, [root.join("m0.ts"), root.join("m20.ts")]);
+            assert!(shared.prefetch.lock().workers <= limit);
+        }
+        idle(&shared);
+        if limit > 0 {
+            assert_eq!(shared.transpiler.len(), before + 40);
+        }
+        drop(runtime);
+        std::fs::write(root.join("late.ts"), "export const late = 1;\n").unwrap();
+        start(&shared, [root.join("late.ts")]);
+        idle(&shared);
+        assert_eq!(shared.transpiler.len(), before + if limit > 0 { 40 } else { 0 }, "nothing runs after shutdown");
     }
 }
