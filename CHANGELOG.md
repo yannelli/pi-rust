@@ -2,6 +2,16 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.73] - 2026-12-20
+
+### Added
+
+- **ai,coding-agent:** add ultra, ultracode, and persistent thinking modes ([c7b6492](https://github.com/yannelli/pi-rust/commit/c7b6492a9687a5fd80cdb748b4c53d5b4d39e28f))
+
+### Fixed
+
+- **ai,coding-agent:** address the GPT-6.3 Astra review of the thinking modes ([6e1c27f](https://github.com/yannelli/pi-rust/commit/6e1c27f28c7ba39e96c83d496785e58a148ddba6))
+
 ## [0.12.72] - 2026-12-20
 
 ### Added
