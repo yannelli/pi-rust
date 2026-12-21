@@ -5,6 +5,7 @@ import { call, callAsync, signalFor } from "./bridge.js";
 import { createCommandContext, createContext, createToolContext } from "./context.js";
 import { Runner, STALE_MESSAGE } from "./runner.js";
 import { busCall, closeBus, dataOf, openBus, plain } from "./sdk_mirror.js";
+import { createExtensionRuntime } from "./sdk_runtime.js";
 import { sessionStream } from "./stream.js";
 import { unsupportedError } from "./unsupported.js";
 
@@ -228,7 +229,8 @@ function assemble(state, { files, paths, errors, warnings }) {
 		}
 	}
 	const result = { extensions, errors, warnings: [...new Map(warnings.map((each) => [each.path, each])).values()] };
-	if (files.length === 0) result.runtime = state.group?.runtime;
+	// Upstream returns a runtime even with no extensions; pi-subagents reads its pending registrations.
+	if (files.length === 0) result.runtime = state.group?.runtime ?? (state.emptyRuntime ??= createExtensionRuntime());
 	else {
 		Object.defineProperty(result, "runtime", {
 			get: () => {
@@ -251,6 +253,7 @@ export async function loadExtensions(loader, phase) {
 		state.bus = loaded.group;
 		openBus(loaded.group, loader);
 		state.group = undefined;
+		state.emptyRuntime = undefined;
 		state.cache = new Map();
 	}
 	if (!reuse && loaded.group) await callAsync("resources.busReady", loaded.group);
