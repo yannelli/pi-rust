@@ -366,7 +366,7 @@ async fn the_project_trust_pass_loads_user_extensions_once() {
     for answer in ["{ trusted: \"yes\" }", "{ trusted: \"no\" }"] {
         let root = tempfile::tempdir().unwrap();
         let (cwd, options) = trust_fixture(root.path(), answer, false);
-        let user = options.agent_dir.join("extensions/user.ts").display().to_string();
+        let user = options.agent_dir.join("extensions").join("user.ts").display().to_string();
         let log = root.path().join("log");
         let runtime = crate::offline_guard::app_runtime(options, SessionManager::in_memory(&cwd)).await;
         assert_eq!(runtime.session().extension_runner().expect("runner").extension_paths(), [user]);
