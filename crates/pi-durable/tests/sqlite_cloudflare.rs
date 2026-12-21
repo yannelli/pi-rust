@@ -37,7 +37,7 @@ fn execute_on(connection: &Connection, sql: &str, params: &[SqliteValue]) -> Dur
         return Ok(Vec::new());
     }
     let mut statement = connection.prepare(sql).map_err(fail)?;
-    let names: Vec<String> = statement.column_names().into_iter().map(String::from).collect();
+    let names: Vec<String> = statement.column_names().map(String::from).collect();
     let bound = params.iter().map(|value| match value {
         SqliteValue::Null => Value::Null,
         SqliteValue::Integer(value) => Value::Integer(*value),

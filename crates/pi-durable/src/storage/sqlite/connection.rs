@@ -71,7 +71,7 @@ fn query(
     limit: Option<usize>,
 ) -> rusqlite::Result<Vec<SqliteRow>> {
     let mut statement = connection.prepare_cached(sql)?;
-    let names: Vec<String> = statement.column_names().into_iter().map(String::from).collect();
+    let names: Vec<String> = statement.column_names().map(String::from).collect();
     let mut rows = statement.query(params_from_iter(params.iter().map(to_sql)))?;
     let mut found = Vec::new();
     while let Some(row) = rows.next()? {

@@ -40,7 +40,7 @@ fn start<'js>(
     let db = database(&ctx, id)?;
     let _enter = Enter::new(&ctx);
     let stmt = db.conn.prepare(&sql).map_err(|error| sql_error(&ctx, error))?;
-    let names = stmt.column_names().into_iter().map(str::to_string).collect();
+    let names = stmt.column_names().map(str::to_string).collect();
     // SAFETY: the statement borrows the connection inside the `Rc<Db>`, which does not move.
     // `Db::drop` drops every cursor before the connection, so the borrow never dangles.
     let stmt = unsafe { std::mem::transmute::<Statement<'_>, Statement<'static>>(stmt) };

@@ -338,7 +338,7 @@ fn query<'js>(
             None => Ok(Value::new_null(ctx.clone())),
         };
     }
-    let names: Vec<String> = stmt.column_names().into_iter().map(str::to_string).collect();
+    let names: Vec<String> = stmt.column_names().map(str::to_string).collect();
     let all = Array::new(ctx.clone())?;
     let mut first = None;
     {
@@ -375,8 +375,7 @@ fn query<'js>(
 fn columns<'js>(ctx: Ctx<'js>, id: u64, sql: String) -> rquickjs::Result<Array<'js>> {
     let db = database(&ctx, id)?;
     let stmt = db.conn.prepare_cached(&sql).map_err(|error| sql_error(&ctx, error))?;
-    let types: Vec<Option<String>> =
-        stmt.columns().map(|column| column.decl_type().map(str::to_string)).collect();
+    let types: Vec<Option<String>> = stmt.columns().map(|column| column.decl_type().map(str::to_string)).collect();
     let list = Array::new(ctx.clone())?;
     for (index, meta) in stmt.columns_with_metadata().enumerate() {
         let entry = Object::new(ctx.clone())?;
