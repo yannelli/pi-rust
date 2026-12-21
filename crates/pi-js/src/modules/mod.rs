@@ -2,6 +2,7 @@
 //! and value-backed virtual modules load through facades that re-export an object's keys.
 
 pub(crate) mod cjs;
+pub(crate) mod prefetch;
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};

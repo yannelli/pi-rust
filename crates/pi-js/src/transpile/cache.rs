@@ -1,29 +1,50 @@
 //! Transpile results cached by content hash, in memory and optionally on disk.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use super::{TranspileOptions, Transpiled, transpile};
 use crate::error::JsError;
 
 /// Bumped when the cached format or the transform changes.
-const CACHE_VERSION: &str = concat!("pi-js-transpile-2-", env!("CARGO_PKG_VERSION"), "-oxc-0.153");
+const CACHE_VERSION: &str = concat!("pi-js-transpile-3-", env!("CARGO_PKG_VERSION"), "-oxc-0.153");
 
 /// Thread-safe transpile cache. Entries are keyed by the SHA-256 of the source text, the file
-/// extension, and the options, so a renamed file with the same content reuses its entry.
+/// extension, and the options, so a renamed file with the same content reuses its entry. A
+/// source that one thread is transpiling makes the others wait for its result.
 #[derive(Debug, Default)]
 pub struct TranspileCache {
     options: TranspileOptions,
     dir: Option<PathBuf>,
-    memory: Mutex<HashMap<String, Arc<Transpiled>>>,
+    memory: Mutex<Entries>,
+    settled: Condvar,
+}
+
+#[derive(Debug, Default)]
+struct Entries {
+    done: HashMap<String, Arc<Transpiled>>,
+    pending: HashSet<String>,
+}
+
+/// Clears a pending key when its transpile ends, also by an error or a panic.
+struct Pending<'a> {
+    cache: &'a TranspileCache,
+    key: &'a str,
+}
+
+impl Drop for Pending<'_> {
+    fn drop(&mut self) {
+        self.cache.entries().pending.remove(self.key);
+        self.cache.settled.notify_all();
+    }
 }
 
 impl TranspileCache {
     /// A cache kept in memory, and also in `dir` when one is given.
     pub fn new(options: TranspileOptions, dir: Option<PathBuf>) -> Self {
-        Self { options, dir, memory: Mutex::new(HashMap::new()) }
+        Self { options, dir, ..Self::default() }
     }
 
     pub fn options(&self) -> &TranspileOptions {
@@ -41,11 +62,24 @@ impl TranspileCache {
         self.lookup(path, source, false)
     }
 
+    fn entries(&self) -> MutexGuard<'_, Entries> {
+        self.memory.lock().unwrap_or_else(|poison| poison.into_inner())
+    }
+
     fn lookup(&self, path: &Path, source: &str, disk: bool) -> Result<Arc<Transpiled>, JsError> {
         let key = self.key(path, source);
-        if let Some(hit) = self.memory.lock().unwrap_or_else(|poison| poison.into_inner()).get(&key) {
-            return Ok(hit.clone());
+        let mut entries = self.entries();
+        loop {
+            if let Some(hit) = entries.done.get(&key) {
+                return Ok(hit.clone());
+            }
+            if entries.pending.insert(key.clone()) {
+                break;
+            }
+            entries = self.settled.wait(entries).unwrap_or_else(|poison| poison.into_inner());
         }
+        drop(entries);
+        let _pending = Pending { cache: self, key: &key };
         let result = match if disk { self.read_disk(&key) } else { None } {
             Some(cached) => cached,
             None => {
@@ -57,13 +91,13 @@ impl TranspileCache {
             }
         };
         let result = Arc::new(result);
-        self.memory.lock().unwrap_or_else(|poison| poison.into_inner()).insert(key, result.clone());
+        self.entries().done.insert(key.clone(), result.clone());
         Ok(result)
     }
 
     /// Number of entries held in memory.
     pub fn len(&self) -> usize {
-        self.memory.lock().unwrap_or_else(|poison| poison.into_inner()).len()
+        self.entries().done.len()
     }
 
     pub fn is_empty(&self) -> bool {

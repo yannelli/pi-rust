@@ -239,6 +239,7 @@ impl ExtensionRunner {
                 weak: weak.clone(),
             }
         });
+        runner.js.prefetch_modules([PathBuf::from(modules::host_specifier())]);
         let module = runner.js.import(modules::host_specifier()).await.map_err(js_error)?;
         let config = json!({ "cwd": cwd.display().to_string() });
         let host = module.call_method_ref("createHost", vec![config.into()]).await.map_err(js_error)?;
@@ -327,6 +328,8 @@ impl ExtensionRunner {
 
     /// Load extension files in order. Failures are kept as [`Self::load_errors`].
     pub async fn load_entries(&self, entries: &[super::loader::LoadEntry]) {
+        let files = entries.iter().filter(|entry| entry.native.is_none());
+        self.js.prefetch_modules(files.map(|entry| entry.resolved_path.clone()));
         let entries: Vec<Value> = entries.iter().map(super::loader::LoadEntry::to_json).collect();
         let errors = match self.call_json("load", vec![Value::Array(entries)]).await {
             Ok(Value::Array(errors)) => errors
