@@ -116,6 +116,8 @@ pi-subagents starts each child job with the Pi core named in its `package.json`,
 
 On December 14, 2026, pi-subagents 4.3.1 on the v0.12.51 `aarch64-unknown-linux-musl` release, with that path set to the same binary, started a child job through `subagent_spawn`, and `subagent_wait` returned the child's reply. A loopback model fixture answered both processes.
 
+[pi-subagents](https://github.com/nicobailon/pi-subagents) (the npm `pi-subagents` package) runs background jobs in pi-rust since its 0.91.0 release ([nicobailon/pi-subagents#3487](https://github.com/nicobailon/pi-subagents/issues/3487)). The job builds its child session with the SDK's `DefaultResourceLoader`, so it needs v0.12.75 or later: [#422](https://github.com/yannelli/pi-rust/pull/422) and [#426](https://github.com/yannelli/pi-rust/pull/426) give its `DefaultResourceLoader` an extension runtime without extensions and with file extensions. On December 21, 2026, pi-subagents 0.91.0 on the v0.12.75 `aarch64-unknown-linux-musl` release started a `delegate` child through `subagent` with `async: true`, and the parent received the child's reply. A loopback model fixture answered the parent and the child, in a container without network access.
+
 ### Windows checks
 
 All 25 packages, the five terminal menus and the AgentFS check also passed on Windows 11 x64 build 26300 with Node 26.13.0. The CLI was a debug `x86_64-pc-windows-gnu` build; releases use MSVC. Package prefixes and temporary directories had spaces in their paths, and the terminal checks ran in a Windows pseudoconsole. The Windows run found two more host gaps:
