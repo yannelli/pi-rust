@@ -2,6 +2,18 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.72] - 2026-12-20
+
+### Added
+
+- **extensions:** add fullscreen layout slots for side panel and bottom bar ([7502fbf](https://github.com/yannelli/pi-rust/commit/7502fbf8962dc17fac9984ab2e95ad507c284b5c))
+
+### Fixed
+
+- **ai:** keep ACP updates that arrive with the prompt reply ([bf8187b](https://github.com/yannelli/pi-rust/commit/bf8187be448f865f34724201ecf19dbce616f55f))
+- **sdk:** give DefaultResourceLoader a runtime when it has no extensions ([b74f9aa](https://github.com/yannelli/pi-rust/commit/b74f9aab2dcb575ffee24432edc0af5e844616cf))
+- **extensions:** bound the side panel width and keep HStack heights ([2c96422](https://github.com/yannelli/pi-rust/commit/2c96422c3deb1ee96b789857b01ae6e56d97ea6b))
+
 ## [0.12.71] - 2026-12-20
 
 ### Fixed
