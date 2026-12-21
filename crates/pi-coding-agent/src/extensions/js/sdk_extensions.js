@@ -229,15 +229,10 @@ function assemble(state, { files, paths, errors, warnings }) {
 		}
 	}
 	const result = { extensions, errors, warnings: [...new Map(warnings.map((each) => [each.path, each])).values()] };
-	// Upstream returns a runtime even with no extensions; pi-subagents reads its pending registrations.
-	if (files.length === 0) result.runtime = state.group?.runtime ?? (state.emptyRuntime ??= createExtensionRuntime());
-	else {
-		Object.defineProperty(result, "runtime", {
-			get: () => {
-				throw unsupportedError("DefaultResourceLoader.getExtensions().runtime with file extensions");
-			},
-		});
-	}
+	// Upstream always returns a runtime; pi-subagents spreads the result and reads its pending registrations.
+	// Only factories queue there: the providers and virtual models of file extensions register in the
+	// child's model runtime when the session is created.
+	result.runtime = state.group?.runtime ?? (state.emptyRuntime ??= createExtensionRuntime());
 	return result;
 }
 
