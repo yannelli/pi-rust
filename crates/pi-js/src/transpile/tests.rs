@@ -72,6 +72,44 @@ fn reports_cjs_globals_used_by_es_modules() {
 }
 
 #[test]
+fn lists_the_modules_a_file_requests_in_source_order() {
+    let source = r#"
+import type { T } from "./types";
+export { b } from "./b";
+import { a } from "./a";
+import "./a";
+const c = require("./c.cjs"), dynamic = require(name), two = require("x", "y");
+function later() { return require("./later"); }
+const lazy = () => require("./lazy-cjs");
+if (process.platform === "win32") require("./windows");
+const native = process.env.NATIVE ? require("./native") : null, optional = globalThis.x || require("./fallback");
+export const value: T = a + c + (await import("./lazy"));
+"#;
+    let requests = run("/ext/index.ts", source).requests;
+    assert_eq!(requests.imports, ["./b", "./a"]);
+    assert_eq!(requests.requires, ["./c.cjs"], "calls inside functions and conditions may not run");
+    assert_eq!(run("/ext/plain.js", "export default 1;").requests, ModuleRequests::default());
+}
+
+#[test]
+fn threads_wait_for_a_source_another_thread_transpiles() {
+    let cache = TranspileCache::new(TranspileOptions::default(), None);
+    let start = std::sync::Barrier::new(4);
+    let lookup = || {
+        start.wait();
+        cache.get_or_transpile(Path::new("/a.ts"), "export const a: number = 1;").unwrap()
+    };
+    let results: Vec<Arc<Transpiled>> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..4).map(|_| scope.spawn(lookup)).collect();
+        workers.into_iter().map(|worker| worker.join().unwrap()).collect()
+    });
+    assert!(results.iter().all(|result| Arc::ptr_eq(result, &results[0])));
+    assert_eq!(cache.len(), 1);
+    assert!(cache.get_or_transpile(Path::new("/bad.ts"), "const = ;").is_err());
+    assert!(cache.get_or_transpile(Path::new("/bad.ts"), "const = ;").is_err(), "a failure leaves no pending entry");
+}
+
+#[test]
 fn syntax_errors_point_at_the_original_source() {
     let error =
         transpile(Path::new("/ext/bad.ts"), "const a = 1;\nconst b: = 2;\n", &TranspileOptions::default()).unwrap_err();

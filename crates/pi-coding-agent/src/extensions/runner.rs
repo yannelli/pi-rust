@@ -33,6 +33,9 @@ pub struct ExtensionError {
     pub stack: Option<String>,
 }
 
+/// The path of the load error a failed `load` call reports in place of per-file errors.
+pub(crate) const RUNTIME_LOAD_ERROR_PATH: &str = "<runtime>";
+
 /// An extension that could not load.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExtensionLoadError {
@@ -84,6 +87,8 @@ pub struct ExtensionRunner {
     backend: JsBackend,
     /// The `--extension-runtime` choice, passed on to the runner a reload starts.
     requested_runtime: OnceLock<ExtensionRuntime>,
+    /// Whether the load that started the runner asked for Node, before any fallback to QuickJS.
+    wants_node: OnceLock<bool>,
     /// The mode the session binds later; `config.info` reports it while extensions load.
     load_mode: OnceLock<crate::extension_ui::ExtensionMode>,
     cwd: PathBuf,
@@ -199,6 +204,7 @@ impl ExtensionRunner {
                 host: OnceLock::new(),
                 backend,
                 requested_runtime: OnceLock::new(),
+                wants_node: OnceLock::new(),
                 load_mode: OnceLock::new(),
                 cwd: cwd.clone(),
                 agent_dir,
@@ -236,6 +242,7 @@ impl ExtensionRunner {
                 weak: weak.clone(),
             }
         });
+        runner.js.prefetch_modules([PathBuf::from(modules::host_specifier())]);
         let module = runner.js.import(modules::host_specifier()).await.map_err(js_error)?;
         let config = json!({ "cwd": cwd.display().to_string() });
         let host = module.call_method_ref("createHost", vec![config.into()]).await.map_err(js_error)?;
@@ -283,6 +290,14 @@ impl ExtensionRunner {
         let _ = self.requested_runtime.set(runtime);
     }
 
+    pub(crate) fn wants_node(&self) -> Option<bool> {
+        self.wants_node.get().copied()
+    }
+
+    pub(crate) fn set_wants_node(&self, node: bool) {
+        let _ = self.wants_node.set(node);
+    }
+
     pub fn cwd(&self) -> &Path {
         &self.cwd
     }
@@ -324,6 +339,8 @@ impl ExtensionRunner {
 
     /// Load extension files in order. Failures are kept as [`Self::load_errors`].
     pub async fn load_entries(&self, entries: &[super::loader::LoadEntry]) {
+        let files = entries.iter().filter(|entry| entry.native.is_none());
+        self.js.prefetch_modules(files.map(|entry| entry.resolved_path.clone()));
         let entries: Vec<Value> = entries.iter().map(super::loader::LoadEntry::to_json).collect();
         let errors = match self.call_json("load", vec![Value::Array(entries)]).await {
             Ok(Value::Array(errors)) => errors
@@ -334,7 +351,9 @@ impl ExtensionRunner {
                 })
                 .collect(),
             Ok(_) => Vec::new(),
-            Err(error) => vec![ExtensionLoadError { path: "<runtime>".into(), error: error.display_with_stack() }],
+            Err(error) => {
+                vec![ExtensionLoadError { path: RUNTIME_LOAD_ERROR_PATH.into(), error: error.display_with_stack() }]
+            }
         };
         lock(&self.load_errors).extend(errors);
     }

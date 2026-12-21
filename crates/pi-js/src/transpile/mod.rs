@@ -4,6 +4,7 @@
 
 mod await_context;
 mod cache;
+mod requests;
 mod sourcemap;
 
 use std::path::Path;
@@ -18,6 +19,7 @@ use oxc_transformer::{DecoratorOptions, HelperLoaderMode, JsxRuntime, TransformO
 use serde::{Deserialize, Serialize};
 
 pub use cache::TranspileCache;
+pub use requests::ModuleRequests;
 pub use sourcemap::{PositionMap, SourcePosition};
 pub(crate) use sourcemap::{register_source_map, registered_tokens, remap_stack};
 
@@ -49,6 +51,9 @@ pub struct Transpiled {
     pub free_globals: FreeGlobals,
     /// Generated to original positions; `None` when `code` is the original text.
     pub map: Option<PositionMap>,
+    /// The modules the file requests.
+    #[serde(default)]
+    pub requests: ModuleRequests,
 }
 
 /// Options that change transpiled output; they are part of the cache key.
@@ -134,7 +139,8 @@ pub fn transpile(path: &Path, source: &str, options: &TranspileOptions) -> Resul
         } else {
             FreeGlobals::default()
         };
-        return Ok(Transpiled { code: source.to_string(), format, free_globals, map: None });
+        let requests = requests::collect(&program, source);
+        return Ok(Transpiled { code: source.to_string(), format, free_globals, map: None, requests });
     }
 
     let semantic = SemanticBuilder::new().with_excess_capacity(2.0).with_enum_eval(true).build(&program);
@@ -145,10 +151,11 @@ pub fn transpile(path: &Path, source: &str, options: &TranspileOptions) -> Resul
         return Err(diagnostics_error(path, source, &transformed.diagnostics, "TransformError"));
     }
     let free_globals = free_globals(&transformed.scoping);
+    let requests = requests::collect(&program, source);
     let codegen_options = CodegenOptions { source_map_path: Some(path.to_path_buf()), ..CodegenOptions::default() };
     let generated = Codegen::new().with_options(codegen_options).build(&program);
     let map = generated.map.as_ref().map(PositionMap::from_source_map);
-    Ok(Transpiled { code: generated.code, format, free_globals, map })
+    Ok(Transpiled { code: generated.code, format, free_globals, map, requests })
 }
 
 fn transform_options(options: &TranspileOptions) -> TransformOptions {

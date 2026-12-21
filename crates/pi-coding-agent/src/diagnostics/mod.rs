@@ -35,4 +35,4 @@ pub use redact::{redact_json_value, redact_url};
 pub use stack::{
     ExtensionStackInfo, StackError, error_stack, find_extension_stack_matches, format_crash_extension_hint,
 };
-pub use timings::{print_timings, reset_timings, time, time_in};
+pub use timings::{print_timings, reset_timings, resume_timings, time, time_in};

@@ -270,22 +270,24 @@ pub async fn run_with_startup_ui<T, Fut: Future<Output = T>>(
 
 /// The project trust decision at interactive startup: `project_trust` handlers of extensions
 /// first, with startup dialogs as their UI, then the trust prompt. `settings` are the startup
-/// settings (upstream `startupSettingsManager`). Call inside a `LocalSet`.
+/// settings (upstream `startupSettingsManager`). The extensions the handlers needed come back
+/// for `AppOptions::startup_trust_pass`. Call inside a `LocalSet`.
 pub async fn startup_project_trust(
     options: &crate::app::AppOptions,
     cwd: &Path,
     settings: &SettingsManager,
-) -> (Option<bool>, Vec<crate::agent_session::RuntimeDiagnostic>) {
+) -> (Option<bool>, Vec<crate::agent_session::RuntimeDiagnostic>, Option<crate::app::PreTrustExtensions>) {
     let terminal: TerminalRef = Rc::new(RefCell::new(ProcessTerminal::new()));
-    let (decision, diagnostics) = run_with_startup_ui(terminal.clone(), settings, |ui| {
+    let (pass, diagnostics) = run_with_startup_ui(terminal.clone(), settings, |ui| {
         let mut options = options.clone();
         options.project_trust_ui = Some((ui, crate::extension_ui::ExtensionMode::Tui));
-        async move { crate::app::extension_trust_decision(&options, cwd).await }
+        async move { crate::app::extension_trust_pass(&options, cwd).await }
     })
     .await;
+    let decision = pass.as_ref().and_then(crate::app::PreTrustExtensions::decision);
     let override_ = options.project_trust_override;
     let trusted = prompt_project_trust_with(terminal, cwd, &options.agent_dir, override_, decision, settings).await;
-    (trusted, diagnostics)
+    (trusted, diagnostics, pass)
 }
 
 #[cfg(test)]

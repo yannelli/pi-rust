@@ -42,6 +42,17 @@ impl Timer {
         }
     }
 
+    /// Measure the next label of `namespace` from now, keeping its timings.
+    pub fn resume(&self, namespace: &str) {
+        if !self.enabled {
+            return;
+        }
+        let mut namespaces = self.namespaces.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(entry) = namespaces.iter_mut().find(|entry| entry.name == namespace) {
+            entry.last = Instant::now();
+        }
+    }
+
     /// Record the time since the last mark of `namespace` under `label`.
     pub fn time(&self, label: &str, namespace: &str) {
         if !self.enabled {
@@ -87,6 +98,10 @@ pub fn timer() -> &'static Timer {
 
 pub fn reset_timings(namespace: &str) {
     TIMER.reset(namespace);
+}
+
+pub fn resume_timings(namespace: &str) {
+    TIMER.resume(namespace);
 }
 
 pub fn time(label: &str) {

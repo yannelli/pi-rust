@@ -90,6 +90,14 @@ impl JsHandle {
         self.node_client().is_some()
     }
 
+    /// Transpile the files `roots` import, directly or not, on background threads, so importing
+    /// `roots` later finds them transpiled. Does nothing on Node, which transpiles on demand.
+    pub fn prefetch_modules(&self, roots: impl IntoIterator<Item = std::path::PathBuf>) {
+        if let Backend::QuickJs(_) = self.backend {
+            crate::modules::prefetch::start(&self.shared, roots);
+        }
+    }
+
     pub(crate) fn from_state(state: &LoopState) -> Self {
         Self::new(state.sender.clone(), state.shared.clone())
     }

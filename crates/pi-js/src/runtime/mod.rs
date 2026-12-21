@@ -30,7 +30,7 @@ use crate::transpile::{TranspileCache, TranspileOptions};
 use crate::virtual_modules::VirtualModules;
 
 /// Native stack of the JavaScript thread, and the part QuickJS may use before a `RangeError`.
-const THREAD_STACK_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const THREAD_STACK_BYTES: usize = 16 * 1024 * 1024;
 const DEFAULT_MAX_JS_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,6 +194,7 @@ impl JsRuntime {
             host_functions: RwLock::new(options.host_functions.clone()),
             transpiler: TranspileCache::new(options.transpile.clone(), options.cache_dir.clone()),
             resolver: ModuleResolver::new(),
+            prefetch: Default::default(),
             files: Default::default(),
             http: Default::default(),
             source_files: Default::default(),

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::inline::InlineExtension;
 use super::loader::{self, LoadEntry};
 use super::registry::Registry;
-use super::runner::{ExtensionError, ExtensionRunner};
+use super::runner::{ExtensionError, ExtensionRunner, RUNTIME_LOAD_ERROR_PATH};
 use super::tool::ExtensionTool;
 use crate::agent_session::{AgentSessionServices, RuntimeDiagnostic, ToolSource, lock};
 
@@ -34,24 +34,79 @@ pub struct LoadedExtensions {
     /// `None` when there is nothing to load.
     pub runner: Option<Arc<ExtensionRunner>>,
     pub diagnostics: Vec<RuntimeDiagnostic>,
+    /// What the runner loaded, in order.
+    inline: Vec<Arc<dyn InlineExtension>>,
+    entries: Vec<LoadEntry>,
+    /// Whether the flags and the providers of the extensions were applied.
+    finished: bool,
 }
 
 /// Load the extensions of `services` (`-e`, settings, packages, `.pi/extensions` when trusted)
 /// and register their providers; attach the runner to the session created next.
 pub async fn load_extensions(services: &AgentSessionServices, options: &LoadOptions) -> LoadedExtensions {
-    let entries = match &options.entries {
+    load_extensions_after(services, options, LoadedExtensions::default()).await
+}
+
+/// [`load_extensions`] that leaves the flags and the providers of the extensions to a
+/// [`load_extensions_after`] that continues it, such as the `project_trust` pass over the
+/// extensions that need no project trust (upstream `loadProjectTrustExtensions`). Its load
+/// errors are reported there too.
+pub async fn load_extensions_unfinished(services: &AgentSessionServices, options: &LoadOptions) -> LoadedExtensions {
+    let entries = load_entries_of(services, options);
+    start_and_load(services, options, entries).await
+}
+
+/// [`load_extensions`] that keeps the runner of `first`, an unfinished load (upstream
+/// `preTrustExtensions`), when `first` loaded the same inline extensions and the start of the
+/// same file list in the same mode. Then only the other files load, and providers register in
+/// the order of a single load. Otherwise `first` shuts down and everything loads again.
+/// `services` must share the model runtime of `first`.
+pub async fn load_extensions_after(
+    services: &AgentSessionServices,
+    options: &LoadOptions,
+    first: LoadedExtensions,
+) -> LoadedExtensions {
+    let entries = load_entries_of(services, options);
+    if let Some(runner) = &first.runner {
+        if continues(&first, runner, services, options, &entries) {
+            // The time since the first pass went to other work, such as the trust prompt.
+            crate::diagnostics::resume_timings(crate::diagnostics::timings::EXTENSIONS);
+            runner.load_entries(&entries[first.entries.len()..]).await;
+            return finish_load(runner.clone(), services, options, first.diagnostics, entries).await;
+        }
+        runner.unregister_models();
+        runner.shutdown();
+    }
+    let loaded = start_and_load(services, options, entries).await;
+    match loaded.runner {
+        Some(runner) => finish_load(runner, services, options, loaded.diagnostics, loaded.entries).await,
+        None => loaded,
+    }
+}
+
+fn load_entries_of(services: &AgentSessionServices, options: &LoadOptions) -> Vec<LoadEntry> {
+    match &options.entries {
         Some(entries) => entries.clone(),
         None => loader::load_entries(&services.resources().resources().extensions),
-    };
+    }
+}
+
+/// Start a runner and load the inline extensions and `entries` into it.
+async fn start_and_load(
+    services: &AgentSessionServices,
+    options: &LoadOptions,
+    entries: Vec<LoadEntry>,
+) -> LoadedExtensions {
     if entries.is_empty() && options.inline.is_empty() {
         return LoadedExtensions::default();
     }
+    crate::diagnostics::reset_timings(crate::diagnostics::timings::EXTENSIONS);
     let (started, mut diagnostics) = super::backend::start_runner(services, options.runtime, &entries).await;
     let runner = match started {
         Ok(runner) => runner,
         Err(error) => {
             diagnostics.push(RuntimeDiagnostic::error(format!("Failed to start the extension host: {error:#}")));
-            return LoadedExtensions { runner: None, diagnostics };
+            return LoadedExtensions { diagnostics, ..LoadedExtensions::default() };
         }
     };
     if let Some(mode) = options.mode {
@@ -59,6 +114,42 @@ pub async fn load_extensions(services: &AgentSessionServices, options: &LoadOpti
     }
     runner.load_inline(&options.inline).await;
     runner.load_entries(&entries).await;
+    LoadedExtensions { runner: Some(runner), diagnostics, inline: options.inline.clone(), entries, finished: false }
+}
+
+/// Whether `runner` of `first` can take the rest of `entries`: `first` is unfinished, loaded the
+/// same inline extensions and the start of `entries` unchanged, in the same mode and with the same
+/// requested runtime, on the engine a new load would pick, in the same cwd and model runtime, and
+/// no load call failed.
+fn continues(
+    first: &LoadedExtensions,
+    runner: &ExtensionRunner,
+    services: &AgentSessionServices,
+    options: &LoadOptions,
+    entries: &[LoadEntry],
+) -> bool {
+    let same_inline = first.inline.len() == options.inline.len()
+        && first.inline.iter().zip(&options.inline).all(|(loaded, wanted)| Arc::ptr_eq(loaded, wanted));
+    let (runtime, _) = super::backend::requested_runtime(services, options.runtime);
+    !first.finished
+        && same_inline
+        && entries.starts_with(&first.entries)
+        && runner.load_mode() == options.mode
+        && runner.requested_runtime() == options.runtime
+        && runner.cwd() == services.cwd
+        && Arc::ptr_eq(runner.model_runtime(), &services.model_runtime)
+        && runner.wants_node() == Some(super::backend::wants_node_backend(runtime, entries))
+        && !runner.load_errors().iter().any(|error| error.path == RUNTIME_LOAD_ERROR_PATH)
+}
+
+/// Set the flags, register providers, and report the load errors.
+async fn finish_load(
+    runner: Arc<ExtensionRunner>,
+    services: &AgentSessionServices,
+    options: &LoadOptions,
+    mut diagnostics: Vec<RuntimeDiagnostic>,
+    entries: Vec<LoadEntry>,
+) -> LoadedExtensions {
     for (name, value) in &options.flag_values {
         let _ = runner.call_json("setFlag", vec![json!(name), value.clone()]).await;
     }
@@ -68,7 +159,7 @@ pub async fn load_extensions(services: &AgentSessionServices, options: &LoadOpti
     diagnostics.extend(runner.load_errors().into_iter().map(|error| {
         RuntimeDiagnostic::error(format!("Failed to load extension \"{}\": {}", error.path, error.error))
     }));
-    LoadedExtensions { runner: Some(runner), diagnostics }
+    LoadedExtensions { runner: Some(runner), diagnostics, inline: options.inline.clone(), entries, finished: true }
 }
 
 impl ExtensionRunner {

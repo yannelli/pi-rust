@@ -5,11 +5,13 @@ use std::sync::Arc;
 
 use pi_ai::providers::faux::FauxResponse;
 use pi_coding_agent::agent_session::{CreateServicesOptions, create_agent_session_services};
-use pi_coding_agent::app::{AppOptions, extension_trust_decision};
+use pi_coding_agent::app::{AppOptions, TrustPassSlot, extension_trust_decision, extension_trust_pass};
 use pi_coding_agent::extension_ui::ExtensionMode;
 use pi_coding_agent::extensions::{
-    LoadOptions, discover_extensions_in_dir, load_extensions, resolve_extension_entries,
+    LoadEntry, LoadOptions, discover_extensions_in_dir, load_extensions, load_extensions_after,
+    load_extensions_unfinished, resolve_extension_entries,
 };
+use pi_coding_agent::session::SessionManager;
 use pi_coding_agent::settings::SettingsManager;
 use serde_json::json;
 
@@ -232,6 +234,178 @@ async fn project_trust_handlers_decide_with_the_startup_ui() {
     assert_eq!(ui.calls(), vec![format!("select: Trust {}? (tui, true) [Trust, Skip]", cwd.display())]);
     let skipped = AppOptions { project_trust_override: Some(false), ..options };
     assert!(extension_trust_decision(&skipped, &cwd).await.0.is_none());
+}
+
+/// An extension whose factory appends `name` to `log`, then runs `body`.
+fn logged(log: &std::path::Path, name: &str, body: &str) -> String {
+    let log = serde_json::to_string(&log.display().to_string()).unwrap();
+    format!(
+        "import {{ appendFileSync }} from \"node:fs\";\nconst log = {log};\nexport default function (pi) {{\n\tappendFileSync(log, \"{name}\\n\");\n{body}}}\n"
+    )
+}
+
+fn read_log(log: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(log).unwrap_or_default().lines().map(str::to_string).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_load_continues_an_unfinished_load_of_the_start_of_its_list() {
+    let root = tempfile::tempdir().unwrap();
+    let (cwd, agent_dir, log) = (root.path().join("work"), root.path().join("agent"), root.path().join("log"));
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir_all(&agent_dir).unwrap();
+    let entry = |name: &str| {
+        let path = root.path().join(format!("{name}.ts"));
+        std::fs::write(&path, logged(&log, name, "")).unwrap();
+        LoadEntry::file(path)
+    };
+    let (a, b, c) = (entry("a"), entry("b"), entry("c"));
+    let load = |entries: &[&LoadEntry]| LoadOptions {
+        entries: Some(entries.iter().map(|entry| (*entry).clone()).collect()),
+        ..LoadOptions::default()
+    };
+    let services = create_agent_session_services(CreateServicesOptions::new(&cwd, &agent_dir)).await;
+    let first = load_extensions_unfinished(&services, &load(&[&a, &b])).await;
+    let runner = first.runner.clone().expect("runner");
+    let kept = load_extensions_after(&services, &load(&[&a, &b, &c]), first).await;
+    assert!(kept.diagnostics.is_empty(), "{:?}", kept.diagnostics);
+    assert!(Arc::ptr_eq(kept.runner.as_ref().unwrap(), &runner), "the runner takes the rest");
+    assert_eq!(runner.extension_paths(), [a.path.clone(), b.path.clone(), c.path.clone()]);
+    assert_eq!(read_log(&log), ["a", "b", "c"]);
+    runner.shutdown();
+    std::fs::remove_file(&log).unwrap();
+
+    let first = load_extensions_unfinished(&services, &load(&[&a])).await;
+    let reordered = load_extensions_after(&services, &load(&[&c, &a]), first).await.runner.expect("runner");
+    assert_eq!(reordered.extension_paths(), [c.path.clone(), a.path.clone()]);
+    assert_eq!(read_log(&log), ["a", "c", "a"], "another order loads again");
+    reordered.shutdown();
+    std::fs::remove_file(&log).unwrap();
+
+    let finished = load_extensions(&services, &load(&[&b])).await;
+    let again = load_extensions_after(&services, &load(&[&b, &c]), finished).await.runner.expect("runner");
+    assert_eq!(read_log(&log), ["b", "b", "c"], "a finished load registered its providers already");
+    again.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_continued_load_registers_providers_in_the_order_of_a_single_load() {
+    let root = tempfile::tempdir().unwrap();
+    let (cwd, agent_dir) = (root.path().join("work"), root.path().join("agent"));
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir_all(&agent_dir).unwrap();
+    let model = |id: &str| {
+        format!(
+            "{{ id: \"{id}\", name: \"{id}\", api: \"dup-api\", provider: \"dup\", baseUrl: \"http://127.0.0.1:9/v1\", \
+             reasoning: false, input: [\"text\"], cost: {{ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }}, \
+             contextWindow: 4096, maxTokens: 256 }}"
+        )
+    };
+    let unused = "() => { throw new Error(\"unused\"); }";
+    let native = format!(
+        "export default function (pi) {{\n\tpi.registerProvider({{ id: \"dup\", name: \"Dup\", \
+         baseUrl: \"http://127.0.0.1:9/v1\", getModels: () => [{}], stream: {unused}, streamSimple: {unused} }});\n}}\n",
+        model("from-native")
+    );
+    let config = format!(
+        "export default function (pi) {{\n\tpi.registerProvider(\"dup\", {{ baseUrl: \"http://127.0.0.1:9/v1\", \
+         api: \"openai-completions\", apiKey: \"k\", models: [{}] }});\n}}\n",
+        model("from-config")
+    );
+    std::fs::write(root.path().join("native.ts"), native).unwrap();
+    std::fs::write(root.path().join("config.ts"), config).unwrap();
+    let (native, config) =
+        (LoadEntry::file(root.path().join("native.ts")), LoadEntry::file(root.path().join("config.ts")));
+    let load = |entries: &[&LoadEntry]| LoadOptions {
+        entries: Some(entries.iter().map(|entry| (*entry).clone()).collect()),
+        ..LoadOptions::default()
+    };
+    let models = |services: &pi_coding_agent::agent_session::AgentSessionServices| -> Vec<String> {
+        let all = services.model_runtime.all_models();
+        all.into_iter().filter(|model| model.provider == "dup").map(|model| model.id).collect()
+    };
+    let services = create_agent_session_services(CreateServicesOptions::new(&cwd, &agent_dir)).await;
+    let single = load_extensions(&services, &load(&[&native, &config])).await;
+    assert!(single.diagnostics.is_empty(), "{:?}", single.diagnostics);
+    let expected = models(&services);
+    single.runner.unwrap().shutdown();
+    let services = create_agent_session_services(CreateServicesOptions::new(&cwd, &agent_dir)).await;
+    let first = load_extensions_unfinished(&services, &load(&[&native])).await;
+    assert_eq!(models(&services), Vec::<String>::new(), "an unfinished load registers no provider");
+    let continued = load_extensions_after(&services, &load(&[&native, &config]), first).await;
+    assert!(!expected.is_empty());
+    assert_eq!(models(&services), expected);
+    continued.runner.unwrap().shutdown();
+}
+
+/// A cwd whose `.pi/settings.json` needs a trust decision, and a user extension whose
+/// `project_trust` handler logs `trust` and returns `answer`; with `project_extension`, the
+/// project also has an extension. Every factory logs its name.
+fn trust_fixture(root: &std::path::Path, answer: &str, project_extension: bool) -> (std::path::PathBuf, AppOptions) {
+    let (cwd, agent_dir, log) = (root.join("work"), root.join("agent"), root.join("log"));
+    std::fs::create_dir_all(cwd.join(".pi/extensions")).unwrap();
+    std::fs::write(cwd.join(".pi/settings.json"), "{}").unwrap();
+    if project_extension {
+        std::fs::write(cwd.join(".pi/extensions/project.ts"), logged(&log, "project", "")).unwrap();
+    }
+    std::fs::create_dir_all(agent_dir.join("extensions")).unwrap();
+    let handler =
+        format!("\tpi.on(\"project_trust\", () => {{ appendFileSync(log, \"trust\\n\"); return {answer}; }});\n");
+    std::fs::write(agent_dir.join("extensions/user.ts"), logged(&log, "user", &handler)).unwrap();
+    let mut options = AppOptions {
+        agent_dir: agent_dir.clone(),
+        credential_env: Some(crate::offline_guard::credential_free_env()),
+        ..AppOptions::default()
+    };
+    options.resources.home = Some(agent_dir.join("home"));
+    (cwd, options)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_project_trust_pass_loads_user_extensions_once() {
+    for answer in ["{ trusted: \"yes\" }", "{ trusted: \"no\" }"] {
+        let root = tempfile::tempdir().unwrap();
+        let (cwd, options) = trust_fixture(root.path(), answer, false);
+        let user = options.agent_dir.join("extensions").join("user.ts").display().to_string();
+        let log = root.path().join("log");
+        let runtime = crate::offline_guard::app_runtime(options, SessionManager::in_memory(&cwd)).await;
+        assert_eq!(runtime.session().extension_runner().expect("runner").extension_paths(), [user]);
+        runtime.dispose().await;
+        assert_eq!(read_log(&log), ["user", "trust"], "{answer}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_extensions_load_in_the_order_of_a_single_load() {
+    let root = tempfile::tempdir().unwrap();
+    let (cwd, options) = trust_fixture(root.path(), "{ trusted: \"yes\" }", true);
+    let log = root.path().join("log");
+    let runtime = crate::offline_guard::app_runtime(options.clone(), SessionManager::in_memory(&cwd)).await;
+    let paths = runtime.session().extension_runner().expect("runner").extension_paths();
+    runtime.dispose().await;
+    assert_eq!(read_log(&log), ["user", "trust", "project", "user"], "the project extension loads first");
+    std::fs::remove_file(&log).unwrap();
+    let decided = AppOptions { project_trust_override: Some(true), ..options };
+    let runtime = crate::offline_guard::app_runtime(decided, SessionManager::in_memory(&cwd)).await;
+    assert_eq!(runtime.session().extension_runner().expect("runner").extension_paths(), paths);
+    runtime.dispose().await;
+    assert_eq!(read_log(&log), ["project", "user"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_runtime_keeps_the_startup_trust_pass() {
+    let root = tempfile::tempdir().unwrap();
+    let (cwd, options) = trust_fixture(root.path(), "undefined", false);
+    let store = pi_coding_agent::resources::trust::ProjectTrustStore::new(&options.agent_dir);
+    store.set(&cwd, Some(true)).unwrap();
+    let (pass, diagnostics) = extension_trust_pass(&options, &cwd).await;
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert!(pass.as_ref().expect("a pass").decision().is_none(), "the handler abstains");
+    let options = AppOptions { startup_trust_pass: TrustPassSlot::new(pass), ..options };
+    let runtime = crate::offline_guard::app_runtime(options, SessionManager::in_memory(&cwd)).await;
+    assert!(runtime.session().settings().is_project_trusted(), "the saved decision applies");
+    runtime.dispose().await;
+    assert_eq!(read_log(&root.path().join("log")), ["user", "trust"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

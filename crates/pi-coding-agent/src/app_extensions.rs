@@ -7,24 +7,32 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use super::AppOptions;
+use super::{AppOptions, PreTrustExtensions};
 use crate::agent_session::{
     AgentSessionServices, CreateServicesOptions, RunLimits, RuntimeDiagnostic, create_agent_session_services,
 };
 use crate::cli::FlagValue;
-use crate::extensions::{ExtensionBindings, ExtensionRunner, LoadOptions, LoadedExtensions, load_extensions};
+use crate::extensions::{
+    ExtensionBindings, ExtensionRunner, LoadOptions, LoadedExtensions, load_extensions_after,
+    load_extensions_unfinished,
+};
 use crate::output_schema::OutputSchema;
 use crate::resources::trust::ExtensionTrustDecision;
 
-/// Load the extensions of `services` with the program's inline extensions.
-pub(super) async fn load(options: &AppOptions, services: &AgentSessionServices) -> LoadedExtensions {
+/// Load the extensions of `services` with the program's inline extensions, on the runner of
+/// `preloaded`, the `project_trust` pass of the same cwd, when it loaded the start of the list.
+pub(super) async fn load(
+    options: &AppOptions,
+    services: &AgentSessionServices,
+    preloaded: LoadedExtensions,
+) -> LoadedExtensions {
     let load_options = LoadOptions {
         inline: options.inline_extensions.clone(),
         runtime: options.extension_runtime,
         mode: options.bind_mode,
         ..LoadOptions::default()
     };
-    let mut loaded = load_extensions(services, &load_options).await;
+    let mut loaded = load_extensions_after(services, &load_options, preloaded).await;
     if let Some(runner) = &loaded.runner {
         let listed = services.resources().resources().extensions.clone();
         let registry = runner.registry();
@@ -104,12 +112,12 @@ pub(super) async fn claim_output_schema_flags(
 }
 
 /// `project_trust` handlers of the extensions that load without project trust: the first
-/// `yes` or `no` decides. Handler failures become warnings.
-pub(super) async fn trust_decision(
+/// `yes` or `no` decides. Handler failures become warnings. The extensions stay loaded.
+pub(super) async fn trust_pass(
     options: &AppOptions,
     cwd: &Path,
     agent_dir: &Path,
-) -> (Option<ExtensionTrustDecision>, Vec<RuntimeDiagnostic>) {
+) -> (PreTrustExtensions, Vec<RuntimeDiagnostic>) {
     let services = create_agent_session_services(CreateServicesOptions {
         cwd: cwd.to_path_buf(),
         agent_dir: agent_dir.to_path_buf(),
@@ -123,20 +131,30 @@ pub(super) async fn trust_decision(
     })
     .await;
     let inline: Vec<_> = options.inline_extensions.iter().filter(|extension| !extension.builtin()).cloned().collect();
-    let load_options = LoadOptions { inline, runtime: options.extension_runtime, ..LoadOptions::default() };
-    let loaded = load_extensions(&services, &load_options).await;
-    let Some(runner) = loaded.runner else { return (None, Vec::new()) };
-    if !runner.has_handlers("project_trust") {
-        runner.shutdown();
-        return (None, Vec::new());
-    }
+    let load_options =
+        LoadOptions { inline, runtime: options.extension_runtime, mode: options.bind_mode, ..LoadOptions::default() };
+    let loaded = load_extensions_unfinished(&services, &load_options).await;
+    let (decision, diagnostics) = match &loaded.runner {
+        Some(runner) if runner.has_handlers("project_trust") => emit_project_trust(options, runner, cwd).await,
+        _ => (None, Vec::new()),
+    };
+    let pass = PreTrustExtensions { cwd: cwd.to_path_buf(), decision, model_runtime: services.model_runtime, loaded };
+    (pass, diagnostics)
+}
+
+async fn emit_project_trust(
+    options: &AppOptions,
+    runner: &ExtensionRunner,
+    cwd: &Path,
+) -> (Option<ExtensionTrustDecision>, Vec<RuntimeDiagnostic>) {
     let (ui, mode) = options.project_trust_ui.clone().unwrap_or_else(|| {
         let bindings = ExtensionBindings::default();
         (bindings.ui, options.extension_mode.unwrap_or(bindings.mode))
     });
     runner.set_bindings(ExtensionBindings { ui, mode, ..ExtensionBindings::default() });
     let result = runner.call_json("emitProjectTrust", vec![json!(cwd.display().to_string())]).await;
-    runner.shutdown();
+    // The session binds its own UI; until then the extensions have none, as after a plain load.
+    runner.set_bindings(ExtensionBindings::default());
     let result = result.unwrap_or(Value::Null);
     let diagnostics = result["errors"]
         .as_array()

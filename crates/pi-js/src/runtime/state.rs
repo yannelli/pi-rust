@@ -38,6 +38,7 @@ pub(crate) struct Shared {
     pub host_functions: RwLock<HostFunctions>,
     pub transpiler: TranspileCache,
     pub resolver: ModuleResolver,
+    pub prefetch: crate::modules::prefetch::Prefetch,
     pub interrupt: Arc<AtomicBool>,
     /// When a `vm` timeout ends, for the interrupt handler; 0 when none is set.
     pub vm_deadline: Arc<std::sync::atomic::AtomicU64>,

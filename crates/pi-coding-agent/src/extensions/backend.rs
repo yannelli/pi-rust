@@ -150,13 +150,28 @@ fn skip_dir(parent: &Path, name: &std::ffi::OsStr, include_node_modules: bool) -
         || (name == ".bin" && parent.file_name().is_some_and(|parent| parent == "node_modules"))
 }
 
+/// Whether `runtime` runs `entries` on Node, before Node is looked for.
+pub fn wants_node_backend(runtime: ExtensionRuntime, entries: &[LoadEntry]) -> bool {
+    match runtime {
+        ExtensionRuntime::QuickJs => false,
+        ExtensionRuntime::Auto => wants_node(entries),
+        ExtensionRuntime::Node => true,
+    }
+}
+
 /// The backend for `runtime`, or why Node cannot run when it was asked for.
 pub fn select_backend(runtime: ExtensionRuntime, entries: &[LoadEntry]) -> Result<JsBackend, String> {
-    match runtime {
-        ExtensionRuntime::QuickJs => Ok(JsBackend::QuickJs),
-        ExtensionRuntime::Auto if !wants_node(entries) => Ok(JsBackend::QuickJs),
-        ExtensionRuntime::Node | ExtensionRuntime::Auto => node_backend(),
-    }
+    if wants_node_backend(runtime, entries) { node_backend() } else { Ok(JsBackend::QuickJs) }
+}
+
+/// The runtime `requested`, `PI_EXTENSION_RUNTIME`, and the settings of `services` select, with
+/// the warning for an invalid environment value.
+pub(crate) fn requested_runtime(
+    services: &AgentSessionServices,
+    requested: Option<ExtensionRuntime>,
+) -> (ExtensionRuntime, Option<String>) {
+    let env = pi_ai::env::process_env_value(RUNTIME_ENV);
+    resolve_runtime(requested, env.as_deref(), services.settings.extension_runtime())
 }
 
 fn node_backend() -> Result<JsBackend, String> {
@@ -176,10 +191,11 @@ pub(crate) async fn start_runner(
     requested: Option<ExtensionRuntime>,
     entries: &[LoadEntry],
 ) -> (anyhow::Result<Arc<ExtensionRunner>>, Vec<RuntimeDiagnostic>) {
-    let env = pi_ai::env::process_env_value(RUNTIME_ENV);
-    let (runtime, env_warning) = resolve_runtime(requested, env.as_deref(), services.settings.extension_runtime());
+    let (runtime, env_warning) = requested_runtime(services, requested);
     let mut diagnostics: Vec<RuntimeDiagnostic> = env_warning.into_iter().map(RuntimeDiagnostic::warning).collect();
-    let backend = select_backend(runtime, entries).unwrap_or_else(|reason| {
+    let node = wants_node_backend(runtime, entries);
+    let backend = if node { node_backend() } else { Ok(JsBackend::QuickJs) };
+    let backend = backend.unwrap_or_else(|reason| {
         diagnostics.push(fallback_warning(&reason));
         JsBackend::QuickJs
     });
@@ -192,8 +208,11 @@ pub(crate) async fn start_runner(
         }
         started => started,
     };
-    if let (Ok(runner), Some(requested)) = (&started, requested) {
-        runner.set_requested_runtime(requested);
+    if let Ok(runner) = &started {
+        runner.set_wants_node(node);
+        if let Some(requested) = requested {
+            runner.set_requested_runtime(requested);
+        }
     }
     (started, diagnostics)
 }

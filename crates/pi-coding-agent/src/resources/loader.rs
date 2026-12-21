@@ -219,7 +219,6 @@ impl ResourceLoader {
 
     /// The first stage of [`Self::reload`]: extension entries and the merged paths of each kind.
     pub fn resolve_paths(&mut self) {
-        crate::diagnostics::reset_timings(crate::diagnostics::timings::EXTENSIONS);
         let options = &self.options;
         let local = LocalResourceOptions {
             cwd: &options.cwd,
