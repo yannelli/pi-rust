@@ -107,6 +107,7 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
 ### Runtime
 
 - Sessions, settings, and RPC can carry the thinking levels `ultra`, `ultracode`, and `persistent` (see Additions). Upstream pi does not read them.
+- In print mode (`pi -p`), Ctrl+C stops the run as SIGTERM does: pi aborts the agent, disposes the runtime, and exits with code 130. Before any exit, pi waits up to 15 seconds for a background persistent response to be cancelled on the server. Upstream pi exits on Ctrl+C at once.
 - New Kimi Code OAuth logins use the global `.ai` endpoints.
   - For a mainland China login, set `KIMI_CODE_OAUTH_HOST=https://auth.kimi.com`.
   - A new login stores its OAuth and API endpoints for later refreshes. Older logins without this metadata keep their mainland endpoints.
