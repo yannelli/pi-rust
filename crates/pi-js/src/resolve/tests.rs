@@ -106,6 +106,12 @@ fn resolves_builtins_virtual_modules_and_imports() {
     assert_eq!(resolve("@mariozechner/pi-tui").unwrap(), Resolved::Virtual("@earendil-works/pi-tui".into()));
     assert_eq!(resolve("#util").unwrap(), Resolved::File(root.join("pkg/src/util.ts")));
     assert_eq!(resolve("me").unwrap(), Resolved::File(root.join("pkg/src/index.ts")));
+
+    write(&root, "loop/package.json", r##"{"imports":{"#a":"#b","#b":"#a"}}"##);
+    write(&root, "loop/index.js", "");
+    let from = root.join("loop/index.js");
+    let error = resolver.resolve("#a", Some(&from), &root, ResolveKind::Require, &no_virtual).unwrap_err();
+    assert_eq!(error.code.as_deref(), Some("MODULE_NOT_FOUND"), "a `#` target is a package name, as in Node");
 }
 
 #[test]

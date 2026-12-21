@@ -184,6 +184,10 @@ impl ModuleResolver {
         if target.starts_with("./") {
             return Ok(resolve_path(&normalize(&package.dir.join(&target)), prefer_ts));
         }
+        // Node resolves a bare target as a package name, so `#a` -> `#b` -> `#a` cannot loop.
+        if target.starts_with('#') {
+            return self.resolve_package(&target, &package.dir, kind, prefer_ts);
+        }
         match self.resolve(&target, None, &package.dir, kind, virtual_name)? {
             Resolved::File(path) => Ok(Some(path)),
             _ => Err(JsError::new(format!("#imports target {target} must be a file"))
