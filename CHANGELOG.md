@@ -2,6 +2,14 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.77] - 2026-12-21
+
+### Fixed
+
+- **deps:** bump ruzstd to 0.9.1 (RUSTSEC-2026-0344) ([5e5941b](https://github.com/yannelli/pi-rust/commit/5e5941bc2db272562c2082e8f1d03652f47c1c28))
+- **coding-agent:** keep the shell found on Windows while its file exists (upstream f710a8ba5) ([d5c13d3](https://github.com/yannelli/pi-rust/commit/d5c13d368c5d70b08ae6c0c9597f338db6cee018))
+- **deps:** bump rusqlite to 0.44 in pi-durable and pi-js ([55a8618](https://github.com/yannelli/pi-rust/commit/55a8618201685043677c09fa6fc7cdcbc90e51be))
+
 ## [0.12.76] - 2026-12-21
 
 ### Fixed
