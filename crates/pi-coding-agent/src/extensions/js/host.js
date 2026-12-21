@@ -205,6 +205,14 @@ export function createHost(config) {
 			host.flush();
 			return errors;
 		},
+		/** Order the extensions as `paths`, after inline ones. What they registered stays. */
+		order(paths) {
+			const order = new Map(paths.map((path, index) => [path, index]));
+			const position = (extension) => order.get(extension.path) ?? -1;
+			runner.extensions.sort((a, b) => position(a) - position(b));
+			dirty = true;
+			host.flush();
+		},
 		bindModels: () => runtime.bindModels(),
 		contextProvider: (method, name, config) => plain(runtime.contextProvider(method, name, config), method) ?? null,
 		flagValues: () => Object.fromEntries(runtime.flagValues),

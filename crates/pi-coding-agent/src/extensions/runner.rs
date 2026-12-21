@@ -381,6 +381,12 @@ impl ExtensionRunner {
         lock(&self.load_errors).extend(errors);
     }
 
+    /// Order the loaded extensions as `entries`, which sets the order their handlers run in.
+    pub(crate) async fn order_extensions(&self, entries: &[super::loader::LoadEntry]) {
+        let paths: Vec<&str> = entries.iter().map(|entry| entry.path.as_str()).collect();
+        let _ = self.call_json("order", vec![json!(paths)]).await;
+    }
+
     pub fn load_errors(&self) -> Vec<ExtensionLoadError> {
         lock(&self.load_errors).clone()
     }
