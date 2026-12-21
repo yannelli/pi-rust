@@ -354,3 +354,41 @@ async fn a_loader_without_extensions_still_has_a_runtime() {
     assert!(data.get("flushed").is_none(), "{data}");
     assert_eq!(h.provider.requests().len(), 1);
 }
+
+const FILE_RUNTIME: &str = r#"
+    // pi-subagents' child loader: ambient file extensions, an `extensionsOverride` that spreads the result,
+    // then its provider flush and a child session on the loader.
+    const loader = new DefaultResourceLoader({ cwd: ctx.cwd, agentDir,
+      additionalExtensionPaths: [join(root, 'ext', 'file-provider.ts')], extensionsOverride: (base) => ({ ...base }) });
+    await loader.reload();
+    const { runtime, extensions } = loader.getExtensions();
+    result.paths = extensions.map((extension) => extension.path);
+    result.pending = runtime && [runtime.pendingProviderRegistrations, runtime.pendingNativeProviderRegistrations,
+      runtime.pendingVirtualModelRegistrations].map((list) => Array.isArray(list) && list.length);
+    runtime.pendingProviderRegistrations = [];
+    const { session } = await child(loader);
+    result.fileModel = new ModelRegistry({ _sdkRuntimeId: 0 }).find('file-prov', 'f1')?.id ?? null;
+    await session.prompt('hello');
+    session.dispose();
+"#;
+
+/// pi-subagents 0.91.0 background runs load ambient extensions. With file extensions the loader's runtime
+/// threw `ERR_PI_UNSUPPORTED` from a non-enumerable getter, so the spread result had none and every child
+/// failed with "cannot read property 'pendingProviderRegistrations' of undefined".
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_loader_with_file_extensions_has_a_runtime() {
+    let body = [UNTIL, FILE_RUNTIME].concat();
+    let (h, root, data) = run(&body, |h, root| {
+        let provider = "export default (pi) => pi.registerProvider('file-prov', { baseUrl: 'http://127.0.0.1:9', \
+                        api: 'openai-completions', apiKey: 'file-key', models: [{ id: 'f1', name: 'F1', \
+                        reasoning: false, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, \
+                        cacheWrite: 0 }, contextWindow: 1000, maxTokens: 100 }] });\n";
+        write(&root.join("ext/file-provider.ts"), provider);
+        h.provider.push(FauxResponse::text("done"));
+    })
+    .await;
+    assert_eq!(data["paths"], json!([root.join("ext").join("file-provider.ts")]), "{data}");
+    assert_eq!(data["pending"], json!([0, 0, 0]), "file extension providers are not queued on the runtime");
+    assert_eq!(data["fileModel"], "f1", "the child session still registered the file extension's provider");
+    assert_eq!(h.provider.requests().len(), 1);
+}
