@@ -135,11 +135,14 @@ fn continues(
 ) -> bool {
     let same_inline = first.inline.len() == options.inline.len()
         && first.inline.iter().zip(&options.inline).all(|(loaded, wanted)| Arc::ptr_eq(loaded, wanted));
+    let distinct =
+        |list: &[LoadEntry]| list.iter().map(|entry| &entry.path).collect::<BTreeSet<_>>().len() == list.len();
     let (runtime, _) = super::backend::requested_runtime(services, options.runtime);
     !first.finished
         && same_inline
         && first.entries.iter().all(|entry| entries.contains(entry))
-        && entries.iter().map(|entry| &entry.path).collect::<BTreeSet<_>>().len() == entries.len()
+        && distinct(&first.entries)
+        && distinct(entries)
         && runner.load_mode() == options.mode
         && runner.requested_runtime() == options.runtime
         && runner.cwd() == services.cwd

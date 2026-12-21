@@ -296,6 +296,13 @@ async fn a_load_continues_an_unfinished_load_of_some_of_its_files() {
     twice.shutdown();
     std::fs::remove_file(&log).unwrap();
 
+    let first = load_extensions_unfinished(&services, &load(&[&a, &a])).await;
+    let once = load_extensions_after(&services, &load(&[&a]), first).await.runner.expect("runner");
+    assert_eq!(once.extension_paths(), [a.path.clone()]);
+    assert_eq!(read_log(&log), ["a", "a", "a"], "so does a first list with one path twice");
+    once.shutdown();
+    std::fs::remove_file(&log).unwrap();
+
     let first = load_extensions_unfinished(&services, &load(&[&a])).await;
     let runtime = Some(pi_coding_agent::settings::schema::ExtensionRuntime::QuickJs);
     let requested = LoadOptions { runtime, ..load(&[&a]) };
