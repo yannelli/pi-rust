@@ -298,6 +298,9 @@ fn esm_prefix(key: &str, globals: &FreeGlobals) -> String {
     prefix
 }
 
+/// The error of quickjs.c for a module that imports, directly or not, one that is still loading.
+const STILL_LOADING: &str = "module graph is still loading";
+
 /// Import a module synchronously (for `require` of an ES module), running jobs until it settles.
 pub(crate) fn import_sync<'js>(ctx: &Ctx<'js>, key: &str) -> rquickjs::Result<Value<'js>> {
     let promise = Module::import(ctx, key)?;
@@ -307,6 +310,14 @@ pub(crate) fn import_sync<'js>(ctx: &Ctx<'js>, key: &str) -> rquickjs::Result<Va
             &JsError::new(format!("require() cannot load {key}: it uses top-level await; use import() instead"))
                 .with_code("ERR_REQUIRE_ASYNC_MODULE"),
         )),
+        Err(rquickjs::Error::Exception) => {
+            let error = ctx.catch();
+            if error.as_exception().and_then(|error| error.message()).as_deref() == Some(STILL_LOADING) {
+                let message = format!("Cannot require() ES Module {key} in a cycle.");
+                return Err(throw(ctx, &JsError::new(message).with_code("ERR_REQUIRE_CYCLE_MODULE")));
+            }
+            Err(ctx.throw(error))
+        }
         other => other,
     }
 }

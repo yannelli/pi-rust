@@ -263,3 +263,61 @@ async fn a_module_that_waited_for_top_level_await_can_be_imported_again() {
         tokio::time::timeout(std::time::Duration::from_secs(20), import).await.expect("import settles").unwrap();
     assert_eq!(namespace.get("out").await.unwrap().into_json(), json!([1, 3]));
 }
+
+#[tokio::test]
+async fn a_failed_import_in_a_cycle_can_be_imported_again() {
+    let (_dir, root) = tempdir();
+    let files = [
+        ("a.ts", "import { b } from './b';\nimport { m } from './missing';\nexport const a = () => b() + m;\n"),
+        ("b.ts", "import { a } from './a';\nimport './c';\nexport const b = () => typeof a;\n"),
+        ("c.ts", "import './b';\nexport const c = 1;\n"),
+        (
+            "main.ts",
+            r#"import { writeFileSync } from "node:fs";
+const attempt = (file: string) => import(file).then(() => "loaded", (error) => error.code);
+const failed = [];
+for (const file of ["./a", "./b", "./c", "./a"]) failed.push(await attempt(file));
+writeFileSync(new URL("./missing.ts", import.meta.url), "export const m = '!';");
+export const result = [failed, await attempt("./c"), (await import("./a")).a()];
+"#,
+        ),
+    ];
+    for (name, source) in files {
+        write(&root, name, source);
+    }
+    let (runtime, _capture) = runtime(&root);
+    let module = runtime.import(root.join("main.ts").display().to_string()).await.unwrap();
+    let missing = "ERR_MODULE_NOT_FOUND";
+    let expected = json!([[missing, missing, missing, missing], "loaded", "function!"]);
+    assert_eq!(module.get("result").await.unwrap().into_json(), expected);
+}
+
+#[tokio::test]
+async fn require_of_an_es_module_that_is_loading_throws_as_node_does() {
+    let probe = "try { module.exports = Object.keys(require(TARGET)); } catch (error) { module.exports = error.code; }";
+    let (_dir, root) = tempdir();
+    let files = [
+        (
+            "direct.mjs",
+            "import code from './direct.cjs';\nimport { z } from './z.mjs';\nexport const result = [code, z];\n",
+        ),
+        ("direct.cjs", &probe.replace("TARGET", "'./direct.mjs'")),
+        ("far.mjs", "import code from './far.cjs';\nimport { z } from './z.mjs';\nexport const result = [code, z];\n"),
+        ("far.cjs", &probe.replace("TARGET", "'./between.mjs'")),
+        ("between.mjs", "import { result } from './far.mjs';\nexport const between = () => result;\n"),
+        ("z.mjs", "export const z = 2;\n"),
+    ];
+    for (name, source) in files {
+        write(&root, name, source);
+    }
+    let (runtime, _capture) = runtime(&root);
+    for name in ["direct.mjs", "far.mjs"] {
+        let module = runtime.import(root.join(name).display().to_string()).await.unwrap();
+        assert_eq!(module.get("result").await.unwrap().into_json(), json!(["ERR_REQUIRE_CYCLE_MODULE", 2]), "{name}");
+    }
+    let between = runtime.import(root.join("between.mjs").display().to_string()).await.unwrap();
+    assert_eq!(
+        between.call_method("between", Vec::new()).await.unwrap().into_json(),
+        json!(["ERR_REQUIRE_CYCLE_MODULE", 2])
+    );
+}

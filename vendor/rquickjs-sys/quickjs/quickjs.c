@@ -608,6 +608,7 @@ struct JSContext {
     int interrupt_counter;
 
     struct list_head loaded_modules; /* list of JSModuleDef.link */
+    uint32_t module_visit; /* last js_check_module_graph() */
 
     /* if NULL, RegExp compilation is not supported */
     JSValue (*compile_regexp)(JSContext *ctx, JSValueConst pattern,
@@ -1047,7 +1048,9 @@ struct JSModuleDef {
     JSModuleInitFunc *init_func; /* only used for C modules */
     bool has_tla; /* true if func_obj contains await */
     bool resolved;
+    bool resolving; /* the requested modules are being loaded */
     bool func_created;
+    uint32_t visit; /* temp use during js_check_module_graph() */
     JSModuleStatus status : 8;
     /* temp use during js_module_link() & js_module_evaluate() */
     int dfs_index, dfs_ancestor_index;
@@ -31319,6 +31322,29 @@ JSValue JS_GetModuleNamespace(JSContext *ctx, JSModuleDef *m)
 #endif
 
 /* Load all the required modules for module 'm' */
+/* `m` failed to load. The modules that reach it load their requests again
+   when they are imported again, and keep no pointer to `m`, which the
+   caller frees. */
+static void js_unresolve_module(JSContext *ctx, JSModuleDef *m)
+{
+    struct list_head *el;
+    int i;
+
+    m->resolved = false;
+    list_for_each(el, &ctx->loaded_modules) {
+        JSModuleDef *m1 = list_entry(el, JSModuleDef, link);
+        bool reaches = false;
+        for(i = 0; i < m1->req_module_entries_count; i++) {
+            if (m1->req_module_entries[i].module == m) {
+                m1->req_module_entries[i].module = NULL;
+                reaches = true;
+            }
+        }
+        if (reaches && m1->resolved && !m1->resolving)
+            js_unresolve_module(ctx, m1);
+    }
+}
+
 static int js_resolve_module(JSContext *ctx, JSModuleDef *m)
 {
     int i;
@@ -31333,6 +31359,7 @@ static int js_resolve_module(JSContext *ctx, JSModuleDef *m)
     }
 #endif
     m->resolved = true;
+    m->resolving = true;
     /* resolve each requested module */
     for(i = 0; i < m->req_module_entries_count; i++) {
         JSReqModuleEntry *rme = &m->req_module_entries[i];
@@ -31340,14 +31367,50 @@ static int js_resolve_module(JSContext *ctx, JSModuleDef *m)
                                                   rme->module_name,
                                                   rme->attributes);
         if (!m1)
-            return -1;
+            goto fail;
         rme->module = m1;
         /* already done in js_host_resolve_imported_module() except if
            the module was loaded with JS_EvalBinary() */
         if (js_resolve_module(ctx, m1) < 0)
+            goto fail;
+    }
+    m->resolving = false;
+    return 0;
+ fail:
+    m->resolving = false;
+    js_unresolve_module(ctx, m);
+    return -1;
+}
+
+/* Fail when a module that `m` reaches is still being loaded, as when a
+   CommonJS module that runs during the load requires a module that
+   imports it. Linking needs the whole graph. */
+static int js_check_module_graph(JSContext *ctx, JSModuleDef *m,
+                                 uint32_t visit)
+{
+    int i;
+
+    if (js_check_stack_overflow(ctx->rt, 0)) {
+        JS_ThrowStackOverflow(ctx);
+        return -1;
+    }
+    /* a module that was linked reaches only complete modules */
+    if (m->visit == visit || m->status != JS_MODULE_STATUS_UNLINKED)
+        return 0;
+    m->visit = visit;
+    if (m->resolving)
+        goto fail;
+    for(i = 0; i < m->req_module_entries_count; i++) {
+        JSModuleDef *m1 = m->req_module_entries[i].module;
+        if (!m1)
+            goto fail;
+        if (js_check_module_graph(ctx, m1, visit))
             return -1;
     }
     return 0;
+ fail:
+    JS_ThrowReferenceError(ctx, "module graph is still loading");
+    return -1;
 }
 
 static JSVarRef *js_create_module_var(JSContext *ctx, bool is_lexical)
@@ -38099,6 +38162,8 @@ static JSValue JS_EvalFunctionInternal(JSContext *ctx, JSValue fun_obj,
         m = JS_VALUE_GET_PTR(fun_obj);
         /* the module refcount should be >= 2 */
         JS_FreeValue(ctx, fun_obj);
+        if (js_check_module_graph(ctx, m, ++ctx->module_visit) < 0)
+            goto fail;
         if (js_create_module_function(ctx, m) < 0)
             goto fail;
         if (js_link_module(ctx, m) < 0)
