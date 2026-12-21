@@ -13,7 +13,7 @@ use rquickjs::module::Declared;
 use rquickjs::{Ctx, Function, Module, Runtime, Value};
 
 use crate::error::JsError;
-use crate::resolve::{ResolveKind, Resolved, normalize};
+use crate::resolve::{ModuleResolver, ResolveKind, Resolved, normalize};
 use crate::runtime::convert::{caught, throw};
 use crate::runtime::state::{LoopState, Shared, state};
 use crate::transpile::{FreeGlobals, ModuleFormat, register_source_map};
@@ -38,13 +38,14 @@ pub(crate) fn resolve_kind(
     let state = state();
     let base_dir = state.cwd.borrow().clone();
     let inline = |key: &str| state.inline_sources.borrow().contains_key(key);
-    resolve_in(&state.shared, &base_dir, &inline, specifier, from, kind)
+    resolve_in(&state.shared, &state.shared.resolver, &base_dir, &inline, specifier, from, kind)
 }
 
-/// [`resolve_kind`] for any backend: `inline` tells whether a key names a module evaluated from
-/// a string.
+/// [`resolve_kind`] for any backend with the package cache of `resolver`: `inline` tells whether a
+/// key names a module evaluated from a string.
 pub(crate) fn resolve_in(
     shared: &Shared,
+    resolver: &ModuleResolver,
     base_dir: &Path,
     inline: &dyn Fn(&str) -> bool,
     specifier: &str,
@@ -75,7 +76,7 @@ pub(crate) fn resolve_in(
     }
     let virtual_modules = shared.virtual_modules.read().unwrap_or_else(|poison| poison.into_inner());
     let lookup = |name: &str| virtual_modules.canonical_name(name);
-    let resolved = shared.resolver.resolve(specifier, from_path, base_dir, kind, &lookup)?;
+    let resolved = resolver.resolve(specifier, from_path, base_dir, kind, &lookup)?;
     Ok(match resolved {
         Resolved::Builtin(name) => ("builtin", name),
         Resolved::Virtual(name) => ("virtual", name),

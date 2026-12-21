@@ -1,8 +1,9 @@
 //! The modules a file asks for: static `import` and `export ... from` specifiers, and string
 //! literals passed to `require`. Prefetching follows them to transpile a module graph early.
 
-use oxc_ast::ast::{Argument, CallExpression, Expression, Program, Statement};
+use oxc_ast::ast::{Argument, ArrowFunctionExpression, CallExpression, Expression, Function, Program, Statement};
 use oxc_ast_visit::{Visit, walk};
+use oxc_semantic::ScopeFlags;
 use serde::{Deserialize, Serialize};
 
 /// Specifiers a file requests, in source order.
@@ -10,7 +11,7 @@ use serde::{Deserialize, Serialize};
 pub struct ModuleRequests {
     /// Static `import` and `export ... from` specifiers that remain at run time.
     pub imports: Vec<String>,
-    /// `require("...")` specifiers.
+    /// `require("...")` specifiers outside functions, which run when the module loads.
     pub requires: Vec<String>,
 }
 
@@ -40,6 +41,10 @@ pub(crate) fn collect(program: &Program<'_>, source: &str) -> ModuleRequests {
 struct RequireCalls(Vec<String>);
 
 impl<'a> Visit<'a> for RequireCalls {
+    fn visit_function(&mut self, _function: &Function<'a>, _flags: ScopeFlags) {}
+
+    fn visit_arrow_function_expression(&mut self, _arrow: &ArrowFunctionExpression<'a>) {}
+
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
         if let Expression::Identifier(callee) = &call.callee
             && callee.name.as_str() == "require"

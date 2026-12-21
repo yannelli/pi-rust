@@ -94,7 +94,7 @@ impl JsHandle {
     /// `roots` later finds them transpiled. Does nothing on Node, which transpiles on demand.
     pub fn prefetch_modules(&self, roots: impl IntoIterator<Item = std::path::PathBuf>) {
         if let Backend::QuickJs(_) = self.backend {
-            crate::modules::prefetch::start(self.shared.clone(), roots);
+            crate::modules::prefetch::start(&self.shared, roots);
         }
     }
 
