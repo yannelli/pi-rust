@@ -47,20 +47,20 @@ pub async fn load_extensions(services: &AgentSessionServices, options: &LoadOpti
     load_extensions_after(services, options, LoadedExtensions::default()).await
 }
 
-/// [`load_extensions`] that leaves the flags and the providers of the extensions to a
-/// [`load_extensions_after`] that continues it, such as the `project_trust` pass over the
-/// extensions that need no project trust (upstream `loadProjectTrustExtensions`). Its load
-/// errors are reported there too.
+/// [`load_extensions`] that runs the factories only, for a [`load_extensions_after`] that
+/// continues it, such as the `project_trust` pass over the extensions that need no project trust
+/// (upstream `loadProjectTrustExtensions`). Flags, providers, MCP servers, and load errors wait
+/// for that load.
 pub async fn load_extensions_unfinished(services: &AgentSessionServices, options: &LoadOptions) -> LoadedExtensions {
     let entries = load_entries_of(services, options);
-    start_and_load(services, options, entries).await
+    start_and_load(services, options, entries, true).await
 }
 
 /// [`load_extensions`] that keeps the runner of `first`, an unfinished load (upstream
-/// `preTrustExtensions`), when `first` loaded the same inline extensions and the start of the
-/// same file list in the same mode. Then only the other files load, and providers register in
-/// the order of a single load. Otherwise `first` shuts down and everything loads again.
-/// `services` must share the model runtime of `first`.
+/// `preTrustExtensions`), when the file list still has every file that `first` loaded. Then only
+/// the other files load, and everything registers in the order of a single load. Otherwise
+/// `first` shuts down and everything loads again. `services` must share the model runtime of
+/// `first`.
 pub async fn load_extensions_after(
     services: &AgentSessionServices,
     options: &LoadOptions,
@@ -71,13 +71,17 @@ pub async fn load_extensions_after(
         if continues(&first, runner, services, options, &entries) {
             // The time since the first pass went to other work, such as the trust prompt.
             crate::diagnostics::resume_timings(crate::diagnostics::timings::EXTENSIONS);
-            runner.load_entries(&entries[first.entries.len()..]).await;
+            let rest: Vec<LoadEntry> = entries.iter().filter(|entry| !first.entries.contains(entry)).cloned().collect();
+            runner.prefetch(&rest);
+            runner.load_prefetched(&rest, true).await;
+            runner.end_prefetch();
+            runner.commit(&entries).await;
             return finish_load(runner.clone(), services, options, first.diagnostics, entries).await;
         }
         runner.unregister_models();
         runner.shutdown();
     }
-    let loaded = start_and_load(services, options, entries).await;
+    let loaded = start_and_load(services, options, entries, false).await;
     match loaded.runner {
         Some(runner) => finish_load(runner, services, options, loaded.diagnostics, loaded.entries).await,
         None => loaded,
@@ -91,11 +95,13 @@ fn load_entries_of(services: &AgentSessionServices, options: &LoadOptions) -> Ve
     }
 }
 
-/// Start a runner and load the inline extensions and `entries` into it.
+/// Start a runner and load the inline extensions and `entries` into it; `hold` as in
+/// [`ExtensionRunner::load_prefetched`].
 async fn start_and_load(
     services: &AgentSessionServices,
     options: &LoadOptions,
     entries: Vec<LoadEntry>,
+    hold: bool,
 ) -> LoadedExtensions {
     if entries.is_empty() && options.inline.is_empty() {
         return LoadedExtensions::default();
@@ -112,16 +118,16 @@ async fn start_and_load(
     if let Some(mode) = options.mode {
         runner.set_load_mode(mode);
     }
-    runner.load_inline(&options.inline).await;
-    runner.load_prefetched(&entries).await;
+    runner.load_inline(&options.inline, hold).await;
+    runner.load_prefetched(&entries, hold).await;
     runner.end_prefetch();
     LoadedExtensions { runner: Some(runner), diagnostics, inline: options.inline.clone(), entries, finished: false }
 }
 
 /// Whether `runner` of `first` can take the rest of `entries`: `first` is unfinished, loaded the
-/// same inline extensions and the start of `entries` unchanged, in the same mode and with the same
-/// requested runtime, on the engine a new load would pick, in the same cwd and model runtime, and
-/// no load call failed.
+/// same inline extensions and only files that `entries` has unchanged, in the same mode and with
+/// the same requested runtime, on the engine a new load would pick, in the same cwd and model
+/// runtime, and no load call failed.
 fn continues(
     first: &LoadedExtensions,
     runner: &ExtensionRunner,
@@ -134,7 +140,7 @@ fn continues(
     let (runtime, _) = super::backend::requested_runtime(services, options.runtime);
     !first.finished
         && same_inline
-        && entries.starts_with(&first.entries)
+        && first.entries.iter().all(|entry| entries.contains(entry))
         && runner.load_mode() == options.mode
         && runner.requested_runtime() == options.runtime
         && runner.cwd() == services.cwd
