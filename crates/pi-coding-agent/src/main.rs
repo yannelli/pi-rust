@@ -8,7 +8,7 @@ use pi_coding_agent::acp::{AcpModeOptions, run_acp_mode};
 use pi_coding_agent::agent_session::auth::configure_http_from_settings;
 use pi_coding_agent::agent_session::{BUILTIN_EXTENSIONS, DiagnosticLevel, RuntimeDiagnostic};
 use pi_coding_agent::app::{
-    AppOptions, create_app_runtime, format_no_models_available_message, package_trust_extensions,
+    AppOptions, TrustPassSlot, create_app_runtime, format_no_models_available_message, package_trust_extensions,
 };
 use pi_coding_agent::auth_cli::run_auth_command;
 use pi_coding_agent::cli::help_text_with_flags;
@@ -519,8 +519,10 @@ async fn start(raw: Vec<String>) -> anyhow::Result<i32> {
     if interactive {
         let session_cwd = session_manager.cwd().to_path_buf();
         let local = tokio::task::LocalSet::new();
-        let (trusted, diagnostics) = local.run_until(startup_project_trust(&options, &session_cwd, settings)).await;
+        let (trusted, diagnostics, pass) =
+            local.run_until(startup_project_trust(&options, &session_cwd, settings)).await;
         trust_diagnostics = diagnostics;
+        options.startup_trust_pass = TrustPassSlot::new(pass);
         if let Some(trusted) = trusted {
             options.project_trust_decisions.push((session_cwd, trusted));
         }

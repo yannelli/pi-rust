@@ -1,16 +1,17 @@
 //! Extensions and the session they act on: loading the extensions resources list, the registry
 //! snapshot and the tools it registers, MCP servers, and event emission.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 use pi_agent::SharedTool;
+use pi_js::JsBackend;
 use serde_json::{Value, json};
 
-use super::inline::InlineExtension;
+use super::inline::{InlineExtension, inline_path};
 use super::loader::{self, LoadEntry};
 use super::registry::Registry;
-use super::runner::{ExtensionError, ExtensionRunner};
+use super::runner::{ExtensionError, ExtensionRunner, RUNTIME_LOAD_ERROR_PATH};
 use super::tool::ExtensionTool;
 use crate::agent_session::{AgentSessionServices, RuntimeDiagnostic, ToolSource, lock};
 
@@ -39,13 +40,34 @@ pub struct LoadedExtensions {
 /// Load the extensions of `services` (`-e`, settings, packages, `.pi/extensions` when trusted)
 /// and register their providers; attach the runner to the session created next.
 pub async fn load_extensions(services: &AgentSessionServices, options: &LoadOptions) -> LoadedExtensions {
+    load_extensions_after(services, options, LoadedExtensions::default()).await
+}
+
+/// [`load_extensions`] that keeps what `first` loaded, such as the `project_trust` pass over the
+/// extensions that need no project trust, and loads only the rest (upstream
+/// `loadFinalExtensionSet`). `services` must share the model runtime of `first`; otherwise, or
+/// when the extensions need another engine, `first` shuts down and everything loads again.
+pub async fn load_extensions_after(
+    services: &AgentSessionServices,
+    options: &LoadOptions,
+    first: LoadedExtensions,
+) -> LoadedExtensions {
     let entries = match &options.entries {
         Some(entries) => entries.clone(),
         None => loader::load_entries(&services.resources().resources().extensions),
     };
-    if entries.is_empty() && options.inline.is_empty() {
+    let empty = entries.is_empty() && options.inline.is_empty();
+    if let Some(runner) = first.runner {
+        if !empty && can_extend(&runner, services, options, &entries) {
+            return extend(runner, services, options, &entries, first.diagnostics).await;
+        }
+        runner.unregister_models();
+        runner.shutdown();
+    }
+    if empty {
         return LoadedExtensions::default();
     }
+    crate::diagnostics::reset_timings(crate::diagnostics::timings::EXTENSIONS);
     let (started, mut diagnostics) = super::backend::start_runner(services, options.runtime, &entries).await;
     let runner = match started {
         Ok(runner) => runner,
@@ -59,13 +81,68 @@ pub async fn load_extensions(services: &AgentSessionServices, options: &LoadOpti
     }
     runner.load_inline(&options.inline).await;
     runner.load_entries(&entries).await;
+    finish_load(runner, services, options, diagnostics, 0).await
+}
+
+/// Whether the runner of an earlier pass can take the rest of `entries`: same cwd and model
+/// runtime, the engine a new load would pick, and no failed load call.
+fn can_extend(
+    runner: &ExtensionRunner,
+    services: &AgentSessionServices,
+    options: &LoadOptions,
+    entries: &[LoadEntry],
+) -> bool {
+    let (runtime, _) = super::backend::requested_runtime(services, options.runtime);
+    runner.cwd() == services.cwd
+        && Arc::ptr_eq(runner.model_runtime(), &services.model_runtime)
+        && super::backend::wants_node_backend(runtime, entries) == matches!(runner.backend(), JsBackend::Node { .. })
+        && !runner.load_errors().iter().any(|error| error.path == RUNTIME_LOAD_ERROR_PATH)
+}
+
+/// Load what `runner` has not tried yet, then order its extensions as `entries` and drop the
+/// ones `entries` left out, as a single load would have.
+async fn extend(
+    runner: Arc<ExtensionRunner>,
+    services: &AgentSessionServices,
+    options: &LoadOptions,
+    entries: &[LoadEntry],
+    diagnostics: Vec<RuntimeDiagnostic>,
+) -> LoadedExtensions {
+    // The time since the first pass went to other work, such as the trust prompt.
+    crate::diagnostics::resume_timings(crate::diagnostics::timings::EXTENSIONS);
+    let reported = runner.load_errors();
+    let tried: HashSet<String> =
+        runner.extension_paths().into_iter().chain(reported.iter().map(|error| error.path.clone())).collect();
+    let inline: Vec<_> =
+        options.inline.iter().filter(|extension| !tried.contains(&inline_path(extension.as_ref()))).cloned().collect();
+    runner.load_inline(&inline).await;
+    let rest: Vec<LoadEntry> = entries.iter().filter(|entry| !tried.contains(&entry.path)).cloned().collect();
+    runner.load_entries(&rest).await;
+    let order: Vec<String> = options
+        .inline
+        .iter()
+        .map(|extension| inline_path(extension.as_ref()))
+        .chain(entries.iter().map(|entry| entry.path.clone()))
+        .collect();
+    let _ = runner.call_json("arrange", vec![json!(order)]).await;
+    finish_load(runner, services, options, diagnostics, reported.len()).await
+}
+
+/// Set the flags, register providers, and report the load errors after the first `reported`.
+async fn finish_load(
+    runner: Arc<ExtensionRunner>,
+    services: &AgentSessionServices,
+    options: &LoadOptions,
+    mut diagnostics: Vec<RuntimeDiagnostic>,
+    reported: usize,
+) -> LoadedExtensions {
     for (name, value) in &options.flag_values {
         let _ = runner.call_json("setFlag", vec![json!(name), value.clone()]).await;
     }
     let _ = runner.call_json("bindModels", Vec::new()).await;
     // Registered providers and virtual models started offline refreshes; list their models.
     services.model_runtime.wait_for_offline_refreshes().await;
-    diagnostics.extend(runner.load_errors().into_iter().map(|error| {
+    diagnostics.extend(runner.load_errors().into_iter().skip(reported).map(|error| {
         RuntimeDiagnostic::error(format!("Failed to load extension \"{}\": {}", error.path, error.error))
     }));
     LoadedExtensions { runner: Some(runner), diagnostics }

@@ -12,16 +12,17 @@ use pi_ai::auth::{CredentialStore, OAuthLookup};
 use pi_ai::env::EnvLookup;
 
 use crate::agent_session::{
-    AgentSessionRuntime, CreateAgentSessionOptions, CreateServicesOptions, McpSessionOptions, NoTools, ResourceOptions,
-    RuntimeDiagnostic, RuntimeFactory, RuntimeParts, RuntimeTarget, TrustPromptFn, create_agent_session,
-    create_agent_session_services, lock,
+    AgentSessionRuntime, CreateAgentSessionOptions, CreateServicesOptions, McpSessionOptions, ModelRuntime, NoTools,
+    ResourceOptions, RuntimeDiagnostic, RuntimeFactory, RuntimeParts, RuntimeTarget, TrustPromptFn,
+    create_agent_session, create_agent_session_services, lock,
 };
 use crate::cli::Args;
 use crate::config::home_dir;
+use crate::extensions::LoadedExtensions;
 use crate::resources::paths::{is_local_path, resolve_path};
 use crate::resources::trust::{
-    DefaultProjectTrust, ProjectTrustRequest, ProjectTrustResolution, ProjectTrustStore, apply_project_trust_choice,
-    resolve_project_trust,
+    DefaultProjectTrust, ExtensionTrustDecision, ProjectTrustRequest, ProjectTrustResolution, ProjectTrustStore,
+    apply_project_trust_choice, resolve_project_trust,
 };
 use crate::session::SessionManager;
 use crate::session::context::shared_messages;
@@ -91,6 +92,52 @@ pub struct AppOptions {
     pub output_schema: Option<crate::output_schema::OutputSchema>,
     /// `--extension-runtime` (pi-rust); `None` reads `PI_EXTENSION_RUNTIME`, then settings.
     pub extension_runtime: Option<crate::settings::schema::ExtensionRuntime>,
+    /// The `project_trust` pass of the interactive startup prompt, kept by the first runtime.
+    pub startup_trust_pass: TrustPassSlot,
+}
+
+/// The `project_trust` pass over the extensions that load without project trust: the decision
+/// of their handlers and the loaded extensions, which the session of the same cwd keeps instead
+/// of loading them again (upstream `preTrustExtensions`). Dropped unused, it shuts them down.
+pub struct PreTrustExtensions {
+    cwd: PathBuf,
+    decision: Option<ExtensionTrustDecision>,
+    /// The model runtime the extensions registered their providers with.
+    model_runtime: Arc<ModelRuntime>,
+    loaded: LoadedExtensions,
+}
+
+impl PreTrustExtensions {
+    pub fn decision(&self) -> Option<ExtensionTrustDecision> {
+        self.decision
+    }
+
+    fn into_parts(mut self) -> (Arc<ModelRuntime>, LoadedExtensions) {
+        (self.model_runtime.clone(), std::mem::take(&mut self.loaded))
+    }
+}
+
+impl Drop for PreTrustExtensions {
+    fn drop(&mut self) {
+        if let Some(runner) = self.loaded.runner.take() {
+            runner.shutdown();
+        }
+    }
+}
+
+/// Holds a [`PreTrustExtensions`] until the first runtime takes it; clones share it.
+#[derive(Clone, Default)]
+pub struct TrustPassSlot(Arc<Mutex<Option<PreTrustExtensions>>>);
+
+impl TrustPassSlot {
+    pub fn new(pass: Option<PreTrustExtensions>) -> Self {
+        Self(Arc::new(Mutex::new(pass)))
+    }
+
+    /// The pass when it was made for `cwd`; a pass for another cwd shuts down.
+    fn take(&self, cwd: &Path) -> Option<PreTrustExtensions> {
+        lock(&self.0).take().filter(|pass| pass.cwd == cwd)
+    }
 }
 
 fn resolve_cli_paths(cwd: &Path, paths: &[String]) -> Vec<String> {
@@ -162,7 +209,8 @@ struct TrustCache {
 
 impl TrustCache {
     /// Trust for `cwd`: the cached decision, else extension `project_trust` handlers, the
-    /// saved decision, and `defaultProjectTrust`.
+    /// saved decision, and `defaultProjectTrust`. The handlers run in `pass` when it holds one
+    /// for `cwd`; otherwise a new pass is left in it.
     async fn project_trusted(
         &self,
         options: &AppOptions,
@@ -170,6 +218,7 @@ impl TrustCache {
         agent_dir: &Path,
         trust_prompt: Option<&TrustPromptFn>,
         trust_ui: Option<&crate::agent_session::TrustUi>,
+        pass: &mut Option<PreTrustExtensions>,
     ) -> (bool, Vec<RuntimeDiagnostic>) {
         if let Some(settings) = &options.settings {
             return (settings.is_project_trusted(), Vec::new());
@@ -181,12 +230,16 @@ impl TrustCache {
         let home = home_dir();
         let needs_decision = options.project_trust_override.is_none()
             && crate::resources::trust::has_trust_requiring_project_resources(cwd, &home);
-        let (extension_decision, mut diagnostics) = match (needs_decision, trust_ui) {
+        let (extension_decision, mut diagnostics) = match (needs_decision, pass.as_ref()) {
             (false, _) => (None, Vec::new()),
-            (true, None) => extensions::trust_decision(options, cwd, agent_dir).await,
-            (true, Some(ui)) => {
-                let options = AppOptions { project_trust_ui: Some(ui.clone()), ..options.clone() };
-                extensions::trust_decision(&options, cwd, agent_dir).await
+            (true, Some(done)) => (done.decision(), Vec::new()),
+            (true, None) => {
+                let options = match trust_ui {
+                    Some(ui) => &AppOptions { project_trust_ui: Some(ui.clone()), ..options.clone() },
+                    None => options,
+                };
+                let (done, diagnostics) = extensions::trust_pass(options, cwd, agent_dir).await;
+                (pass.insert(done).decision(), diagnostics)
             }
         };
         let request = ProjectTrustRequest {
@@ -222,6 +275,7 @@ async fn create_runtime_parts(
     trust: &TrustCache,
     target: RuntimeTarget,
 ) -> anyhow::Result<RuntimeParts> {
+    let mut pass = options.startup_trust_pass.take(&target.cwd);
     let (project_trusted, trust_diagnostics) = trust
         .project_trusted(
             options,
@@ -229,8 +283,10 @@ async fn create_runtime_parts(
             &target.agent_dir,
             target.trust_prompt.as_ref(),
             target.trust_ui.as_ref(),
+            &mut pass,
         )
         .await;
+    let (model_runtime, preloaded) = pass.map(PreTrustExtensions::into_parts).unzip();
     let mut resources = options.resources.clone();
     resources.output_schema_prompt = options.output_schema.as_ref().map(|schema| schema.instruction());
     let services = create_agent_session_services(CreateServicesOptions {
@@ -238,7 +294,7 @@ async fn create_runtime_parts(
         agent_dir: target.agent_dir.clone(),
         settings: options.settings.clone(),
         project_trusted: Some(project_trusted),
-        model_runtime: None,
+        model_runtime,
         credentials: options.credentials.clone(),
         oauth: options.oauth.clone(),
         credential_env: options.credential_env.clone(),
@@ -248,7 +304,7 @@ async fn create_runtime_parts(
     let mut diagnostics: Vec<RuntimeDiagnostic> = trust_diagnostics;
     diagnostics.extend(services.diagnostics.iter().cloned());
     // Extensions load before the model is chosen, so `--model` can name a provider they register.
-    let loaded = extensions::load(options, &services).await;
+    let loaded = extensions::load(options, &services, preloaded.unwrap_or_default()).await;
     diagnostics.extend(loaded.diagnostics);
     diagnostics.extend(extensions::apply_flags(loaded.runner.as_ref(), &options.extension_flags).await);
     let run_limits = extensions::claim_run_limit_flags(loaded.runner.as_ref(), options.run_limits).await;
@@ -305,20 +361,23 @@ async fn create_runtime_parts(
 /// Flags the extensions of `cwd` register, for `--help`.
 pub async fn extension_help_flags(options: &AppOptions, cwd: &Path) -> Vec<crate::cli::HelpFlag> {
     let trust = TrustCache { store: ProjectTrustStore::new(&options.agent_dir), decided: Mutex::default() };
-    let (project_trusted, _) = trust.project_trusted(options, cwd, &options.agent_dir, None, None).await;
+    let mut pass = None;
+    let (project_trusted, _) = trust.project_trusted(options, cwd, &options.agent_dir, None, None, &mut pass).await;
+    let (model_runtime, preloaded) = pass.map(PreTrustExtensions::into_parts).unzip();
     let services = create_agent_session_services(CreateServicesOptions {
         cwd: cwd.to_path_buf(),
         agent_dir: options.agent_dir.clone(),
         settings: options.settings.clone(),
         project_trusted: Some(project_trusted),
-        model_runtime: None,
+        model_runtime,
         credentials: options.credentials.clone(),
         oauth: options.oauth.clone(),
         credential_env: options.credential_env.clone(),
         resources: options.resources.clone(),
     })
     .await;
-    let Some(runner) = extensions::load(options, &services).await.runner else { return Vec::new() };
+    let loaded = extensions::load(options, &services, preloaded.unwrap_or_default()).await;
+    let Some(runner) = loaded.runner else { return Vec::new() };
     let flags = runner
         .registry()
         .flags
@@ -339,13 +398,24 @@ pub async fn extension_help_flags(options: &AppOptions, cwd: &Path) -> Vec<crate
 pub async fn extension_trust_decision(
     options: &AppOptions,
     cwd: &Path,
-) -> (Option<crate::resources::trust::ExtensionTrustDecision>, Vec<RuntimeDiagnostic>) {
+) -> (Option<ExtensionTrustDecision>, Vec<RuntimeDiagnostic>) {
+    let (pass, diagnostics) = extension_trust_pass(options, cwd).await;
+    (pass.and_then(|pass| pass.decision()), diagnostics)
+}
+
+/// [`extension_trust_decision`] that keeps the loaded extensions for the runtime of `cwd`
+/// (`AppOptions::startup_trust_pass`); `None` when `cwd` needs no decision.
+pub async fn extension_trust_pass(
+    options: &AppOptions,
+    cwd: &Path,
+) -> (Option<PreTrustExtensions>, Vec<RuntimeDiagnostic>) {
     let needs_decision = options.project_trust_override.is_none()
         && crate::resources::trust::has_trust_requiring_project_resources(cwd, &home_dir());
     if !needs_decision {
         return (None, Vec::new());
     }
-    extensions::trust_decision(options, cwd, &options.agent_dir).await
+    let (pass, diagnostics) = extensions::trust_pass(options, cwd, &options.agent_dir).await;
+    (Some(pass), diagnostics)
 }
 
 /// `PackageCommandOptions.trust_extensions`: `pi install` and `pi config` ask the extensions'

@@ -33,6 +33,9 @@ pub struct ExtensionError {
     pub stack: Option<String>,
 }
 
+/// The path of the load error a failed `load` call reports in place of per-file errors.
+pub(crate) const RUNTIME_LOAD_ERROR_PATH: &str = "<runtime>";
+
 /// An extension that could not load.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExtensionLoadError {
@@ -334,7 +337,9 @@ impl ExtensionRunner {
                 })
                 .collect(),
             Ok(_) => Vec::new(),
-            Err(error) => vec![ExtensionLoadError { path: "<runtime>".into(), error: error.display_with_stack() }],
+            Err(error) => {
+                vec![ExtensionLoadError { path: RUNTIME_LOAD_ERROR_PATH.into(), error: error.display_with_stack() }]
+            }
         };
         lock(&self.load_errors).extend(errors);
     }
