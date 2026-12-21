@@ -307,8 +307,8 @@ const STILL_LOADING: &str = "ERR_MODULE_STILL_LOADING";
 pub(crate) fn import_sync<'js>(ctx: &Ctx<'js>, key: &str) -> rquickjs::Result<Value<'js>> {
     let promise = Module::import(ctx, key)?;
     // `require` throws the failure, so the promise must not count as an unhandled rejection.
-    let handle: Function = promise.get("catch")?;
-    handle.call::<_, ()>((This(promise.clone()), Function::new(ctx.clone(), || {})?))?;
+    let ignore = Function::new(ctx.clone(), || {})?;
+    promise.then()?.call::<_, ()>((This(promise.clone()), ignore.clone(), ignore))?;
     match promise.finish::<Value>() {
         Err(rquickjs::Error::WouldBlock) => Err(throw(
             ctx,

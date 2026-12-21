@@ -340,6 +340,53 @@ async fn require_of_an_es_module_that_is_loading_or_running_throws() {
 }
 
 #[tokio::test]
+async fn require_of_an_es_module_runs_no_other_jobs() {
+    let (_dir, root) = tempdir();
+    let files = [
+        // `waits.mjs` must not finish while `entry.mjs`, which waits for it, still runs `requires.mjs`.
+        (
+            "entry.mjs",
+            "import { a } from './waits.mjs';\nimport { b } from './requires.mjs';\nexport const result = [a, b];\n",
+        ),
+        ("waits.mjs", "export const a = await Promise.resolve('waited');\n"),
+        ("requires.mjs", "export const b = require('./one.mjs').x + require('./two.mjs').x;\n"),
+        ("one.mjs", "export const x = 1;\n"),
+        ("two.mjs", "export const x = 2;\n"),
+        // An import of a running module settles after it, also when the module requires another one.
+        (
+            "itself.mjs",
+            "const order = [];\nimport('./itself.mjs').then((self) => order.push(Object.keys(self)));\nrequire('./one.mjs');\norder.push('ran');\nexport const result = order;\n",
+        ),
+        // Node refuses every module with top-level await; pi does when it cannot wait for it.
+        (
+            "async.mjs",
+            "import './waits-too.mjs';\nimport { b } from './requires-async.mjs';\nexport const result = b;\n",
+        ),
+        (
+            "requires-async.mjs",
+            "let code;\ntry { require('./late.mjs'); } catch (error) { code = error.code; }\nexport const b = code;\n",
+        ),
+        ("late.mjs", "export const late = await Promise.resolve(1);\n"),
+        ("waits-too.mjs", "await Promise.resolve('waited');\n"),
+    ];
+    for (name, source) in files {
+        write(&root, name, source);
+    }
+    let (runtime, capture) = runtime(&root);
+    let expected = [
+        ("entry.mjs", json!(["waited", 3])),
+        ("itself.mjs", json!(["ran", ["result"]])),
+        ("async.mjs", json!("ERR_REQUIRE_ASYNC_MODULE")),
+    ];
+    for (name, expected) in expected {
+        let module = runtime.import(root.join(name).display().to_string()).await.unwrap();
+        runtime.idle().await.unwrap();
+        assert_eq!(module.get("result").await.unwrap().into_json(), expected, "{name}");
+    }
+    assert!(capture.uncaught.lock().unwrap().is_empty(), "{:?}", capture.uncaught.lock().unwrap());
+}
+
+#[tokio::test]
 async fn a_caught_require_failure_is_not_an_unhandled_rejection() {
     let (_dir, root) = tempdir();
     write(&root, "throws.mjs", "throw new Error('cannot import a module that is still loading');\n");
