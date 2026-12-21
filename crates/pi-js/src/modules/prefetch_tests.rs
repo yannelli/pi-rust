@@ -175,7 +175,7 @@ fn ending_a_prefetch_drops_unused_bytecode_and_the_queue() {
     shared.prefetch.end();
     assert_eq!(shared.prefetch.compiled.ready(), 0);
     drop(claim);
-    shared.prefetch.queue(vec!["after.ts".into()], 9, 0);
+    shared.prefetch.queue(vec!["after.ts".into()], 0);
     assert!(shared.prefetch.compiled.claim("after.ts", 0).is_none(), "a visit of an ended round adds nothing");
     let state = shared.prefetch.lock();
     assert!(state.queue.is_empty() && !state.seen.contains("queued.ts"));
@@ -183,8 +183,10 @@ fn ending_a_prefetch_drops_unused_bytecode_and_the_queue() {
 }
 
 #[test]
-fn workers_stop_at_the_file_and_byte_budgets() {
-    for (files, bytes) in [(MAX_FILES, 0), (0, MAX_SOURCE_BYTES)] {
+fn workers_stay_in_the_file_and_byte_budgets() {
+    // The files and bytes already used, and the modules that still compile: `main.ts` alone fits.
+    let main = CYCLE[4].1.len();
+    for (files, bytes, compiled) in [(MAX_FILES, 0, 0), (MAX_FILES - 1, 0, 1), (0, MAX_SOURCE_BYTES - main, 1)] {
         let dir = tempfile::tempdir().unwrap();
         write(dir.path(), &CYCLE);
         let runtime = JsRuntime::new(JsRuntimeOptions::new(dir.path())).unwrap();
@@ -194,9 +196,25 @@ fn workers_stop_at_the_file_and_byte_budgets() {
             (state.files, state.bytes) = (files, bytes);
         }
         prefetch_here(&shared, dir.path(), &["main.ts"]);
-        assert_eq!((shared.prefetch.lock().workers, shared.prefetch.compiled.ready()), (0, 0));
+        assert_eq!((shared.prefetch.lock().workers, shared.prefetch.compiled.ready()), (0, compiled));
+        assert!(shared.prefetch.lock().bytes <= MAX_SOURCE_BYTES);
         assert_eq!(import(&runtime, dir.path(), "main.ts"), r#"["db1c","() => d + b()"]"#);
     }
+}
+
+#[test]
+fn a_later_prefetch_compiles_what_an_earlier_one_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), &CYCLE);
+    write(dir.path(), &[("first.ts", "import { c } from \"./c.ts\";\n(globalThis as any).result = c;\n")]);
+    let runtime = JsRuntime::new(JsRuntimeOptions::new(dir.path())).unwrap();
+    let shared = runtime.handle().shared().clone();
+    prefetch_here(&shared, dir.path(), &["first.ts", "main.ts"]);
+    assert_eq!(import(&runtime, dir.path(), "first.ts"), r#""c""#);
+    shared.prefetch.end();
+    prefetch_here(&shared, dir.path(), &["main.ts"]);
+    assert_eq!(shared.prefetch.compiled.ready(), 4, "every module but the loaded ones");
+    assert_eq!(import(&runtime, dir.path(), "main.ts"), r#"["db1c","() => d + b()"]"#);
 }
 
 #[test]
@@ -309,4 +327,36 @@ export {};
     assert_eq!(bytecode, source);
     let missing = "\"ERR_MODULE_NOT_FOUND\"";
     assert_eq!(source, format!("[{missing},{missing},{missing},{missing},[\"loading\"]]"));
+}
+
+#[test]
+fn star_exports_from_bytecode_are_as_ambiguous_as_from_source() {
+    let main = r#"const names = async (file: string) => Object.keys(await import(file));
+const named = await import("./named.ts").then(() => "resolved", (error) => error.name);
+(globalThis as any).result = [await names("./barrel.ts"), await names("./same.ts"), named];
+export {};
+"#;
+    let files = [
+        ("main.ts", main),
+        ("leaf.ts", "export const a = 1, b = 2;\n"),
+        ("left.ts", "export { a as item, b as other } from './leaf.ts';\n"),
+        ("right.ts", "export { b as item } from './leaf.ts';\n"),
+        ("again.ts", "export { a as item } from './leaf.ts';\n"),
+        ("barrel.ts", "export * from './left.ts';\nexport * from './right.ts';\n"),
+        ("same.ts", "export * from './left.ts';\nexport * from './again.ts';\n"),
+        ("named.ts", "import { item } from './barrel.ts';\nexport const value = item;\n"),
+    ];
+    let expected = r#"[["other"],["item","other"],"SyntaxError"]"#;
+    assert_eq!(both(&files), [expected, expected]);
+    for from_source in ["leaf.ts", "left.ts", "right.ts", "barrel.ts"] {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), &files);
+        let runtime = JsRuntime::new(JsRuntimeOptions::new(dir.path())).unwrap();
+        let shared = runtime.handle().shared().clone();
+        let roots: Vec<&str> = files.iter().map(|(name, _)| *name).filter(|name| *name != from_source).collect();
+        prefetch_here(&shared, dir.path(), &roots);
+        let other = Arc::new(transpile(Path::new(from_source), "", shared.transpiler.options()).unwrap());
+        assert!(shared.prefetch.compiled.take(&key(dir.path(), from_source), &other).is_none());
+        assert_eq!(import(&runtime, dir.path(), "main.ts"), expected, "{from_source} from source");
+    }
 }

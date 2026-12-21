@@ -63,10 +63,6 @@ impl PrefetchState {
             }
         }
     }
-
-    fn over_budget(&self) -> bool {
-        self.files >= MAX_FILES || self.bytes >= MAX_SOURCE_BYTES
-    }
 }
 
 /// Visit `roots` and the modules they request on background threads. On a single core the threads
@@ -115,15 +111,16 @@ impl Worker<'_> {
         let mut state = self.prefetch.lock();
         loop {
             let alive = shared.alive.load(Ordering::SeqCst);
+            let in_budget = state.files < MAX_FILES;
             if alive
-                && !state.over_budget()
+                && in_budget
                 && let Some(key) = state.queue.pop_front()
             {
                 state.active += 1;
                 state.files += 1;
                 return Some((key, state.round));
             }
-            if !alive || state.active == 0 || state.over_budget() {
+            if !alive || !in_budget || state.active == 0 {
                 state.workers -= 1;
                 self.retired = true;
                 return None;
@@ -161,16 +158,25 @@ impl Prefetch {
         let mut state = self.lock();
         state.round += 1;
         (state.files, state.bytes) = (0, 0);
-        for key in std::mem::take(&mut state.queue) {
-            state.seen.remove(&key);
-        }
+        state.queue.clear();
         self.compiled.clear(state.round);
+        // A later import may need what this one did not use.
+        state.seen.retain(|key| self.compiled.is_loaded(key));
     }
 
-    fn queue(&self, keys: Vec<String>, bytes: usize, round: u64) {
+    /// Take `bytes` of source from the budget of `round`, before reading them.
+    fn reserve(&self, bytes: usize, round: u64) -> bool {
+        let mut state = self.lock();
+        let fits = state.round == round && bytes <= MAX_SOURCE_BYTES - state.bytes;
+        if fits {
+            state.bytes += bytes;
+        }
+        fits
+    }
+
+    fn queue(&self, keys: Vec<String>, round: u64) {
         let mut state = self.lock();
         if state.round == round {
-            state.bytes += bytes;
             state.add(keys);
         }
         drop(state);
@@ -198,22 +204,29 @@ impl Prefetch {
                 && let Ok(transpiled) = transpile(Path::new("virtual.mjs"), source, shared.transpiler.options())
             {
                 drop(modules);
-                self.queue(self.requested(shared, None, &transpiled.requests.imports, &[]), 0, round);
+                self.queue(self.requested(shared, None, &transpiled.requests.imports, &[]), round);
             }
             return;
         }
         drop(modules);
+        let size = match &registered {
+            Some(source) => source.len(),
+            None if is_script(key) => std::fs::metadata(key).map_or(0, |file| file.len() as usize),
+            None => return,
+        };
+        if !self.reserve(size, round) {
+            return;
+        }
         let source = match registered {
             Some(source) => source.to_string(),
-            None if is_script(key) => match std::fs::read_to_string(key) {
+            None => match std::fs::read_to_string(key) {
                 Ok(source) => source,
                 Err(_) => return,
             },
-            None => return,
         };
         let Ok(transpiled) = shared.transpiler.get_or_transpile(Path::new(key), &source) else { return };
         let requests = &transpiled.requests;
-        self.queue(self.requested(shared, Some(key), &requests.imports, &requests.requires), source.len(), round);
+        self.queue(self.requested(shared, Some(key), &requests.imports, &requests.requires), round);
         // Bytecode does not keep import attributes, which tell two loads of one file apart.
         if transpiled.format != ModuleFormat::Esm || requests.attributes {
             return;

@@ -174,6 +174,11 @@ impl CompiledModules {
         self.changed.notify_all();
     }
 
+    /// Whether the JavaScript thread has the module, so visiting it again is of no use.
+    pub(crate) fn is_loaded(&self, key: &str) -> bool {
+        matches!(self.lock().slots.get(key), Some(Slot::Loaded))
+    }
+
     #[cfg(test)]
     pub(crate) fn ready(&self) -> usize {
         self.lock().slots.values().filter(|slot| matches!(slot, Slot::Ready(..))).count()

@@ -38958,8 +38958,8 @@ static int JS_WriteModule(BCWriterState *s, JSValueConst obj)
             bc_put_leb128(s, me->u.local.var_idx);
         } else {
             bc_put_leb128(s, me->u.req_module_idx);
-            bc_put_atom(s, me->local_name);
         }
+        bc_put_atom(s, me->local_name);
         bc_put_atom(s, me->export_name);
     }
 
@@ -40087,9 +40087,9 @@ static JSValue JS_ReadModule(BCReaderState *s)
             } else {
                 if (bc_get_leb128_int(s, &me->u.req_module_idx))
                     goto fail;
-                if (bc_get_atom(s, &me->local_name))
-                    goto fail;
             }
+            if (bc_get_atom(s, &me->local_name))
+                goto fail;
             if (bc_get_atom(s, &me->export_name))
                 goto fail;
         }
