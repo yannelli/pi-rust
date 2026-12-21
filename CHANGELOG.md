@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.76] - 2026-12-21
+
+### Fixed
+
+- **coding-agent:** find Git Bash of git on PATH on Windows (upstream e8ee38887) ([13ec2bb](https://github.com/yannelli/pi-rust/commit/13ec2bb90897087f5002396db735c894a3b9e0be))
+
 ## [0.12.75] - 2026-12-21
 
 ### Fixed
