@@ -136,7 +136,10 @@ async fn rejects_direct_model_calls_to_codemode_only_mcp_tools() {
 
     let result = tool_result(&s.h.session, "mcp__docs__search");
     assert!(result.is_error);
-    assert_eq!(result_text(&result), "Tool mcp__docs__search not found");
+    assert_eq!(
+        result_text(&result),
+        "Tool mcp__docs__search is not available as a direct tool call: call it from a codemode script, as `await tools.mcp__docs__search(args)`"
+    );
     assert!(s.fake.calls().is_empty());
 }
 

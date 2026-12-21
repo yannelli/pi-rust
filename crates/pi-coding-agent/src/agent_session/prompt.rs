@@ -8,7 +8,7 @@ use pi_ai::{ContentBlock, Message, UserContent, UserMessage};
 use serde_json::{Value, json};
 
 use super::builtins::NotifyLevel;
-use super::builtins::mcp::set_servers_section;
+use super::builtins::mcp::{set_prompt_section, set_servers_section};
 use super::{AgentSession, lock};
 use crate::app::{format_no_api_key_found_message, oauth_failed_message};
 use crate::compaction::{find_message_entry_id, find_tool_result_entry_ids};
@@ -293,11 +293,15 @@ impl AgentSession {
     }
 
     /// The prompt options of the next run before `before_agent_start`: MCP servers with `direct` tools are
-    /// ready, `tool_search` is active for deferred context, and the options carry the `mcp_servers` section.
+    /// ready, `tool_search` is active for deferred context, and the options carry the `codemode` and
+    /// `mcp_servers` sections. The `codemode` section is taken before waiting for servers, and the
+    /// `mcp_servers` section lists only the servers it does not list as namespaces.
     pub(crate) async fn turn_prompt_options(&self) -> crate::system_prompt::BuildSystemPromptOptions {
-        let servers_section = self.prepare_mcp_for_prompt().await;
+        let (codemode_section, listed) = self.codemode_prompt_section();
+        let servers_section = self.prepare_mcp_for_prompt(&listed).await;
         self.ensure_context_discovery();
         let mut prompt_options = self.effective_prompt_options();
+        set_prompt_section(&mut prompt_options, pi_codemode::CODEMODE_TOOL_NAME, codemode_section);
         set_servers_section(&mut prompt_options, servers_section);
         prompt_options
     }

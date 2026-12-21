@@ -35,6 +35,11 @@ pub struct ExtensionTool {
 }
 
 impl ExtensionTool {
+    /// The native tool of a factory tool, whose hooks run in Rust.
+    pub fn native(&self) -> Option<&SharedTool> {
+        self.native.as_ref()
+    }
+
     pub fn new(runner: &Arc<ExtensionRunner>, descriptor: ToolDescriptor) -> Self {
         fn parse<T: serde::de::DeserializeOwned>(value: &Option<Value>) -> Option<T> {
             value.clone().and_then(|value| serde_json::from_value(value).ok())
@@ -231,6 +236,10 @@ impl AgentTool for ExtensionTool {
         }
         let runner = self.runner.upgrade().ok_or_else(|| anyhow::anyhow!("The extension host has shut down"))?;
         self.blocking_call(&runner, "prepareArguments", vec![args]).map_err(|error| anyhow::anyhow!(error.message))
+    }
+
+    fn direct_call_error(&self, name: &str, loadout: &ToolLoadout) -> Option<String> {
+        self.native.as_ref().and_then(|native| native.direct_call_error(name, loadout))
     }
 
     fn prepare_loadout(&self, loadout: &ToolLoadout) -> Option<ToolLoadoutChanges> {

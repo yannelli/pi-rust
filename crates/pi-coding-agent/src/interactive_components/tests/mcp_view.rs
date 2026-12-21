@@ -283,7 +283,7 @@ fn menus_describe_servers_actions_tools_and_exposures() {
 
     let docs = servers.status("docs").unwrap();
     let menu = tools_menu(&docs, &servers.tools("docs"));
-    let details = "Exposure codemode: called from codemode scripts, which find them with searchTools()\n\
+    let details = "Exposure codemode: called from codemode scripts, which find them with api()\n\
                    Some tools override it with toolExposure.";
     assert_eq!(menu.details.as_deref(), Some(details));
     assert_eq!(labels(&menu), [pair("search", Some("Search the docs")), pair("fetch", Some("[direct] Fetch a page"))]);

@@ -1,16 +1,22 @@
 //! The built-in `codemode` tool (upstream `extensions/codemode`): registered inactive, with the
-//! `codemode.mode` and `codemode.inlineBudget` settings read whenever the loadout changes, and the
-//! codemode reference embedded in the binary for the `models` API.
+//! `codemode.mode` and `codemode.inlineBudget` settings read whenever the loadout changes or a
+//! prompt starts, the `codemode` prompt section listing what scripts can call, and the codemode
+//! reference embedded in the binary.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use pi_agent::described::undescribed;
+use pi_agent::types::AsAnyTool;
 use pi_agent::{
-    AgentTool, AgentToolResult, ToolContext, ToolExposure, ToolLoadout, ToolLoadoutChanges, ToolReach,
-    ToolUpdateCallback,
+    AgentTool, AgentToolResult, SharedTool, ToolContext, ToolExposure, ToolLoadout, ToolLoadoutChanges, ToolNamespace,
+    ToolReach, ToolUpdateCallback,
 };
-use pi_codemode::{CODEMODE_TOOL_NAME, CodemodeHost, CodemodeMode, CodemodeTool, CodemodeToolOptions};
+use pi_codemode::{
+    CODEMODE_TOOL_NAME, CodemodeHost, CodemodeMode, CodemodeTool, CodemodeToolInfo, CodemodeToolOptions,
+};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -92,6 +98,34 @@ impl SessionCodemodeTool {
             docs_path: docs_path.to_string(),
         }
     }
+
+    fn current_options(&self) -> CodemodeToolOptions {
+        Self::options_from(&self.settings, self.models, &self.docs_path, &self.overrides)
+    }
+
+    /// The `codemode` prompt section for `tools` (with their exposures) as they are when a prompt starts, `pending`
+    /// namespaces listed as connecting.
+    pub(crate) fn section(
+        &self,
+        tools: &[(CodemodeToolInfo, ToolExposure)],
+        pending: &[ToolNamespace],
+        active: &HashSet<String>,
+    ) -> Option<String> {
+        self.inner.section(tools, pending, active, &self.current_options())
+    }
+}
+
+/// The session's codemode tool behind `tool`: the tool itself, or the native tool of a
+/// `createCodemodeExtension` factory tool.
+pub(crate) fn session_codemode_tool(tool: &SharedTool) -> Option<&SessionCodemodeTool> {
+    let tool = undescribed(tool);
+    if let Some(codemode) = AsAnyTool::as_any(&**tool).downcast_ref::<SessionCodemodeTool>() {
+        return Some(codemode);
+    }
+    let extension = AsAnyTool::as_any(&**tool).downcast_ref::<crate::extensions::tool::ExtensionTool>()?;
+    extension
+        .native()
+        .and_then(|native| AsAnyTool::as_any(&**undescribed(native)).downcast_ref::<SessionCodemodeTool>())
 }
 
 #[async_trait]
@@ -139,8 +173,11 @@ impl AgentTool for SessionCodemodeTool {
     }
 
     fn prepare_loadout(&self, loadout: &ToolLoadout) -> Option<ToolLoadoutChanges> {
-        let options = Self::options_from(&self.settings, self.models, &self.docs_path, &self.overrides);
-        Some(pi_codemode::prepare_codemode_loadout(loadout, &options))
+        Some(self.inner.loadout_changes(loadout, &self.current_options()))
+    }
+
+    fn direct_call_error(&self, name: &str, loadout: &ToolLoadout) -> Option<String> {
+        self.inner.direct_call_error(name, loadout)
     }
 
     async fn execute(
@@ -161,5 +198,46 @@ impl AgentTool for SessionCodemodeTool {
         on_update: ToolUpdateCallback,
     ) -> anyhow::Result<AgentToolResult> {
         self.inner.execute_with_context(context, args, cancel, on_update).await
+    }
+}
+
+impl crate::agent_session::AgentSession {
+    /// The `codemode` prompt section for the tools as they are when a prompt starts, while the
+    /// `codemode` tool is active, and the namespaces of the tools it lists (`codemode` and
+    /// `deferred` exposure), which the `mcp_servers` section then leaves out.
+    pub(crate) fn codemode_prompt_section(&self) -> (Option<String>, HashSet<String>) {
+        let (codemode, tools, active) = {
+            let state = crate::agent_session::lock(&self.tools);
+            let registry = &state.registry;
+            let active: HashSet<String> = registry.active_names().into_iter().collect();
+            let codemode = registry.get(CODEMODE_TOOL_NAME).filter(|_| active.contains(CODEMODE_TOOL_NAME)).cloned();
+            let guidelines = registry.prompt_guidelines();
+            let tools: Vec<(CodemodeToolInfo, ToolExposure)> = registry
+                .tools()
+                .iter()
+                .map(|tool| {
+                    let tool = undescribed(tool);
+                    let info = CodemodeToolInfo {
+                        prompt_guidelines: guidelines.get(tool.name()).cloned().unwrap_or_default(),
+                        ..CodemodeToolInfo::from_tool(tool.as_ref())
+                    };
+                    (info, tool.exposure())
+                })
+                .collect();
+            (codemode, tools, active)
+        };
+        let Some(section) = codemode
+            .as_ref()
+            .and_then(session_codemode_tool)
+            .and_then(|codemode| codemode.section(&tools, &[], &active))
+        else {
+            return (None, HashSet::new());
+        };
+        let listed = tools
+            .iter()
+            .filter(|(_, exposure)| matches!(exposure, ToolExposure::Codemode | ToolExposure::Deferred))
+            .filter_map(|(tool, _)| tool.namespace.as_ref().map(|namespace| namespace.name.clone()))
+            .collect();
+        (Some(section), listed)
     }
 }

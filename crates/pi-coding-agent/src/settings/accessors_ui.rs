@@ -290,6 +290,8 @@ impl SettingsManager {
 
     pub fn codemode_inline_budget(&self) -> u64 {
         let budget = self.state().merged.codemode.as_ref().and_then(|codemode| codemode.inline_budget);
-        budget.filter(|n| n.is_finite() && *n >= 0.0).map_or(3000, |n| n as u64)
+        budget
+            .filter(|n| n.is_finite() && *n >= 0.0)
+            .map_or(pi_codemode::DEFAULT_CODEMODE_INLINE_BUDGET as u64, |n| n as u64)
     }
 }

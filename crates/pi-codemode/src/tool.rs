@@ -2,7 +2,7 @@
 //! through the [`CodemodeHost`], and only the script's output reaches the model.
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use pi_agent::{
@@ -13,14 +13,20 @@ use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::description::{
-    CODEMODE_PROMPT_GUIDELINES, CODEMODE_PROMPT_SNIPPET, CODEMODE_TOOL_NAME, CodemodeDescriptionOptions,
-    create_codemode_description,
+    CODEMODE_PROMPT_GUIDELINES, CODEMODE_PROMPT_SNIPPET, CODEMODE_TOOL_NAME, create_codemode_section, describe_scripts,
+    direct_call_error,
 };
 use crate::execute::{CodemodeToolOutput, execute_codemode};
 use crate::host::{CodemodeHost, CodemodeModels, CodemodeToolInfo, NestedToolOutcome, ToolExposure};
 use crate::loadout::{CodemodeToolOptions, prepare_codemode_loadout};
 use crate::source::CODEMODE_SOURCE_GRAMMAR;
 use crate::store::CodemodeStoreEntryData;
+
+/// [`direct_call_error`] of a loadout: a tool scripts can call that the model is not offered.
+pub fn loadout_direct_call_error(name: &str, loadout: &ToolLoadout) -> Option<String> {
+    let names = |tools: &[pi_agent::SharedTool]| tools.iter().map(|tool| tool.name().to_owned()).collect::<Vec<_>>();
+    direct_call_error(name, &names(&loadout.declared), &names(&loadout.callable))
+}
 
 /// Scripts must not start other scripts, so the tool is offered to the model only.
 pub const CODEMODE_TOOL_EXPOSURE: ToolExposure = ToolExposure::ModelOnly;
@@ -46,17 +52,26 @@ fn is_word_char(character: char) -> bool {
     character.is_ascii_alphanumeric() || character == '_'
 }
 
+/// Whether `code` calls `api(...)`: the word `api` followed by `(`, white space between allowed.
+fn calls_api(code: &str) -> bool {
+    code.match_indices("api").any(|(start, _)| {
+        !code[..start].chars().next_back().is_some_and(is_word_char) && code[start + 3..].trim_start().starts_with('(')
+    })
+}
+
 /// The tools a script may call (`AgentTool::reaches_tools`): every tool when it uses a discovery
-/// global, else the words of its source, so `tools.mcp__docs__search` and
-/// `tools["mcp__docs__" + name]` both name the `mcp__docs` namespace.
+/// global (`api()`, `searchTools`, `describeNamespace`, `describeTool`, `ALL_TOOLS`), else the words of
+/// its source, so `tools.mcp__docs__search` and `tools["mcp__docs__" + name]` both name the
+/// `mcp__docs` namespace.
 pub fn codemode_script_reach(code: Option<&Value>) -> ToolReach {
     let Some(code) = code.and_then(Value::as_str) else { return ToolReach::Words(Vec::new()) };
-    let names_global = DISCOVERY_GLOBALS.iter().any(|global| {
-        code.match_indices(global).any(|(start, _)| {
-            !code[..start].chars().next_back().is_some_and(is_word_char)
-                && !code[start + global.len()..].chars().next().is_some_and(is_word_char)
-        })
-    });
+    let names_global = calls_api(code)
+        || DISCOVERY_GLOBALS.iter().any(|global| {
+            code.match_indices(global).any(|(start, _)| {
+                !code[..start].chars().next_back().is_some_and(is_word_char)
+                    && !code[start + global.len()..].chars().next().is_some_and(is_word_char)
+            })
+        });
     if names_global {
         return ToolReach::All;
     }
@@ -69,23 +84,17 @@ pub struct CodemodeTool {
     host: Arc<dyn CodemodeHost>,
     options: CodemodeToolOptions,
     description: String,
+    /// The direct tools active when the last `codemode` section was written; `None` before the first.
+    listed: Mutex<Option<HashSet<String>>>,
 }
 
 impl CodemodeTool {
-    /// The description lists the host's current tools within the inline budget. Sessions replace
-    /// it from [`prepare_codemode_loadout`](crate::loadout::prepare_codemode_loadout) with
-    /// [`with_description`](Self::with_description).
+    /// The description is the same in every session ([`describe_scripts`]); the tools scripts can call are listed in
+    /// the `codemode` prompt section ([`Self::section`]).
     pub fn new(host: Arc<dyn CodemodeHost>, options: CodemodeToolOptions) -> Self {
         let models = options.models && host.models().is_some();
-        let description = create_codemode_description(
-            &host.tools(),
-            &CodemodeDescriptionOptions {
-                models_docs_path: models.then(|| options.docs_path.clone()),
-                deferred: HashSet::new(),
-                inline_budget: Some(options.inline_budget),
-            },
-        );
-        Self { host, options, description }
+        let description = describe_scripts(models, &options.docs_path);
+        Self { host, options, description, listed: Mutex::new(None) }
     }
 
     pub fn with_description(mut self, description: impl Into<String>) -> Self {
@@ -95,6 +104,31 @@ impl CodemodeTool {
 
     pub fn options(&self) -> &CodemodeToolOptions {
         &self.options
+    }
+
+    /// The `codemode` prompt section for the session's tools as they are when a prompt starts (see
+    /// [`create_codemode_section`]), with the options' mode and budget. Remembers the active direct tools it saw, which
+    /// mode `only` hides from then on.
+    pub fn section(
+        &self,
+        tools: &[(CodemodeToolInfo, ToolExposure)],
+        pending: &[crate::host::ToolNamespace],
+        active: &HashSet<String>,
+        options: &CodemodeToolOptions,
+    ) -> Option<String> {
+        let listed = tools
+            .iter()
+            .filter(|(tool, exposure)| *exposure == ToolExposure::Direct && active.contains(&tool.name))
+            .map(|(tool, _)| tool.name.clone())
+            .collect();
+        *self.listed.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(listed);
+        create_codemode_section(tools, pending, active, options.mode, options.inline_budget)
+    }
+
+    /// The loadout changes for `options` (see [`prepare_codemode_loadout`]).
+    pub fn loadout_changes(&self, loadout: &ToolLoadout, options: &CodemodeToolOptions) -> ToolLoadoutChanges {
+        let listed = self.listed.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        prepare_codemode_loadout(loadout, options, listed.as_ref())
     }
 
     /// Run a script and keep the parts [`AgentToolResult`] has no field for, such as `usage`.
@@ -206,9 +240,11 @@ impl AgentTool for CodemodeTool {
     }
 
     fn prepare_loadout(&self, loadout: &ToolLoadout) -> Option<ToolLoadoutChanges> {
-        let options =
-            CodemodeToolOptions { models: self.options.models && self.host.models().is_some(), ..self.options.clone() };
-        Some(prepare_codemode_loadout(loadout, &options))
+        Some(self.loadout_changes(loadout, &self.options))
+    }
+
+    fn direct_call_error(&self, name: &str, loadout: &ToolLoadout) -> Option<String> {
+        loadout_direct_call_error(name, loadout)
     }
 
     async fn execute(
@@ -247,9 +283,14 @@ mod tests {
 
     #[test]
     fn scripts_reach_all_tools_when_they_search_or_list_and_else_the_words_they_use() {
-        for code in
-            ["await searchTools('x')", "return ALL_TOOLS.length", "describeNamespace('docs')", "describeTool(n)"]
-        {
+        for code in [
+            "await searchTools('x')",
+            "return ALL_TOOLS.length",
+            "describeNamespace('docs')",
+            "describeTool(n)",
+            "return await api('docs')",
+            "api (\"x\")",
+        ] {
             assert_eq!(reach(code), ToolReach::All, "{code}");
         }
         assert_eq!(
@@ -259,6 +300,8 @@ mod tests {
         // A global name inside a longer word is just a word.
         let ToolReach::Words(words) = reach("mysearchTools(); searchToolsMore()") else { panic!("words") };
         assert_eq!(words, ["mysearchTools", "searchToolsMore"]);
+        let ToolReach::Words(words) = reach("const api_key = 1; tools.rapid(x); myapi(1)") else { panic!("words") };
+        assert_eq!(words, ["const", "api_key", "1", "tools", "rapid", "x", "myapi", "1"]);
         assert_eq!(codemode_script_reach(None), ToolReach::Words(Vec::new()));
         assert_eq!(codemode_script_reach(Some(&json!(7))), ToolReach::Words(Vec::new()));
     }

@@ -2,6 +2,7 @@
 
 use crate::support;
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use pi_codemode::{
@@ -38,25 +39,26 @@ fn loadout() -> ToolLoadout {
 
 #[test]
 fn presents_callable_tools_per_mode() {
-    let on = prepare_codemode_loadout(&loadout(), &CodemodeToolOptions::default());
-    assert_eq!(
-        on.descriptions["echo"],
-        "Echo text back.\n\nSecond paragraph.\n\nCodemode: `tools.echo(args)` resolves to a string."
-    );
-    assert!(!on.descriptions["codemode"].contains("### `echo`"));
-    assert!(
-        on.descriptions["codemode"].contains("`models`: classifiers and image generation. Read codemode.md first.")
-    );
+    let mut loadout = loadout();
+    let mut stats = CodemodeToolInfo::new("stats", "Stats.", json!({}));
+    stats.output_schema = Some(json!({ "type": "object", "properties": { "n": { "type": "number" } } }));
+    let stats = InfoTool::shared(stats, ToolExposure::Direct);
+    for list in [&mut loadout.declared, &mut loadout.callable, &mut loadout.registered] {
+        list.push(stats.clone());
+    }
+    let on = prepare_codemode_loadout(&loadout, &CodemodeToolOptions::default(), None);
+    // Only tools that resolve to a value say so; text is the default the codemode description states.
+    assert_eq!(on.descriptions.keys().collect::<Vec<_>>(), ["stats"]);
+    assert_eq!(on.descriptions["stats"], "Stats.\n\nCodemode: `tools.stats(args)` resolves to `{ n? }`.");
     assert!(on.hidden_declarations.is_empty());
 
     let options = CodemodeToolOptions { mode: CodemodeMode::Only, ..CodemodeToolOptions::default() };
-    let only = prepare_codemode_loadout(&loadout(), &options);
-    assert!(!only.descriptions.contains_key("echo"));
-    let codemode = &only.descriptions["codemode"];
-    assert!(codemode.contains("### `echo`") && codemode.contains("### `read`"));
-    // Hidden tools' guidelines move from the system prompt to their codemode sections.
-    assert!(codemode.contains("Read a file.\n\n- Use read to examine files instead of cat or sed."));
-    assert_eq!(only.hidden_declarations, ["read", "echo"]);
+    let only = prepare_codemode_loadout(&loadout, &options, None);
+    assert!(only.descriptions.is_empty());
+    assert_eq!(only.hidden_declarations, ["read", "echo", "stats"]);
+    // Once a section was written, only the direct tools it listed are hidden.
+    let listed = HashSet::from(["read".to_string()]);
+    assert_eq!(prepare_codemode_loadout(&loadout, &options, Some(&listed)).hidden_declarations, ["read"]);
 }
 
 #[test]
@@ -66,25 +68,62 @@ fn only_hides_direct_tools_that_are_registered_but_not_active() {
     let probe = CodemodeToolInfo::new("probe", "Probe.", json!({ "type": "object" }));
     loadout.registered.push(InfoTool::shared(probe, ToolExposure::Direct));
     let options = CodemodeToolOptions { mode: CodemodeMode::Only, ..CodemodeToolOptions::default() };
-    let only = prepare_codemode_loadout(&loadout, &options);
+    let only = prepare_codemode_loadout(&loadout, &options, None);
     assert_eq!(only.hidden_declarations, ["read", "echo", "probe"]);
-    assert!(!only.descriptions["codemode"].contains("### `probe`"));
-    assert!(prepare_codemode_loadout(&loadout, &CodemodeToolOptions::default()).hidden_declarations.is_empty());
+    assert!(prepare_codemode_loadout(&loadout, &CodemodeToolOptions::default(), None).hidden_declarations.is_empty());
 }
 
 #[test]
-fn lists_codemode_and_deferred_exposures_by_exposure_not_activity() {
-    let mut loadout = loadout();
-    let mut search = CodemodeToolInfo::new("mcp__docs__search", "Search docs.", json!({}));
-    search.namespace = Some(ToolNamespace::new("mcp__docs"));
-    let late = CodemodeToolInfo::new("mcp__late__x", "Late.", json!({}));
-    let added = [InfoTool::shared(search, ToolExposure::Codemode), InfoTool::shared(late, ToolExposure::Deferred)];
-    loadout.callable.extend(added.clone());
-    loadout.registered.extend(added);
-    let description = &prepare_codemode_loadout(&loadout, &CodemodeToolOptions::default()).descriptions["codemode"];
-    assert!(description.contains("## mcp__docs\n\n### `mcp__docs__search`"));
-    assert!(!description.contains("mcp__late__x"));
+fn the_description_is_fixed_and_points_to_api_and_the_reference() {
+    let host = Arc::new(FakeHost::default().tool(read_tool(), |_| text_outcome("hello")));
+    let tool =
+        CodemodeTool::new(host, CodemodeToolOptions { docs_path: "/docs/codemode.md".into(), ..Default::default() });
+    let description = pi_agent::AgentTool::description(&tool);
+    assert!(description.starts_with(pi_codemode::CODEMODE_DESCRIPTION));
+    assert!(description.ends_with("\nWhen a script does not work as described: /docs/codemode.md."));
+    assert!(description.contains("`return await api(...)` shows APIs"));
+    assert!(description.contains("without Node or browser APIs"));
     assert!(!description.contains("### `read`"));
+    assert_eq!(
+        pi_codemode::describe_scripts(true, "/d.md"),
+        format!(
+            "{}\n`models`: classifiers and image generation, described in the same file. When a script does not work as described: /d.md.",
+            pi_codemode::CODEMODE_DESCRIPTION
+        )
+    );
+}
+
+#[test]
+fn the_tool_writes_the_section_and_remembers_the_direct_tools_it_listed() {
+    let host = Arc::new(FakeHost::default().tool(read_tool(), |_| text_outcome("hello")));
+    let options = CodemodeToolOptions { mode: CodemodeMode::Only, ..CodemodeToolOptions::default() };
+    let tool = CodemodeTool::new(host, options.clone());
+    let mut search = CodemodeToolInfo::new("mcp__docs__search", "Search docs.", json!({}));
+    search.namespace = Some(ToolNamespace { description: Some("Docs".into()), ..ToolNamespace::new("mcp__docs") });
+    let tools = vec![
+        (read_tool(), ToolExposure::Direct),
+        (echo_tool(), ToolExposure::Direct),
+        (search, ToolExposure::Deferred),
+    ];
+    let active = HashSet::from(["read".to_string(), "codemode".to_string()]);
+    let section = tool.section(&tools, &[], &active, &options).unwrap();
+    assert!(section.contains("### `read`") && !section.contains("### `echo`"));
+    assert!(section.ends_with("- mcp__docs: Docs"));
+    assert_eq!(tool.loadout_changes(&loadout(), &options).hidden_declarations, ["read"]);
+}
+
+#[test]
+fn direct_calls_of_script_only_tools_say_to_call_them_from_codemode() {
+    let declared = ["read".to_string()];
+    let callable = ["read".to_string(), "mcp__dev-radius__search".to_string()];
+    assert_eq!(
+        pi_codemode::direct_call_error("mcp__dev-radius__search", &declared, &callable).as_deref(),
+        Some(
+            "Tool mcp__dev-radius__search is not available as a direct tool call: call it from a codemode script, as `await tools.mcp__dev_radius__search(args)`"
+        )
+    );
+    assert_eq!(pi_codemode::direct_call_error("read", &declared, &callable), None);
+    assert_eq!(pi_codemode::direct_call_error("nope", &declared, &callable), None);
 }
 
 #[test]
@@ -97,6 +136,7 @@ fn describes_what_script_calls_resolve_to() {
     }));
     assert!(
         describe_script_call(&stats)
+            .unwrap()
             .ends_with("`tools.stats(args)` resolves to `{ output, exit_code, full_output_path? }`.")
     );
     // The fields of object-typed fields are named one level deep, as for MCP results.
@@ -115,6 +155,7 @@ fn describes_what_script_calls_resolve_to() {
     }));
     assert!(
         describe_script_call(&stats)
+            .unwrap()
             .ends_with("resolves to `{ content, structuredContent?: { hits, page? }, isError? }`.")
     );
     stats.output_schema = Some(json!({
@@ -122,9 +163,11 @@ fn describes_what_script_calls_resolve_to() {
         "properties": { "content": { "type": "array" }, "structuredContent": { "type": "object" } },
         "required": ["content"],
     }));
-    assert!(describe_script_call(&stats).ends_with("resolves to `{ content, structuredContent? }`."));
+    assert!(describe_script_call(&stats).unwrap().ends_with("resolves to `{ content, structuredContent? }`."));
     stats.output_schema = Some(json!({ "type": "array", "items": { "type": "string" } }));
-    assert!(describe_script_call(&stats).ends_with("resolves to `Array<string>`."));
+    assert!(describe_script_call(&stats).unwrap().ends_with("resolves to `Array<string>`."));
+    // A tool that resolves to its text says nothing.
+    assert_eq!(describe_script_call(&CodemodeToolInfo::new("edit", "Edit.", json!({}))), None);
 }
 
 // Upstream #11501: union and multi-line output types are summarized instead of inlined.
@@ -173,22 +216,23 @@ fn summarizes_union_and_multi_line_output_types() {
     );
     let count = output_tool("count", json!({ "type": "number" }));
     assert_eq!(
-        describe_script_call(&process),
+        describe_script_call(&process).unwrap(),
         "process tool\n\nCodemode: `tools.process(args)` resolves to `{ action: \"start\", process } | { action: \"list\", processes, truncated? }`."
     );
     assert_eq!(
-        describe_script_call(&entries),
-        "entries tool\n\nCodemode: `tools.entries(args)` resolves to a value; `await describeTool(\"entries\")` shows its type."
+        describe_script_call(&entries).unwrap(),
+        "entries tool\n\nCodemode: `tools.entries(args)` resolves to a value; `await api(\"entries\")` shows its type."
     );
-    assert_eq!(describe_script_call(&count), "count tool\n\nCodemode: `tools.count(args)` resolves to `number`.");
+    assert_eq!(
+        describe_script_call(&count).unwrap(),
+        "count tool\n\nCodemode: `tools.count(args)` resolves to `number`."
+    );
 }
 
 #[tokio::test]
 async fn shows_guidelines_of_unlisted_tools_through_describe_tool() {
     let host = Arc::new(FakeHost::default().tool(read_tool(), |_| text_outcome("hello")));
     let options = CodemodeToolOptions { inline_budget: 0, ..CodemodeToolOptions::default() };
-    let tool = CodemodeTool::new(host.clone(), options.clone());
-    assert!(!pi_agent::AgentTool::description(&tool).contains("### `read`"));
     let output = run_with(&host, "text(await describeTool(\"read\"))", &options).await;
     let text = result_text(&output);
     assert!(text.contains("- Use read to examine files instead of cat or sed."));
@@ -260,4 +304,33 @@ async fn finds_tools_with_search_tools_and_describe_namespace() {
             "searchTools() namespace must be a string",
         ])
     );
+}
+
+#[tokio::test]
+async fn scripts_look_up_apis_with_api() {
+    let host = Arc::new(mcp_host());
+    let code = r#"
+        return [
+            await api("dev-radius"),
+            await api("mcp__dev_radius__search"),
+            await api({ query: "issues tracker" }),
+            await api("Dev_Radius.fetch"),
+        ];
+    "#;
+    let value: Value = serde_json::from_str(&result_text(&run_script(&host, code).await)).unwrap();
+    let namespace = value[0].as_str().unwrap();
+    assert!(
+        namespace.starts_with("// mcp__dev-radius\n// Use search first.\n// Search the radius issues.\n"),
+        "{namespace}"
+    );
+    assert!(namespace.contains("tools.mcp__dev_radius__search(args: unknown): Promise<string>;"));
+    assert!(namespace.contains("tools.mcp__dev_radius__fetch(args: unknown): Promise<string>;"));
+    assert!(value[1].as_str().unwrap().contains("// Search the radius issues.\ntools.mcp__dev_radius__search("));
+    let search = value[2].as_str().unwrap();
+    assert!(
+        search
+            .starts_with("// best matches for \"issues tracker\"\n// List issues in the tracker.\ntools.list_issues("),
+        "{search}"
+    );
+    assert!(value[3].as_str().unwrap().contains("tools.mcp__dev_radius__fetch("));
 }

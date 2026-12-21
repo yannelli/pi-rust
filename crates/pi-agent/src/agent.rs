@@ -17,7 +17,8 @@ use crate::abort_grace::{AbortClock, finish_or_detach, grace_elapsed};
 
 use crate::agent_loop::{
     AfterToolCallFn, AgentContext, AgentLoopConfig, ApiKeyFn, BeforeToolCallFn, CallableToolsFn, ConvertToLlmFn,
-    EventSink, LoopOutput, MessageSource, StreamFn, TransformContextFn, continue_loop, run_prompt_loop,
+    EventSink, LoopOutput, MessageSource, MissingToolErrorFn, StreamFn, TransformContextFn, continue_loop,
+    run_prompt_loop,
 };
 use crate::hooks::{AgentEventHookFn, FinishTurnFn, PrepareNextTurnFn, PrepareRequestFn};
 use crate::types::{AgentEvent, SharedTool, ToolExecutionMode};
@@ -100,6 +101,8 @@ pub struct AgentHooks {
     pub get_api_key: Option<ApiKeyFn>,
     pub before_tool_call: Option<BeforeToolCallFn>,
     pub after_tool_call: Option<AfterToolCallFn>,
+    /// [`AgentLoopConfig::missing_tool_error`].
+    pub missing_tool_error: Option<MissingToolErrorFn>,
     pub transform_context: Option<TransformContextFn>,
     pub convert_to_llm: Option<ConvertToLlmFn>,
     pub finish_turn: Option<FinishTurnFn>,
@@ -494,6 +497,7 @@ impl Agent {
             get_follow_up_messages: Some(get_follow_up_messages),
             before_tool_call: hooks.before_tool_call,
             after_tool_call: hooks.after_tool_call,
+            missing_tool_error: hooks.missing_tool_error,
             transform_context: hooks.transform_context,
             convert_to_llm: hooks.convert_to_llm,
             finish_turn: hooks.finish_turn,

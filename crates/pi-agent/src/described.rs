@@ -112,6 +112,10 @@ impl AgentTool for DescribedTool {
         self.inner.prepare_loadout(loadout)
     }
 
+    fn direct_call_error(&self, name: &str, loadout: &ToolLoadout) -> Option<String> {
+        self.inner.direct_call_error(name, loadout)
+    }
+
     async fn execute(
         &self,
         tool_call_id: &str,

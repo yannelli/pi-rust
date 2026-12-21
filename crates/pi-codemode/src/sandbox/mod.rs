@@ -183,6 +183,8 @@ impl CodemodeSandbox {
             memory_limit: self.memory_limit_bytes,
             acquire_worker: self.acquire_worker.clone(),
             store: options.store,
+            pending_namespaces: options.pending_namespaces,
+            execute_pending: options.execute_pending,
             control: None,
         })
         .await)
@@ -237,6 +239,8 @@ impl CodemodeSandbox {
             memory_limit: self.memory_limit_bytes,
             acquire_worker: self.acquire_worker.clone(),
             store: options.store,
+            pending_namespaces: options.pending_namespaces,
+            execute_pending: None,
             control: Some(execution::Control {
                 mode: worker::Deterministic { started_at: options.started_at, seed: options.seed },
                 callbacks: execution::ControlCallbacks {

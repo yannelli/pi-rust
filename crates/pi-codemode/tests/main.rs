@@ -7,6 +7,7 @@ mod codemode_models;
 mod codemode_tool;
 mod declarations;
 mod deterministic;
+mod discovery;
 mod loadout;
 mod sandbox;
 mod sandbox_limits;

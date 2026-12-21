@@ -24,6 +24,8 @@ pub struct ToolInfo {
     pub name: String,
     pub description: String,
     pub parameters: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_schema: Option<Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub prompt_guidelines: Vec<String>,
     pub exposure: ToolExposure,
@@ -211,6 +213,7 @@ impl ToolRegistry {
             name: tool.name().into(),
             description: tool.description().into(),
             parameters: tool.parameters(),
+            output_schema: tool.output_schema(),
             prompt_guidelines: tool.prompt_guidelines(),
             exposure: tool.exposure(),
             namespace: tool.namespace().cloned(),

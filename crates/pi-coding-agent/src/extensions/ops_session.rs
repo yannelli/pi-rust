@@ -220,6 +220,9 @@ pub(crate) fn tool_info_json(info: &crate::agent_session::ToolInfo) -> Value {
         "exposure": info.exposure,
         "sourceInfo": {"path": info.source_path, "source": info.source},
     });
+    if let Some(schema) = &info.output_schema {
+        value["outputSchema"] = schema.clone();
+    }
     if !info.prompt_guidelines.is_empty() {
         value["promptGuidelines"] = json!(info.prompt_guidelines);
     }

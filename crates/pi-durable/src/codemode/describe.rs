@@ -1,16 +1,21 @@
-//! What the model reads about code mode, as in the coding agent's code mode: the tool's fixed description (the script
-//! environment and its globals), and the `codemode` prompt section, which lists the tools scripts can call as
-//! TypeScript declarations, grouped by namespace and limited to a token budget.
+//! What the model reads about code mode (upstream `codemode/describe.ts`): the tool's fixed description (the script
+//! environment and `api()`, which looks up APIs), and the `codemode` prompt section, which says what the tools the
+//! model is offered resolve to in scripts and lists the namespaces of the other tools scripts can call, one line each,
+//! and the names of the other tools, with declarations only within a token budget (none by default). Every
+//! configured namespace is listed whether or not it has tools yet, so the section stays the same when deferred tools
+//! come and go (an MCP server connecting); the tool's description never changes.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
-use pi_codemode::js::{js_trim, locale_compare, utf16_len};
-use pi_codemode::{ToolDeclaration, render_tool_sample, to_codemode_identifier};
-use serde_json::json;
+use pi_codemode::js::utf16_len;
+use pi_codemode::{
+    CODEMODE_DESCRIPTION, DiscoveryCatalog, DiscoveryNamespace, DiscoveryTool, ToolDeclaration, offered_tools_line,
+    render_tool_sample,
+};
+use serde_json::{Value, json};
 
-use super::models::MODELS_DESCRIPTION;
-use crate::harness::ToolRegistration;
+use super::models::{CODEMODE_INTERNAL_PREFIX, MODELS_DESCRIPTION};
+use crate::harness::{Agent, ToolRegistration};
 
 /// A group of tools named by a common prefix, such as an MCP server's `mcp__github__`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -38,47 +43,29 @@ impl CodemodeNamespace {
     }
 }
 
-/// Default token budget of the tool declarations in the `codemode` section, as in the coding agent.
-pub const DEFAULT_CODEMODE_INLINE_BUDGET: usize = 3000;
-/// Characters per token when estimating the cost of a tool section.
-const CHARS_PER_TOKEN: usize = 4;
-
-const DESCRIPTION_INTRO: &str = r#"Run JavaScript that calls other tools. The input is raw JavaScript (not JSON, no code fence), run as an async function body in a QuickJS sandbox: top-level `await` and `return` work. No Node, file system, network, or timers.
-- `await tools.<name>({ ...args })` resolves to a string, or an object if the tool's declaration says so, and rejects with an Error on failure. A tool whose declaration returns an object resolves on failure too when it returned that object; check its fields. Calls still running when the script ends are cancelled.
-- The script survives a restart: it resumes where it was, without running finished calls again.
-- Optional first line: `// @options: {"max_output_tokens": 10000, "timeout_ms": 60000}`"#;
-
-const GLOBALS: [&str; 4] = [
-    "Globals:",
-    "- `text(value)`, `image(dataUrlOrImageBlock)`, `console.log(...)`, and top-level `return` add output; `exit()` ends the script. With several text items, each starts with a `==> text N/M <==` line, and `console` lines follow the other output in one `<console_output>` block. `image()` also saves the image to a temp file and the result names its path.",
-    "- `store(key, value)` and `load(key)` keep JSON values across codemode calls.",
-    "- `ALL_TOOLS`, `await searchTools(query, { limit?, namespace? })`, `await describeTool(name)`, `await describeNamespace(name)`: find tools the `codemode` section does not list.",
-];
+/// Default token budget of the tool declarations in the `codemode` section: none, so the section lists namespaces
+/// and tool names, and scripts look up APIs with `api()`.
+pub const DEFAULT_CODEMODE_INLINE_BUDGET: usize = 0;
 
 /// The code mode tool's description: the script environment and its globals, the same for every conversation.
 pub fn codemode_description(models: bool) -> String {
-    let mut parts = vec![DESCRIPTION_INTRO.to_owned(), GLOBALS.join("\n")];
-    if models {
-        parts.push(MODELS_DESCRIPTION.clone());
-    }
-    parts.push(
-        "The `codemode` section of the system prompt lists the tools scripts can call, by namespace, as far as space allows."
-            .to_owned(),
-    );
-    parts.join("\n\n")
+    if models { format!("{CODEMODE_DESCRIPTION}\n\n{}", *MODELS_DESCRIPTION) } else { CODEMODE_DESCRIPTION.to_owned() }
 }
 
-/// `toolSample` of a tool: its description and TypeScript declaration. Tools without an output schema resolve to
-/// their text output.
-pub(super) fn sample_of(tool: &ToolRegistration) -> String {
-    let declaration = ToolDeclaration {
+/// What a script sees of a tool: its declaration. Tools without an output schema resolve to their text output.
+pub(super) fn declaration_of(tool: &ToolRegistration) -> ToolDeclaration {
+    ToolDeclaration {
         name: tool.name().to_owned(),
         description: Some(tool.tool.description.clone()),
         input_schema: Some(tool.tool.parameters.clone()),
         output_schema: Some(tool.structured_output_schema.clone().unwrap_or_else(|| json!({ "type": "string" }))),
         signature: None,
-    };
-    render_tool_sample(&declaration, None)
+    }
+}
+
+/// `toolSample` of a tool: its description and TypeScript declaration.
+pub(super) fn sample_of(tool: &ToolRegistration) -> String {
+    render_tool_sample(&declaration_of(tool), None)
 }
 
 /// The namespace of a tool: the one with the longest prefix its name starts with.
@@ -93,106 +80,74 @@ pub(super) fn namespace_of<'a>(name: &str, namespaces: &'a [CodemodeNamespace]) 
     found
 }
 
-/// `### `id` (`raw name`)` followed by the tool's description and declaration.
-fn render_tool_section(tool: &ToolRegistration) -> String {
-    let id = to_codemode_identifier(tool.name());
-    let heading = if id == tool.name() { format!("### `{id}`") } else { format!("### `{id}` (`{}`)", tool.name()) };
-    format!("{heading}\n{}", js_trim(&sample_of(tool)))
+fn discovery_tool(tool: &ToolRegistration, namespaces: &[CodemodeNamespace]) -> DiscoveryTool {
+    let declaration = declaration_of(tool);
+    DiscoveryTool {
+        name: declaration.name,
+        description: declaration.description,
+        input_schema: declaration.input_schema,
+        output_schema: declaration.output_schema,
+        namespace: namespace_of(tool.name(), namespaces).map(|namespace| namespace.name.clone()),
+    }
 }
 
-struct Entry {
-    name: String,
-    section: String,
-    cost: usize,
-}
-
-struct Group<'a> {
-    namespace: Option<&'a CodemodeNamespace>,
-    entries: Vec<Entry>,
-}
-
-/// Pick the tool sections that fit the budget: in each round every group (tools without a namespace first, then
-/// namespaces by name) places its cheapest remaining tool; a group whose next tool does not fit drops out while the
-/// others continue. Every namespace is represented before any namespace is complete.
-fn select_catalog(groups: &[Group<'_>], budget: usize) -> HashSet<String> {
-    let mut queues: Vec<Vec<&Entry>> = groups
-        .iter()
-        .map(|group| {
-            let mut queue: Vec<&Entry> = group.entries.iter().collect();
-            queue.sort_by_key(|entry| entry.cost);
-            queue.reverse();
-            queue
-        })
-        .filter(|queue| !queue.is_empty())
-        .collect();
-    let mut shown = HashSet::new();
-    let mut remaining = budget;
-    while !queues.is_empty() {
-        queues.retain_mut(|queue| {
-            let Some(next) = queue.last() else { return false };
-            if next.cost > remaining {
-                return false;
-            }
-            remaining -= next.cost;
-            shown.insert(next.name.clone());
-            queue.pop();
-            !queue.is_empty()
+/// The namespaces as the discovery globals and the section list them, the first of each name.
+fn declared_namespaces(namespaces: &[CodemodeNamespace]) -> Vec<DiscoveryNamespace> {
+    let mut declared: Vec<DiscoveryNamespace> = Vec::new();
+    for namespace in namespaces {
+        if declared.iter().any(|known| known.name == namespace.name) {
+            continue;
+        }
+        declared.push(DiscoveryNamespace {
+            name: namespace.name.clone(),
+            description: namespace.description.clone(),
+            instructions: namespace.instructions.clone(),
+            aliases: Vec::new(),
+            pending: false,
         });
     }
-    shown
+    declared
 }
 
-/// The `codemode` section: the tools scripts can call, grouped by namespace, with their declarations as far as the
-/// budget allows. `None` without callable tools.
+/// What `api()` and the other discovery globals answer from for `agent`: the tools its scripts can call, each in
+/// its namespace, and the configured namespaces. A subagent tool can hand a child
+/// `discover(&discovery_catalog(agent, namespaces), "api", names)` so it starts with the APIs its task needs.
+pub fn discovery_catalog(agent: &Agent, namespaces: &[CodemodeNamespace]) -> DiscoveryCatalog {
+    DiscoveryCatalog {
+        tools: agent
+            .callable
+            .iter()
+            .filter(|tool| !tool.name().starts_with(CODEMODE_INTERNAL_PREFIX))
+            .map(|tool| discovery_tool(tool, namespaces))
+            .collect(),
+        namespaces: declared_namespaces(namespaces),
+    }
+}
+
+/// The `codemode` section: what the `offered` tools (offered to the model, callable by scripts too) resolve to in
+/// scripts when that is not their text, which their declarations do not say; then the names of the `tools` scripts
+/// can call that have no namespace, then every configured namespace, by name, one line each with its description,
+/// and tool declarations as far as `budget` allows (see `codemode_section` of pi-codemode). `None` without any of
+/// them.
 pub fn codemode_section(
     tools: &[Arc<ToolRegistration>],
     namespaces: &[CodemodeNamespace],
     budget: usize,
+    offered: &[Arc<ToolRegistration>],
 ) -> Option<String> {
-    if tools.is_empty() {
-        return None;
-    }
-    let mut groups: Vec<(String, Group<'_>)> = vec![(String::new(), Group { namespace: None, entries: Vec::new() })];
-    for tool in tools {
-        let namespace = namespace_of(tool.name(), namespaces);
-        let key = namespace.map(|namespace| format!("ns:{}", namespace.name)).unwrap_or_default();
-        let index = match groups.iter().position(|(candidate, _)| *candidate == key) {
-            Some(index) => index,
-            None => {
-                groups.push((key, Group { namespace, entries: Vec::new() }));
-                groups.len() - 1
-            }
-        };
-        let section = render_tool_section(tool);
-        let cost = utf16_len(&section).div_ceil(CHARS_PER_TOKEN);
-        groups[index].1.entries.push(Entry { name: tool.name().to_owned(), section, cost });
-    }
-    let mut ordered: Vec<Group<'_>> = groups.into_iter().map(|(_, group)| group).collect();
-    ordered.sort_by(|a, b| match (a.namespace, b.namespace) {
-        (None, _) => std::cmp::Ordering::Less,
-        (_, None) => std::cmp::Ordering::Greater,
-        (Some(a), Some(b)) => locale_compare(&a.name, &b.name),
-    });
-    let shown = select_catalog(&ordered, budget);
-    let mut sections = vec!["Tools scripts can call (`await tools.<name>(args)`):".to_owned()];
-    for Group { namespace, entries } in &ordered {
-        if entries.is_empty() {
-            continue;
-        }
-        let visible: Vec<&Entry> = entries.iter().filter(|entry| shown.contains(&entry.name)).collect();
-        if let Some(namespace) = namespace {
-            let listing = match visible.len() {
-                count if count == entries.len() => "",
-                0 => " (tools not listed)",
-                _ => " (some tools not listed)",
-            };
-            let description = namespace.description.as_deref().map(js_trim).filter(|text| !text.is_empty());
-            let description = description.map(|text| format!("\n{text}")).unwrap_or_default();
-            sections.push(format!("## {}{listing}{description}", namespace.name));
-        } else if visible.len() < entries.len() {
-            sections.push("Some tools are not listed: find them with `searchTools()`.".to_owned());
-        }
-        sections.extend(visible.iter().map(|entry| entry.section.clone()));
-    }
-    Some(sections.join("\n\n"))
+    let schemas: Vec<(String, Value)> = offered
+        .iter()
+        .map(|tool| {
+            let output = tool.structured_output_schema.clone().unwrap_or_else(|| json!({ "type": "string" }));
+            (tool.name().to_owned(), output)
+        })
+        .collect();
+    let line = offered_tools_line(schemas.iter().map(|(name, schema)| (name.as_str(), Some(schema))));
+    let catalog = DiscoveryCatalog {
+        tools: tools.iter().map(|tool| discovery_tool(tool, namespaces)).collect(),
+        namespaces: declared_namespaces(namespaces),
+    };
+    let section = pi_codemode::codemode_section(&catalog, budget, &Default::default());
+    let parts: Vec<String> = line.into_iter().chain(section).collect();
+    (!parts.is_empty()).then(|| parts.join("\n"))
 }

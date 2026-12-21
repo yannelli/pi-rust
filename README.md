@@ -107,6 +107,8 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
 ### Runtime
 
 - Sessions, settings, and RPC can carry the thinking levels `ultra`, `ultracode`, and `persistent` (see Additions). Upstream pi does not read them.
+- Codemode scripts that call `api()` or read `ALL_TOOLS` wait before they start for every MCP server still connecting, as upstream pi 1.9 did. Upstream pi 1.10 lists such servers as connecting namespaces and waits only at the call that needs one. See [Open parity gaps](docs/parity/GAPS.md#deferred-work).
+- Tool search (`tool_search`, `api()`, `searchTools()`) splits Han text into single characters and keeps Thai text without spaces as one word, where upstream uses ICU dictionary segmentation.
 - In print mode (`pi -p`), Ctrl+C stops the run as SIGTERM does: pi aborts the agent, disposes the runtime, and exits with code 130. Before any exit, pi waits up to 15 seconds for a background persistent response to be cancelled on the server. Upstream pi exits on Ctrl+C at once.
 - New Kimi Code OAuth logins use the global `.ai` endpoints.
   - For a mainland China login, set `KIMI_CODE_OAUTH_HOST=https://auth.kimi.com`.

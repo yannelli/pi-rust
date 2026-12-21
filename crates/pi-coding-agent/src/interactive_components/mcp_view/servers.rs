@@ -19,7 +19,7 @@ use crate::agent_session::AgentSession;
 
 /// What each exposure means, in menu order.
 pub const EXPOSURE_DESCRIPTIONS: [(McpExposure, &str); 3] = [
-    (McpExposure::Codemode, "called from codemode scripts, which find them with searchTools()"),
+    (McpExposure::Codemode, "called from codemode scripts, which find them with api()"),
     (McpExposure::Deferred, "not declared until tool_search loads them, then called directly; no codemode needed"),
     (McpExposure::Direct, "declared to the model like built-in tools"),
 ];

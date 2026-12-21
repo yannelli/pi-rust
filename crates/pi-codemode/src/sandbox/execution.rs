@@ -21,6 +21,7 @@ use super::types::{
 use super::worker::{self, CallTarget, Deterministic, HostReply, WorkerMessage, WorkerSetup};
 use crate::identifier::to_codemode_identifier;
 use crate::js::{js_stringify, parse_js_json};
+use crate::names::pending_namespace_of;
 
 /// What a host-controlled run shares between the run and the handle that answers its calls.
 #[derive(Default)]
@@ -74,6 +75,9 @@ pub(crate) struct ExecutionParams {
     pub memory_limit: Option<usize>,
     pub acquire_worker: Option<super::AcquireWorker>,
     pub store: Map<String, Value>,
+    pub pending_namespaces: Vec<String>,
+    /// Runs calls of pending namespaces' tools; unused when `control` is set.
+    pub execute_pending: Option<super::PendingExecute>,
     pub control: Option<Control>,
 }
 
@@ -142,6 +146,8 @@ struct Execution {
     replies: Option<mpsc::Sender<HostReply>>,
     /// Set when the script ended by itself in a host-controlled run.
     during: Option<CodemodeDuring>,
+    pending_namespaces: Vec<String>,
+    execute_pending: Option<super::PendingExecute>,
 }
 
 /// The result of handling one message: `Some` ends the execution.
@@ -178,15 +184,20 @@ impl Execution {
         let token = CancellationToken::new();
         self.pending.insert(id, PendingCall { record, started: Instant::now(), token: token.clone() });
         let function = if is_tool { self.tools.get(&name) } else { self.globals.get(&name) }.cloned();
+        // A tool the script started without, under a pending namespace: the host waits for it.
+        let late = (is_tool && function.is_none() && pending_namespace_of(&name, &self.pending_namespaces).is_some())
+            .then(|| self.execute_pending.clone())
+            .flatten();
         Ok(Box::pin(async move {
-            let Some(function) = function else {
-                return (id, Err(format!("Unknown {} \"{name}\"", if is_tool { "tool" } else { "global" })));
-            };
             let args = match args.map(|json| parse_js_json(&json)).transpose() {
                 Ok(args) => args,
                 Err(error) => return (id, Err(error.to_string())),
             };
-            (id, (function.execute)(args, token).await)
+            match (function, late) {
+                (Some(function), _) => (id, (function.execute)(args, token).await),
+                (None, Some(late)) => (id, (late.0)(name, args, token).await),
+                (None, None) => (id, Err(format!("Unknown {} \"{name}\"", if is_tool { "tool" } else { "global" }))),
+            }
         }))
     }
 
@@ -346,6 +357,8 @@ pub(crate) async fn run(params: ExecutionParams) -> CodemodeResult {
         pending: HashMap::new(),
         replies: Some(replies),
         during: None,
+        pending_namespaces: params.pending_namespaces.clone(),
+        execute_pending: params.execute_pending,
     };
     let (mode, control) = match params.control {
         Some(Control { mode, callbacks, deliveries }) => (Some(mode), Some((callbacks, deliveries))),
@@ -357,6 +370,7 @@ pub(crate) async fn run(params: ExecutionParams) -> CodemodeResult {
         tools_json: params.tools_json.to_string(),
         globals_json: params.globals_json.to_string(),
         store_json: Value::Object(store_json).to_string(),
+        pending_json: Value::from(params.pending_namespaces).to_string(),
         memory_limit: params.memory_limit,
         interrupt: interrupt.clone(),
         deterministic: mode,

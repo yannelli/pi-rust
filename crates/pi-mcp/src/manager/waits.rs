@@ -60,10 +60,17 @@ impl McpManager {
 
     /// The `mcp_servers` system prompt section as the servers are now.
     pub fn servers_section(&self) -> Option<String> {
+        self.servers_section_without(&std::collections::HashSet::new())
+    }
+
+    /// The `mcp_servers` section without the servers whose namespaces (`mcp__<server>`) are in `listed`: the
+    /// `codemode` section lists those, with the same summary.
+    pub fn servers_section_without(&self, listed: &std::collections::HashSet<String>) -> Option<String> {
         let state = self.inner.lock();
         let listings: Vec<McpServerListing> = state
             .servers
             .iter()
+            .filter(|server| !listed.contains(&crate::config::mcp_namespace(&server.entry.name)))
             .map(|server| McpServerListing {
                 entry: server.entry.clone(),
                 instructions: server

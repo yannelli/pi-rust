@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::agent_session::harness::{Harness, Options, harness_with};
 use crate::agent_session::mcp_fake::TINY_PNG;
-use crate::agent_session::tool_support::{declared_description, tool_result};
+use crate::agent_session::tool_support::{declared_description, prompt_section, tool_result};
 
 pub struct TestTool {
     name: &'static str,
@@ -169,25 +169,26 @@ async fn presents_callable_tools_per_codemode_mode() {
     let session = &h.session;
     let description = |name: &str| declared_description(session, name).unwrap_or_default();
 
-    // on: declared tools say how scripts call them and are not listed again in codemode.
-    session.set_active_tools_by_name(&names(&["read", "echo", "codemode"]));
-    assert!(description("echo").contains("Codemode: `tools.echo(args)` resolves to"));
-    assert!(!description("echo").contains("codemode tool declaration:"));
-    assert!(!description("codemode").contains("### `echo`"));
+    // on: declared tools that resolve to a value say how scripts call them; text tools say nothing, and the
+    // codemode section does not list them again.
+    session.set_active_tools_by_name(&names(&["read", "echo", "stats", "codemode"]));
+    assert!(description("stats").contains("Codemode: `tools.stats(args)` resolves to"));
+    assert_eq!(description("echo"), "Echo text back.\n\nSecond paragraph.");
+    assert!(description("codemode").starts_with(pi_codemode::CODEMODE_DESCRIPTION));
     h.provider.push(FauxResponse::text("ok"));
     session.prompt("on", Vec::new()).await.unwrap();
     let request = h.requests().pop().unwrap();
     let mut declared: Vec<&str> = request.tools.iter().map(|tool| tool.name.as_str()).collect();
     declared.sort();
-    assert_eq!(declared, ["codemode", "echo", "read"]);
-    assert!(request.system_prompt.unwrap().contains("\n- read: "));
+    assert_eq!(declared, ["codemode", "echo", "read", "stats"]);
+    let prompt = request.system_prompt.unwrap();
+    assert!(prompt.contains("\n- read: "));
+    assert!(!prompt.contains("<codemode>"), "{prompt}");
 
     // only: codemode lists echo, which stays active but is left out of requests.
     h.settings.apply_overrides(json!({ "codemode": { "mode": "only" } }));
     session.set_active_tools_by_name(&names(&["read", "echo", "codemode"]));
-    assert!(!description("echo").contains("Codemode: `tools.echo"));
-    assert!(description("codemode").contains("### `echo`"));
-    assert!(!description("codemode").contains("### `stats`"));
+    assert!(!description("stats").contains("Codemode: `tools.stats"));
     h.provider.push(FauxResponse::text("ok"));
     session.prompt("only", Vec::new()).await.unwrap();
     let request = h.requests().pop().unwrap();
@@ -198,8 +199,13 @@ async fn presents_callable_tools_per_codemode_mode() {
     assert!(!prompt.contains("\n- read: "));
     assert!(prompt.contains("\n- codemode: "));
     assert!(!session.system_prompt().contains("\n- read: "));
-    assert!(!prompt.contains("Use read to examine files"));
-    assert!(description("codemode").contains("- Use read to examine files instead of cat or sed."));
+    // The codemode section lists the hidden tools with their declarations and guidelines.
+    let section = prompt_section(session, "codemode").unwrap();
+    assert!(section.contains("### `echo`") && section.contains("### `read`"), "{section}");
+    assert!(!section.contains("### `stats`"));
+    assert!(section.contains("- Use read to examine files instead of cat or sed."));
+    // Only there: the prompt rules leave hidden tools out.
+    assert_eq!(prompt.matches("Use read to examine files").count(), 1);
 
     // Without codemode, tools keep their plain descriptions.
     session.set_active_tools_by_name(&names(&["echo"]));
@@ -259,7 +265,6 @@ async fn shows_guidelines_of_tools_outside_the_inline_budget_through_describe_to
     let h = codemode_harness(&["codemode"], test_tools(), Options::default()).await;
     h.settings.apply_overrides(json!({ "codemode": { "mode": "only", "inlineBudget": 0 } }));
     h.session.set_active_tools_by_name(&names(&["read", "codemode"]));
-    assert!(!declared_description(&h.session, "codemode").unwrap().contains("### `read`"));
     let result = run(&h, r#"text(await describeTool("read"))"#).await;
     assert!(output(&result).contains("- Use read to examine files instead of cat or sed."));
 }

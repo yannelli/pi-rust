@@ -14,8 +14,8 @@ use tokio_util::sync::CancellationToken;
 use crate::agent_session::harness::wait_until;
 use crate::agent_session::mcp_fake::FakeOptions;
 use crate::agent_session::tool_support::{
-    SetupOptions, declared_description, declared_tool_names, last_line, result_text, servers_section, setup,
-    tool_result,
+    SetupOptions, declared_description, declared_tool_names, last_line, prompt_section, result_text, servers_section,
+    setup, tool_result,
 };
 
 fn instructions(text: &str) -> FakeOptions {
@@ -52,7 +52,9 @@ return { docs, same: aliases.every((alias) => JSON.stringify(alias) === JSON.str
             "instructions": "Always search before reading.",
             "tools": ["mcp__docs__search", "mcp__docs__fail", "mcp__docs__shot"] }, "same": true })
     );
-    assert!(servers_section(session).unwrap().contains("- mcp__docs (codemode): Search the product docs"));
+    // The codemode section lists the connected server with its configured description rather than its instructions.
+    assert!(prompt_section(session, "codemode").unwrap().contains("- mcp__docs: Search the product docs"));
+    assert_eq!(servers_section(session), None);
 }
 
 #[tokio::test]
@@ -247,12 +249,16 @@ async fn lists_a_server_before_it_connects_and_appends_its_summary_with_the_next
             _ => None,
         })
         .collect();
+    // The first request lists the server by name; once connected, the codemode section lists it with its summary,
+    // as an appended patch.
     assert_eq!(systems.len(), 2);
-    let section = |system: &pi_ai::SystemMessage| system.sections.as_ref().unwrap()["mcp_servers"].clone();
-    assert!(section(systems[0].1).as_str().unwrap().contains("- mcp__docs (codemode)\n"));
+    let first = systems[0].1.sections.as_ref().unwrap();
+    assert!(first["mcp_servers"].as_str().unwrap().contains("- mcp__docs (codemode)\n"));
+    assert!(!first.contains_key("codemode"));
     let patch = systems[1].1.sections.as_ref().unwrap();
-    assert_eq!(patch.keys().collect::<Vec<_>>(), ["mcp_servers"]);
-    assert!(section(systems[1].1).as_str().unwrap().contains("- mcp__docs (codemode): Slow docs."));
+    assert_eq!(patch.keys().collect::<Vec<_>>(), ["codemode", "mcp_servers"]);
+    assert_eq!(patch["mcp_servers"], Value::Null);
+    assert!(patch["codemode"].as_str().unwrap().contains("\n- mcp__docs: Slow docs.\n"), "{patch:?}");
     let first_assistant = messages.iter().position(|message| matches!(message, Message::Assistant(_))).unwrap();
     assert!(systems[1].0 > first_assistant);
 }

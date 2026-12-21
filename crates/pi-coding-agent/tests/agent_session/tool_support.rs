@@ -117,10 +117,15 @@ pub fn last_line(result: &ToolResultMessage) -> String {
 
 /// The `mcp_servers` section as the model has it now.
 pub fn servers_section(session: &AgentSession) -> Option<String> {
+    prompt_section(session, "mcp_servers")
+}
+
+/// The latest text of system prompt section `name`; `None` when it was never set or was removed.
+pub fn prompt_section(session: &AgentSession, name: &str) -> Option<String> {
     let mut section = None;
     for message in session.messages() {
         if let Message::System(system) = message
-            && let Some(value) = system.sections.as_ref().and_then(|sections| sections.get("mcp_servers"))
+            && let Some(value) = system.sections.as_ref().and_then(|sections| sections.get(name))
         {
             section = value.as_str().map(str::to_string);
         }

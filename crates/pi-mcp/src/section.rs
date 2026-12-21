@@ -64,9 +64,22 @@ fn truncate(text: &str, max: usize) -> String {
 
 /// First line of the configured description, or of the server instructions.
 fn server_summary(server: &McpServerListing) -> String {
-    let description = server.entry.config.description.as_deref().map(str::trim).filter(|text| !text.is_empty());
-    let text = description.or(server.instructions.as_deref()).unwrap_or_default();
+    mcp_server_summary(server.entry.config.description.as_deref(), server.instructions.as_deref())
+}
+
+/// A server's one-line summary for the system prompt (upstream `mcpServerSummary`): the first line of the
+/// configured `description`, else of the server's instructions.
+pub fn mcp_server_summary(description: Option<&str>, instructions: Option<&str>) -> String {
+    let description = description.map(str::trim).filter(|text| !text.is_empty());
+    let text = description.or(instructions).unwrap_or_default();
     text.split('\n').next().unwrap_or_default().trim().to_string()
+}
+
+/// [`mcp_server_summary`] cut to the characters the section allows a server description, as the `codemode`
+/// section lists a connected server's namespace.
+pub fn mcp_namespace_description(description: Option<&str>, instructions: Option<&str>) -> Option<String> {
+    let summary = truncate(&mcp_server_summary(description, instructions), MAX_SERVER_DESCRIPTION_CHARS);
+    (!summary.is_empty()).then_some(summary)
 }
 
 /// The section, or `None` without such servers. The intro explains only the ways the listed servers use.
@@ -104,7 +117,7 @@ pub fn render_servers_section(servers: &[McpServerListing]) -> Option<String> {
             return Vec::new();
         }
         let plural = if count == 1 { "" } else { "s" };
-        vec![format!("- … {count} more server{plural}; find their tools with searchTools()")]
+        vec![format!("- … {count} more server{plural}; find their tools with api()")]
     };
     // Characters of the intro, the first `kept` server lines without descriptions, and the omission line.
     let size = |kept: usize| {
@@ -182,9 +195,8 @@ mod tests {
         assert!(js_len(&section) <= MAX_SERVERS_SECTION_CHARS);
         let lines: Vec<&str> = section.split('\n').collect();
         let last = lines.last().unwrap();
-        let count = last
-            .strip_prefix("- … ")
-            .and_then(|rest| rest.strip_suffix(" more servers; find their tools with searchTools()"));
+        let count =
+            last.strip_prefix("- … ").and_then(|rest| rest.strip_suffix(" more servers; find their tools with api()"));
         let omitted: usize = count.unwrap().parse().unwrap();
         assert_eq!(lines.len() - 2 + omitted, 200);
     }
