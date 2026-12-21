@@ -7,7 +7,8 @@ use async_trait::async_trait;
 
 use super::shell::{SessionEnvironmentFn, ShellSpawnHook, ShellTool, ShellToolConfig};
 use super::shell_process::{
-    LocalShellOperations, ShellExecError, ShellExecOptions, ShellOperations, powershell_shell_config,
+    LocalShellOperations, ShellExecError, ShellExecOptions, ShellOperations, cache_shell_config,
+    powershell_shell_config,
 };
 
 /// Makes PowerShell write UTF-8, so output decodes the same as other shells.
@@ -53,7 +54,7 @@ pub struct LocalPowerShellOperations {
 
 impl Default for LocalPowerShellOperations {
     fn default() -> Self {
-        Self { inner: LocalShellOperations::new("PowerShell", powershell_shell_config) }
+        Self { inner: LocalShellOperations::new("PowerShell", cache_shell_config(powershell_shell_config)) }
     }
 }
 

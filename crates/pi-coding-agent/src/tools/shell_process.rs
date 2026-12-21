@@ -99,8 +99,39 @@ impl LocalShellOperations {
 
     /// Bash, or the `shellPath` setting when given (upstream `createLocalBashOperations`).
     pub fn bash(shell_path: Option<PathBuf>) -> Self {
-        Self::new("bash", move || bash_shell_config(shell_path.as_deref()))
+        Self::new("bash", cache_shell_config(move || bash_shell_config(shell_path.as_deref())))
     }
+}
+
+/// On Windows, keep the shell `resolve` found while its file exists and look it up again only once
+/// it is gone; elsewhere call `resolve` every time (upstream `cacheShellConfig`). A Windows bash lookup
+/// may run `git var GIT_SHELL_PATH` (~150 ms). A failed lookup is not kept.
+pub(crate) fn cache_shell_config(
+    resolve: impl Fn() -> anyhow::Result<ShellConfig> + Send + Sync + 'static,
+) -> Box<dyn Fn() -> anyhow::Result<ShellConfig> + Send + Sync> {
+    use crate::platform::shell::{ShellLookup, ShellPlatform, SystemShellLookup};
+    let exists = |path: &Path| SystemShellLookup.exists(&path.to_string_lossy());
+    cache_shell_config_on(ShellPlatform::current(), exists, resolve)
+}
+
+fn cache_shell_config_on(
+    platform: crate::platform::shell::ShellPlatform,
+    exists: impl Fn(&Path) -> bool + Send + Sync + 'static,
+    resolve: impl Fn() -> anyhow::Result<ShellConfig> + Send + Sync + 'static,
+) -> Box<dyn Fn() -> anyhow::Result<ShellConfig> + Send + Sync> {
+    if platform != crate::platform::shell::ShellPlatform::Windows {
+        return Box::new(resolve);
+    }
+    let cached: std::sync::Mutex<Option<ShellConfig>> = std::sync::Mutex::default();
+    Box::new(move || {
+        let mut cached = cached.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(config) = cached.as_ref().filter(|config| exists(&config.shell)) {
+            return Ok(config.clone());
+        }
+        let config = resolve()?;
+        *cached = Some(config.clone());
+        Ok(config)
+    })
 }
 
 pub(crate) fn resolve_timeout(timeout: Option<f64>) -> anyhow::Result<Option<Duration>> {
@@ -303,6 +334,50 @@ mod tests {
         let wsl = Platform { shell: "bash.exe".into(), args: vec!["-s".into()], command_transport: Transport::Stdin };
         let config = ShellConfig::from(wsl);
         assert_eq!((config.shell, config.transport), (PathBuf::from("bash.exe"), CommandTransport::Stdin));
+    }
+
+    #[test]
+    fn windows_keeps_the_shell_found_while_its_file_exists() {
+        use crate::platform::shell::ShellPlatform;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let lookups = Arc::new(AtomicUsize::new(0));
+        let (present, fail) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
+        let cached = |platform| {
+            let (lookups, present, fail) = (lookups.clone(), present.clone(), fail.clone());
+            cache_shell_config_on(
+                platform,
+                move |_: &Path| present.load(Ordering::SeqCst),
+                move || {
+                    lookups.fetch_add(1, Ordering::SeqCst);
+                    if fail.load(Ordering::SeqCst) {
+                        bail!("No bash shell found");
+                    }
+                    let shell = PathBuf::from(r"D:\Git\bin\bash.exe");
+                    Ok(ShellConfig { shell, args: vec!["-c".into()], transport: CommandTransport::Argv })
+                },
+            )
+        };
+        let windows = cached(ShellPlatform::Windows);
+        for _ in 0..3 {
+            windows().unwrap();
+        }
+        assert_eq!(lookups.load(Ordering::SeqCst), 1);
+        present.store(false, Ordering::SeqCst);
+        windows().unwrap();
+        assert_eq!(lookups.load(Ordering::SeqCst), 2);
+        fail.store(true, Ordering::SeqCst);
+        assert!(windows().is_err());
+        assert!(windows().is_err());
+        assert_eq!(lookups.load(Ordering::SeqCst), 4, "a failed lookup is not kept");
+
+        lookups.store(0, Ordering::SeqCst);
+        fail.store(false, Ordering::SeqCst);
+        present.store(true, Ordering::SeqCst);
+        let unix = cached(ShellPlatform::Unix);
+        for _ in 0..3 {
+            unix().unwrap();
+        }
+        assert_eq!(lookups.load(Ordering::SeqCst), 3);
     }
 
     #[test]
