@@ -56,6 +56,8 @@ pub const UNSUPPORTED_APIS: &[&str] = &[
 
 /// Supported behavior that differs from Node.
 pub const DIFFERENCES: &[&str] = &[
+    "require() of an ES module that is linked but did not run yet, while a module it imports runs, throws \
+     ERR_REQUIRE_CYCLE_MODULE (Node runs it)",
     "Intl.ListFormat: only English (en, en-US) list patterns and locale matching are supported",
     "child_process: when the embedder sets an output sink, stdio 'inherit' sends a child's stdout and \
      stderr to the sink instead of the real terminal and gives its stdin no input (with the default \

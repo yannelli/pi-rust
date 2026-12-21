@@ -62,9 +62,9 @@ icu_segmenter = { version = "2.1", default-features = false, features = ["compil
 # - A module that fails to load leaves no pointer to it in the modules that import it, and they
 #   load again on the next import. A module graph that is still loading fails to evaluate.
 # - A module read from bytecode loads its imports as one compiled from source does, and its
-#   template objects are frozen. Writing bytecode fails when memory runs out.
+#   template objects are frozen. Bytecode keeps the local names of exports, which tell whether
+#   two `export *` name one binding. Writing bytecode fails when memory runs out.
 # build.rs also watches the C sources, and passes the Android clang target to bindgen
-# (DelSkayn/rquickjs#834). Remove when a release of rquickjs-sys has all of these.
 # (DelSkayn/rquickjs#834). Remove when a release of rquickjs-sys has all of these.
 [patch.crates-io]
 rquickjs-sys = { path = "vendor/rquickjs-sys" }
