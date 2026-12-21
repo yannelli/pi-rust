@@ -2,6 +2,17 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.74] - 2026-12-21
+
+### Changed
+
+- **pi-js:** transpile extension modules on worker threads ([cd88902](https://github.com/yannelli/pi-rust/commit/cd88902ef4c5d9c3618eec9704fa22af107ecddd))
+
+### Fixed
+
+- **js:** resolve a "#" imports target as a package name ([1f5e368](https://github.com/yannelli/pi-rust/commit/1f5e368a37a4da307ee9c5d2a2135760a19a3017))
+- **extensions:** load extensions once when the project needs a trust decision ([3467d4c](https://github.com/yannelli/pi-rust/commit/3467d4c5782a4d83a9c6b76ac9a9eeb1b518a397))
+
 ## [0.12.73] - 2026-12-20
 
 ### Added
