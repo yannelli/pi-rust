@@ -84,8 +84,60 @@ fn find_on_path(name: &str) -> Option<String> {
         .map(|path| path.to_string_lossy().into_owned())
 }
 
-/// The shell for string commands: `custom` when given, else Git Bash or `bash.exe` on `PATH` on Windows, and
-/// `/bin/bash`, `bash` on `PATH`, or `sh` elsewhere.
+/// Git for Windows reports its POSIX shell as `<root>\usr\bin\sh.exe`.
+const GIT_FOR_WINDOWS_SHELL_SUFFIX: &str = "\\usr\\bin\\sh.exe";
+
+/// `<root>\bin\bash.exe` for a `git var GIT_SHELL_PATH` of `<root>\usr\bin\sh.exe`. That launcher sets up
+/// `MSYSTEM` and `PATH` for `usr\bin\bash.exe`.
+fn git_bash_of_git_shell(git_shell: &str) -> Option<String> {
+    let git_shell = win32_normalize(git_shell);
+    let root_len = git_shell.len().checked_sub(GIT_FOR_WINDOWS_SHELL_SUFFIX.len())?;
+    if !git_shell.as_bytes()[root_len..].eq_ignore_ascii_case(GIT_FOR_WINDOWS_SHELL_SUFFIX.as_bytes()) {
+        return None;
+    }
+    Some(win32_normalize(&format!("{}\\bin\\bash.exe", &git_shell[..root_len])))
+}
+
+/// Git Bash of the Git for Windows installation whose `git.exe` is on `PATH`, wherever it is installed
+/// (`git var GIT_SHELL_PATH`, Git 2.47+).
+fn find_git_bash_of_git_on_path() -> Option<String> {
+    let git = find_on_path("git.exe")?;
+    let mut command = std::process::Command::new(git);
+    command
+        .args(["var", "GIT_SHELL_PATH"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command.spawn().ok()?;
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() < std::time::Duration::from_secs(5) => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    let mut stdout = String::new();
+    std::io::Read::read_to_string(&mut child.stdout.take()?, &mut stdout).ok()?;
+    if !status.success() {
+        return None;
+    }
+    git_bash_of_git_shell(stdout.trim()).filter(|bash| Path::new(bash).exists())
+}
+
+/// The shell for string commands: `custom` when given, else Git Bash under Program Files, Git Bash of `git.exe`
+/// on `PATH`, or `bash.exe` on `PATH` on Windows, and `/bin/bash`, `bash` on `PATH`, or `sh` elsewhere.
 pub(crate) fn shell_config(custom: Option<&str>) -> Result<ShellConfig, ExecutionError> {
     if let Some(custom) = custom.filter(|custom| !custom.is_empty()) {
         if Path::new(custom).exists() {
@@ -106,12 +158,16 @@ pub(crate) fn shell_config(custom: Option<&str>) -> Result<ShellConfig, Executio
         if let Some(found) = candidates.iter().find(|candidate| Path::new(candidate).exists()) {
             return Ok(bash_shell_config(found.clone()));
         }
+        // Before the generic lookup, which usually finds the WSL launcher in System32 first.
+        if let Some(found) = find_git_bash_of_git_on_path() {
+            return Ok(bash_shell_config(found));
+        }
         if let Some(found) = find_on_path("bash.exe") {
             return Ok(bash_shell_config(found));
         }
         let searched: Vec<String> = candidates.iter().map(|path| format!("  {path}")).collect();
         let message = format!(
-            "No bash shell found. Options:\n  1. Install Git for Windows: https://git-scm.com/download/win\n  2. Add your bash to PATH (Cygwin, MSYS2, etc.)\n  3. Configure an explicit shellPath\n\nSearched Git Bash in:\n{}",
+            "No bash shell found. Options:\n  1. Install Git for Windows: https://git-scm.com/download/win\n  2. Add your bash to PATH (Cygwin, MSYS2, etc.)\n  3. Configure an explicit shellPath\n\nSearched Git Bash in:\n{}\n  the Git for Windows installation of git.exe on PATH",
             searched.join("\n")
         );
         return Err(ExecutionError::new(ExecutionErrorCode::ShellUnavailable, message));
@@ -197,6 +253,20 @@ mod tests {
         ];
         for (path, root, expected) in cases {
             assert_eq!(is_legacy_wsl_bash_path(path, root), expected, "{path} with SystemRoot={root:?}");
+        }
+    }
+
+    #[test]
+    fn git_bash_is_the_launcher_of_the_reported_git_for_windows_root() {
+        let cases = [
+            ("C:/Portable/PortableGit/usr/bin/sh.exe", Some("C:\\Portable\\PortableGit\\bin\\bash.exe")),
+            ("G:\\Programmi Aggiuntivi\\Git\\USR\\BIN\\SH.EXE", Some("G:\\Programmi Aggiuntivi\\Git\\bin\\bash.exe")),
+            ("D:/Tools/sh.exe", None),
+            ("sh.exe", None),
+            ("", None),
+        ];
+        for (git_shell, expected) in cases {
+            assert_eq!(git_bash_of_git_shell(git_shell).as_deref(), expected, "{git_shell}");
         }
     }
 

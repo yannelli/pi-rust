@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use super::*;
@@ -6,6 +7,9 @@ use super::*;
 struct FakeLookup {
     files: HashSet<String>,
     vars: HashMap<String, String>,
+    /// What `git var GIT_SHELL_PATH` prints, or `None` when it fails.
+    git_shell: Option<String>,
+    git_calls: RefCell<Vec<String>>,
 }
 
 impl FakeLookup {
@@ -13,7 +17,13 @@ impl FakeLookup {
         Self {
             files: files.iter().map(|file| file.to_string()).collect(),
             vars: vars.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect(),
+            ..Self::default()
         }
+    }
+
+    fn with_git_shell(mut self, git_shell: &str) -> Self {
+        self.git_shell = Some(git_shell.to_string());
+        self
     }
 }
 
@@ -24,6 +34,11 @@ impl ShellLookup for FakeLookup {
 
     fn var(&self, name: &str) -> Option<String> {
         self.vars.get(name).cloned()
+    }
+
+    fn git_shell_path(&self, git: &str) -> Option<String> {
+        self.git_calls.borrow_mut().push(git.to_string());
+        self.git_shell.clone()
     }
 }
 
@@ -100,7 +115,67 @@ fn windows_reports_searched_locations_when_bash_is_missing() {
     let lookup = FakeLookup::new(&[], &[("ProgramFiles", r"C:\Program Files"), ("PATH", r"C:\Windows")]);
     let error = windows(&lookup, None).unwrap_err();
     assert!(error.starts_with("No bash shell found. Options:\n  1. Install Git for Windows"), "{error}");
-    assert!(error.ends_with("Searched Git Bash in:\n  C:\\Program Files\\Git\\bin\\bash.exe"), "{error}");
+    let searched = "Searched Git Bash in:\n  C:\\Program Files\\Git\\bin\\bash.exe\n  the Git for Windows installation of git.exe on PATH";
+    assert!(error.ends_with(searched), "{error}");
+}
+
+const WSL_BASH: &str = r"C:\Windows\System32\bash.exe";
+
+/// Git for Windows outside Program Files, its `cmd` directory and the WSL launcher on `PATH`.
+fn git_outside_program_files(root: &str, extra_files: &[&str]) -> FakeLookup {
+    let git = format!(r"{root}\cmd\git.exe");
+    let mut files = vec![git.as_str(), WSL_BASH];
+    files.extend_from_slice(extra_files);
+    let path = format!(r"C:\Windows\System32;{root}\cmd");
+    FakeLookup::new(
+        &files,
+        &[
+            ("ProgramFiles", r"C:\Program Files"),
+            ("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+            ("SystemRoot", r"C:\Windows"),
+            ("Path", &path),
+        ],
+    )
+}
+
+// #428: PortableGit has only `cmd\git.exe` on PATH; its Git Bash wins over the WSL launcher.
+#[test]
+fn windows_finds_git_bash_of_git_on_path() {
+    for (root, git_shell) in [
+        (r"C:\Portable\PortableGit", "C:/Portable/PortableGit/usr/bin/sh.exe"),
+        (r"G:\Programmi Aggiuntivi\Git", r"G:\Programmi Aggiuntivi\Git\USR\BIN\SH.EXE"),
+    ] {
+        let bash = format!(r"{root}\bin\bash.exe");
+        let lookup = git_outside_program_files(root, &[&bash]).with_git_shell(git_shell);
+        let config = windows(&lookup, None).unwrap();
+        assert_eq!((config.shell.as_str(), config.command_transport), (bash.as_str(), CommandTransport::Argv));
+        assert_eq!(*lookup.git_calls.borrow(), [format!(r"{root}\cmd\git.exe")]);
+    }
+}
+
+#[test]
+fn windows_keeps_program_files_git_bash_first_without_running_git() {
+    let program_files_bash = r"C:\Program Files\Git\bin\bash.exe";
+    let lookup = git_outside_program_files(r"D:\Git", &[program_files_bash, r"D:\Git\bin\bash.exe"])
+        .with_git_shell("D:/Git/usr/bin/sh.exe");
+    assert_eq!(windows(&lookup, None).unwrap().shell, program_files_bash);
+    assert!(lookup.git_calls.borrow().is_empty());
+}
+
+#[test]
+fn windows_skips_git_without_a_git_bash_launcher() {
+    let cases = [
+        ("git before 2.47 has no GIT_SHELL_PATH", None),
+        ("a shell outside the Git for Windows layout", Some("D:/Tools/sh.exe")),
+        ("a root without bin\\bash.exe", Some("D:/Other/usr/bin/sh.exe")),
+        ("a path shorter than the suffix", Some("sh.exe")),
+    ];
+    for (case, git_shell) in cases {
+        let mut lookup = git_outside_program_files(r"D:\Git", &[r"D:\Git\bin\bash.exe"]);
+        lookup.git_shell = git_shell.map(str::to_string);
+        let config = windows(&lookup, None).unwrap();
+        assert_eq!((config.shell.as_str(), config.command_transport), (WSL_BASH, CommandTransport::Stdin), "{case}");
+    }
 }
 
 #[test]
