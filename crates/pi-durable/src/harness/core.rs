@@ -12,6 +12,7 @@ use super::registry::{RegistryReader, RegistrySnapshot};
 use super::settings::{Settings, SettingsSource, resolve_settings};
 use super::telemetry::DurableTelemetry;
 use super::types::{Agent, AgentState, Wake};
+use super::usage::ProviderSessions;
 use crate::env::SharedEnv;
 use crate::errors::{DurableError, DurableResult};
 use crate::ids::ConversationId;
@@ -185,6 +186,7 @@ pub(crate) struct HarnessCore {
     /// `HarnessOptions::read_only`: open loads live tasks as committed, `running` ones included, and the scheduler
     /// never commits, runs anything, or asks for a wakeup.
     pub read_only: bool,
+    pub provider_sessions: Arc<ProviderSessions>,
 }
 
 impl HarnessCore {

@@ -1,9 +1,11 @@
 //! Port of upstream `test/harness-lifecycle.test.ts`. This file holds the helpers and the open and close cases;
-//! `sealed.rs` holds operations after close begins, and `paused.rs` paused scheduling and registry changes.
+//! `sealed.rs` holds operations after close begins, `paused.rs` paused scheduling and registry changes, and
+//! `provider_resources.rs` the provider session cleanup at close.
 
 use crate::support;
 
 mod paused;
+mod provider_resources;
 mod sealed;
 
 use std::future::Future;
