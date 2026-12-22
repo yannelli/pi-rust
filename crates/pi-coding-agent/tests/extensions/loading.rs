@@ -426,6 +426,39 @@ async fn an_extension_that_fails_to_load_does_not_decide_project_trust() {
     assert!(pass.expect("a pass").decision().is_none(), "the second claim of a server name fails the extension");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_name_that_shares_a_namespace_fails_the_extension() {
+    let root = tempfile::tempdir().unwrap();
+    let agent_dir = root.path().join("agent");
+    std::fs::create_dir_all(&agent_dir).unwrap();
+    let entries: Vec<LoadEntry> = [("a", "my-server"), ("b", "my_server")]
+        .into_iter()
+        .map(|(name, server)| {
+            let path = root.path().join(format!("{name}.ts"));
+            let source = format!(
+                "export default function (pi) {{\n\tpi.registerMcpServer(\"{server}\", {{ command: \"{name}\" }});\n}}\n"
+            );
+            std::fs::write(&path, source).unwrap();
+            LoadEntry::file(path)
+        })
+        .collect();
+    let services = create_agent_session_services(CreateServicesOptions::new(root.path(), &agent_dir)).await;
+    let options = LoadOptions { entries: Some(entries.clone()), ..LoadOptions::default() };
+    let loaded = load_extensions(&services, &options).await;
+    let runner = loaded.runner.clone().expect("runner");
+    assert_eq!(runner.extension_paths(), [entries[0].path.clone()], "b.ts fails to load");
+    let errors: Vec<&str> = loaded.diagnostics.iter().map(|diagnostic| diagnostic.message.as_str()).collect();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("MCP server \"my_server\" conflicts with registered server \"my-server\"")),
+        "{errors:?}"
+    );
+    let servers: Vec<String> = runner.mcp_registry().list().into_iter().map(|server| server.name).collect();
+    assert_eq!(servers, ["my-server"]);
+    runner.shutdown();
+}
+
 /// A cwd whose `.pi/settings.json` needs a trust decision, and a user extension whose
 /// `project_trust` handler logs `trust` and returns `answer`; with `project_extension`, the
 /// project also has an extension. Every factory logs its name.
