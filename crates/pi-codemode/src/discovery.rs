@@ -1119,27 +1119,6 @@ pub(crate) fn spread_args(args: Option<Value>) -> Vec<Value> {
     }
 }
 
-/// The discovery globals of a script over the catalog `build` makes, built on the first call so scripts that look
-/// nothing up do not pay for it.
-pub(crate) fn discovery_globals(
-    build: impl Fn() -> DiscoveryCatalog + Send + Sync + 'static,
-) -> Vec<crate::sandbox::SandboxFunction> {
-    let catalog = std::sync::Arc::new(std::sync::OnceLock::new());
-    let build = std::sync::Arc::new(build);
-    DISCOVERY_GLOBALS
-        .iter()
-        .map(|name| {
-            let (catalog, build) = (catalog.clone(), build.clone());
-            crate::sandbox::SandboxFunction::new(*name, move |args, _| {
-                let catalog = catalog.get_or_init(|| build());
-                let result = discover(catalog, name, &spread_args(args));
-                async move { result }
-            })
-            .with_spread()
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

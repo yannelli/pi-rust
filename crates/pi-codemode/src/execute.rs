@@ -17,8 +17,7 @@ use crate::calls::{
     truncate_text,
 };
 use crate::declarations::render_tool_sample;
-use crate::description::{codemode_callable_tools, discovery_catalog, to_codemode_declaration};
-use crate::discovery::discovery_globals;
+use crate::description::{codemode_callable_tools, to_codemode_declaration};
 use crate::host::{CodemodeHost, CodemodeToolInfo, NestedToolOutcome};
 use crate::js::js_to_fixed;
 use crate::loadout::CodemodeToolOptions;
@@ -26,8 +25,10 @@ use crate::models::{ModelTotals, model_globals};
 use crate::output::{
     DEFAULT_MAX_OUTPUT_TOKENS, format_error, format_output, join_text_runs, save_images, truncate_output, value_text,
 };
+use crate::pending::{ScriptPending, discovery_globals};
 use crate::sandbox::{
-    AcquireWorker, CodemodeSandbox, CodemodeSuccess, ExecuteOptions, SandboxFunction, SandboxOptions, Timeout,
+    AcquireWorker, CodemodeSandbox, CodemodeSuccess, ExecuteOptions, PendingExecute, SandboxFunction, SandboxOptions,
+    Timeout,
 };
 use crate::source::{CodemodeSourceError, parse_codemode_source};
 use crate::store::CodemodeStoreEntryData;
@@ -231,46 +232,83 @@ fn to_script_value(tool: &CodemodeToolInfo, outcome: &NestedToolOutcome) -> Resu
     Ok(Some(Value::String(text)))
 }
 
-fn sandbox_tool(
+/// A row of the script's calls and when it started showing as running.
+pub(crate) struct NestedRow {
+    index: usize,
+    started: Instant,
+}
+
+/// The rows of the script's nested calls: one starts running, then runs its tool or fails before the tool ran.
+pub(crate) struct NestedRows {
     host: Arc<dyn CodemodeHost>,
-    tool: CodemodeToolInfo,
-    sample: String,
     parent_id: Arc<str>,
     log: Arc<CallLog>,
-) -> SandboxFunction {
+}
+
+impl NestedRows {
+    pub fn start(&self, name: &str, args: Option<&Value>) -> NestedRow {
+        let index = self.log.push(CodemodeNestedCall {
+            id: format!("{}/?", self.parent_id),
+            name: name.to_string(),
+            args: preview_args(args),
+            status: CodemodeNestedCallStatus::Running,
+            duration_ms: None,
+            error: None,
+            cost: None,
+        });
+        NestedRow { index, started: Instant::now() }
+    }
+
+    pub async fn run(
+        &self,
+        row: NestedRow,
+        tool: &CodemodeToolInfo,
+        args: Option<Value>,
+        cancel: CancellationToken,
+    ) -> Result<Option<Value>, String> {
+        let outcome =
+            self.host.execute_tool(&self.parent_id, &tool.name, args.unwrap_or(Value::Null), cancel.clone()).await;
+        self.log.update(row.index, |call| {
+            call.name = tool.name.clone();
+            call.id = outcome.tool_call_id.clone();
+            call.duration_ms = Some(row.started.elapsed().as_secs_f64() * 1000.0);
+            if outcome.is_error {
+                call.status = if cancel.is_cancelled() {
+                    CodemodeNestedCallStatus::Cancelled
+                } else {
+                    CodemodeNestedCallStatus::Error
+                };
+                let text = text_of(&outcome.content);
+                let text = if text.is_empty() { format!("Tool \"{}\" failed", tool.name) } else { text };
+                call.error = Some(truncate_text(&text, ERROR_PREVIEW_CHARS));
+            } else {
+                call.status = CodemodeNestedCallStatus::Ok;
+            }
+        });
+        to_script_value(tool, &outcome)
+    }
+
+    pub fn fail(&self, row: NestedRow, error: &str, cancel: &CancellationToken) {
+        self.log.update(row.index, |call| {
+            call.duration_ms = Some(row.started.elapsed().as_secs_f64() * 1000.0);
+            call.status = if cancel.is_cancelled() {
+                CodemodeNestedCallStatus::Cancelled
+            } else {
+                CodemodeNestedCallStatus::Error
+            };
+            call.error = Some(truncate_text(error, ERROR_PREVIEW_CHARS));
+        });
+    }
+}
+
+fn sandbox_tool(rows: Arc<NestedRows>, tool: CodemodeToolInfo, sample: String) -> SandboxFunction {
     let name = tool.name.clone();
     let tool = Arc::new(tool);
     SandboxFunction::new(name, move |args, cancel| {
-        let (host, tool, parent_id, log) = (host.clone(), tool.clone(), parent_id.clone(), log.clone());
+        let (rows, tool) = (rows.clone(), tool.clone());
         async move {
-            let row = log.push(CodemodeNestedCall {
-                id: format!("{parent_id}/?"),
-                name: tool.name.clone(),
-                args: preview_args(args.as_ref()),
-                status: CodemodeNestedCallStatus::Running,
-                duration_ms: None,
-                error: None,
-                cost: None,
-            });
-            let started = Instant::now();
-            let outcome = host.execute_tool(&parent_id, &tool.name, args.unwrap_or(Value::Null), cancel.clone()).await;
-            log.update(row, |call| {
-                call.id = outcome.tool_call_id.clone();
-                call.duration_ms = Some(started.elapsed().as_secs_f64() * 1000.0);
-                if outcome.is_error {
-                    call.status = if cancel.is_cancelled() {
-                        CodemodeNestedCallStatus::Cancelled
-                    } else {
-                        CodemodeNestedCallStatus::Error
-                    };
-                    let text = text_of(&outcome.content);
-                    let text = if text.is_empty() { format!("Tool \"{}\" failed", tool.name) } else { text };
-                    call.error = Some(truncate_text(&text, ERROR_PREVIEW_CHARS));
-                } else {
-                    call.status = CodemodeNestedCallStatus::Ok;
-                }
-            });
-            to_script_value(&tool, &outcome)
+            let row = rows.start(&tool.name, args.as_ref());
+            rows.run(row, &tool, args, cancel).await
         }
     })
     .with_description(sample)
@@ -316,16 +354,16 @@ pub async fn execute_codemode(
             })
             .collect(),
     );
-    let parent_id: Arc<str> = Arc::from(tool_call_id);
+    let rows = Arc::new(NestedRows { host: host.clone(), parent_id: Arc::from(tool_call_id), log: log.clone() });
     let tools = callable
         .iter()
         .map(|tool| {
             let sample = samples.get(&tool.name).cloned().unwrap_or_default();
-            sandbox_tool(host.clone(), tool.clone(), sample, parent_id.clone(), log.clone())
+            sandbox_tool(rows.clone(), tool.clone(), sample)
         })
         .collect();
-    let catalog_tools = callable.clone();
-    let mut globals = discovery_globals(move || discovery_catalog(&catalog_tools));
+    let pending = Arc::new(ScriptPending::new(host.clone()));
+    let mut globals = discovery_globals(callable.clone(), pending.clone());
     if options.models && host.models().is_some() {
         globals.extend(model_globals(host.clone(), tool_call_id, &options.docs_path, log.clone(), totals.clone()));
     }
@@ -353,7 +391,16 @@ pub async fn execute_codemode(
     let result = sandbox
         .execute(
             &parsed.code,
-            ExecuteOptions { cancel: Some(cancel), timeout: None, store, ..ExecuteOptions::default() },
+            ExecuteOptions {
+                cancel: Some(cancel),
+                timeout: None,
+                store,
+                pending_namespaces: pending.names.clone(),
+                execute_pending: Some(PendingExecute::new(move |name, args, cancel| {
+                    let (pending, rows) = (pending.clone(), rows.clone());
+                    async move { pending.execute(&rows, name, args, cancel).await }
+                })),
+            },
         )
         .await
         .map_err(|error| CodemodeSourceError(error.0))?;

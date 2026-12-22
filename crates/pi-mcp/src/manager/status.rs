@@ -26,7 +26,7 @@ pub struct McpServerStatus {
     pub message: Option<String>,
 }
 
-fn first_line(text: &str) -> &str {
+pub(super) fn first_line(text: &str) -> &str {
     text.split('\n').next().unwrap_or_default()
 }
 

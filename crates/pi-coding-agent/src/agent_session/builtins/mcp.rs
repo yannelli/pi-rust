@@ -1,6 +1,8 @@
 //! The built-in MCP support of a session (upstream `extensions/mcp/index.ts`): servers from
 //! `mcp.json` (the project file only when the project is trusted) connect in the background, their
-//! tools register with the session, and codemode or `tool_search` is activated to reach them.
+//! tools register with the session, and codemode or `tool_search` is activated to reach them. A
+//! server with tools not declared to the model is a pending namespace while it connects without
+//! tools registered, so codemode scripts can call its tools before they are there.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

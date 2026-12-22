@@ -67,7 +67,7 @@ impl McpManager {
         }
         // The challenge that asked for this sign-in (for example for more scope) is answered.
         connection.clear_challenge();
-        connection.reconnect().await.err().map(|error| format!("Signed in, but {error}"))
+        self.inner.reconnect_pending(&connection).await.err().map(|error| format!("Signed in, but {error}"))
     }
 
     /// Delete the stored credentials and disconnect. Returns whether credentials were stored.
@@ -95,7 +95,7 @@ impl McpManager {
             };
         }
         let (sender, receiver) = tokio::sync::oneshot::channel();
-        {
+        let (id, ready) = {
             let mut state = self.inner.lock();
             let Some(server) = state.servers.iter_mut().find(|server| server.entry.name == name) else {
                 return Some(format!("No MCP server named \"{name}\"."));
@@ -115,8 +115,10 @@ impl McpManager {
             }
             .boxed()
             .shared();
-            server.ready = Some(ready);
-        }
+            server.ready = Some(ready.clone());
+            (server.id, ready)
+        };
+        self.inner.declare_pending_reconnect(id, ready);
         match receiver.await {
             Ok(Ok(())) => None,
             Ok(Err(error)) => Some(error.to_string()),
@@ -138,6 +140,7 @@ impl McpManager {
             };
             if !enabled {
                 server.attempt = None;
+                server.pending = None;
                 let (connection, ready) = (server.connection.take(), server.ready.clone());
                 if let Some(connection) = connection {
                     // A reconnect may still be closing its old client; closing the connection alone
@@ -208,7 +211,7 @@ impl McpManager {
             state.tokens_at_sign_in = unchanged;
             changed.into_iter().map(|(connection, _)| connection).collect()
         };
-        futures::future::join_all(signed_in.iter().map(|connection| connection.reconnect())).await;
+        futures::future::join_all(signed_in.iter().map(|connection| self.inner.reconnect_pending(connection))).await;
     }
 
     /// Set or clear the message shown with a server, like the result of a failed action.

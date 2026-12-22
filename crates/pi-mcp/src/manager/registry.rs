@@ -11,12 +11,12 @@ use tokio_util::sync::CancellationToken;
 
 use super::lazy::ConnectOnCall;
 use super::{CODEMODE_TOOL_NAME, Inner, McpManager, NotifyLevel, TOOL_SEARCH_TOOL_NAME};
-use crate::config::{McpExposure, McpLifecycle, get_mcp_tool_exposure, mcp_namespace};
+use crate::config::{McpExposure, McpLifecycle, McpServerEntry, get_mcp_tool_exposure, mcp_namespace};
 use crate::naming::create_mcp_tool_name;
 use crate::output::McpToolOutput;
 use crate::resources::{McpResourceServer, McpResourceTool, ResourceServersFn, create_mcp_resource_tools};
 use crate::runtime::{McpServerConnection, ServerState};
-use crate::section::configured_exposures;
+use crate::section::{configured_exposures, mcp_namespace_description};
 use crate::tool_cache::write_cached_tools;
 use crate::tools::{CallerFn, McpTool, McpToolCaller, McpToolOptions, ToolAnnotations, ToolExposure, ToolNamespace};
 use crate::types::Tool;
@@ -110,6 +110,23 @@ impl Registry {
     /// The server owning a tool name.
     pub(super) fn owner(&self, name: &str) -> Option<String> {
         self.owners.get(name).and_then(|owner| owner.split('\0').next()).map(str::to_string)
+    }
+
+    /// The names of the tools the server offers now.
+    pub(super) fn server_tools(&self, server: &str) -> Option<&[String]> {
+        self.server_tools.get(server).map(Vec::as_slice)
+    }
+}
+
+/// The namespace of a server's tools. Its summary comes from the config's description or the server's
+/// instructions, known once it connected.
+pub(super) fn server_namespace(entry: &McpServerEntry, instructions: Option<String>) -> ToolNamespace {
+    ToolNamespace {
+        name: mcp_namespace(&entry.name),
+        // `describeNamespace("docs")` finds `mcp__docs`.
+        aliases: vec![entry.name.clone()],
+        description: mcp_namespace_description(entry.config.description.as_deref(), instructions.as_deref()),
+        instructions,
     }
 }
 
@@ -210,6 +227,7 @@ impl Inner {
         let (offered, instructions) = (connection.tools(), connection.instructions());
         let _ = write_cached_tools(&self.options.agent_dir, connection.entry(), &offered, instructions.as_deref());
         self.register_offered(connection.name(), offered, instructions, connection.timeout());
+        self.tools_arrived(connection.name());
     }
 
     /// Register the tools a server offers, from its connection or its tool cache.
@@ -224,16 +242,7 @@ impl Inner {
         {
             let mut state = self.lock();
             let Some(entry) = state.named(&server).map(|current| current.entry.clone()) else { return };
-            // The `codemode` section lists the namespace with this summary once the server is connected.
-            let description =
-                crate::section::mcp_namespace_description(entry.config.description.as_deref(), instructions.as_deref());
-            let namespace = ToolNamespace {
-                name: mcp_namespace(&server),
-                // `describeNamespace("docs")` finds `mcp__docs`.
-                aliases: vec![server.clone()],
-                description,
-                instructions,
-            };
+            let namespace = server_namespace(&entry, instructions);
             let registry = &mut state.registry;
             let previous = registry.server_tools.remove(&server).unwrap_or_default();
             let mut current: Vec<String> = Vec::new();

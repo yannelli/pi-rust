@@ -1,6 +1,6 @@
 //! `lazy` servers: at startup they register the tools of their tool cache, and they connect when
-//! one of their tools is called, when `tool_search` or a codemode script needs a server without a
-//! tool cache, or when the user connects them.
+//! one of their tools is called, when `tool_search` needs a server without a tool cache, when a
+//! codemode script waits for such a server's pending namespace, or when the user connects them.
 
 use std::sync::{Arc, Weak};
 

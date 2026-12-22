@@ -9,6 +9,7 @@ mod declarations;
 mod deterministic;
 mod discovery;
 mod loadout;
+mod pending;
 mod sandbox;
 mod sandbox_limits;
 mod source;

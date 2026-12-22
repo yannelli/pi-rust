@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::store::CodemodeStoreEntryData;
 
-pub use pi_agent::{ToolExposure, ToolNamespace};
+pub use pi_agent::{PendingNamespace, PendingReady, PendingSettle, ToolExposure, ToolNamespace};
 
 /// A tool as scripts and listings see it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -101,6 +101,12 @@ pub trait CodemodeModels: Send + Sync {
 pub trait CodemodeHost: Send + Sync {
     /// Tools scripts may call. A tool named `codemode` is left out.
     fn tools(&self) -> Vec<CodemodeToolInfo>;
+
+    /// Namespaces whose tools are still coming. A script may call their tools before they are registered, and
+    /// its lookups that name one wait for it. Default: none.
+    fn pending_namespaces(&self) -> Vec<PendingNamespace> {
+        Vec::new()
+    }
 
     /// Run a tool through the session's tool pipeline (validation, hooks, permission checks).
     /// Failures, including unknown tools and blocked calls, come back with `is_error`.

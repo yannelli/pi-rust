@@ -90,9 +90,10 @@ impl ToolNamespace {
     }
 }
 
-/// For tools that reach other tools (such as `codemode`, which calls them, and `tool_search`, which
-/// loads them): which tools a call may reach. Extensions that register tools late, such as MCP
-/// servers that are still connecting, use it to finish registering those tools before the call runs.
+/// For tools that reach other tools (such as `tool_search`, which loads them): which tools a call may
+/// reach. Extensions that register tools late, such as MCP servers that are still connecting, use it
+/// to finish registering those tools before the call runs. `codemode` reaches no words: its scripts'
+/// calls wait for the tools of pending namespaces ([`PendingNamespace`](crate::PendingNamespace)).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ToolReach {
     /// Every tool.

@@ -7,6 +7,7 @@ pub mod described;
 pub mod hooks;
 pub mod loop_runtime;
 pub mod nested;
+pub mod pending_namespace;
 pub mod proxy;
 pub mod registry;
 mod tool_execution;
@@ -31,6 +32,7 @@ pub use nested::{
     ExecuteToolOptions, NESTED_CALL_LIMITS, NestedCallLimits, NestedCallRecorder, NestedCallSummary,
     NestedToolCallHost, NestedToolCallRunner, ToolContext, combine_usage,
 };
+pub use pending_namespace::{PendingNamespace, PendingReady, PendingSettle};
 pub use proxy::{ProxyAssistantMessageEvent, ProxyStreamOptions, proxy_stream_fn, stream_proxy};
 pub use registry::{ActivationFilter, RefreshOptions, ToolInfo, ToolRegistry};
 pub use tool_execution::{RunToolCallOptions, run_tool_call};

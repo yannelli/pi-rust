@@ -1,6 +1,7 @@
 //! Waiting for servers: the first prompt waits for servers with `direct` tools; tools that reach
-//! other tools (codemode scripts, `tool_search`) and the resource tools wait for the servers they need
-//! when they run, and connect the `lazy` servers among them whose tools are not known yet.
+//! other tools (`tool_search`) and the resource tools wait for the servers they need when they run,
+//! and connect the `lazy` servers among them whose tools are not known yet. Codemode scripts wait
+//! at their calls instead, for servers that are pending namespaces (`pending`).
 
 use pi_agent::ToolReach;
 use tokio_util::sync::CancellationToken;

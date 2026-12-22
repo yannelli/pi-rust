@@ -25,6 +25,7 @@ mod ops_sdk_settings;
 mod ops_sdk_storage;
 mod ops_session;
 mod ops_ui;
+mod pending_namespaces;
 mod provider;
 mod provider_hooks;
 pub mod registry;

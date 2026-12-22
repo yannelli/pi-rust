@@ -110,6 +110,8 @@ pub struct ExtensionRunner {
     pub(crate) data: Mutex<HashMap<u64, DataFn>>,
     pub(crate) nested: Mutex<HashMap<String, ToolContext>>,
     pub(crate) mcp: McpServerRegistry,
+    /// Namespaces extensions declared with `pi.registerPendingNamespace()`.
+    pub(crate) pending_namespaces: super::pending_namespaces::DeclaredNamespaces,
     model_runtime: Arc<ModelRuntime>,
     /// The runtime of the session an SDK child host serves, set before it binds models.
     selected_runtime: OnceLock<Arc<ModelRuntime>>,
@@ -233,6 +235,7 @@ impl ExtensionRunner {
                 data: Mutex::default(),
                 nested: Mutex::default(),
                 mcp: McpServerRegistry::new(),
+                pending_namespaces: Default::default(),
                 model_runtime,
                 selected_runtime: OnceLock::new(),
                 providers: Mutex::default(),
