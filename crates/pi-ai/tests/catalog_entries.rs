@@ -3,7 +3,7 @@
 //! and `classifier-models` tests).
 
 use pi_ai::Model;
-use pi_ai::ThinkingLevel::{High, Low, Max, Medium, Minimal, Persistent, Ultra, Xhigh};
+use pi_ai::ThinkingLevel::{High, Low, Max, Medium, Minimal, Persistent, Ultra, Ultracode, Xhigh};
 use pi_ai::models::builtin_models;
 use pi_ai::simple_options::supported_thinking_levels;
 use serde_json::json;
@@ -203,6 +203,23 @@ fn claude_fable_5_2_uses_per_message_effort_like_fable_5_1() {
     assert_eq!(fallbacks, [&json!("claude-opus-5")]);
     let openrouter = find("openrouter", "anthropic/claude-fable-5.2", "chat");
     assert_eq!(openrouter.compat.as_ref().unwrap()["supportsMidConvoEffort"], json!(true));
+}
+
+#[test]
+fn claude_opus_and_sonnet_5_6_have_always_on_managed_effort_levels_and_official_pricing() {
+    for (id, price) in [("claude-opus-5-6", (4.0, 20.0, 0.2, 5.0)), ("claude-sonnet-5-6", (2.0, 10.0, 0.1, 2.5))] {
+        let model = find("anthropic", id, "chat");
+        let cost = &model.cost;
+        assert_eq!((cost.input, cost.output, cost.cache_read, cost.cache_write), price, "{id}");
+        assert_eq!((model.context_window, model.max_tokens), (1_000_000, 128_000), "{id}");
+        let compat = model.compat.as_ref().unwrap();
+        let flags = ["forceAdaptiveThinking", "supportsMidConvoEffort", "supportsMidConvoSystemMessages"];
+        for flag in flags.into_iter().chain(["supportsMidConvoToolChanges"]) {
+            assert_eq!(compat[flag], json!(true), "{id} {flag}");
+        }
+        assert_eq!(compat["supportsTemperature"], json!(false), "{id}");
+        assert_eq!(supported_thinking_levels(model), [Low, Medium, High, Xhigh, Max, Ultracode], "{id}");
+    }
 }
 
 #[test]
