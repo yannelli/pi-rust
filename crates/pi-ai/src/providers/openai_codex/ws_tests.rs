@@ -453,6 +453,32 @@ async fn cached_sockets_respect_the_age_limit_and_the_account() {
 }
 
 #[tokio::test]
+async fn session_cleanup_closes_the_cached_socket_of_that_session_only() {
+    let server = Server::start(Arc::new(|_, _| Action::Reply(completed("resp_1"))), false).await;
+    let model = codex_model(&server.base_url);
+    let run = |session: &'static str| {
+        let options = options(&mock_token("acc"), Transport::WebsocketCached, Some(session));
+        OpenAICodexResponses.stream(&model, &context(), options).result(&model)
+    };
+    run("cleaned-session").await;
+    run("kept-session").await;
+    crate::session_resources::cleanup_session_resources(Some("cleaned-session"));
+    for _ in 0..100 {
+        if server.seen(|seen| seen.closes) == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(server.seen(|seen| (seen.connections, seen.closes)), (2, 1));
+    run("kept-session").await;
+    assert_eq!(server.seen(|seen| seen.connections), 2);
+    run("cleaned-session").await;
+    assert_eq!(server.seen(|seen| seen.connections), 3);
+    close_websocket_sessions(Some("cleaned-session"));
+    close_websocket_sessions(Some("kept-session"));
+}
+
+#[tokio::test]
 async fn one_shot_sockets_close_and_aborts_release_the_session() {
     let server = Server::start(Arc::new(|_, _| Action::Reply(completed("resp_1"))), false).await;
     let model = codex_model(&server.base_url);
