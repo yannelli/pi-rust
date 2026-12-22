@@ -125,8 +125,9 @@ pub(super) fn convert_tools(
         let mut input_schema = if strict {
             parameters.as_object().cloned().unwrap_or_default()
         } else {
-            // Keep the targets of local references in properties when projecting the schema.
-            ["$defs", "definitions"]
+            // Keep the targets of local references and whether extra arguments are allowed. Anthropic rejects
+            // root anyOf/oneOf/allOf.
+            ["additionalProperties", "$defs", "definitions"]
                 .into_iter()
                 .filter_map(|key| parameters.get(key).map(|value| (key.to_owned(), value.clone())))
                 .collect::<Map<_, _>>()
