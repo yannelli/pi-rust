@@ -434,6 +434,21 @@ async fn non_strict_tools_keep_any_root_additional_properties() {
 }
 
 #[tokio::test]
+async fn non_strict_tools_keep_the_declared_dialect_and_tuple_items() {
+    let schema = json!({
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {"pair": {
+            "type": "array", "items": [{"type": "string"}, {"type": "string"}], "minItems": 2, "maxItems": 2
+        }},
+        "required": ["pair"]
+    });
+    let tool = first_tool(Tool::new("lookup", "Look up a value", schema.clone())).await;
+    assert!(tool.get("strict").is_none());
+    assert_eq!(tool["input_schema"], schema);
+}
+
+#[tokio::test]
 async fn copilot_models_use_bearer_auth_and_dynamic_headers() {
     let mut copilot = test_model(API, "github-copilot", UNREACHABLE);
     copilot.headers.insert("X-Initiator".into(), "model".into());

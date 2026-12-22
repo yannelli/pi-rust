@@ -125,9 +125,9 @@ pub(super) fn convert_tools(
         let mut input_schema = if strict {
             parameters.as_object().cloned().unwrap_or_default()
         } else {
-            // Keep the targets of local references and whether extra arguments are allowed. Anthropic rejects
-            // root anyOf/oneOf/allOf.
-            ["additionalProperties", "$defs", "definitions"]
+            // Keep the dialect (Draft 7 tuple items need it), the targets of local references and whether extra
+            // arguments are allowed. Anthropic rejects root anyOf/oneOf/allOf.
+            ["$schema", "additionalProperties", "$defs", "definitions"]
                 .into_iter()
                 .filter_map(|key| parameters.get(key).map(|value| (key.to_owned(), value.clone())))
                 .collect::<Map<_, _>>()
