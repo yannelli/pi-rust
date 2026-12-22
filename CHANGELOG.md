@@ -2,6 +2,20 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.0] - 2026-12-22
+
+### Breaking Changes
+
+- **codemode:** look up APIs with api() and list tools in a codemode prompt section ([a0b30f7](https://github.com/yannelli/pi-rust/commit/a0b30f7312ab359fd6798e6ad398628ae0f49815))
+
+### Added
+
+- **coding-agent:** extension tools answer direct calls with directCallError ([c845d63](https://github.com/yannelli/pi-rust/commit/c845d637922e275e4bc842c5db582c06df65567e))
+
+### Fixed
+
+- **codemode:** wait for MCP servers that scripts name with dots or any case ([902fc0f](https://github.com/yannelli/pi-rust/commit/902fc0f7decf667094fad50aa032e93db8155a82))
+
 ## [0.12.79] - 2026-12-22
 
 ### Fixed
