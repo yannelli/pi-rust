@@ -13,7 +13,7 @@ Extensions run on pi-js, an embedded QuickJS runtime with Node 22 built-in modul
 | APIs that throw `ERR_PI_UNSUPPORTED` | `UNSUPPORTED_APIS` in `crates/pi-js/src/unsupported.rs` |
 | APIs that work but are different from Node | `DIFFERENCES` in the same file |
 | Tests | `crates/pi-js/tests/node_*.rs` |
-| The QuickJS engine, patched for top-level await, bytecode modules, and Android bindgen (see `[patch.crates-io]` in `Cargo.toml`) | `vendor/rquickjs-sys` |
+| The QuickJS engine, patched for top-level await, bytecode modules, `require` of ES modules, and Android bindgen (see `[patch.crates-io]` in `Cargo.toml`) | `vendor/rquickjs-sys` |
 | Compiling modules ahead of an import | `crates/pi-js/src/modules/prefetch.rs`, `compile.rs` |
 
 ## Compiling ahead of an import

@@ -1285,6 +1285,9 @@ JS_EXTERN JSAtom JS_GetScriptOrModuleName(JSContext *ctx, int n_stack_levels);
 /* only exported for os.Worker() */
 JS_EXTERN JSValue JS_LoadModule(JSContext *ctx, const char *basename,
                                 const char *filename);
+/* require() of an ES module: its namespace, or an exception */
+JS_EXTERN JSValue JS_RequireModule(JSContext *ctx, const char *basename,
+                                   const char *filename);
 
 /* C function definition */
 typedef enum JSCFunctionEnum {  /* XXX: should rename for namespace isolation */

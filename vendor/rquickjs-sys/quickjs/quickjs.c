@@ -1050,6 +1050,8 @@ struct JSModuleDef {
     bool resolved;
     bool resolving; /* the requested modules are being loaded */
     bool func_created;
+    /* js_module_graph_is_async() + 1 once linked: its imports stay */
+    int8_t graph_async;
     uint64_t visit; /* temp use during js_check_module_graph() */
     JSModuleStatus status : 8;
     /* temp use during js_module_link() & js_module_evaluate() */
@@ -31360,6 +31362,20 @@ static void js_unresolve_module(JSContext *ctx, JSModuleDef *m)
     } while (changed);
 }
 
+static void js_throw_module_error(JSContext *ctx, const char *code,
+                                  const char *message);
+
+/* An import of a module that is being evaluated fails before the next
+   import loads, as in Node */
+static int js_check_import_running(JSContext *ctx, JSModuleDef *m)
+{
+    if (m->status != JS_MODULE_STATUS_EVALUATING)
+        return 0;
+    js_throw_module_error(ctx, "ERR_MODULE_STILL_LOADING",
+                          "cannot import a module that is still loading");
+    return -1;
+}
+
 static int js_resolve_module(JSContext *ctx, JSModuleDef *m)
 {
     int i;
@@ -31382,6 +31398,8 @@ static int js_resolve_module(JSContext *ctx, JSModuleDef *m)
                                                   rme->module_name,
                                                   rme->attributes);
         if (!m1)
+            goto fail;
+        if (js_check_import_running(ctx, m1) < 0)
             goto fail;
         rme->module = m1;
         /* already done in js_host_resolve_imported_module() except if
@@ -31440,6 +31458,88 @@ static int js_check_module_graph(JSContext *ctx, JSModuleDef *m,
     js_throw_module_error(ctx, "ERR_MODULE_STILL_LOADING",
                           "cannot import a module that is still loading");
     return -1;
+}
+
+/* For require(): fail when `m` is still being loaded or evaluated, or when a
+   module that require() loads imports one that is. As in Node, a module
+   that was linked before may import modules that are still being evaluated:
+   it is evaluated now and they count as evaluated. */
+static int js_check_require_graph(JSContext *ctx, JSModuleDef *m,
+                                  uint64_t visit, bool from_new)
+{
+    bool is_new;
+    int i;
+
+    if (js_check_stack_overflow(ctx->rt, 0)) {
+        JS_ThrowStackOverflow(ctx);
+        return -1;
+    }
+    /* before the visit test: whether it fails depends on the importer */
+    if (m->status == JS_MODULE_STATUS_EVALUATING) {
+        if (from_new)
+            goto fail;
+        return 0;
+    }
+    if (m->visit == visit || m->status == JS_MODULE_STATUS_EVALUATED ||
+        m->status == JS_MODULE_STATUS_EVALUATING_ASYNC)
+        return 0;
+    m->visit = visit;
+    if (m->resolving)
+        goto fail;
+    /* linking reaches the imports of modules that are not linked yet */
+    is_new = m->status != JS_MODULE_STATUS_LINKED;
+    for(i = 0; i < m->req_module_entries_count; i++) {
+        JSModuleDef *m1 = m->req_module_entries[i].module;
+        if (!m1)
+            goto fail;
+        if (js_check_require_graph(ctx, m1, visit, is_new))
+            return -1;
+    }
+    return 0;
+ fail:
+    js_throw_module_error(ctx, "ERR_MODULE_STILL_LOADING",
+                          "cannot import a module that is still loading");
+    return -1;
+}
+
+/* 1 when `m` or a module it imports, directly or not, has top-level await,
+   0 when none has, -1 on exception */
+static int js_module_graph_is_async(JSContext *ctx, JSModuleDef *m,
+                                    uint64_t visit)
+{
+    int i, ret;
+
+    if (js_check_stack_overflow(ctx->rt, 0)) {
+        JS_ThrowStackOverflow(ctx);
+        return -1;
+    }
+    if (m->visit == visit)
+        return 0;
+    m->visit = visit;
+    if (m->has_tla)
+        return 1;
+    for(i = 0; i < m->req_module_entries_count; i++) {
+        JSModuleDef *m1 = m->req_module_entries[i].module;
+        if (m1) {
+            ret = js_module_graph_is_async(ctx, m1, visit);
+            if (ret)
+                return ret;
+        }
+    }
+    return 0;
+}
+
+/* js_module_graph_is_async() of `m`, kept once `m` is linked */
+static int js_require_graph_is_async(JSContext *ctx, JSModuleDef *m)
+{
+    int ret;
+
+    if (m->graph_async)
+        return m->graph_async - 1;
+    ret = js_module_graph_is_async(ctx, m, ++ctx->module_visit);
+    if (ret >= 0 && m->status >= JS_MODULE_STATUS_LINKED)
+        m->graph_async = ret + 1;
+    return ret;
 }
 
 static JSVarRef *js_create_module_var(JSContext *ctx, bool is_lexical)
@@ -31969,7 +32069,7 @@ static void JS_LoadModuleInternal(JSContext *ctx, const char *basename,
 }
 
 /* The caller of JS_LoadModule() may run jobs until the promise settles, as
-   require() of an ES module does while its importer is evaluated. Settle
+   module.register() does while its importer is evaluated. Settle
    it now when the evaluation is done, so that no other job runs early,
    and with the namespace itself, also when that exports `then`. Jobs must
    not finish an async module while a module that waits for it is still
@@ -32028,6 +32128,73 @@ JSValue JS_LoadModule(JSContext *ctx, const char *basename,
     JS_FreeValue(ctx, resolving_funcs[0]);
     JS_FreeValue(ctx, resolving_funcs[1]);
     return promise;
+}
+
+static JSValue js_evaluate_module(JSContext *ctx, JSModuleDef *m);
+
+/* require() of an ES module, as in Node: load, link, and evaluate it now,
+   and return its namespace, also when that exports `then`. No job runs.
+   Fails with ERR_REQUIRE_ASYNC_MODULE when the module or one it imports has
+   top-level await, and with ERR_MODULE_STILL_LOADING as
+   js_check_require_graph() tells. */
+JSValue JS_RequireModule(JSContext *ctx, const char *basename,
+                         const char *filename)
+{
+    JSModuleDef *m;
+    JSValue module, promise, ret;
+    bool is_linked;
+    int is_async;
+
+    m = js_host_resolve_imported_module(ctx, basename, filename, JS_UNDEFINED);
+    if (!m)
+        return JS_EXCEPTION;
+    /* keep the module while its graph runs */
+    module = JS_NewModuleValue(ctx, m);
+    ret = JS_EXCEPTION;
+    if (js_resolve_module(ctx, m) < 0)
+        goto done;
+    /* As in Node, top-level await fails first in a module that was linked
+       before, and a cycle first in one that require() loads. */
+    is_linked = m->status >= JS_MODULE_STATUS_LINKED;
+    if (is_linked) {
+        is_async = js_require_graph_is_async(ctx, m);
+        if (is_async)
+            goto async;
+    }
+    if (js_check_require_graph(ctx, m, ++ctx->module_visit, true) < 0 ||
+        js_create_module_function(ctx, m) < 0 ||
+        js_link_module(ctx, m) < 0)
+        goto done;
+    if (!is_linked) {
+        is_async = js_require_graph_is_async(ctx, m);
+        if (is_async)
+            goto async;
+    }
+    promise = js_evaluate_module(ctx, m);
+    if (JS_IsException(promise))
+        goto done;
+    JS_PromiseMarkAsHandled(ctx, promise);
+    switch(JS_PromiseState(ctx, promise)) {
+    case JS_PROMISE_FULFILLED:
+        ret = JS_GetModuleNamespace(ctx, m);
+        break;
+    case JS_PROMISE_REJECTED:
+        ret = JS_Throw(ctx, JS_PromiseResult(ctx, promise));
+        break;
+    default:
+        JS_FreeValue(ctx, promise);
+        is_async = 1;
+        goto async;
+    }
+    JS_FreeValue(ctx, promise);
+    goto done;
+ async:
+    if (is_async > 0)
+        js_throw_module_error(ctx, "ERR_REQUIRE_ASYNC_MODULE",
+                              "require() cannot load a module with top-level await");
+ done:
+    JS_FreeValue(ctx, module);
+    return ret;
 }
 
 static JSValue js_dynamic_import_job(JSContext *ctx,
@@ -40129,7 +40296,7 @@ static JSValue JS_ReadModule(BCReaderState *s)
             *pm = js_host_resolve_imported_module_atom(s->ctx, m->module_name,
                                                        rme->module_name,
                                                        rme->attributes);
-            if (!*pm)
+            if (!*pm || js_check_import_running(ctx, *pm) < 0)
                 goto fail;
             /* a module that failed to load before loads its requests again */
             if (js_resolve_module(ctx, *pm) < 0)

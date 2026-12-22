@@ -307,27 +307,26 @@ async fn require_of_an_es_module_that_is_loading_or_running_throws() {
         ("far.mjs", "import code from './far.cjs';\nimport { z } from './z.mjs';\nexport const result = [code, z];\n"),
         ("far.cjs", &probe.replace("TARGET", "'./between.mjs'")),
         ("between.mjs", "import { result } from './far.mjs';\nexport const between = () => result;\n"),
-        // Required while it runs: itself, and through another module. Node runs `second.mjs`, which is
-        // linked but did not run; see DIFFERENCES in `unsupported.rs`.
+        // Required while it runs: itself, and by a module that `require` loads.
         (
             "running.mjs",
             &format!("{attempt}export const z = 2;\nexport const result = [attempt('./running.mjs'), z];\n"),
         ),
         ("start.mjs", &format!("{attempt}export const z = 2;\nexport const result = [attempt('./back.mjs'), z];\n")),
         ("back.mjs", "import { z } from './start.mjs';\nexport const back = () => z;\n"),
+        // The cycle fails before a later import of the module loads.
         (
-            "top.mjs",
-            "import { code } from './first.mjs';\nimport { z } from './second.mjs';\nexport const top = 1;\nexport const result = [code, z];\n",
+            "ordered.mjs",
+            &format!("{attempt}export const z = 2;\nexport const result = [attempt('./ordered-back.mjs'), z];\n"),
         ),
-        ("first.mjs", &format!("{attempt}export const code = attempt('./second.mjs');\n")),
-        ("second.mjs", "import * as top from './top.mjs';\nexport const z = 2;\nexport const later = () => top;\n"),
+        ("ordered-back.mjs", "import { z } from './ordered.mjs';\nimport './missing.mjs';\nexport const back = z;\n"),
         ("z.mjs", "export const z = 2;\n"),
     ];
     for (name, source) in files {
         write(&root, name, source);
     }
     let (runtime, capture) = runtime(&root);
-    for name in ["loading.mjs", "far.mjs", "running.mjs", "start.mjs", "top.mjs"] {
+    for name in ["loading.mjs", "far.mjs", "running.mjs", "start.mjs", "ordered.mjs"] {
         let module = runtime.import(root.join(name).display().to_string()).await.unwrap();
         assert_eq!(module.get("result").await.unwrap().into_json(), json!(["ERR_REQUIRE_CYCLE_MODULE", 2]), "{name}");
     }
@@ -337,6 +336,144 @@ async fn require_of_an_es_module_that_is_loading_or_running_throws() {
     }
     runtime.idle().await.unwrap();
     assert!(capture.uncaught.lock().unwrap().is_empty(), "{:?}", capture.uncaught.lock().unwrap());
+}
+
+#[tokio::test]
+async fn require_of_a_linked_module_runs_it_while_its_imports_run() {
+    let (_dir, root) = tempdir();
+    let attempt = "const attempt = (file) => { try { return Object.keys(require(file)); } catch (error) { return error.code ?? error.message; } };\n";
+    let first = |name: &str, target: &str| {
+        (format!("{name}-first.mjs"), format!("{attempt}export const code = attempt('./{target}');\n"))
+    };
+    let top = |name: &str| {
+        let source = format!(
+            "import {{ code }} from './{name}-first.mjs';\nimport {{ s }} from './{name}-second.mjs';\nexport const top = 1;\nexport const result = [code, s];\n"
+        );
+        (format!("{name}.mjs"), source)
+    };
+    let back = "import * as top from './NAME.mjs';\nexport const s = 2;\nexport const later = () => top;\n";
+    let mut files = vec![
+        // `second.mjs` was linked with `top.mjs`, which is still running, and imports it.
+        top("direct"),
+        first("direct", "direct-second.mjs"),
+        ("direct-second.mjs".into(), back.replace("NAME", "direct")),
+        // The same through a third module.
+        top("far"),
+        first("far", "far-second.mjs"),
+        (
+            "far-second.mjs".into(),
+            "import { t } from './far-third.mjs';\nexport const s = 2;\nexport const third = () => t;\n".into(),
+        ),
+        (
+            "far-third.mjs".into(),
+            "import * as top from './far.mjs';\nexport const t = 3;\nexport const later = () => top;\n".into(),
+        ),
+        // A module that `require` loads may import such a linked module.
+        top("fresh"),
+        first("fresh", "fresh-new.mjs"),
+        ("fresh-new.mjs".into(), "import { s } from './fresh-second.mjs';\nexport const fresh = s;\n".into()),
+        ("fresh-second.mjs".into(), back.replace("NAME", "fresh")),
+        // What the module throws reaches `require` and the import of `top.mjs`.
+        top("throws"),
+        first("throws", "throws-second.mjs"),
+        (
+            "throws-second.mjs".into(),
+            "import * as top from './throws.mjs';\nthrow new Error('second failed');\nexport const s = 2;\n".into(),
+        ),
+    ];
+    files.sort();
+    for (name, source) in &files {
+        write(&root, name, source);
+    }
+    let (runtime, capture) = runtime(&root);
+    let expected = [
+        ("direct.mjs", json!([["later", "s"], 2])),
+        ("far.mjs", json!([["s", "third"], 2])),
+        ("fresh.mjs", json!([["fresh"], 2])),
+    ];
+    for (name, expected) in expected {
+        let module = runtime.import(root.join(name).display().to_string()).await.unwrap();
+        assert_eq!(module.get("result").await.unwrap().into_json(), expected, "{name}");
+    }
+    let error = runtime.import(root.join("throws.mjs").display().to_string()).await.unwrap_err();
+    assert!(error.to_string().contains("second failed"), "{error}");
+    runtime.idle().await.unwrap();
+    assert!(capture.uncaught.lock().unwrap().is_empty(), "{:?}", capture.uncaught.lock().unwrap());
+}
+
+#[tokio::test]
+async fn require_of_a_module_graph_with_top_level_await_throws() {
+    let (_dir, root) = tempdir();
+    let attempt = "const attempt = (file) => { try { return Object.keys(require(file)); } catch (error) { return error.code; } };\n";
+    let main = format!(
+        "{attempt}const result = [attempt('./main.mjs'), attempt('./late.mjs'), globalThis.lateRan ?? false];\nawait import('./late.mjs');\n\
+         result.push(attempt('./late.mjs'), attempt('./then.mjs'), attempt('./imports-late.mjs'), attempt('./plain.mjs'));\n\
+         export {{ result }};\n"
+    );
+    let files = [
+        ("main.mjs", main.as_str()),
+        ("late.mjs", "globalThis.lateRan = true;\nexport const late = await Promise.resolve(1);\n"),
+        (
+            "then.mjs",
+            "export const x = await Promise.resolve(2);\nexport function then(resolve) { resolve('unwrapped'); }\n",
+        ),
+        ("imports-late.mjs", "import './late.mjs';\nexport const d = 1;\n"),
+        ("plain.mjs", "export const plain = 1;\n"),
+    ];
+    for (name, source) in files {
+        write(&root, name, source);
+    }
+    let (runtime, capture) = runtime(&root);
+    let module = runtime.import(root.join("main.mjs").display().to_string()).await.unwrap();
+    let refused = "ERR_REQUIRE_ASYNC_MODULE";
+    // `main.mjs` is running, but top-level await fails first.
+    let expected = json!([refused, refused, false, refused, refused, refused, ["plain"]]);
+    assert_eq!(module.get("result").await.unwrap().into_json(), expected, "refused before it runs, and after");
+    runtime.idle().await.unwrap();
+    assert!(capture.uncaught.lock().unwrap().is_empty(), "{:?}", capture.uncaught.lock().unwrap());
+}
+
+#[tokio::test]
+async fn require_of_an_es_module_returns_what_node_returns() {
+    let (_dir, root) = tempdir();
+    let files = [
+        ("default.mjs", "export default 1;\nexport const a = 2;\n"),
+        (
+            "named.mjs",
+            "const custom = { custom: 1 };\nexport { custom as 'module.exports' };\nexport const other = 3;\n",
+        ),
+        ("own.mjs", "export default 1;\nexport const __esModule = false;\n"),
+        ("plain.mjs", "export const b = 1;\n"),
+        ("tla.mjs", "export const late = await Promise.resolve(1);\n"),
+        ("requires-tla.mjs", "export const inner = require('./tla.mjs');\n"),
+        (
+            "main.mjs",
+            "const d = require('./default.mjs');\nlet nested;\n\
+             try { require('./requires-tla.mjs'); } catch (error) { nested = [error.code, error.message.endsWith('tla.mjs')]; }\n\
+             export const result = [Object.keys(d), d.__esModule, d.default, Object.getPrototypeOf(d), \
+             Object.prototype.toString.call(d), require('./named.mjs'), Object.keys(require('./own.mjs')), \
+             require('./own.mjs').__esModule, Object.keys(require('./plain.mjs')), nested];\n",
+        ),
+    ];
+    for (name, source) in files {
+        write(&root, name, source);
+    }
+    let (runtime, _capture) = runtime(&root);
+    let module = runtime.import(root.join("main.mjs").display().to_string()).await.unwrap();
+    let expected = json!([
+        ["__esModule", "a", "default"],
+        true,
+        1,
+        null,
+        "[object Module]",
+        {"custom": 1},
+        ["__esModule", "default"],
+        false,
+        ["b"],
+        // The error of the nested `require` names the module with top-level await.
+        ["ERR_REQUIRE_ASYNC_MODULE", true]
+    ]);
+    assert_eq!(module.get("result").await.unwrap().into_json(), expected);
 }
 
 #[tokio::test]
@@ -369,7 +506,7 @@ async fn require_of_an_es_module_runs_no_other_jobs() {
             "itself.mjs",
             "const order = [];\nimport('./itself.mjs').then((self) => order.push(Object.keys(self)));\nrequire('./one.mjs');\norder.push('ran');\nexport const result = order;\n",
         ),
-        // Node refuses every module with top-level await; pi does when it cannot wait for it.
+        // A module with top-level await fails, also while another one waits.
         (
             "async.mjs",
             "import './waits-too.mjs';\nimport { b } from './requires-async.mjs';\nexport const result = b;\n",
