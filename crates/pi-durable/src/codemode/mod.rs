@@ -38,8 +38,10 @@ pub use models::{
 };
 
 use crate::errors::{DurableError, DurableResult};
+use crate::harness::tool::{ToolHookCall, ToolHooks, tool_task};
 use crate::harness::{
-    Extension, ToolCaller, ToolExecutionApi, ToolOutputLimits, ToolRegistration, ToolReplay, define_tool, section,
+    Extension, HookApi, ToolCaller, ToolExecutionApi, ToolExecutionResult, ToolOutputLimits, ToolRegistration,
+    ToolReplay, define_tool, hook, section,
 };
 
 /// Version of everything in this module that turns stored results into what a script sees: result mapping, globals,
@@ -174,5 +176,46 @@ pub fn create_codemode_extension(options: CodemodeToolOptions) -> Extension {
         let budget = budget.unwrap_or(DEFAULT_CODEMODE_INLINE_BUDGET);
         std::future::ready(Ok(codemode_section(&tools, &namespaces, budget, &offered)))
     };
-    extension.section(section("codemode", render, None))
+    let hint = ToolHooks { before_tool: None, after_tool: Some(Arc::new(script_only_hint)) };
+    extension.hook(hook(&tool_task(), hint)).section(section("codemode", render, None))
+}
+
+/// A model-issued call of a tool only scripts may call fails `tool_unavailable` with the bare "Tool X is not
+/// available": models call such tools directly, since the `codemode` section names them, and without saying where the
+/// tool is the model retries blind. Its diagnostic says to call it from a script, while the model is offered code mode
+/// and not the tool (a tool installed during the run is offered by the next request).
+fn script_only_hint(
+    (call, result): (ToolHookCall, ToolExecutionResult),
+    api: HookApi,
+    context: Context,
+) -> BoxFuture<'static, DurableResult<Option<ToolExecutionResult>>> {
+    Box::pin(async move {
+        let name = &call.call.name;
+        if call.parent.is_some() || name.starts_with(CODEMODE_INTERNAL_PREFIX) {
+            return Ok(None);
+        }
+        // A result rebuilt from the call's slot ends with the Harness's own diagnostic.
+        let diagnostics = result.diagnostics.as_deref().unwrap_or_default();
+        let Some(index) =
+            diagnostics.iter().rposition(|diagnostic| diagnostic.code.as_deref() == Some("tool_unavailable"))
+        else {
+            return Ok(None);
+        };
+        // In an abort handler the agent may not resolve; the result then stays as it is.
+        let Ok(agent) = api.agent(&context).await else { return Ok(None) };
+        let names =
+            |tools: &[Arc<ToolRegistration>]| tools.iter().map(|tool| tool.name().to_string()).collect::<Vec<_>>();
+        let offered = names(&agent.tools);
+        if !offered.iter().any(|tool| tool == CODEMODE_TOOL_NAME) {
+            return Ok(None);
+        }
+        let Some(message) = pi_codemode::direct_call_error(name, &offered, &names(&agent.callable)) else {
+            return Ok(None);
+        };
+        let mut result = result;
+        if let Some(diagnostics) = &mut result.diagnostics {
+            diagnostics[index].message = message;
+        }
+        Ok(Some(result))
+    })
 }

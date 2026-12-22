@@ -12,7 +12,6 @@ The allowlist separates upstream-only design notes, docs and examples from catal
 
 ## Deferred work
 
-- **Durable codemode hint on direct calls of script-only tools** (durable part of upstream `c97567e53`). The agent loop's `missing_tool_error` (also in `RunToolCallOptions`), `AgentTool::direct_call_error`, and the `directCallError` of extension tools are ported, and the coding agent's `codemode` tool answers them. Durable has no `afterTool` hook to rewrite `tool_unavailable`, so its model still gets "Tool X is not available".
 - **Durable code-mode namespaces declared by extensions** (upstream `5e24c6b1f`, `e69eb3ce0`, `2f824e0f4`). pi-durable keeps prefix namespaces (`CodemodeNamespace::prefix`); `api()`, the `codemode` section, and `discovery_catalog()` read them. The durable park of scripts that wait only on parked nested calls (upstream #12026, `f3317eaa9`..`52d0ff095`) and the nested-call summaries (`49d1f9cc2`, `f8ef0f3d8`) are not ported.
 - **Word segmentation of Han and Thai text in tool search** (upstream `79006f061`). The ranker segments with Unicode UAX #29 (`unicode-segmentation`), not ICU's dictionary: Han and Thai text split into single characters, which still match a query.
 
