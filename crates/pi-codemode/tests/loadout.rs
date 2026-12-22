@@ -110,6 +110,12 @@ fn the_tool_writes_the_section_and_remembers_the_direct_tools_it_listed() {
     assert!(section.contains("### `read`") && !section.contains("### `echo`"));
     assert!(section.ends_with("- mcp__docs: Docs"));
     assert_eq!(tool.loadout_changes(&loadout(), &options).hidden_declarations, ["read"]);
+
+    // A prompt that starts while codemode is inactive gets no section, and still sets the tools mode `only` hides
+    // once codemode is active.
+    let active = HashSet::from(["echo".to_string()]);
+    assert_eq!(tool.section(&tools, &[], &active, &options), None);
+    assert_eq!(tool.loadout_changes(&loadout(), &options).hidden_declarations, ["echo"]);
 }
 
 #[test]

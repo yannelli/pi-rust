@@ -59,10 +59,35 @@ fn calls_api(code: &str) -> bool {
     })
 }
 
+/// The words of `code` with dotted chains joined by `__`, as the sandbox resolves them: `tools.mcp . docs.x`
+/// is `tools__mcp__docs__x` (upstream `/\w+(?:\s*\.\s*\w+)*/g`).
+fn dotted_words(code: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut rest = code;
+    while let Some(start) = rest.find(is_word_char) {
+        rest = &rest[start..];
+        let mut chain = String::new();
+        loop {
+            let end = rest.find(|character| !is_word_char(character)).unwrap_or(rest.len());
+            chain.push_str(&rest[..end]);
+            rest = &rest[end..];
+            let Some(after_dot) = rest.trim_start().strip_prefix('.') else { break };
+            let next = after_dot.trim_start();
+            if !next.starts_with(is_word_char) {
+                break;
+            }
+            chain.push_str("__");
+            rest = next;
+        }
+        words.push(chain);
+    }
+    words
+}
+
 /// The tools a script may call (`AgentTool::reaches_tools`): every tool when it uses a discovery
 /// global (`api()`, `searchTools`, `describeNamespace`, `describeTool`, `ALL_TOOLS`), else the words of
-/// its source, so `tools.mcp__docs__search` and `tools["mcp__docs__" + name]` both name the
-/// `mcp__docs` namespace.
+/// its source with dotted chains joined by `__`, so `tools.mcp__docs__search`, `tools.mcp.docs.search`
+/// and `tools["mcp__docs__" + name]` all name the `mcp__docs` namespace.
 pub fn codemode_script_reach(code: Option<&Value>) -> ToolReach {
     let Some(code) = code.and_then(Value::as_str) else { return ToolReach::Words(Vec::new()) };
     let names_global = calls_api(code)
@@ -75,9 +100,7 @@ pub fn codemode_script_reach(code: Option<&Value>) -> ToolReach {
     if names_global {
         return ToolReach::All;
     }
-    ToolReach::Words(
-        code.split(|character| !is_word_char(character)).filter(|word| !word.is_empty()).map(String::from).collect(),
-    )
+    ToolReach::Words(dotted_words(code))
 }
 
 pub struct CodemodeTool {
@@ -107,8 +130,9 @@ impl CodemodeTool {
     }
 
     /// The `codemode` prompt section for the session's tools as they are when a prompt starts (see
-    /// [`create_codemode_section`]), with the options' mode and budget. Remembers the active direct tools it saw, which
-    /// mode `only` hides from then on.
+    /// [`create_codemode_section`]), with the options' mode and budget, while `codemode` is in `active`. Call it as
+    /// every prompt starts, also while codemode is inactive: it remembers the active direct tools, which mode `only`
+    /// hides from then on.
     pub fn section(
         &self,
         tools: &[(CodemodeToolInfo, ToolExposure)],
@@ -122,6 +146,9 @@ impl CodemodeTool {
             .map(|(tool, _)| tool.name.clone())
             .collect();
         *self.listed.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(listed);
+        if !active.contains(CODEMODE_TOOL_NAME) {
+            return None;
+        }
         create_codemode_section(tools, pending, active, options.mode, options.inline_budget)
     }
 
@@ -295,13 +322,18 @@ mod tests {
         }
         assert_eq!(
             reach("await tools.mcp__my_docs__search({})"),
-            ToolReach::Words(["await", "tools", "mcp__my_docs__search"].map(String::from).to_vec())
+            ToolReach::Words(["await", "tools__mcp__my_docs__search"].map(String::from).to_vec())
         );
+        // Dotted chains are joined as the sandbox resolves them; a dot without a word after it ends the chain.
+        let ToolReach::Words(words) = reach("tools.mcp.docs.search(); tools . mcp__docs\n  .x(); a.; b. (c)") else {
+            panic!("words")
+        };
+        assert_eq!(words, ["tools__mcp__docs__search", "tools__mcp__docs__x", "a", "b", "c"]);
         // A global name inside a longer word is just a word.
         let ToolReach::Words(words) = reach("mysearchTools(); searchToolsMore()") else { panic!("words") };
         assert_eq!(words, ["mysearchTools", "searchToolsMore"]);
         let ToolReach::Words(words) = reach("const api_key = 1; tools.rapid(x); myapi(1)") else { panic!("words") };
-        assert_eq!(words, ["const", "api_key", "1", "tools", "rapid", "x", "myapi", "1"]);
+        assert_eq!(words, ["const", "api_key", "1", "tools__rapid", "x", "myapi", "1"]);
         assert_eq!(codemode_script_reach(None), ToolReach::Words(Vec::new()));
         assert_eq!(codemode_script_reach(Some(&json!(7))), ToolReach::Words(Vec::new()));
     }

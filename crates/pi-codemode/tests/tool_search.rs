@@ -4,10 +4,10 @@
 use std::collections::HashSet;
 
 use pi_codemode::{
-    Bm25Ranker, CodemodeMode, CodemodeToolInfo, ContextSearchEntry, DeferredSearchResult, ToolExposure, ToolNamespace,
-    ToolRanker, create_codemode_section, create_tool_search_document, format_deferred_search_result,
-    format_tool_search_result, search_deferred, search_deferred_tools, tokenize, tool_search_document,
-    tool_search_limit,
+    Bm25Ranker, CodemodeMode, CodemodeToolInfo, ContextSearchEntry, DeferredSearchResult, SearchDocument, ToolExposure,
+    ToolNamespace, ToolRanker, create_codemode_section, create_tool_search_document, format_deferred_search_result,
+    format_tool_search_result, rank_documents, search_deferred, search_deferred_tools, tokenize, tool_search_document,
+    tool_search_limit, tool_search_text,
 };
 use serde_json::{Value, json};
 
@@ -273,6 +273,112 @@ fn ranks_name_matches_above_mentions_and_more_terms_first() {
     // `window` and `app` are whole names, but each covers one of the two terms.
     assert_eq!(names(Bm25Ranker::default().rank("screenshot window", &peekaboo, 1)), ["mcp__peekaboo__image"]);
     assert_eq!(names(Bm25Ranker::default().rank("describe app", &peekaboo, 1)), ["mcp__peekaboo__see"]);
+    // An exact name still ranks first.
+    assert_eq!(names(Bm25Ranker::default().rank("window", &peekaboo, 1)), ["mcp__peekaboo__window"]);
+}
+
+fn top(query: &str, documents: &[SearchDocument]) -> Vec<String> {
+    rank_documents(query, documents, 1).into_iter().map(|ranked| ranked.name).collect()
+}
+
+// Upstream #11331.
+#[test]
+fn ranks_a_tool_first_when_the_query_contains_its_whole_name() {
+    let peekaboo = "mcp__peekaboo Peekaboo controls macOS apps by app name.";
+    let named = [
+        SearchDocument::new("mcp__peekaboo__see", "Capture the app window of the peekaboo app and describe the app.")
+            .with_namespace_text(peekaboo),
+        SearchDocument::new("mcp__peekaboo__menu", "Click a menu item of an app.").with_namespace_text(peekaboo),
+        SearchDocument::new(
+            "mcp__peekaboo__app",
+            "Launch, quit, relaunch, focus, hide, or switch applications. Targets an application by name, bundle identifier, or process ID, and can wait until it is ready.",
+        )
+        .with_namespace_text(peekaboo),
+        SearchDocument::new("mcp__app__queue_read", "Read a queued message of this thread."),
+        SearchDocument::new(
+            "mcp__dev-app__thread_read",
+            "Read durable state and a paginated timeline from any thread. The default view returns user messages, assistant messages and plans.",
+        ),
+    ];
+    assert_eq!(top("peekaboo app", &named), ["mcp__peekaboo__app"]);
+    assert_eq!(top("open the peekaboo app tool", &named), ["mcp__peekaboo__app"]);
+    assert_eq!(top("read thread_read state", &named), ["mcp__dev-app__thread_read"]);
+    // Without the whole name, mentions in descriptions decide.
+    assert_eq!(top("describe window", &named), ["mcp__peekaboo__see"]);
+}
+
+#[test]
+fn matches_unicode_queries() {
+    let documents: Vec<SearchDocument> = [
+        ("mcp__github__list_issues", "List issues in a repository. state open or closed"),
+        ("mcp__github__create_pull_request", "Open a pull request."),
+        ("mcp__linear__search_issues", "Search Linear issues by text."),
+        ("mcp__docs__search", "Search the documentation."),
+    ]
+    .into_iter()
+    .map(|(name, text)| SearchDocument::new(name, text))
+    .collect();
+    for (text, query) in [
+        ("搜索仓库问题", "问题"),
+        ("文書を検索", "検索"),
+        ("문서 검색", "검색"),
+        ("ค้นหาเอกสาร", "เอกสาร"),
+        ("Поиск документов", "документов"),
+        ("البحث عن الملفات", "الملفات"),
+        ("फ़ाइल खोजें", "खोजें"),
+        ("Rechercher un café", "cafe\u{301}"),
+    ] {
+        let mut all = documents.clone();
+        all.push(SearchDocument::new("localized", text));
+        let found: Vec<String> = rank_documents(query, &all, 8).into_iter().map(|ranked| ranked.name).collect();
+        assert_eq!(found, ["localized"], "{text}");
+    }
+    assert!(rank_documents("未知", &documents, 8).is_empty());
+}
+
+// Upstream #11803.
+#[test]
+fn reads_local_references_in_the_search_text() {
+    let text = |schema: Value| tool_search_text("Inspect records", &schema);
+    assert_eq!(
+        text(json!({
+            "type": "object",
+            "properties": { "options": { "$ref": "#/$defs/options" } },
+            "$defs": { "options": { "type": "object", "properties": { "mode": { "type": "string", "description": "reconciliation" } } } },
+        })),
+        "Inspect records options mode reconciliation"
+    );
+    // Escaped pointer segments.
+    assert_eq!(
+        text(json!({
+            "type": "object",
+            "properties": { "range": { "$ref": "#/$defs/date~1range" } },
+            "$defs": { "date/range": { "description": "fiscal period" } },
+        })),
+        "Inspect records range fiscal period"
+    );
+    // Recursive and shared definitions are read once.
+    assert_eq!(
+        text(json!({
+            "type": "object",
+            "properties": { "root": { "$ref": "#/$defs/node" }, "other": { "$ref": "#/$defs/node" }, "self": { "$ref": "#" } },
+            "$defs": { "node": { "description": "tree node", "properties": { "children": { "type": "array", "items": { "$ref": "#/$defs/node" } } } } },
+        })),
+        "Inspect records root tree node children other self"
+    );
+    // Unreferenced definitions and remote, missing, or malformed references add nothing.
+    assert_eq!(
+        text(json!({
+            "type": "object",
+            "properties": {
+                "remote": { "$ref": "https://example.com/schema.json#/$defs/x" },
+                "missing": { "$ref": "#/$defs/missing" },
+                "malformed": { "$ref": "#/$defs/%E0%A4%A" },
+            },
+            "$defs": { "unused": { "description": "reconciliation" } },
+        })),
+        "Inspect records remote missing malformed"
+    );
 }
 
 #[test]
@@ -286,6 +392,9 @@ fn segments_unicode_words() {
     // Mixed-language identifiers split at script and case boundaries.
     let mixed = tokenize("搜索GitHub_repoIssues résumé cafés");
     assert_eq!(&mixed[mixed.len() - 6..], ["git", "hub", "repo", "issue", "résumé", "cafés"]);
+    // Han and Thai text split into single characters (with their marks), where upstream's ICU dictionary finds words.
+    assert_eq!(tokenize("搜索仓库"), ["搜", "索", "仓", "库"]);
+    assert_eq!(tokenize("ค้นหา"), ["ค้", "น", "ห", "า"]);
     // Han text without spaces is searchable by its characters.
     let localized = vec![
         pi_codemode::SearchDocument::new("localized", "搜索仓库问题"),

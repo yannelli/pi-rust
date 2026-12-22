@@ -210,7 +210,7 @@ impl crate::agent_session::AgentSession {
             let state = crate::agent_session::lock(&self.tools);
             let registry = &state.registry;
             let active: HashSet<String> = registry.active_names().into_iter().collect();
-            let codemode = registry.get(CODEMODE_TOOL_NAME).filter(|_| active.contains(CODEMODE_TOOL_NAME)).cloned();
+            let codemode = registry.get(CODEMODE_TOOL_NAME).cloned();
             let guidelines = registry.prompt_guidelines();
             let tools: Vec<(CodemodeToolInfo, ToolExposure)> = registry
                 .tools()
