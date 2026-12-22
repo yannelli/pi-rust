@@ -374,7 +374,8 @@ async fn strict_tools_send_the_full_schema_only_when_supported() {
         "additionalProperties": false, "title": "LookupInput"});
     let tool = first_tool(Tool::new("lookup", "Look up a value", legacy)).await;
     assert!(tool.get("strict").is_none());
-    let expected = json!({"type": "object", "properties": {"value": {"type": "string"}}, "required": ["value"]});
+    let expected = json!({"type": "object", "properties": {"value": {"type": "string"}}, "required": ["value"],
+        "additionalProperties": false});
     assert_eq!(tool["input_schema"], expected);
     let strict = first_tool(strict_tool(json!({"type": "object", "title": "StrictLookupInput",
         "properties": {"value": {"type": "string"}, "optional": {"type": "number"}}, "required": ["value"]})))
@@ -418,6 +419,31 @@ async fn non_strict_tools_keep_local_schema_references_resolvable() {
         "definitions": {"Format": {"type": "string", "enum": ["routing", "raw"]}}
     });
     let tool = first_tool(Tool::new("send", "Send a message", schema.clone())).await;
+    assert!(tool.get("strict").is_none());
+    assert_eq!(tool["input_schema"], schema);
+}
+
+#[tokio::test]
+async fn non_strict_tools_keep_any_root_additional_properties() {
+    for value in [json!(false), json!(true), json!({"type": "string"})] {
+        let schema = json!({"type": "object", "properties": {}, "required": [], "additionalProperties": value});
+        let tool = first_tool(Tool::new("lookup", "Look up a value", schema.clone())).await;
+        assert!(tool.get("strict").is_none());
+        assert_eq!(tool["input_schema"], schema);
+    }
+}
+
+#[tokio::test]
+async fn non_strict_tools_keep_the_declared_dialect_and_tuple_items() {
+    let schema = json!({
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {"pair": {
+            "type": "array", "items": [{"type": "string"}, {"type": "string"}], "minItems": 2, "maxItems": 2
+        }},
+        "required": ["pair"]
+    });
+    let tool = first_tool(Tool::new("lookup", "Look up a value", schema.clone())).await;
     assert!(tool.get("strict").is_none());
     assert_eq!(tool["input_schema"], schema);
 }
