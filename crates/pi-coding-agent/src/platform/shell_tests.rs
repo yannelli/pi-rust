@@ -58,8 +58,28 @@ fn windows_prefers_git_bash_in_program_files() {
     );
     let config = windows(&lookup, None).unwrap();
     assert_eq!(config.shell, r"C:\Program Files (x86)\Git\bin\bash.exe");
-    assert_eq!(config.args, ["-c"]);
-    assert_eq!(config.command_transport, CommandTransport::Argv);
+    assert_eq!(config.args, ["-c", WINDOWS_ENV_COMMAND_RUNNER]);
+    assert_eq!(config.command_transport, CommandTransport::Env);
+}
+
+// Upstream #12340: bash on Windows cuts long arguments and splits them at newlines.
+#[test]
+fn only_windows_bash_gets_the_command_in_an_environment_variable() {
+    let config = |path: &str, platform| {
+        resolve_shell_config(Some(path), platform, &FakeLookup::new(&[path], &[])).unwrap().command_transport
+    };
+    for path in [r"C:\Program Files\Git\bin\bash.exe", "C:/msys64/usr/bin/BASH.EXE", r"D:\cygwin64\bin\bash"] {
+        assert_eq!(config(path, ShellPlatform::Windows), CommandTransport::Env, "{path}");
+        assert_eq!(config(path, ShellPlatform::Unix), CommandTransport::Argv, "{path}");
+    }
+    for path in [
+        r"C:\Users\me\AppData\Local\Microsoft\WindowsApps\bash.exe",
+        r"C:\Users\me\AppData\Local\Microsoft\WindowsApps\Canonical.Ubuntu\bash.exe",
+        r"C:\Program Files\Git\usr\bin\dash.exe",
+    ] {
+        assert_eq!(config(path, ShellPlatform::Windows), CommandTransport::Argv, "{path}");
+    }
+    assert_eq!(config(WSL_BASH, ShellPlatform::Windows), CommandTransport::Stdin);
 }
 
 #[test]
@@ -106,8 +126,8 @@ fn shell_config_reads_the_windows_directory_from_the_environment() {
     let custom = |vars: &[(&str, &str)]| windows(&FakeLookup::new(&files, vars), Some(files[0])).unwrap();
     let config = custom(&[("SystemRoot", r"D:\WinNT")]);
     assert_eq!((config.args, config.command_transport), (vec!["-s".to_string()], CommandTransport::Stdin));
-    assert_eq!(custom(&[]).command_transport, CommandTransport::Argv);
-    assert_eq!(custom(&[("SystemRoot", r"E:\Windows")]).command_transport, CommandTransport::Argv);
+    assert_eq!(custom(&[]).command_transport, CommandTransport::Env);
+    assert_eq!(custom(&[("SystemRoot", r"E:\Windows")]).command_transport, CommandTransport::Env);
 }
 
 #[test]
@@ -148,7 +168,7 @@ fn windows_finds_git_bash_of_git_on_path() {
         let bash = format!(r"{root}\bin\bash.exe");
         let lookup = git_outside_program_files(root, &[&bash]).with_git_shell(git_shell);
         let config = windows(&lookup, None).unwrap();
-        assert_eq!((config.shell.as_str(), config.command_transport), (bash.as_str(), CommandTransport::Argv));
+        assert_eq!((config.shell.as_str(), config.command_transport), (bash.as_str(), CommandTransport::Env));
         assert_eq!(*lookup.git_calls.borrow(), [format!(r"{root}\cmd\git.exe")]);
     }
 }

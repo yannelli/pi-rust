@@ -1,6 +1,6 @@
 //! Linux, macOS and Android.
 
-use super::{OpenMode, ShellConfig, path_exists};
+use super::{CommandTransport, OpenMode, ShellConfig, path_exists};
 use crate::errors::Failure;
 use serde_json::{Map, Value};
 use std::ffi::{CString, OsStr};
@@ -194,8 +194,11 @@ fn which_bash() -> Option<String> {
 
 /// Node's shell resolution: a configured shell must exist; otherwise `/bin/bash`, `which bash`, then `sh`.
 pub fn shell_config(shell_path: Option<&str>) -> Result<ShellConfig, Failure> {
-    let shell =
-        |program: &str| ShellConfig { program: program.into(), args: vec!["-c".into()], command_on_stdin: false };
+    let shell = |program: &str| ShellConfig {
+        program: program.into(),
+        args: vec!["-c".into()],
+        transport: CommandTransport::Argv,
+    };
     if let Some(configured) = shell_path {
         if path_exists(configured) {
             return Ok(shell(configured));

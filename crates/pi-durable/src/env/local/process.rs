@@ -7,12 +7,32 @@ use crate::env::{ExecutionError, ExecutionErrorCode};
 #[cfg(windows)]
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// A shell program, the arguments before the command, and whether the command goes on standard input.
+/// How a string command reaches the shell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CommandTransport {
+    /// As the last argument.
+    Argv,
+    /// On standard input (legacy WSL `bash.exe`).
+    Stdin,
+    /// In the environment variable [`SHELL_COMMAND_ENV_VAR`] (bash on Windows).
+    Env,
+}
+
+/// The environment variable that carries the command under [`CommandTransport::Env`].
+pub(crate) const SHELL_COMMAND_ENV_VAR: &str = "PI_BASH_COMMAND";
+
+/// Bash builds for Windows (Git Bash, MSYS2, Cygwin) cut quoted arguments after about 8 KB and split unquoted
+/// ones at newlines (upstream #12340), so `bash -c <command>` can run only part of a command. An environment
+/// variable arrives whole. The runner unsets it before the command runs, on the command's first line so that line
+/// numbers match `bash -c`, and fails for callers that append the command to the arguments instead.
+const WINDOWS_ENV_COMMAND_RUNNER: &str = r#": "${PI_BASH_COMMAND?pi: the command was not passed in PI_BASH_COMMAND}"; eval -- "unset PI_BASH_COMMAND; $PI_BASH_COMMAND""#;
+
+/// A shell program, the arguments before the command, and how the command reaches it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ShellConfig {
     pub shell: String,
     pub args: Vec<String>,
-    pub command_from_stdin: bool,
+    pub transport: CommandTransport,
 }
 
 /// Node's `path.win32.normalize` for drive and rooted paths: `/` becomes `\`, empty and `.`
@@ -67,12 +87,26 @@ fn is_legacy_wsl_bash_path(path: &str, system_root: Option<&str>) -> bool {
     )
 }
 
+/// `bash.exe` or `bash`. Launchers under `WindowsApps` start WSL, which does not receive Windows environment variables.
+fn is_windows_bash_path(path: &str) -> bool {
+    let normalized = win32_normalize(path).to_lowercase();
+    let mut segments = normalized.split('\\').rev();
+    matches!(segments.next(), Some("bash.exe" | "bash")) && !segments.any(|segment| segment == "windowsapps")
+}
+
 fn bash_shell_config(shell: String) -> ShellConfig {
-    if is_legacy_wsl_bash_path(&shell, std::env::var("SystemRoot").ok().as_deref()) {
-        ShellConfig { shell, args: vec!["-s".into()], command_from_stdin: true }
+    bash_shell_config_on(shell, cfg!(windows))
+}
+
+fn bash_shell_config_on(shell: String, windows: bool) -> ShellConfig {
+    let (args, transport) = if is_legacy_wsl_bash_path(&shell, std::env::var("SystemRoot").ok().as_deref()) {
+        (vec!["-s".into()], CommandTransport::Stdin)
+    } else if windows && is_windows_bash_path(&shell) {
+        (vec!["-c".into(), WINDOWS_ENV_COMMAND_RUNNER.into()], CommandTransport::Env)
     } else {
-        ShellConfig { shell, args: vec!["-c".into()], command_from_stdin: false }
-    }
+        (vec!["-c".into()], CommandTransport::Argv)
+    };
+    ShellConfig { shell, args, transport }
 }
 
 /// The first `name` on `PATH` (upstream runs `which bash` or `where bash.exe`).
@@ -178,7 +212,7 @@ pub(crate) fn shell_config(custom: Option<&str>) -> Result<ShellConfig, Executio
     if let Some(found) = find_on_path("bash") {
         return Ok(bash_shell_config(found));
     }
-    Ok(ShellConfig { shell: "sh".into(), args: vec!["-c".into()], command_from_stdin: false })
+    Ok(ShellConfig { shell: "sh".into(), args: vec!["-c".into()], transport: CommandTransport::Argv })
 }
 
 /// Make `command` start in a new session without a controlling terminal, as Node's `detached` does,
@@ -253,6 +287,29 @@ mod tests {
         ];
         for (path, root, expected) in cases {
             assert_eq!(is_legacy_wsl_bash_path(path, root), expected, "{path} with SystemRoot={root:?}");
+        }
+    }
+
+    // Upstream #12340: bash on Windows cuts long arguments and splits them at newlines.
+    #[test]
+    fn windows_bash_gets_the_command_in_an_environment_variable() {
+        let config = |path: &str, windows| bash_shell_config_on(path.into(), windows);
+        for path in ["C:\\Program Files\\Git\\bin\\bash.exe", "C:/msys64/usr/bin/BASH.EXE", "D:\\cygwin64\\bin\\bash"] {
+            let found = config(path, true);
+            assert_eq!((found.args.len(), found.transport), (2, CommandTransport::Env), "{path}");
+            assert_eq!(config(path, false).transport, CommandTransport::Argv, "{path}");
+        }
+        for path in [
+            "C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\bash.exe",
+            "C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\Canonical.Ubuntu\\bash.exe",
+            "C:\\Program Files\\Git\\usr\\bin\\dash.exe",
+        ] {
+            let found = config(path, true);
+            assert_eq!(
+                (found.args.as_slice(), found.transport),
+                (["-c".into()].as_slice(), CommandTransport::Argv),
+                "{path}"
+            );
         }
     }
 

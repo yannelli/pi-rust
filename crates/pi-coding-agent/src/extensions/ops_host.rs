@@ -184,7 +184,11 @@ pub(crate) fn sync(runner: &ExtensionRunner, op: &str, args: &Args) -> Result<Ho
                 _ => crate::platform::shell::shell_config(None),
             };
             let config = config.map_err(error)?;
-            json!({"shell": config.shell, "args": config.args})
+            let mut value = json!({"shell": config.shell, "args": config.args});
+            if let Some(transport) = config.command_transport.name() {
+                value["commandTransport"] = json!(transport);
+            }
+            value
         }
         "tools.builtinInfo" => builtin_info(runner, &args.str(0)?)?,
         "ai.catalog" => catalog(&args.str(0)?, args),

@@ -16,6 +16,8 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+pub use crate::platform::shell::SHELL_COMMAND_ENV_VAR;
+
 const MAX_TIMEOUT_MS: f64 = 2_147_483_647.0;
 /// How long to keep reading after the shell exits while descendants still hold the pipes.
 const POST_EXIT_IDLE: Duration = Duration::from_millis(250);
@@ -35,6 +37,8 @@ pub enum CommandTransport {
     Argv,
     /// On standard input, for shells such as the legacy WSL `bash.exe`.
     Stdin,
+    /// In the environment variable [`SHELL_COMMAND_ENV_VAR`], for bash on Windows.
+    Env,
 }
 
 /// A shell program and the arguments that come before the command.
@@ -67,6 +71,18 @@ pub enum ShellExecError {
 impl From<anyhow::Error> for ShellExecError {
     fn from(error: anyhow::Error) -> Self {
         Self::Failed(error)
+    }
+}
+
+impl ShellConfig {
+    /// Hand `command` to `process`, whose other environment is already set.
+    pub(crate) fn pass_command(&self, process: &mut SessionCommand, command: &str) {
+        process.args(&self.args);
+        match self.transport {
+            CommandTransport::Argv => process.arg(command),
+            CommandTransport::Stdin => process.piped_stdin(true),
+            CommandTransport::Env => process.env(SHELL_COMMAND_ENV_VAR, command),
+        };
     }
 }
 
@@ -150,6 +166,7 @@ impl From<crate::platform::shell::ShellConfig> for ShellConfig {
         let transport = match config.command_transport {
             crate::platform::shell::CommandTransport::Argv => CommandTransport::Argv,
             crate::platform::shell::CommandTransport::Stdin => CommandTransport::Stdin,
+            crate::platform::shell::CommandTransport::Env => CommandTransport::Env,
         };
         Self { shell: PathBuf::from(config.shell), args: config.args, transport }
     }
@@ -253,17 +270,13 @@ impl ShellOperations for LocalShellOperations {
             return Err(anyhow!(message).into());
         }
 
-        let from_stdin = config.transport == CommandTransport::Stdin;
         let mut process = SessionCommand::new(&config.shell);
-        process.args(&config.args);
-        if !from_stdin {
-            process.arg(command);
-        }
         match options.env {
             Some(env) => process.env_clear().envs(env),
             None => process.envs(shell_env()),
         };
-        process.current_dir(cwd).piped_stdin(from_stdin).kill_on_drop(true).no_window();
+        config.pass_command(&mut process, command);
+        process.current_dir(cwd).kill_on_drop(true).no_window();
         let mut child = process.spawn().map_err(|e| anyhow!("Failed to start {}: {e}", self.shell_name))?;
         let _tracked = crate::signals::DetachedChildGuard::new(child.id());
         if let Some(mut stdin) = child.stdin.take() {
@@ -314,7 +327,11 @@ impl ShellOperations for LocalShellOperations {
         }
         kill_tree(&mut child).await;
         let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
-        while let Ok(Some(data)) = tokio::time::timeout(Duration::from_millis(50), rx.recv()).await {
+        // A descendant the kill missed may never stop printing.
+        let drained = Instant::now() + POST_EXIT_IDLE;
+        while let Ok(Some(data)) =
+            tokio::time::timeout_at(drained.min(Instant::now() + Duration::from_millis(50)), rx.recv()).await
+        {
             (options.on_data)(&data);
         }
         Err(match outcome {
@@ -390,6 +407,57 @@ mod tests {
             powershell_shell_config().unwrap_err().to_string(),
             "The powershell tool is only available on Windows."
         );
+    }
+
+    async fn output_of(
+        operations: LocalShellOperations,
+        command: &str,
+        timeout: Option<f64>,
+    ) -> (Result<Option<i32>, ShellExecError>, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let output: Arc<std::sync::Mutex<Vec<u8>>> = Arc::default();
+        let sink = output.clone();
+        let on_data: ShellDataCallback = Arc::new(move |data| sink.lock().unwrap().extend_from_slice(data));
+        let options = ShellExecOptions { on_data, cancel: CancellationToken::new(), timeout, env: None };
+        let result = operations.exec(command, dir.path(), options).await;
+        let output = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+        (result, output)
+    }
+
+    /// Upstream #12340: Git Bash cut long commands and ran only the first line of others. Runs bash as this
+    /// system starts it and as Windows does.
+    #[tokio::test]
+    async fn bash_runs_the_whole_command() {
+        use crate::platform::shell::{ShellPlatform, SystemShellLookup, resolve_shell_config};
+        let bash = bash_shell_config(None).unwrap().shell.to_string_lossy().into_owned();
+        let windows = move || {
+            let config = resolve_shell_config(Some(&bash), ShellPlatform::Windows, &SystemShellLookup);
+            Ok(ShellConfig::from(config.map_err(anyhow::Error::msg)?))
+        };
+        assert_eq!(windows().unwrap().transport, CommandTransport::Env);
+        for operations in [LocalShellOperations::bash(None), LocalShellOperations::new("bash", windows.clone())] {
+            let command = format!(
+                "echo START # {}\ntrue\necho \"${{PI_BASH_COMMAND-unset}}\"; env | grep -c PI_BASH_COMMAND; exit 3",
+                "a ".repeat(10_000)
+            );
+            let (result, output) = output_of(operations.clone(), &command, None).await;
+            assert_eq!((result.unwrap(), output.as_str()), (Some(3), "START\nunset\n0\n"));
+            assert_eq!(output_of(operations, "true\nfalse", None).await.0.unwrap(), Some(1));
+        }
+        let dashed = output_of(LocalShellOperations::new("bash", windows), "-no-such-command", None).await;
+        assert_eq!(dashed.0.unwrap(), Some(127), "eval must not read it as an option");
+    }
+
+    /// The kill does not reach a process in a session of its own, as with Git Bash children on Windows.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_timeout_ends_while_an_escaped_process_keeps_printing() {
+        let command = "setsid sh -c 'while :; do echo x; sleep 0.01; done' & sleep 30";
+        let run = output_of(LocalShellOperations::bash(None), command, Some(0.3));
+        let (result, output) =
+            tokio::time::timeout(Duration::from_secs(10), run).await.expect("timed out command ends");
+        assert!(matches!(result, Err(ShellExecError::TimedOut(_))), "{result:?}");
+        assert!(output.starts_with("x\n"), "{output}");
     }
 
     /// A command outside pi's session cannot open pi's terminal and take its foreground group.

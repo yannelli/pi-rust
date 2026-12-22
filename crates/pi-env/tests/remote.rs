@@ -56,6 +56,36 @@ async fn transfers_only_about_a_window_of_output_a_caller_keeps_with_exact_count
     assert!(tail.len() > 1000 || tail.matches('\n').count() > 20);
 }
 
+/// Upstream #12704: Git Bash on Windows cut long commands and ran only the first line of others.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn runs_the_whole_shell_command() {
+    let (env, _guard) = environment();
+    let output = Arc::new(Mutex::new(String::new()));
+    let sink = output.clone();
+    let options = ShellExecOptions {
+        on_output: Some(Arc::new(move |text, _, _| sink.lock().unwrap().push_str(text))),
+        ..Default::default()
+    };
+    let command = format!("echo START # {}\ntrue\necho \"${{PI_BASH_COMMAND-unset}}\"", "a ".repeat(10_000));
+    let result = env.exec(ShellCommand::Script(command), options, &ctx()).await.expect("exec");
+    assert_eq!((result.exit_code, output.lock().unwrap().as_str()), (0, "START\nunset\n"));
+    let split = env.exec(ShellCommand::Script("true\nfalse".into()), ShellExecOptions::default(), &ctx()).await;
+    assert_eq!(split.expect("exec").exit_code, 1);
+}
+
+/// The kill does not reach a process in a session of its own.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_timeout_ends_while_an_escaped_process_keeps_printing() {
+    let (env, _guard) = environment();
+    let command = "setsid sh -c 'while :; do echo x; sleep 0.01; done' & sleep 30";
+    let options = ShellExecOptions { timeout: Some(0.3), ..Default::default() };
+    let context = ctx();
+    let run = env.exec(ShellCommand::Script(command.into()), options, &context);
+    let result = tokio::time::timeout(Duration::from_secs(10), run).await.expect("timed out command ends");
+    assert_eq!(result.unwrap_err().code, pi_durable::env::ExecutionErrorCode::Timeout);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn aborts_commands_cancelled_right_after_they_are_sent() {
     let (env, _guard) = environment();
