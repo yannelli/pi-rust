@@ -34,11 +34,22 @@ export function toolDescriptor(definition, sourceInfo, extensionPath) {
 		hasPrepareArguments: typeof definition.prepareArguments === "function",
 		hasPrepareLoadout: typeof definition.prepareLoadout === "function",
 		hasReachesTools: typeof definition.reachesTools === "function",
+		hasDirectCallError: typeof definition.directCallError === "function",
 		hasRenderCall: typeof definition.renderCall === "function",
 		hasRenderResult: typeof definition.renderResult === "function",
 		sourceInfo,
 		extensionPath,
 		native: definition._piNative,
+	};
+}
+
+/** The loadout `prepareLoadout` and `directCallError` get: the data Rust sends, with upstream's accessor methods. */
+export function loadoutView(loadout) {
+	return {
+		...loadout,
+		getExposure: (tool) => loadout.exposures?.[tool] ?? "direct",
+		getNamespace: (tool) => loadout.namespaces?.[tool],
+		getPromptGuidelines: (tool) => loadout.guidelines?.[tool] ?? [],
 	};
 }
 
@@ -307,15 +318,8 @@ export function createHost(config) {
 		sdkTool: (key, target, method, ...args) => customToolCall(runner, key, target, method, ...args),
 		prepareArguments: (name, args) => findTool(name)?.prepareArguments?.(args) ?? args,
 		reachesTools: (name, input) => findTool(name)?.reachesTools?.(input) ?? [],
-		prepareLoadout(name, loadout) {
-			const view = {
-				...loadout,
-				getExposure: (tool) => loadout.exposures?.[tool] ?? "direct",
-				getNamespace: (tool) => loadout.namespaces?.[tool],
-				getPromptGuidelines: (tool) => loadout.guidelines?.[tool] ?? [],
-			};
-			return findTool(name)?.prepareLoadout?.(view) ?? null;
-		},
+		prepareLoadout: (name, loadout) => findTool(name)?.prepareLoadout?.(loadoutView(loadout)) ?? null,
+		directCallError: (name, toolName, loadout) => findTool(name)?.directCallError?.(toolName, loadoutView(loadout)) ?? null,
 		async runCommand(name, args) {
 			const command = resolveCommands().find((candidate) => candidate.invocationName === name);
 			if (!command) return false;

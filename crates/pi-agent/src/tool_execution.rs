@@ -45,6 +45,8 @@ pub struct RunToolCallOptions<'a> {
     pub context: &'a AgentContext,
     pub before_tool_call: Option<&'a BeforeToolCallFn>,
     pub after_tool_call: Option<&'a AfterToolCallFn>,
+    /// [`AgentLoopConfig::missing_tool_error`] for a call of a tool not in `tools`.
+    pub missing_tool_error: Option<&'a MissingToolErrorFn>,
     /// Reported to the hooks for calls made by another tool.
     pub parent_tool_call_id: Option<&'a str>,
     /// Context handed to the tool; defaults to one without nested calls.
@@ -68,10 +70,11 @@ fn error_outcome(call: &ToolCall, text: impl Into<String>, terminate: bool) -> A
 /// An already cancelled token returns `Operation aborted` before the tool lookup and before the hooks run.
 pub async fn run_tool_call(call: ToolCall, options: RunToolCallOptions<'_>) -> AgentToolCallOutcome {
     let RunToolCallOptions { tools, assistant_message, context, parent_tool_call_id, cancel, .. } = options;
-    let before = options.before_tool_call;
+    let (before, missing) = (options.before_tool_call, options.missing_tool_error);
     // Calls made outside a run's loop have no abort time; each wait gets the full grace.
     let clock = AbortClock::default();
-    match prepare(tools, context, assistant_message, &call, before, None, parent_tool_call_id, &cancel, &clock).await {
+    match prepare(tools, context, assistant_message, &call, before, missing, parent_tool_call_id, &cancel, &clock).await
+    {
         Prepared::Immediate(outcome) => outcome,
         Prepared::Ready { tool, call, args } => {
             let tool_context = options.tool_context.unwrap_or_else(|| ToolContext::new(call.id.clone()));
@@ -137,6 +140,8 @@ impl NestedToolCallHost for LoopNestedHost {
             context: &self.context,
             before_tool_call: self.config.before_tool_call.as_ref(),
             after_tool_call: self.config.after_tool_call.as_ref(),
+            // The text answers the model; calls tools make keep `Tool <name> not found`.
+            missing_tool_error: None,
             parent_tool_call_id: Some(parent_tool_call_id),
             tool_context: Some(context),
             cancel,

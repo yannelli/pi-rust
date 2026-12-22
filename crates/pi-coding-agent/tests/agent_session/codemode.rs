@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
 use base64::Engine as _;
-use pi_agent::{AgentTool, AgentToolResult, SharedTool, ToolUpdateCallback};
+use pi_agent::{AgentTool, AgentToolResult, SharedTool, ToolExposure, ToolUpdateCallback};
 use pi_ai::providers::faux::{FauxProvider, FauxResponse};
 use pi_ai::{
     ApiProvider, AssistantMessageEventStream, ContentBlock, Cost, Message, Model, StreamOptions, ToolResultMessage,
@@ -51,6 +51,34 @@ impl AgentTool for TestTool {
         _: ToolUpdateCallback,
     ) -> anyhow::Result<AgentToolResult> {
         Ok((self.run)(&args))
+    }
+}
+
+/// `note_add`, a tool only scripts reach.
+struct NoteAdd;
+
+#[async_trait]
+impl AgentTool for NoteAdd {
+    fn name(&self) -> &str {
+        "note_add"
+    }
+    fn description(&self) -> &str {
+        "Add a note."
+    }
+    fn parameters(&self) -> Value {
+        json!({ "type": "object", "properties": { "text": { "type": "string" } } })
+    }
+    fn exposure(&self) -> ToolExposure {
+        ToolExposure::Codemode
+    }
+    async fn execute(
+        &self,
+        _: &str,
+        _: Value,
+        _: CancellationToken,
+        _: ToolUpdateCallback,
+    ) -> anyhow::Result<AgentToolResult> {
+        Ok(AgentToolResult::text("added"))
     }
 }
 
@@ -238,6 +266,29 @@ fn tool_changes(request: &pi_ai::Context) -> Vec<(Vec<&str>, Vec<&str>)> {
             (added, removed)
         })
         .collect()
+}
+
+#[tokio::test]
+async fn says_a_tool_only_scripts_reach_is_callable_from_a_codemode_script_when_the_model_calls_it_directly() {
+    let mut tools = test_tools();
+    tools.push(Arc::new(NoteAdd));
+    let h = codemode_harness(&["codemode", "echo"], tools, Options::default()).await;
+    let direct = async |name: &str| {
+        h.provider.push(FauxResponse::tool_call("d1", name, json!({ "text": "a" })));
+        h.provider.push(FauxResponse::text("done"));
+        h.session.prompt("go", Vec::new()).await.unwrap();
+        let result = tool_result(&h.session, name);
+        assert!(result.is_error, "{name}");
+        result.content.iter().filter_map(ContentBlock::as_text).collect::<String>()
+    };
+    assert_eq!(
+        direct("note_add").await,
+        "Tool note_add is not available as a direct tool call: call it from a codemode script, as `await tools.note_add(args)`"
+    );
+    assert_eq!(direct("nope").await, "Tool nope not found");
+    // Without codemode active, nothing says to call it from a script.
+    h.session.set_active_tools_by_name(&names(&["echo"]));
+    assert_eq!(direct("note_add").await, "Tool note_add not found");
 }
 
 #[tokio::test]

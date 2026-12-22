@@ -250,9 +250,11 @@ fn before_tool_call_hook(weak: Weak<AgentSession>) -> BeforeToolCallFn {
 fn missing_tool_error_hook(weak: Weak<AgentSession>) -> pi_agent::MissingToolErrorFn {
     Arc::new(move |call: &pi_ai::ToolCall| {
         let session = weak.upgrade()?;
-        let tools = lock(&session.tools);
-        let active = tools.registry.active_names();
-        let loadout = tools.loadout_for(&active);
+        // Outside the lock: an extension's hook may call `pi.getAllTools()`.
+        let loadout = {
+            let tools = lock(&session.tools);
+            tools.loadout_for(&tools.registry.active_names())
+        };
         loadout.declared.iter().find_map(|tool| tool.direct_call_error(&call.name, &loadout))
     })
 }

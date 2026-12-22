@@ -734,6 +734,55 @@ async fn a_continued_run_sends_the_prepare_loadout_result_of_the_new_loadout() {
     );
 }
 
+// Upstream c97567e53: an active tool's `directCallError` answers the model's call of a tool the turn does not have.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_direct_call_error_hook_answers_the_models_call_of_a_missing_tool() {
+    let body = r#"
+	pi.registerTool({
+		name: "helper", label: "helper", description: "Only reachable from other tools.", parameters: Type.Object({}),
+		exposure: "codemode",
+		async execute() { return { content: [{ type: "text", text: "helped" }], details: {} }; },
+	});
+	pi.registerTool({
+		name: "guide", label: "guide", description: "Says where tools are.", parameters: Type.Object({}),
+		exposure: "model-only",
+		directCallError(name, loadout) {
+			if (name === "boom") throw new Error("guide failed");
+			if (name === "ghost") return "ghost is elsewhere";
+			return loadout.callable.some((tool) => tool.name === name) ? `Call ${name} through run_tools` : undefined;
+		},
+		async execute(_id, _params, _signal, _onUpdate, ctx) {
+			const nested = await ctx.executeTool("ghost", {});
+			return { content: nested.result.content, details: {} };
+		},
+	});
+"#;
+    let h = harness(Setup { files: vec![("guide.ts", with_probe(body))], load: vec!["guide.ts"], ..Setup::default() })
+        .await;
+    let call = async |name: &str| {
+        h.provider.push(FauxResponse::tool_call("c1", name, json!({})));
+        h.provider.push(FauxResponse::text("done"));
+        h.session.prompt("go", Vec::new()).await.unwrap();
+        let messages = h.session.messages();
+        let result = messages.iter().rev().find_map(|message| match message {
+            Message::ToolResult(result) => Some(result.clone()),
+            _ => None,
+        });
+        let result = result.expect("tool result");
+        assert!(result.is_error || name == "guide", "{name}");
+        result.content.iter().filter_map(pi_ai::ContentBlock::as_text).collect::<String>()
+    };
+
+    assert_eq!(call("helper").await, "Call helper through run_tools");
+    assert_eq!(call("nope").await, "Tool nope not found");
+    // A throw is reported, and the call gets the loop's text.
+    assert_eq!(call("boom").await, "Tool boom not found");
+    assert_eq!(h.errors(), ["direct_call_error: guide failed"]);
+    // Calls tools make keep the loop's text: the hook answers only the model.
+    assert_eq!(call("ghost").await, "ghost is elsewhere");
+    assert_eq!(call("guide").await, "Tool ghost not found");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn message_update_handlers_see_the_message_as_it_was_at_each_event() {
     let body = r#"

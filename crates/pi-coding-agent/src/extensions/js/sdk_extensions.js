@@ -5,11 +5,12 @@ import { call, callAsync, signalFor } from "./bridge.js";
 import { createCommandContext, createContext, createToolContext } from "./context.js";
 import { Runner, STALE_MESSAGE } from "./runner.js";
 import { busCall, closeBus, dataOf, openBus, plain } from "./sdk_mirror.js";
+import { loadoutView } from "./host.js";
 import { createExtensionRuntime } from "./sdk_runtime.js";
 import { sessionStream } from "./stream.js";
 import { unsupportedError } from "./unsupported.js";
 
-const HOOKS = ["prepareArguments", "reachesTools", "prepareLoadout"];
+const HOOKS = ["prepareArguments", "reachesTools", "prepareLoadout", "directCallError"];
 const MCP = ["registerMcpServer", "unregisterMcpServer", "getMcpServers", "callMcpTool"];
 const FILE_ONLY = ["handlers", "shortcuts", "messageRenderers", "entryRenderers", "toolRenderers"];
 const groups = new Map();
@@ -117,15 +118,8 @@ async function invoke(groupId, kind, target, payload) {
 
 function hook(groupId, target, { index, tool: name, hook: kind, input }) {
 	const tool = live(groupId, target).extensions[index]?.tools.get(name)?.definition;
-	if (kind === "prepareLoadout") {
-		const view = {
-			...input,
-			getExposure: (each) => input.exposures?.[each] ?? "direct",
-			getNamespace: (each) => input.namespaces?.[each],
-			getPromptGuidelines: (each) => input.guidelines?.[each] ?? [],
-		};
-		return tool?.prepareLoadout?.(view) ?? null;
-	}
+	if (kind === "prepareLoadout") return tool?.prepareLoadout?.(loadoutView(input)) ?? null;
+	if (kind === "directCallError") return tool?.directCallError?.(input.toolName, loadoutView(input.loadout)) ?? null;
 	return tool?.[kind]?.(input) ?? (kind === "reachesTools" ? [] : input);
 }
 

@@ -61,6 +61,9 @@ function mirrorTool(index, { definition, hooks }) {
 	if (hooks.prepareArguments) tool.prepareArguments = hook("prepareArguments");
 	if (hooks.reachesTools) tool.reachesTools = hook("reachesTools");
 	if (hooks.prepareLoadout) tool.prepareLoadout = (view) => hook("prepareLoadout")(dataOf(view));
+	if (hooks.directCallError) {
+		tool.directCallError = (toolName, view) => hook("directCallError")({ toolName, loadout: dataOf(view) });
+	}
 	return tool;
 }
 
