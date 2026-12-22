@@ -7,6 +7,7 @@ mod bench;
 mod describe;
 mod divergence;
 mod env;
+mod hint;
 mod models;
 mod restarts;
 mod results;
