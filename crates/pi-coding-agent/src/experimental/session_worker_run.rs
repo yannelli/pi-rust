@@ -50,7 +50,7 @@ pub async fn run_session_worker_process(args: &[String]) -> ChordResult<()> {
         .unwrap_or_else(|| super::session_worker_harness::create_coding_agent_harness(crate::config::agent_dir()));
     let result = run_session_worker_with_harness(args, create).await;
     if result.is_err() {
-        std::process::exit(1);
+        crate::signals::exit_process(1);
     }
     result
 }
@@ -295,7 +295,7 @@ async fn run(options: SessionWorkerOptions, create: CreateSessionWorkerHarness) 
             Err(ChordError::with_cleanup(error, vec![cleanup], "Session worker readiness and cleanup failed"))
         }
         (None, result) => {
-            std::process::exit(if result.is_ok() { 0 } else { 1 });
+            crate::signals::exit_process(if result.is_ok() { 0 } else { 1 });
         }
     }
 }

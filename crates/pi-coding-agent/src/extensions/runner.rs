@@ -179,6 +179,7 @@ impl ExtensionRunner {
         options.name = "pi-extensions".into();
         options.virtual_modules = modules::virtual_modules();
         options.env = Some(pi_ai::env::process_env());
+        options.on_exit = Some(Arc::new(|code| crate::signals::exit_process(code)));
         if matches!(backend, JsBackend::Node { .. }) {
             options.cache_dir = Some(agent_dir.join("cache").join("pi-js-node"));
         }

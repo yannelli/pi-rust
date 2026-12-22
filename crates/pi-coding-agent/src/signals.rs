@@ -146,11 +146,18 @@ pub async fn termination_signal() -> i32 {
 
 pub use pi_tui::process_terminal::is_dead_terminal_error;
 
+/// Exit the process after stopping the stdio MCP servers that are still running. They have their own
+/// process group, so what a wrapper like `npx` started would outlive pi.
+pub fn exit_process(code: i32) -> ! {
+    pi_mcp::kill_live_process_groups();
+    std::process::exit(code)
+}
+
 /// Exit at once after the terminal died: kill tracked children and skip all cleanup, which
 /// would write restore sequences to the dead terminal (upstream `emergencyTerminalExit`).
 pub fn emergency_terminal_exit() -> ! {
     kill_tracked_detached_children();
-    std::process::exit(SIGHUP_EXIT_CODE)
+    exit_process(SIGHUP_EXIT_CODE)
 }
 
 /// Exit through [`emergency_terminal_exit`] when terminal reads or writes fail with a dead

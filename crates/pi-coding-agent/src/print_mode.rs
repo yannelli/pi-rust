@@ -123,7 +123,7 @@ pub async fn run_print_mode(
                 _ = tokio::signal::ctrl_c() => {}
             }
             let _ = crate::diagnostics::flush_raw_stdout();
-            std::process::exit(code);
+            crate::signals::exit_process(code);
         }
         result = &mut work => result,
     };
