@@ -20,7 +20,7 @@ use crate::output_schema::OutputSchema;
 use crate::resources::trust::ExtensionTrustDecision;
 
 /// Load the extensions of `services` with the program's inline extensions, on the runner of
-/// `preloaded`, the `project_trust` pass of the same cwd, when it loaded the start of the list.
+/// `preloaded`, the `project_trust` pass of the same cwd, when the list still has its files.
 pub(super) async fn load(
     options: &AppOptions,
     services: &AgentSessionServices,
