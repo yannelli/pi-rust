@@ -143,6 +143,8 @@ export const stripFrontmatter = (content) => call("text.parseFrontmatter", conte
 export const copyToClipboard = (text) => callAsync("clipboard.copy", text).then(() => undefined);
 export const getShellConfig = () => call("shell.config", "bash");
 export const getPowerShellConfig = () => call("shell.config", "powershell");
+/** Carries the command when `getShellConfig()` returns `commandTransport: "env"` (bash on Windows). */
+export const SHELL_COMMAND_ENV_VAR = "PI_BASH_COMMAND";
 
 export function calculateContextTokens(usage) {
 	return usage.totalTokens || usage.input + usage.output + usage.cacheRead + usage.cacheWrite;

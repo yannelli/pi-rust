@@ -12,7 +12,29 @@ pub enum CommandTransport {
     Argv,
     /// The command is written to the shell's stdin (legacy WSL `bash.exe -s`).
     Stdin,
+    /// The command is in the environment variable [`SHELL_COMMAND_ENV_VAR`] (bash on Windows).
+    Env,
 }
+
+impl CommandTransport {
+    /// Upstream's `commandTransport`, which `getShellConfig()` leaves out for `argv`.
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            Self::Argv => None,
+            Self::Stdin => Some("stdin"),
+            Self::Env => Some("env"),
+        }
+    }
+}
+
+/// The environment variable that carries the command under [`CommandTransport::Env`].
+pub const SHELL_COMMAND_ENV_VAR: &str = "PI_BASH_COMMAND";
+
+/// Bash builds for Windows (Git Bash, MSYS2, Cygwin) cut quoted arguments after about 8 KB and split unquoted
+/// ones at newlines (upstream #12340), so `bash -c <command>` can run only part of a command. An environment
+/// variable arrives whole. The runner unsets it before the command runs, on the command's first line so that line
+/// numbers match `bash -c`, and fails for callers that append the command to the arguments instead.
+const WINDOWS_ENV_COMMAND_RUNNER: &str = r#": "${PI_BASH_COMMAND?pi: the command was not passed in PI_BASH_COMMAND}"; eval -- "unset PI_BASH_COMMAND; $PI_BASH_COMMAND""#;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShellConfig {
@@ -182,12 +204,22 @@ fn find_git_bash_of_git_on_path(lookup: &dyn ShellLookup) -> Option<String> {
     lookup.exists(&bash).then_some(bash)
 }
 
-fn bash_shell_config(shell: &str, lookup: &dyn ShellLookup) -> ShellConfig {
-    if is_legacy_wsl_bash_path(shell, lookup.var("SystemRoot").as_deref()) {
-        ShellConfig { shell: shell.into(), args: vec!["-s".into()], command_transport: CommandTransport::Stdin }
+/// `bash.exe` or `bash`. Launchers under `WindowsApps` start WSL, which does not receive Windows environment variables.
+fn is_windows_bash_path(path: &str) -> bool {
+    let normalized = win32_normalize(path).to_lowercase();
+    let mut segments = normalized.split('\\').rev();
+    matches!(segments.next(), Some("bash.exe" | "bash")) && !segments.any(|segment| segment == "windowsapps")
+}
+
+fn bash_shell_config(shell: &str, platform: ShellPlatform, lookup: &dyn ShellLookup) -> ShellConfig {
+    let (args, command_transport) = if is_legacy_wsl_bash_path(shell, lookup.var("SystemRoot").as_deref()) {
+        (vec!["-s".into()], CommandTransport::Stdin)
+    } else if platform == ShellPlatform::Windows && is_windows_bash_path(shell) {
+        (vec!["-c".into(), WINDOWS_ENV_COMMAND_RUNNER.into()], CommandTransport::Env)
     } else {
-        ShellConfig { shell: shell.into(), args: vec!["-c".into()], command_transport: CommandTransport::Argv }
-    }
+        (vec!["-c".into()], CommandTransport::Argv)
+    };
+    ShellConfig { shell: shell.into(), args, command_transport }
 }
 
 /// `shellPath` when given, then Git Bash under Program Files, Git Bash of `git.exe` on `PATH`, and
@@ -199,7 +231,7 @@ pub fn resolve_shell_config(
 ) -> Result<ShellConfig, String> {
     if let Some(custom) = custom_shell_path.filter(|path| !path.is_empty()) {
         if lookup.exists(custom) {
-            return Ok(bash_shell_config(custom, lookup));
+            return Ok(bash_shell_config(custom, platform, lookup));
         }
         return Err(format!("Custom shell path not found: {custom}"));
     }
@@ -212,14 +244,14 @@ pub fn resolve_shell_config(
             paths.push(format!("{program_files_x86}\\Git\\bin\\bash.exe"));
         }
         if let Some(path) = paths.iter().find(|path| lookup.exists(path)) {
-            return Ok(bash_shell_config(path, lookup));
+            return Ok(bash_shell_config(path, platform, lookup));
         }
         // Before the generic lookup, which usually finds the WSL launcher in System32 first.
         if let Some(bash) = find_git_bash_of_git_on_path(lookup) {
-            return Ok(bash_shell_config(&bash, lookup));
+            return Ok(bash_shell_config(&bash, platform, lookup));
         }
         if let Some(bash) = lookup.find_on_path("bash.exe", platform) {
-            return Ok(bash_shell_config(&bash, lookup));
+            return Ok(bash_shell_config(&bash, platform, lookup));
         }
         let searched: Vec<String> = paths.iter().map(|path| format!("  {path}")).collect();
         return Err(format!(
@@ -230,10 +262,10 @@ pub fn resolve_shell_config(
         ));
     }
     if lookup.exists("/bin/bash") {
-        return Ok(bash_shell_config("/bin/bash", lookup));
+        return Ok(bash_shell_config("/bin/bash", platform, lookup));
     }
     if let Some(bash) = lookup.find_on_path("bash", platform) {
-        return Ok(bash_shell_config(&bash, lookup));
+        return Ok(bash_shell_config(&bash, platform, lookup));
     }
     Ok(ShellConfig { shell: "sh".into(), args: vec!["-c".into()], command_transport: CommandTransport::Argv })
 }
