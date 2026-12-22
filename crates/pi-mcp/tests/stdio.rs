@@ -3,13 +3,12 @@
 use crate::common;
 
 use std::sync::{Arc, Mutex};
-#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 use pi_mcp::runtime::{ConnectionOptions, InMemoryAuthStorageBackend, McpOAuthCredentialStore, McpServerConnection};
 use pi_mcp::{
-    ClientState, McpClient, McpClientOptions, McpProtocolMode, McpServerConfig, McpServerEntry, RequestOptions,
-    StdioTransport, StdioTransportOptions,
+    ClientState, McpClient, McpClientOptions, McpProtocolMode, McpServerConfig, McpServerEntry, McpTransport,
+    RequestOptions, StdioTransport, StdioTransportOptions, TransportEvent, TransportSink,
 };
 use serde_json::json;
 
@@ -105,38 +104,86 @@ async fn kills_a_server_that_ignores_shutdown_including_its_children() {
     let transport = Arc::new(StdioTransport::new(options));
     let client = McpClient::new(McpClientOptions::new("stdio-test", "1.0.0"));
     client.connect(transport.clone()).await.unwrap();
-    common::wait_until(|| transport.stderr_text().contains("grandchild ")).await;
-    let grandchild: i32 = transport
-        .stderr_text()
-        .split("grandchild ")
-        .nth(1)
-        .unwrap()
-        .split_whitespace()
-        .next()
-        .unwrap()
-        .parse()
-        .unwrap();
+    let grandchild = reported_pid(&transport, "grandchild ").await;
 
     let started = Instant::now();
     client.close().await;
     assert!(started.elapsed() < Duration::from_secs(5));
-    // Decide once per poll: a killed process passes through zombie (Z) and dead (X) before /proc drops it.
-    let mut alive = true;
-    for _ in 0..100 {
-        alive = is_running(grandchild);
-        if !alive {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    if cfg!(target_os = "linux") {
-        assert!(!alive, "grandchild {grandchild} survived");
-    }
+    common::wait_until(|| !is_running(grandchild)).await;
+}
+
+/// Start the fake server with `mode` and return the pid of the helper it started.
+async fn start_with_helper(
+    mode: &str,
+) -> (Arc<StdioTransport>, tokio::sync::mpsc::UnboundedReceiver<TransportEvent>, u32) {
+    let mut options = StdioTransportOptions::new(SERVER, vec![mode.into()]);
+    options.close_timeout = Duration::from_millis(100);
+    let transport = Arc::new(StdioTransport::new(options));
+    let (sink, events) = TransportSink::channel();
+    transport.start(sink).await.unwrap();
+    let helper = reported_pid(&transport, "helper ").await;
+    (transport, events, helper)
+}
+
+async fn reported_pid(transport: &StdioTransport, label: &str) -> u32 {
+    let pid = || {
+        let text = transport.stderr_text();
+        let (_, rest) = text.split_once(label)?;
+        let (pid, _) = rest.split_once('\n')?;
+        pid.trim().parse().ok()
+    };
+    common::wait_until(|| pid().is_some()).await;
+    pid().unwrap()
 }
 
 #[cfg(unix)]
-fn is_running(pid: i32) -> bool {
+#[tokio::test]
+async fn kills_the_children_of_a_server_that_exited_on_its_own_before_any_close() {
+    let (_transport, mut events, helper) = start_with_helper("--exiting-wrapper").await;
+    assert!(matches!(events.recv().await, Some(TransportEvent::Closed)));
+    common::wait_until(|| !is_running(helper)).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn close_kills_children_still_holding_the_pipes_after_the_server_exited() {
+    let (transport, mut events, helper) = start_with_helper("--exiting-parent").await;
+    let server = transport.pid().unwrap();
+    common::wait_until(|| !is_running(server)).await;
+    assert!(is_running(helper));
+    transport.close().await;
+    common::wait_until(|| !is_running(helper)).await;
+    assert!(matches!(events.try_recv(), Ok(TransportEvent::Closed)));
+    assert!(events.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn close_ends_at_its_deadline_when_an_unreachable_helper_keeps_the_pipes_open() {
+    let (transport, mut events, helper) = start_with_helper("--escaping-launcher").await;
+    let started = Instant::now();
+    tokio::time::timeout(Duration::from_secs(5), transport.close()).await.unwrap();
+    assert!(started.elapsed() >= Duration::from_millis(200));
+    assert!(matches!(events.try_recv(), Ok(TransportEvent::Closed)));
+    #[cfg(unix)]
+    {
+        use rustix::process::{Pid, Signal, kill_process};
+        assert!(is_running(helper));
+        kill_process(Pid::from_raw(helper as i32).unwrap(), Signal::KILL).unwrap();
+    }
+    #[cfg(windows)]
+    std::process::Command::new("taskkill").args(["/F", "/PID", &helper.to_string()]).output().unwrap();
+}
+
+/// A killed process passes through zombie (Z) and dead (X) before /proc drops it.
+#[cfg(target_os = "linux")]
+fn is_running(pid: u32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat"))
         .map(|stat| !matches!(stat.rsplit(')').next().unwrap_or_default().trim_start().chars().next(), Some('Z' | 'X')))
         .unwrap_or(false)
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn is_running(pid: u32) -> bool {
+    use rustix::process::{Pid, test_kill_process};
+    test_kill_process(Pid::from_raw(pid as i32).unwrap()).is_ok()
 }

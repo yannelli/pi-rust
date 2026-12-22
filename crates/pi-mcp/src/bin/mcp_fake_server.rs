@@ -2,6 +2,7 @@
 //! and `ping`; `--stubborn` ignores stdin EOF and SIGTERM and starts a grandchild that does the same.
 //! `--stateless` speaks only MCP 2026-07-28: it rejects `initialize` and answers `server/discover`;
 //! `--stateless-exit` also exits after rejecting `initialize`, as rmcp servers do.
+//! `--exiting-wrapper`, `--exiting-parent` and `--escaping-launcher` start a helper and exit before it.
 
 use std::io::{BufRead, Write};
 
@@ -129,10 +130,35 @@ fn stubborn() {
     ignore_sigterm_forever();
 }
 
+/// Start a process that only sleeps and report its pid on stderr. With `share_pipes` it holds this
+/// process's stdout and stderr, with `escape` it leaves the process group.
+fn start_helper(share_pipes: bool, escape: bool) {
+    use std::process::Stdio;
+    let stdio = || if share_pipes { Stdio::inherit() } else { Stdio::null() };
+    let mut command = std::process::Command::new(std::env::current_exe().expect("current exe"));
+    command.arg("--helper").stdin(Stdio::null()).stdout(stdio()).stderr(stdio());
+    #[cfg(unix)]
+    if escape {
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    }
+    #[cfg(not(unix))]
+    let _ = escape;
+    let helper = command.spawn().expect("spawn helper");
+    eprintln!("helper {}", helper.id());
+    std::mem::forget(helper);
+}
+
 fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("--stubborn") => stubborn(),
         Some("--grandchild") => ignore_sigterm_forever(),
+        Some("--helper") => std::thread::sleep(std::time::Duration::from_secs(60)),
+        Some("--exiting-wrapper") => start_helper(false, false),
+        Some("--exiting-parent") => start_helper(true, false),
+        Some("--escaping-launcher") => {
+            start_helper(true, true);
+            for _ in std::io::stdin().lock().lines() {}
+        }
         Some("--stateless") => serve(Mode::Stateless),
         Some("--stateless-exit") => serve(Mode::StatelessExit),
         _ => serve(Mode::Classic),

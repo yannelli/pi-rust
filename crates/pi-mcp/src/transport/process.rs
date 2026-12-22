@@ -9,7 +9,8 @@ pub(crate) enum StopSignal {
     Kill,
 }
 
-/// Process groups of running servers, stopped by `kill_live_process_groups` when the host exits.
+/// Process groups of running servers (their pids on Windows), stopped by `kill_live_process_groups`
+/// when the host exits.
 static LIVE_GROUPS: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
 
 fn live_groups() -> MutexGuard<'static, Option<HashSet<u32>>> {
@@ -29,38 +30,58 @@ pub(crate) fn untrack(pid: u32) {
 /// Send SIGTERM to the process groups of stdio servers that were not closed. Call it before the host
 /// exits, so wrappers like `npx` or `uvx` do not leave servers behind.
 pub fn kill_live_process_groups() {
-    let groups: Vec<u32> = live_groups().as_ref().map(|groups| groups.iter().copied().collect()).unwrap_or_default();
+    let groups: Vec<u32> = live_groups().take().map(|groups| groups.into_iter().collect()).unwrap_or_default();
+    #[cfg(windows)]
+    kill_trees_and_wait(&groups);
+    #[cfg(not(windows))]
     for pid in groups {
         kill_tree(pid, StopSignal::Term);
     }
 }
 
-/// Signal the server's whole process group, falling back to the process itself.
+/// Signal the server's whole process group. The group exists from the spawn on, and the pid alone may
+/// belong to another process once the server was reaped.
 #[cfg(unix)]
 pub(crate) fn kill_tree(pid: u32, signal: StopSignal) {
-    use rustix::process::{Pid, Signal, kill_process, kill_process_group};
+    use rustix::process::{Pid, Signal, kill_process_group};
     let Some(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw) else { return };
     let signal = match signal {
         StopSignal::Term => Signal::TERM,
         StopSignal::Kill => Signal::KILL,
     };
-    if kill_process_group(pid, signal).is_err() {
-        let _ = kill_process(pid, signal);
-    }
+    let _ = kill_process_group(pid, signal);
 }
 
 /// Windows has no graceful signals, and `.cmd` shims run through cmd.exe, so the whole tree is killed.
 #[cfg(windows)]
 pub(crate) fn kill_tree(pid: u32, _signal: StopSignal) {
+    let _ = taskkill(&[pid]).spawn();
+}
+
+#[cfg(windows)]
+fn taskkill(pids: &[u32]) -> std::process::Command {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let _ = std::process::Command::new("taskkill")
-        .args(["/pid", &pid.to_string(), "/T", "/F"])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn();
+    let mut command = std::process::Command::new("taskkill");
+    command.args(["/F", "/T"]).args(pids.iter().flat_map(|pid| ["/PID".to_string(), pid.to_string()]));
+    command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    command.creation_flags(CREATE_NO_WINDOW);
+    command
+}
+
+/// The host's exit closes the servers' stdin. A wrapper that exits on that before `taskkill` looked
+/// hides what it started, so wait up to 2 s for it.
+#[cfg(windows)]
+fn kill_trees_and_wait(pids: &[u32]) {
+    use std::time::{Duration, Instant};
+    if pids.is_empty() {
+        return;
+    }
+    let Ok(mut child) = taskkill(pids).spawn() else { return };
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[cfg(not(any(unix, windows)))]

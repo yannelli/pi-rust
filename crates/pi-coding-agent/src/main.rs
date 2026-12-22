@@ -698,11 +698,11 @@ fn main() {
         };
         // `exit` runs no destructors, so a TUI that was never stopped needs its terminal modes reset here.
         pi_tui::restore_terminals_on_exit();
-        std::process::exit(code);
+        pi_coding_agent::signals::exit_process(code);
     });
     // The driver exits the process itself; reaching here means it panicked.
     let _ = driver.expect("spawn the main thread").join();
-    std::process::exit(101);
+    pi_coding_agent::signals::exit_process(101);
 }
 
 #[cfg(test)]
