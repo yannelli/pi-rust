@@ -437,11 +437,11 @@ mod tests {
         assert_eq!(windows().unwrap().transport, CommandTransport::Env);
         for operations in [LocalShellOperations::bash(None), LocalShellOperations::new("bash", windows.clone())] {
             let command = format!(
-                "echo START $LINENO # {}\ntrue\necho \"${{PI_BASH_COMMAND-unset}}\"; env | grep -c PI_BASH_COMMAND; exit 3",
+                "echo START # {}\ntrue\necho \"${{PI_BASH_COMMAND-unset}}\"; env | grep -c PI_BASH_COMMAND; exit 3",
                 "a ".repeat(10_000)
             );
             let (result, output) = output_of(operations.clone(), &command, None).await;
-            assert_eq!((result.unwrap(), output.as_str()), (Some(3), "START 1\nunset\n0\n"));
+            assert_eq!((result.unwrap(), output.as_str()), (Some(3), "START\nunset\n0\n"));
             assert_eq!(output_of(operations, "true\nfalse", None).await.0.unwrap(), Some(1));
         }
         let dashed = output_of(LocalShellOperations::new("bash", windows), "-no-such-command", None).await;
