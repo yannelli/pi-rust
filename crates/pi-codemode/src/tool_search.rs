@@ -1,13 +1,15 @@
-//! Tool discovery: a BM25 ranker over tool metadata, shared by `searchTools()` in codemode scripts
-//! and the `tool_search` tool, which loads the matches of tools that are not declared to the model.
+//! The `tool_search` tool's parts: it ranks with the BM25 ranker of [`crate::ranking`], as `api()` and
+//! `searchTools()` in codemode scripts do, and loads the matches of tools that are not declared to the model.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::host::{CodemodeToolInfo, ToolExposure, ToolNamespace};
 use crate::js::js_trim;
+pub use crate::ranking::tokenize;
+use crate::ranking::{B, K1, SearchDocument, rank_documents, rank_documents_with, tool_search_text};
 
 pub const TOOL_SEARCH_TOOL_NAME: &str = "tool_search";
 pub const DEFAULT_TOOL_SEARCH_LIMIT: usize = 8;
@@ -32,12 +34,8 @@ pub fn tool_search_schema() -> Value {
     })
 }
 
-/// A tool as the ranker sees it: its name and the text built by [`create_tool_search_document`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ToolSearchDocument {
-    pub name: String,
-    pub text: String,
-}
+/// A tool as the ranker sees it: its name, its text without the name, and its namespace's text.
+pub type ToolSearchDocument = SearchDocument;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolSearchMatch {
@@ -50,95 +48,24 @@ pub trait ToolRanker {
     fn rank(&self, query: &str, documents: &[ToolSearchDocument], limit: usize) -> Vec<ToolSearchMatch>;
 }
 
-const STOP_WORDS: [&str; 21] = [
-    "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "is", "it", "of", "on", "or", "that", "the",
-    "this", "to", "with",
-];
-
-/// Naive singular form, so `issues` matches `issue` and `searches` matches `search`.
-fn stem(term: &str) -> String {
-    let len = term.len();
-    if len > 4 && term.ends_with("ies") {
-        return format!("{}y", &term[..len - 3]);
-    }
-    if len > 4 && ["ches", "shes", "sses", "xes", "zes"].iter().any(|suffix| term.ends_with(suffix)) {
-        return term[..len - 2].into();
-    }
-    if len > 3 && term.ends_with('s') && !term.ends_with("ss") {
-        return term[..len - 1].into();
-    }
-    term.into()
-}
-
-/// Insert a space wherever `split(prev, current, next)` holds, like a global regex replace.
-fn split_case(text: &str, split: impl Fn(char, char, Option<char>) -> bool) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let mut out = String::with_capacity(text.len() + 8);
-    for (index, &c) in chars.iter().enumerate() {
-        if index > 0 && split(chars[index - 1], c, chars.get(index + 1).copied()) {
-            out.push(' ');
-        }
-        out.push(c);
-    }
-    out
-}
-
-/// Lowercase terms, split at camelCase boundaries and non-alphanumerics, without stop words.
-pub fn tokenize(text: &str) -> Vec<String> {
-    let lower_upper =
-        split_case(text, |prev, c, _| (prev.is_ascii_lowercase() || prev.is_ascii_digit()) && c.is_ascii_uppercase());
-    let acronym = split_case(&lower_upper, |prev, c, next| {
-        prev.is_ascii_uppercase() && c.is_ascii_uppercase() && next.is_some_and(|next| next.is_ascii_lowercase())
-    });
-    acronym
-        .to_lowercase()
-        .split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit()))
-        .filter(|term| !term.is_empty() && !STOP_WORDS.contains(term))
-        .map(stem)
-        .collect()
-}
-
-/// Schema descriptions and property names, recursively.
-fn schema_text(schema: &Value, parts: &mut Vec<String>) {
-    let Some(schema) = schema.as_object() else { return };
-    if let Some(Value::String(description)) = schema.get("description") {
-        parts.push(description.clone());
-    }
-    if let Some(Value::Object(properties)) = schema.get("properties") {
-        for (name, property) in properties {
-            parts.push(name.clone());
-            schema_text(property, parts);
-        }
-    }
-    if let Some(items) = schema.get("items") {
-        schema_text(items, parts);
-    }
-    for key in ["anyOf", "oneOf", "allOf"] {
-        if let Some(Value::Array(variants)) = schema.get(key) {
-            for variant in variants {
-                schema_text(variant, parts);
-            }
-        }
-    }
-}
-
-/// Search text of a tool: the name, the name with `_` as spaces, the description, schema
-/// descriptions and property names, and the namespace with its description and instructions.
+/// Search text of a tool: its description and its parameters' names and descriptions (following local `$ref`s),
+/// with its namespace's name, description and instructions as the namespace text.
 pub fn create_tool_search_document(
     name: &str,
     description: &str,
     parameters: &Value,
     namespace: Option<&ToolNamespace>,
 ) -> ToolSearchDocument {
-    let mut parts = vec![name.to_string(), name.replace('_', " "), description.to_string()];
-    schema_text(parameters, &mut parts);
-    if let Some(namespace) = namespace {
-        parts.push(namespace.name.clone());
-        parts.push(namespace.description.clone().unwrap_or_default());
-        parts.push(namespace.instructions.clone().unwrap_or_default());
+    let document = SearchDocument::new(name, tool_search_text(description, parameters));
+    match namespace {
+        Some(namespace) => document.with_namespace_text(format!(
+            "{} {} {}",
+            namespace.name,
+            namespace.description.as_deref().unwrap_or(""),
+            namespace.instructions.as_deref().unwrap_or("")
+        )),
+        None => document,
     }
-    let text: Vec<String> = parts.into_iter().filter(|part| !js_trim(part).is_empty()).collect();
-    ToolSearchDocument { name: name.into(), text: text.join(" ") }
 }
 
 /// The search document of a host tool, with its namespace.
@@ -146,30 +73,8 @@ pub fn tool_search_document(tool: &CodemodeToolInfo) -> ToolSearchDocument {
     create_tool_search_document(&tool.name, &tool.description, &tool.parameters, tool.namespace.as_ref())
 }
 
-/// Lowercase with characters invalid in script identifiers as `_`, so `dev-radius` matches `dev_radius`.
-fn normalize_name(name: &str) -> String {
-    let mut normalized = String::new();
-    for c in js_trim(name).to_lowercase().chars() {
-        if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '$' {
-            normalized.push(c);
-        } else {
-            // One `_` per UTF-16 unit, like the upstream regex replace.
-            normalized.extend(std::iter::repeat_n('_', c.len_utf16()));
-        }
-    }
-    normalized
-}
-
-/// Whether `query` names the tool: its full name or a suffix after a `__` separator, so
-/// `thread_read` and `app__thread_read` both name `mcp__app__thread_read`.
-fn is_name_query(query: &str, name: &str) -> bool {
-    let normalized = normalize_name(name);
-    normalized == query || normalized.ends_with(&format!("__{query}"))
-}
-
-/// Okapi BM25. A query that names a tool ranks that tool first, because length normalization
-/// can otherwise rank a short description sharing the name's words above it. Ties keep
-/// document order.
+/// Okapi BM25 with the name and the namespace as separate fields (see [`rank_documents`]). Ties keep document
+/// order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bm25Ranker {
     pub k1: f64,
@@ -178,63 +83,25 @@ pub struct Bm25Ranker {
 
 impl Default for Bm25Ranker {
     fn default() -> Self {
-        Self { k1: 1.2, b: 0.75 }
+        Self { k1: K1, b: B }
     }
 }
 
 impl ToolRanker for Bm25Ranker {
     fn rank(&self, query: &str, documents: &[ToolSearchDocument], limit: usize) -> Vec<ToolSearchMatch> {
-        let mut seen = HashSet::new();
-        let query_terms: Vec<String> = tokenize(query).into_iter().filter(|term| seen.insert(term.clone())).collect();
-        if query_terms.is_empty() || documents.is_empty() || limit == 0 {
-            return Vec::new();
-        }
-        let term_counts: Vec<HashMap<String, usize>> = documents
-            .iter()
-            .map(|document| {
-                let mut counts = HashMap::new();
-                for term in tokenize(&document.text) {
-                    *counts.entry(term).or_insert(0) += 1;
-                }
-                counts
-            })
-            .collect();
-        let lengths: Vec<f64> = term_counts.iter().map(|counts| counts.values().sum::<usize>() as f64).collect();
-        let total = documents.len() as f64;
-        let average = lengths.iter().sum::<f64>() / total;
-        let average = if average == 0.0 || average.is_nan() { 1.0 } else { average };
-        let idf: HashMap<&str, f64> = query_terms
-            .iter()
-            .map(|term| {
-                let frequency = term_counts.iter().filter(|counts| counts.contains_key(term)).count() as f64;
-                (term.as_str(), (1.0 + (total - frequency + 0.5) / (frequency + 0.5)).ln())
-            })
-            .collect();
-        let name_query = normalize_name(query);
-        let mut matches: Vec<(ToolSearchMatch, bool)> = Vec::new();
-        for (index, document) in documents.iter().enumerate() {
-            let mut score = 0.0;
-            for term in &query_terms {
-                let Some(&count) = term_counts[index].get(term) else { continue };
-                let count = count as f64;
-                let norm = self.k1 * (1.0 - self.b + self.b * lengths[index] / average);
-                score += idf[term.as_str()] * (count * (self.k1 + 1.0)) / (count + norm);
-            }
-            if score > 0.0 {
-                let named = is_name_query(&name_query, &document.name);
-                matches.push((ToolSearchMatch { name: document.name.clone(), score }, named));
-            }
-        }
-        matches.sort_by(|(a, a_named), (b, b_named)| {
-            b_named.cmp(a_named).then_with(|| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal))
-        });
-        matches.into_iter().take(limit).map(|(found, _)| found).collect()
+        rank_documents_with(query, documents, limit, self.k1, self.b)
+            .into_iter()
+            .map(|found| ToolSearchMatch { name: found.name, score: found.score })
+            .collect()
     }
 }
 
 /// Rank `documents` for `query` with BM25.
 pub fn search_tools(query: &str, documents: &[ToolSearchDocument], limit: usize) -> Vec<ToolSearchMatch> {
-    Bm25Ranker::default().rank(query, documents, limit)
+    rank_documents(query, documents, limit)
+        .into_iter()
+        .map(|found| ToolSearchMatch { name: found.name, score: found.score })
+        .collect()
 }
 
 /// Whether `tool_search` can load a tool with this exposure.
@@ -328,7 +195,7 @@ pub fn context_search_document(entry: &ContextSearchEntry) -> ToolSearchDocument
     let usage = entry.usage.as_deref().unwrap_or_default();
     let parts = [entry.name.as_str(), &spaced, &entry.kind, &entry.description, usage];
     let text: Vec<&str> = parts.into_iter().filter(|part| !js_trim(part).is_empty()).collect();
-    ToolSearchDocument { name: context_document_name(entry), text: text.join(" ") }
+    SearchDocument::new(context_document_name(entry), text.join(" "))
 }
 
 /// Matches of `tool_search`: tools to load and context entries to report.

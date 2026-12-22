@@ -14,8 +14,8 @@ use tokio_util::sync::CancellationToken;
 use crate::agent_session::harness::wait_until;
 use crate::agent_session::mcp_fake::FakeOptions;
 use crate::agent_session::tool_support::{
-    SetupOptions, declared_description, declared_tool_names, last_line, result_text, servers_section, setup,
-    tool_result,
+    SetupOptions, declared_description, declared_tool_names, last_line, prompt_section, result_text, servers_section,
+    setup, tool_result,
 };
 
 fn instructions(text: &str) -> FakeOptions {
@@ -52,7 +52,9 @@ return { docs, same: aliases.every((alias) => JSON.stringify(alias) === JSON.str
             "instructions": "Always search before reading.",
             "tools": ["mcp__docs__search", "mcp__docs__fail", "mcp__docs__shot"] }, "same": true })
     );
-    assert!(servers_section(session).unwrap().contains("- mcp__docs (codemode): Search the product docs"));
+    // The codemode section lists the connected server with its configured description rather than its instructions.
+    assert!(prompt_section(session, "codemode").unwrap().contains("- mcp__docs: Search the product docs"));
+    assert_eq!(servers_section(session), None);
 }
 
 #[tokio::test]
@@ -247,12 +249,16 @@ async fn lists_a_server_before_it_connects_and_appends_its_summary_with_the_next
             _ => None,
         })
         .collect();
+    // The first request lists the server by name; once connected, the codemode section lists it with its summary,
+    // as an appended patch.
     assert_eq!(systems.len(), 2);
-    let section = |system: &pi_ai::SystemMessage| system.sections.as_ref().unwrap()["mcp_servers"].clone();
-    assert!(section(systems[0].1).as_str().unwrap().contains("- mcp__docs (codemode)\n"));
+    let first = systems[0].1.sections.as_ref().unwrap();
+    assert!(first["mcp_servers"].as_str().unwrap().contains("- mcp__docs (codemode)\n"));
+    assert!(!first.contains_key("codemode"));
     let patch = systems[1].1.sections.as_ref().unwrap();
-    assert_eq!(patch.keys().collect::<Vec<_>>(), ["mcp_servers"]);
-    assert!(section(systems[1].1).as_str().unwrap().contains("- mcp__docs (codemode): Slow docs."));
+    assert_eq!(patch.keys().collect::<Vec<_>>(), ["codemode", "mcp_servers"]);
+    assert_eq!(patch["mcp_servers"], Value::Null);
+    assert!(patch["codemode"].as_str().unwrap().contains("\n- mcp__docs: Slow docs.\n"), "{patch:?}");
     let first_assistant = messages.iter().position(|message| matches!(message, Message::Assistant(_))).unwrap();
     assert!(systems[1].0 > first_assistant);
 }
@@ -270,6 +276,28 @@ async fn waits_for_servers_with_direct_tools_before_listing_the_servers() {
 }
 
 #[tokio::test]
+async fn keeps_direct_tools_declared_in_mode_only_until_a_codemode_section_lists_them() {
+    let fake = FakeOptions { initialize_delay: Some(Duration::from_millis(30)), ..instructions("Slow docs.") };
+    let config = json!({ "exposure": "direct", "toolExposure": { "shot": "codemode" } });
+    let settings = json!({ "codemode": { "mode": "only" } });
+    let s = setup(config, SetupOptions { fake, settings, wait_for_tools: false, ..SetupOptions::default() }).await;
+    let declared =
+        |index: usize| -> Vec<String> { s.h.requests()[index].tools.iter().map(|tool| tool.name.clone()).collect() };
+
+    // The server connects while the first prompt waits, after the codemode section was written.
+    s.h.provider.push(FauxResponse::text("ok"));
+    s.h.session.prompt("first", Vec::new()).await.unwrap();
+    assert!(declared(0).contains(&"mcp__docs__search".to_string()), "{:?}", declared(0));
+    assert!(!prompt_section(&s.h.session, "codemode").unwrap_or_default().contains("mcp__docs__search"));
+
+    // The next prompt's section lists it, and the request leaves it out.
+    s.h.provider.push(FauxResponse::text("ok"));
+    s.h.session.prompt("second", Vec::new()).await.unwrap();
+    assert!(!declared(1).contains(&"mcp__docs__search".to_string()), "{:?}", declared(1));
+    assert!(prompt_section(&s.h.session, "codemode").unwrap().contains("### `mcp__docs__search`"));
+}
+
+#[tokio::test]
 async fn leaves_servers_with_only_direct_tools_out_of_the_servers_section() {
     let s = setup(json!({ "exposure": "direct" }), SetupOptions { wait_for_tools: false, ..Default::default() }).await;
     s.h.provider.push(FauxResponse::text("ready"));
@@ -279,17 +307,27 @@ async fn leaves_servers_with_only_direct_tools_out_of_the_servers_section() {
 
 #[tokio::test]
 async fn waits_for_the_servers_a_codemode_script_names() {
-    let options = SetupOptions { fake: slow(Duration::from_millis(30)), wait_for_tools: false, ..Default::default() };
-    let s = setup(json!({}), options).await;
-    let code = r#"return (await tools.mcp__docs__search({ query: "q" })).structuredContent;"#;
-    s.h.provider.push(FauxResponse::tool_call("c1", "codemode", json!({ "code": code })));
-    s.h.provider.push(FauxResponse::text("done"));
-    s.h.session.prompt("go", Vec::new()).await.unwrap();
+    for call in [
+        "tools.mcp__docs__search",
+        "tools.mcp.docs.search",
+        "tools.mcp__docs.search",
+        "tools.MCP__Docs__Search",
+        "tools.MCP.Docs.Search",
+    ] {
+        let options =
+            SetupOptions { fake: slow(Duration::from_millis(30)), wait_for_tools: false, ..Default::default() };
+        let s = setup(json!({}), options).await;
+        let code = format!(r#"return (await {call}({{ query: "q" }})).structuredContent;"#);
+        s.h.provider.push(FauxResponse::tool_call("c1", "codemode", json!({ "code": code })));
+        s.h.provider.push(FauxResponse::text("done"));
+        s.h.session.prompt("go", Vec::new()).await.unwrap();
 
-    let result = tool_result(&s.h.session, "codemode");
-    assert!(!result.is_error, "{}", result_text(&result));
-    assert_eq!(serde_json::from_str::<Value>(&last_line(&result)).unwrap(), json!({ "hits": ["q guide", "q faq"] }));
-    assert_eq!(s.fake.calls(), [r#"search:{"query":"q"}"#]);
+        let result = tool_result(&s.h.session, "codemode");
+        assert!(!result.is_error, "{call}: {}", result_text(&result));
+        let returned: Value = serde_json::from_str(&last_line(&result)).unwrap();
+        assert_eq!(returned, json!({ "hits": ["q guide", "q faq"] }), "{call}");
+        assert_eq!(s.fake.calls(), [r#"search:{"query":"q"}"#], "{call}");
+    }
 }
 
 #[tokio::test]

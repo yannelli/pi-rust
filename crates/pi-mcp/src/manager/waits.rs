@@ -15,15 +15,21 @@ pub const STILL_CONNECTING_MESSAGE: &str =
     "MCP servers are still connecting; their tools become available once connected.";
 
 /// Whether a call that reaches `reach` (see `AgentTool::reaches_tools`) needs the server: it reaches
-/// every tool, or one of its words contains the server's namespace.
+/// every tool, or one of its words contains the server's namespace, compared without case and
+/// punctuation as codemode resolves members (`tools.MCP__Docs__search` calls `mcp__docs__search`).
 pub fn reaches_server(reach: &ToolReach, server: &str) -> bool {
     match reach {
         ToolReach::All => true,
         ToolReach::Words(words) => {
-            let namespace = mcp_namespace(server);
-            words.iter().any(|word| word.contains(&namespace))
+            let namespace = comparable(&mcp_namespace(server));
+            words.iter().any(|word| comparable(word).contains(&namespace))
         }
     }
+}
+
+/// A name without case and punctuation, as codemode compares member names.
+fn comparable(name: &str) -> String {
+    name.to_lowercase().chars().filter(char::is_ascii_alphanumeric).collect()
 }
 
 impl McpManager {
@@ -60,10 +66,17 @@ impl McpManager {
 
     /// The `mcp_servers` system prompt section as the servers are now.
     pub fn servers_section(&self) -> Option<String> {
+        self.servers_section_without(&std::collections::HashSet::new())
+    }
+
+    /// The `mcp_servers` section without the servers whose namespaces (`mcp__<server>`) are in `listed`: the
+    /// `codemode` section lists those, with the same summary.
+    pub fn servers_section_without(&self, listed: &std::collections::HashSet<String>) -> Option<String> {
         let state = self.inner.lock();
         let listings: Vec<McpServerListing> = state
             .servers
             .iter()
+            .filter(|server| !listed.contains(&crate::config::mcp_namespace(&server.entry.name)))
             .map(|server| McpServerListing {
                 entry: server.entry.clone(),
                 instructions: server
@@ -146,6 +159,9 @@ mod tests {
     #[test]
     fn calls_need_the_servers_they_may_reach() {
         assert!(reaches_server(&words(&["await", "tools", "mcp__my_docs__search"]), "my-docs"));
+        assert!(reaches_server(&words(&["tools__mcp__docs__search"]), "docs"));
+        assert!(reaches_server(&words(&["tools__MCP__Docs__Search"]), "docs"));
+        assert!(reaches_server(&words(&["tools__MCP__My_Docs"]), "my-docs"));
         assert!(reaches_server(&ToolReach::All, "docs"));
         assert!(!reaches_server(&words(&["mysearchTools"]), "docs"));
         assert!(!reaches_server(&words(&["mcp__other__x"]), "docs"));

@@ -17,7 +17,7 @@ use crate::calls::{
     truncate_text,
 };
 use crate::declarations::render_tool_sample;
-use crate::description::{codemode_callable_tools, to_codemode_declaration};
+use crate::description::{codemode_callable_tools, discovery_catalog, to_codemode_declaration};
 use crate::discovery::discovery_globals;
 use crate::host::{CodemodeHost, CodemodeToolInfo, NestedToolOutcome};
 use crate::js::js_to_fixed;
@@ -324,7 +324,8 @@ pub async fn execute_codemode(
             sandbox_tool(host.clone(), tool.clone(), sample, parent_id.clone(), log.clone())
         })
         .collect();
-    let mut globals = discovery_globals(callable.clone(), samples.clone());
+    let catalog_tools = callable.clone();
+    let mut globals = discovery_globals(move || discovery_catalog(&catalog_tools));
     if options.models && host.models().is_some() {
         globals.extend(model_globals(host.clone(), tool_call_id, &options.docs_path, log.clone(), totals.clone()));
     }
@@ -350,7 +351,10 @@ pub async fn execute_codemode(
     .map_err(|error| CodemodeSourceError(error.0))?;
     let store = host.store_snapshot();
     let result = sandbox
-        .execute(&parsed.code, ExecuteOptions { cancel: Some(cancel), timeout: None, store })
+        .execute(
+            &parsed.code,
+            ExecuteOptions { cancel: Some(cancel), timeout: None, store, ..ExecuteOptions::default() },
+        )
         .await
         .map_err(|error| CodemodeSourceError(error.0))?;
     log.cancel_running();

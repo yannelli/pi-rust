@@ -189,6 +189,33 @@ impl CodemodeResult {
     }
 }
 
+/// Runs a call of a pending namespace's tool that the script started without: the host waits for the namespace's
+/// tools if need be, then runs the tool the name names among them
+/// ([`find_tool_named`](crate::names::find_tool_named)), or fails the call.
+/// The function inside a [`PendingExecute`]: the tool name as the script wrote it, its arguments, and a token
+/// cancelled when the script ends.
+pub type PendingExecuteFn =
+    dyn Fn(String, Option<Value>, CancellationToken) -> BoxFuture<'static, Result<Option<Value>, String>> + Send + Sync;
+
+#[derive(Clone)]
+pub struct PendingExecute(pub Arc<PendingExecuteFn>);
+
+impl PendingExecute {
+    pub fn new<F, Fut>(execute: F) -> Self
+    where
+        F: Fn(String, Option<Value>, CancellationToken) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<Option<Value>, String>> + Send + 'static,
+    {
+        Self(Arc::new(move |name, args, cancel| Box::pin(execute(name, args, cancel))))
+    }
+}
+
+impl std::fmt::Debug for PendingExecute {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PendingExecute")
+    }
+}
+
 /// Options of one [`CodemodeSandbox::execute`](super::CodemodeSandbox::execute) call.
 #[derive(Clone, Debug, Default)]
 pub struct ExecuteOptions {
@@ -198,6 +225,14 @@ pub struct ExecuteOptions {
     pub timeout: Option<Timeout>,
     /// Values the script reads with `load(key)`.
     pub store: Map<String, Value>,
+    /// Namespaces whose tools may arrive while the script runs, such as those of an MCP server that is still
+    /// connecting. A member under one that the script's tools lack (`tools.mcp__docs__search`,
+    /// `tools.mcp__docs.search`, `tools.mcp.docs.search` or `tools.MCP.Docs.Search` for `mcp__docs`) calls
+    /// `execute_pending` with the namespace's name and the rest as written instead of throwing that it does not
+    /// exist. Under nested pending namespaces the longest wins.
+    pub pending_namespaces: Vec<String>,
+    /// Runs those calls. Without it, they fail as unknown tools.
+    pub execute_pending: Option<PendingExecute>,
 }
 
 /// What a call in a [`start`](super::CodemodeSandbox::start) run targets.
@@ -279,6 +314,9 @@ pub struct CodemodeRunOptions {
     pub seed: u32,
     pub tools: Vec<CodemodeDeclaredTool>,
     pub globals: Vec<CodemodeDeclaredGlobal>,
+    /// Namespaces whose tools may arrive while the script runs, as [`ExecuteOptions::pending_namespaces`]; their
+    /// calls go to `on_call`.
+    pub pending_namespaces: Vec<String>,
     /// Values the script reads with `load(key)`.
     pub store: Map<String, Value>,
     /// Ends the run with an error the script cannot catch; it then fails as `aborted`.
@@ -297,6 +335,7 @@ impl CodemodeRunOptions {
             seed,
             tools: Vec::new(),
             globals: Vec::new(),
+            pending_namespaces: Vec::new(),
             store: Map::new(),
             cancel: None,
             timeout: Timeout::Never,

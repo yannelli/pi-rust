@@ -81,7 +81,9 @@ fn percent_decode(segment: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-fn resolve_ref<'a>(reference: &str, root: &'a Value) -> Option<&'a Value> {
+/// The subschema a local `$ref` (`#`, `#/$defs/Item`) names in `root`, or `None` for remote references, references
+/// that name nothing, and malformed escapes. Pointer segments are URI-decoded and JSON Pointer unescaped.
+pub fn resolve_schema_ref<'a>(reference: &str, root: &'a Value) -> Option<&'a Value> {
     if reference != "#" && !reference.starts_with("#/") {
         return None;
     }
@@ -117,7 +119,7 @@ fn to_type(schema: &Value, context: &mut SchemaContext<'_>) -> String {
         if context.resolving.contains(reference) || context.expansions >= MAX_REF_EXPANSIONS {
             return "unknown".into();
         }
-        let Some(target) = resolve_ref(reference, context.root) else {
+        let Some(target) = resolve_schema_ref(reference, context.root) else {
             return "unknown".into();
         };
         context.expansions += 1;

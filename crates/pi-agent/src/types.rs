@@ -188,6 +188,14 @@ pub trait AgentTool: AsAnyTool + Send + Sync {
         None
     }
 
+    /// The error text of the model's call of a tool the turn does not have, instead of `Tool <name> not found`,
+    /// while this tool is active: where to reach a tool only other tools may call. `None` for a tool it knows nothing
+    /// about; the first active tool with an answer wins. Called at the call, with the loadout as it is then, so a tool
+    /// in `loadout.declared` (activated during the turn) should get `None`.
+    fn direct_call_error(&self, _name: &str, _loadout: &ToolLoadout) -> Option<String> {
+        None
+    }
+
     /// Compute, before a request applies `loadout`, what `prepare_loadout` returns, for a tool
     /// whose hook cannot run synchronously (such as an extension's JavaScript).
     async fn refresh_loadout(&self, _loadout: &ToolLoadout) {}

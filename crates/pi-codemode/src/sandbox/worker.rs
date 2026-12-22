@@ -90,6 +90,8 @@ pub(crate) struct WorkerSetup {
     pub tools_json: String,
     pub globals_json: String,
     pub store_json: String,
+    /// Namespaces whose tools may arrive while the script runs, as a JSON array of names.
+    pub pending_json: String,
     pub memory_limit: Option<usize>,
     pub interrupt: Arc<AtomicBool>,
     pub deterministic: Option<Deterministic>,
@@ -324,6 +326,7 @@ fn run(setup: WorkerSetup) -> Result<(), String> {
         tools_json,
         globals_json,
         store_json,
+        pending_json,
         memory_limit,
         interrupt,
         deterministic,
@@ -350,8 +353,10 @@ fn run(setup: WorkerSetup) -> Result<(), String> {
             .eval_with_options(PRELUDE_SOURCE, eval_options("codemode-prelude.js"))
             .catch(&ctx)
             .map_err(caught_text)?;
-        let api: Object =
-            factory.call((bridge, tools_json, globals_json, store_json)).catch(&ctx).map_err(caught_text)?;
+        let api: Object = factory
+            .call((bridge, tools_json, globals_json, store_json, pending_json))
+            .catch(&ctx)
+            .map_err(caught_text)?;
         let get = |name: &str| -> Result<Persistent<Function<'static>>, String> {
             let function: Function = api.get(name).map_err(|error| error.to_string())?;
             Ok(Persistent::save(&ctx, function))

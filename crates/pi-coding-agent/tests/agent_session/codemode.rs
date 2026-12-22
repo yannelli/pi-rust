@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
 use base64::Engine as _;
-use pi_agent::{AgentTool, AgentToolResult, SharedTool, ToolUpdateCallback};
+use pi_agent::{AgentTool, AgentToolResult, SharedTool, ToolExposure, ToolUpdateCallback};
 use pi_ai::providers::faux::{FauxProvider, FauxResponse};
 use pi_ai::{
     ApiProvider, AssistantMessageEventStream, ContentBlock, Cost, Message, Model, StreamOptions, ToolResultMessage,
@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::agent_session::harness::{Harness, Options, harness_with};
 use crate::agent_session::mcp_fake::TINY_PNG;
-use crate::agent_session::tool_support::{declared_description, tool_result};
+use crate::agent_session::tool_support::{declared_description, prompt_section, tool_result};
 
 pub struct TestTool {
     name: &'static str,
@@ -51,6 +51,34 @@ impl AgentTool for TestTool {
         _: ToolUpdateCallback,
     ) -> anyhow::Result<AgentToolResult> {
         Ok((self.run)(&args))
+    }
+}
+
+/// `note_add`, a tool only scripts reach.
+struct NoteAdd;
+
+#[async_trait]
+impl AgentTool for NoteAdd {
+    fn name(&self) -> &str {
+        "note_add"
+    }
+    fn description(&self) -> &str {
+        "Add a note."
+    }
+    fn parameters(&self) -> Value {
+        json!({ "type": "object", "properties": { "text": { "type": "string" } } })
+    }
+    fn exposure(&self) -> ToolExposure {
+        ToolExposure::Codemode
+    }
+    async fn execute(
+        &self,
+        _: &str,
+        _: Value,
+        _: CancellationToken,
+        _: ToolUpdateCallback,
+    ) -> anyhow::Result<AgentToolResult> {
+        Ok(AgentToolResult::text("added"))
     }
 }
 
@@ -169,25 +197,26 @@ async fn presents_callable_tools_per_codemode_mode() {
     let session = &h.session;
     let description = |name: &str| declared_description(session, name).unwrap_or_default();
 
-    // on: declared tools say how scripts call them and are not listed again in codemode.
-    session.set_active_tools_by_name(&names(&["read", "echo", "codemode"]));
-    assert!(description("echo").contains("Codemode: `tools.echo(args)` resolves to"));
-    assert!(!description("echo").contains("codemode tool declaration:"));
-    assert!(!description("codemode").contains("### `echo`"));
+    // on: declared tools that resolve to a value say how scripts call them; text tools say nothing, and the
+    // codemode section does not list them again.
+    session.set_active_tools_by_name(&names(&["read", "echo", "stats", "codemode"]));
+    assert!(description("stats").contains("Codemode: `tools.stats(args)` resolves to"));
+    assert_eq!(description("echo"), "Echo text back.\n\nSecond paragraph.");
+    assert!(description("codemode").starts_with(pi_codemode::CODEMODE_DESCRIPTION));
     h.provider.push(FauxResponse::text("ok"));
     session.prompt("on", Vec::new()).await.unwrap();
     let request = h.requests().pop().unwrap();
     let mut declared: Vec<&str> = request.tools.iter().map(|tool| tool.name.as_str()).collect();
     declared.sort();
-    assert_eq!(declared, ["codemode", "echo", "read"]);
-    assert!(request.system_prompt.unwrap().contains("\n- read: "));
+    assert_eq!(declared, ["codemode", "echo", "read", "stats"]);
+    let prompt = request.system_prompt.unwrap();
+    assert!(prompt.contains("\n- read: "));
+    assert!(!prompt.contains("<codemode>"), "{prompt}");
 
     // only: codemode lists echo, which stays active but is left out of requests.
     h.settings.apply_overrides(json!({ "codemode": { "mode": "only" } }));
     session.set_active_tools_by_name(&names(&["read", "echo", "codemode"]));
-    assert!(!description("echo").contains("Codemode: `tools.echo"));
-    assert!(description("codemode").contains("### `echo`"));
-    assert!(!description("codemode").contains("### `stats`"));
+    assert!(!description("stats").contains("Codemode: `tools.stats"));
     h.provider.push(FauxResponse::text("ok"));
     session.prompt("only", Vec::new()).await.unwrap();
     let request = h.requests().pop().unwrap();
@@ -198,8 +227,13 @@ async fn presents_callable_tools_per_codemode_mode() {
     assert!(!prompt.contains("\n- read: "));
     assert!(prompt.contains("\n- codemode: "));
     assert!(!session.system_prompt().contains("\n- read: "));
-    assert!(!prompt.contains("Use read to examine files"));
-    assert!(description("codemode").contains("- Use read to examine files instead of cat or sed."));
+    // The codemode section lists the hidden tools with their declarations and guidelines.
+    let section = prompt_section(session, "codemode").unwrap();
+    assert!(section.contains("### `echo`") && section.contains("### `read`"), "{section}");
+    assert!(!section.contains("### `stats`"));
+    assert!(section.contains("- Use read to examine files instead of cat or sed."));
+    // Only there: the prompt rules leave hidden tools out.
+    assert_eq!(prompt.matches("Use read to examine files").count(), 1);
 
     // Without codemode, tools keep their plain descriptions.
     session.set_active_tools_by_name(&names(&["echo"]));
@@ -235,6 +269,29 @@ fn tool_changes(request: &pi_ai::Context) -> Vec<(Vec<&str>, Vec<&str>)> {
 }
 
 #[tokio::test]
+async fn says_a_tool_only_scripts_reach_is_callable_from_a_codemode_script_when_the_model_calls_it_directly() {
+    let mut tools = test_tools();
+    tools.push(Arc::new(NoteAdd));
+    let h = codemode_harness(&["codemode", "echo"], tools, Options::default()).await;
+    let direct = async |name: &str| {
+        h.provider.push(FauxResponse::tool_call("d1", name, json!({ "text": "a" })));
+        h.provider.push(FauxResponse::text("done"));
+        h.session.prompt("go", Vec::new()).await.unwrap();
+        let result = tool_result(&h.session, name);
+        assert!(result.is_error, "{name}");
+        result.content.iter().filter_map(ContentBlock::as_text).collect::<String>()
+    };
+    assert_eq!(
+        direct("note_add").await,
+        "Tool note_add is not available as a direct tool call: call it from a codemode script, as `await tools.note_add(args)`"
+    );
+    assert_eq!(direct("nope").await, "Tool nope not found");
+    // Without codemode active, nothing says to call it from a script.
+    h.session.set_active_tools_by_name(&names(&["echo"]));
+    assert_eq!(direct("note_add").await, "Tool note_add not found");
+}
+
+#[tokio::test]
 async fn only_keeps_a_deactivated_direct_tool_out_of_the_first_tool_list() {
     let h = codemode_harness(&["codemode"], test_tools(), Options::default()).await;
     let api = h.session.model().unwrap().api;
@@ -259,7 +316,6 @@ async fn shows_guidelines_of_tools_outside_the_inline_budget_through_describe_to
     let h = codemode_harness(&["codemode"], test_tools(), Options::default()).await;
     h.settings.apply_overrides(json!({ "codemode": { "mode": "only", "inlineBudget": 0 } }));
     h.session.set_active_tools_by_name(&names(&["read", "codemode"]));
-    assert!(!declared_description(&h.session, "codemode").unwrap().contains("### `read`"));
     let result = run(&h, r#"text(await describeTool("read"))"#).await;
     assert!(output(&result).contains("- Use read to examine files instead of cat or sed."));
 }

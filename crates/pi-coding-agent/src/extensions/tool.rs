@@ -16,7 +16,7 @@ use super::registry::ToolDescriptor;
 use super::runner::ExtensionRunner;
 use crate::agent_session::lock;
 
-/// How long the hooks `prepareArguments`, `reachesTools`, and `prepareLoadout` may take.
+/// How long the hooks `prepareArguments`, `reachesTools`, `prepareLoadout`, and `directCallError` may take.
 const HOOK_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub struct ExtensionTool {
@@ -35,6 +35,11 @@ pub struct ExtensionTool {
 }
 
 impl ExtensionTool {
+    /// The native tool of a factory tool, whose hooks run in Rust.
+    pub fn native(&self) -> Option<&SharedTool> {
+        self.native.as_ref()
+    }
+
     pub fn new(runner: &Arc<ExtensionRunner>, descriptor: ToolDescriptor) -> Self {
         fn parse<T: serde::de::DeserializeOwned>(value: &Option<Value>) -> Option<T> {
             value.clone().and_then(|value| serde_json::from_value(value).ok())
@@ -82,14 +87,15 @@ impl ExtensionTool {
         pi_agent::loop_runtime::blocking(call).map(pi_js::HostValue::into_json)
     }
 
-    fn blocking_hook(&self, method: &str, args: Vec<Value>) -> Option<Value> {
+    /// A hook's result; an error goes to the extension error listeners as `event`.
+    fn blocking_hook(&self, method: &str, event: &str, args: Vec<Value>) -> Option<Value> {
         let runner = self.runner.upgrade()?;
         match self.blocking_call(&runner, method, args) {
             Ok(value) => Some(value),
             Err(error) => {
                 runner.emit_error(super::runner::ExtensionError {
                     extension_path: self.descriptor.extension_path.clone(),
-                    event: method.into(),
+                    event: event.into(),
                     error: error.message,
                     stack: error.stack,
                 });
@@ -129,7 +135,7 @@ fn tool_names(tools: &[pi_agent::SharedTool]) -> Value {
         .collect()
 }
 
-/// The loadout as `prepareLoadout` sees it: tool summaries plus per-tool exposure, namespace,
+/// The loadout as `prepareLoadout` and `directCallError` see it: tool summaries plus per-tool exposure, namespace,
 /// and guidelines, which the host turns back into upstream's accessor methods.
 fn loadout_json(loadout: &ToolLoadout) -> Value {
     let all = loadout.registered.iter().chain(&loadout.declared).chain(&loadout.callable);
@@ -217,7 +223,7 @@ impl AgentTool for ExtensionTool {
             return self.native.as_ref().and_then(|native| native.reaches_tools(input));
         }
         // A handler that throws reaches nothing; the error goes to the extension error listeners.
-        let reach = self.blocking_hook("reachesTools", vec![input.clone()]);
+        let reach = self.blocking_hook("reachesTools", "reachesTools", vec![input.clone()]);
         Some(reach.as_ref().map_or_else(|| ToolReach::Words(Vec::new()), reach_from_json))
     }
 
@@ -231,6 +237,16 @@ impl AgentTool for ExtensionTool {
         }
         let runner = self.runner.upgrade().ok_or_else(|| anyhow::anyhow!("The extension host has shut down"))?;
         self.blocking_call(&runner, "prepareArguments", vec![args]).map_err(|error| anyhow::anyhow!(error.message))
+    }
+
+    fn direct_call_error(&self, name: &str, loadout: &ToolLoadout) -> Option<String> {
+        if !self.descriptor.has_direct_call_error {
+            return self.native.as_ref().and_then(|native| native.direct_call_error(name, loadout));
+        }
+        // A handler that throws gives no answer; the error goes to the extension error listeners.
+        let error =
+            self.blocking_hook("directCallError", "direct_call_error", vec![json!(name), loadout_json(loadout)]);
+        error.and_then(|error| error.as_str().map(str::to_string))
     }
 
     fn prepare_loadout(&self, loadout: &ToolLoadout) -> Option<ToolLoadoutChanges> {

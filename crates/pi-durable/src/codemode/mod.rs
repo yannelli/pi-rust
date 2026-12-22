@@ -25,7 +25,9 @@ use pi_codemode::{
 };
 use serde_json::{Value, json};
 
-pub use describe::{CodemodeNamespace, DEFAULT_CODEMODE_INLINE_BUDGET, codemode_description, codemode_section};
+pub use describe::{
+    CodemodeNamespace, DEFAULT_CODEMODE_INLINE_BUDGET, codemode_description, codemode_section, discovery_catalog,
+};
 pub use details::{CodemodeNestedCall, CodemodeNestedCallStatus, CodemodeToolDetails};
 pub use docs::{
     CODEMODE_JOURNAL_DOC, CODEMODE_RUN_DOC, CODEMODE_STORE_DOC, CodemodeStart, DeclaredGlobal, DeclaredNamespace,
@@ -101,7 +103,7 @@ pub struct CodemodeToolOptions {
     pub sandbox: Arc<dyn CodemodeSandboxBase>,
     /// Groups of tools by name prefix, such as MCP servers, for the `codemode` section and tool search.
     pub namespaces: Vec<CodemodeNamespace>,
-    /// Estimated tokens the tool declarations in the `codemode` section may use. Default 3000.
+    /// Estimated tokens the tool declarations in the `codemode` section may use. Default 0: namespaces and names only.
     pub inline_budget: Option<usize>,
     /// Gives scripts `models.*`: the model catalog, classifiers, and image generation. `None`: no `models`.
     pub models: Option<Arc<dyn CodemodeModels>>,
@@ -161,12 +163,16 @@ pub fn create_codemode_extension(options: CodemodeToolOptions) -> Extension {
         extension = extension.tool(tool);
     }
     let render = move |input: crate::harness::PromptInput, _| {
-        // Deferred tools are found with `searchTools()`, as the coding agent leaves them out too.
+        // Deferred tools are found with `api()`, also once `tool_search` offered them, so loading one leaves the
+        // section as it was; the tools the model is offered it knows already, but for what they resolve to in scripts.
         let listed =
             |tool: &&Arc<ToolRegistration>| !tool.name().starts_with(CODEMODE_INTERNAL_PREFIX) && !tool.deferred;
         let callable: Vec<Arc<ToolRegistration>> = input.agent.callable.iter().filter(listed).cloned().collect();
+        let is_offered =
+            |tool: &Arc<ToolRegistration>| input.agent.tools.iter().any(|offered| offered.name() == tool.name());
+        let (offered, tools): (Vec<_>, Vec<_>) = callable.into_iter().partition(is_offered);
         let budget = budget.unwrap_or(DEFAULT_CODEMODE_INLINE_BUDGET);
-        std::future::ready(Ok(codemode_section(&callable, &namespaces, budget)))
+        std::future::ready(Ok(codemode_section(&tools, &namespaces, budget, &offered)))
     };
     extension.section(section("codemode", render, None))
 }

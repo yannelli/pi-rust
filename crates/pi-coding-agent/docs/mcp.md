@@ -38,8 +38,8 @@ pi does not save the tools of extension servers and ACP client servers.
 At the start of a session, a lazy server with a valid tool cache registers the saved tools with its configured exposure. These see the saved tools, and pi does not connect:
 
 - `tool_search`
-- codemode `searchTools()` and `describeNamespace()`
-- The `mcp_servers` prompt section
+- codemode `api()`, `searchTools()`, and `describeNamespace()`
+- The `mcp_servers` and `codemode` prompt sections
 - `direct` declarations
 
 `/mcp` shows the server as `idle, connects on first use`.
@@ -50,7 +50,7 @@ A lazy server connects in these cases:
   - `MCP server "<name>" failed to connect: <reason>`
   - `MCP server "<name>" did not connect within <n>s.`
   - The sign-in message of an OAuth server.
-- `tool_search`, or a codemode script that uses `searchTools`, `describeNamespace`, `describeTool`, or `ALL_TOOLS`, or that names the server's namespace. This applies only when the server has no valid tool cache. pi connects these servers first and then runs the tool.
+- `tool_search`, or a codemode script that calls `api()` or uses `searchTools`, `describeNamespace`, `describeTool`, or `ALL_TOOLS`, or that names the server's namespace. This applies only when the server has no valid tool cache. pi connects these servers first and then runs the tool.
 - The first prompt, when the server has `direct` tools and no valid tool cache. A lazy server with a valid cache does not connect for the first prompt.
 - `pi.callMcpTool` and the native method `mcp.callTool`.
 - **Connect** in the `/mcp` server menu, or `/mcp reconnect <server>`.

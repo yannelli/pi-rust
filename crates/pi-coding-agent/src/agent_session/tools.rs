@@ -50,6 +50,8 @@ pub struct ToolInfo {
     pub name: String,
     pub description: String,
     pub parameters: Value,
+    /// Schema of the structured result, which code mode scripts get.
+    pub output_schema: Option<Value>,
     pub prompt_guidelines: Vec<String>,
     pub exposure: ToolExposure,
     pub namespace: Option<ToolNamespace>,
@@ -295,6 +297,7 @@ impl ToolState {
                 name: info.name,
                 description: info.description,
                 parameters: info.parameters,
+                output_schema: info.output_schema,
                 prompt_guidelines: info.prompt_guidelines,
                 exposure: info.exposure,
                 namespace: info.namespace,

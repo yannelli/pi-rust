@@ -2680,6 +2680,8 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
+ "unicode-normalization",
+ "unicode-segmentation",
 ]
 
 [[package]]

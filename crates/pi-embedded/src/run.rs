@@ -328,6 +328,7 @@ impl EmbeddedSession {
                             context: &context,
                             before_tool_call: None,
                             after_tool_call: None,
+                            missing_tool_error: None,
                             parent_tool_call_id: None,
                             tool_context: None,
                             cancel: token.clone(),

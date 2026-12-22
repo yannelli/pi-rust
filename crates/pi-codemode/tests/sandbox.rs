@@ -308,21 +308,211 @@ async fn cancels_unawaited_calls_when_the_script_returns() {
 
 #[tokio::test]
 async fn names_close_matches_for_missing_tools() {
-    let sandbox = sandbox(vec![echo(), constant("web-search", json!(""))]);
+    let sandbox = sandbox(vec![echo(), constant("e-cho", json!("")), constant("web-search", json!(""))]);
+    // Two tools are spelled `echo` but for punctuation: neither is called.
     assert_eq!(
         attempt(&sandbox, "return tools.Echo;").await,
         json!(
-            "tools.Echo does not exist. Did you mean tools.echo? ALL_TOOLS lists every tool; searchTools(query) finds tools by topic. Check for a member with \"Echo\" in tools."
+            "tools.Echo does not exist. Did you mean tools.echo, tools.e_cho? ALL_TOOLS lists every tool. Check for a member with \"Echo\" in tools."
         )
     );
     assert!(
-        attempt(&sandbox, "return tools.websearch;").await.as_str().unwrap().contains("Did you mean tools.web_search?")
+        attempt(&sandbox, "return tools.search;").await.as_str().unwrap().contains("Did you mean tools.web_search?")
+    );
+    let with_api =
+        with_globals(vec![echo()], vec![SandboxFunction::new("api", |_, _| async { Ok(None) }).with_spread()]);
+    assert!(
+        attempt(&with_api, "return tools.billing;")
+            .await
+            .as_str()
+            .unwrap()
+            .contains("await api(\"billing\") shows the APIs it may mean.")
     );
     assert!(
-        attempt(&sandbox, "return tools.nothing;").await.as_str().unwrap().contains("Available: echo, web_search.")
+        attempt(&sandbox, "return tools.nothing;")
+            .await
+            .as_str()
+            .unwrap()
+            .contains("Available: echo, e_cho, web_search.")
     );
     let checks = "return ['echo' in tools, 'nothing' in tools, String(tools.toString), JSON.stringify(tools)];";
     assert_eq!(attempt(&sandbox, checks).await, json!([true, false, "undefined", "{}"]));
+}
+
+#[tokio::test]
+async fn calls_the_one_member_a_spelling_names_but_for_case_and_punctuation() {
+    let sandbox = sandbox(vec![constant("bash", json!("ran")), constant("web_search", json!("found"))]);
+    assert_eq!(
+        attempt(&sandbox, "return [await tools.Bash(), await tools.webSearch()];").await,
+        json!(["ran", "found"])
+    );
+    let models = with_globals(vec![], vec![constant("models.classify", json!("classified"))]);
+    assert_eq!(attempt(&models, "return await models.Classify();").await, json!("classified"));
+}
+
+#[tokio::test]
+async fn says_when_the_scripts_own_declaration_hides_a_global() {
+    let sandbox = sandbox(vec![]);
+    assert_eq!(
+        attempt(&sandbox, "const text = text(\"a\"); return text;").await,
+        json!(
+            "text is not initialized: the script declares its own text, which hides the global text; name the variable differently"
+        )
+    );
+    assert_eq!(
+        attempt(&sandbox, "const value = later; const later = 1; return value;").await,
+        json!("later is not initialized")
+    );
+}
+
+#[tokio::test]
+async fn prints_non_finite_numbers_in_console_output_and_thrown_values() {
+    let sandbox = sandbox(vec![]);
+    let logged = run(&sandbox, "console.log(\"avg\", 0 / 0, 1 / 0, -1 / 0, { a: 1 }); text(0 / 0);").await;
+    assert_eq!(
+        logged.output,
+        vec![
+            CodemodeOutputItem::Text { text: "avg NaN Infinity -Infinity {\"a\":1}".into(), console: true },
+            text("NaN"),
+        ]
+    );
+    assert_eq!(attempt(&sandbox, "throw NaN").await, json!("NaN"));
+}
+
+#[tokio::test]
+async fn reads_a_dotted_namespace_as_the_flat_tool_names_below_it() {
+    let sandbox = sandbox(vec![
+        constant("mcp__radius__members_list", json!("members")),
+        constant("mcp__radius__orgs_list", json!("orgs")),
+    ]);
+    let code = r#"
+        return {
+            calls: [await tools.mcp__radius.members_list(), await tools.mcp.radius.orgs_list(), await tools.mcp.radius__orgs_list()],
+            truthy: Boolean(tools.mcp__radius),
+            same: tools.mcp__radius === tools.mcp.radius,
+            listed: ['mcp__radius' in tools, Object.keys(tools)],
+            members: Object.keys(tools.mcp__radius),
+        };
+    "#;
+    assert_eq!(
+        attempt(&sandbox, code).await,
+        json!({
+            "calls": ["members", "orgs", "orgs"],
+            "truthy": true,
+            "same": true,
+            "listed": [false, ["mcp__radius__members_list", "mcp__radius__orgs_list"]],
+            "members": ["members_list", "orgs_list"],
+        })
+    );
+    assert_eq!(
+        attempt(&sandbox, "return tools.mcp__radius.member_list;").await,
+        json!(
+            "tools.mcp__radius.member_list does not exist. Available: members_list, orgs_list. ALL_TOOLS lists every tool. Check for a member with \"member_list\" in tools.mcp__radius."
+        )
+    );
+    assert_eq!(
+        attempt(&sandbox, "return await tools.mcp__radius({ query: \"members\" });").await,
+        json!(
+            "tools.mcp__radius is a namespace, not a tool: call one of its tools, tools.mcp__radius.members_list(args). ALL_TOOLS lists every tool."
+        )
+    );
+    assert!(
+        attempt(&sandbox, "return tools.mcp__radiu;")
+            .await
+            .as_str()
+            .unwrap()
+            .contains("tools.mcp__radiu does not exist.")
+    );
+    let docs = super::common::sandbox(vec![constant("mcp__docs__search", json!("found"))]);
+    assert_eq!(
+        attempt(&docs, "return [await tools.MCP.Docs.Search(), await tools.mcp.DOCS.search()];").await,
+        json!(["found", "found"])
+    );
+}
+
+#[tokio::test]
+async fn calls_a_pending_namespaces_tools_by_name_however_the_script_spells_them() {
+    use pi_codemode::PendingExecute;
+    let sandbox = sandbox(vec![
+        constant("mcp__radius__members_list", json!("members")),
+        constant("mcp__docs__list", json!("listed")),
+    ]);
+    let called = Arc::new(Mutex::new(Vec::new()));
+    let seen = called.clone();
+    let pending = move || ExecuteOptions {
+        pending_namespaces: vec!["mcp__docs".into(), "mcp__docs__deep".into()],
+        execute_pending: Some({
+            let seen = seen.clone();
+            PendingExecute::new(move |name: String, args, _| {
+                seen.lock().unwrap().push(name.clone());
+                async move { Ok(Some(json!({ "name": name, "args": args }))) }
+            })
+        }),
+        ..ExecuteOptions::default()
+    };
+    let run_pending = |code: &'static str| {
+        let options = pending();
+        let sandbox = &sandbox;
+        async move {
+            match sandbox.execute(code, options).await.unwrap().outcome {
+                Ok(success) => success.value.unwrap_or(Value::Null),
+                Err(error) => Value::String(error.message),
+            }
+        }
+    };
+    let code = r#"
+        return [
+            await tools.mcp__docs__search({ q: 1 }),
+            await tools.mcp__docs.search({ q: 2 }),
+            await tools.mcp.docs.search({ q: 3 }),
+            await tools.MCP.Docs.Search({ q: 4 }),
+            await tools.MCP__Docs__Search({ q: 5 }),
+            await tools.mcp.docs.List(),
+            await tools.MCP.Radius.members_list(),
+            await tools.mcp.docs.deep.x({ q: 6 }),
+            await tools.mcp.docs.a.b({ q: 7 }),
+            "mcp__docs__search" in tools,
+        ];
+    "#;
+    assert_eq!(
+        run_pending(code).await,
+        json!([
+            { "name": "mcp__docs__search", "args": { "q": 1 } },
+            { "name": "mcp__docs__search", "args": { "q": 2 } },
+            { "name": "mcp__docs__search", "args": { "q": 3 } },
+            // The namespace's name, the rest as written: the host matches it to a tool.
+            { "name": "mcp__docs__Search", "args": { "q": 4 } },
+            { "name": "mcp__docs__Search", "args": { "q": 5 } },
+            "listed",
+            "members",
+            { "name": "mcp__docs__deep__x", "args": { "q": 6 } },
+            { "name": "mcp__docs__a__b", "args": { "q": 7 } },
+            false,
+        ])
+    );
+    assert_eq!(called.lock().unwrap().len(), 7);
+    assert_eq!(run_pending("return await tools.mcp__docs__deep({});").await["name"], json!("mcp__docs__deep"));
+    assert!(
+        run_pending("return await tools.mcp({});")
+            .await
+            .as_str()
+            .unwrap()
+            .contains("tools.mcp is a namespace, not a tool")
+    );
+    assert!(
+        run_pending("return tools.mcp__other__search;")
+            .await
+            .as_str()
+            .unwrap()
+            .contains("tools.mcp__other__search does not exist.")
+    );
+    assert!(
+        attempt(&sandbox, "return tools.mcp__docs__search;")
+            .await
+            .as_str()
+            .unwrap()
+            .contains("tools.mcp__docs__search does not exist.")
+    );
 }
 
 #[tokio::test]

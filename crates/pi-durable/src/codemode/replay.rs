@@ -7,7 +7,7 @@ use pi_codemode::{CodemodeCallTarget, CodemodeHostCall, CodemodeOutcome};
 
 use super::call::{CallResult, CodemodeCall, Done, Event, Finished, clock};
 use super::calls::{GlobalCall, ModelSlots, call_global, call_tool, first_other, record};
-use super::discover::{DISCOVERY_GLOBALS, as_tool_call, discover};
+use super::discover::{DISCOVERY_GLOBALS, as_tool_call};
 use super::docs::{CODEMODE_JOURNAL_DOC, CODEMODE_RUN_DOC, JournalEntry, JournalGlobal, StoredResult};
 use super::models::{CATALOG_GLOBALS, CODEMODE_INTERNAL_PREFIX, GENERATE_IMAGES_TOOL, count_images};
 use super::outcome::{describe, error_diagnostics, outcome_json, outcome_of, same_json};
@@ -195,11 +195,11 @@ impl CodemodeCall {
         })
     }
 
-    /// What a global call runs; a discovery global is answered now, from the start data.
+    /// What a global call runs; a discovery global is answered from the tools as they are now.
     fn global_call(&self, call: &CodemodeHostCall) -> GlobalCall {
         let name = call.name.as_str();
         if DISCOVERY_GLOBALS.contains(&name) {
-            return GlobalCall::Answered(discover(&self.start, call));
+            return GlobalCall::Discovery(self.options.namespaces.clone());
         }
         if CATALOG_GLOBALS.contains(&name) {
             return self.options.models.clone().map_or(GlobalCall::Unknown, GlobalCall::Catalog);

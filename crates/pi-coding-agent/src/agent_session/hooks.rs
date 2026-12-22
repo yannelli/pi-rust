@@ -245,6 +245,20 @@ fn before_tool_call_hook(weak: Weak<AgentSession>) -> BeforeToolCallFn {
     })
 }
 
+/// The error text of the model's call of a tool the turn does not have: the first answer of the active tools'
+/// `direct_call_error`, with the loadout as it is now. `None`: the loop's `Tool <name> not found`.
+fn missing_tool_error_hook(weak: Weak<AgentSession>) -> pi_agent::MissingToolErrorFn {
+    Arc::new(move |call: &pi_ai::ToolCall| {
+        let session = weak.upgrade()?;
+        // Outside the lock: an extension's hook may call `pi.getAllTools()`.
+        let loadout = {
+            let tools = lock(&session.tools);
+            tools.loadout_for(&tools.registry.active_names())
+        };
+        loadout.declared.iter().find_map(|tool| tool.direct_call_error(&call.name, &loadout))
+    })
+}
+
 impl AgentSession {
     /// Install the session's hooks on its agent; `stream_fn` already resolves auth per request.
     pub(crate) fn install_hooks(&self) {
@@ -257,6 +271,7 @@ impl AgentSession {
             prepare_next_turn: Some(prepare_next_turn_hook(weak.clone())),
             before_tool_call: Some(before_tool_call_hook(weak.clone())),
             after_tool_call: Some(after_tool_call_hook(weak.clone())),
+            missing_tool_error: Some(missing_tool_error_hook(weak.clone())),
             transform_context: Some(transform_context_hook(weak.clone(), self.settings().clone())),
             callable_tools: Some(callable_tools_hook(weak.clone())),
             finish_turn: Some(finish_turn_hook(weak.clone())),

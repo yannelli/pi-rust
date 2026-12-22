@@ -2,13 +2,10 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use pi_agent::{SharedTool, ToolExposure};
+use pi_agent::ToolExposure;
 pub use pi_agent::{ToolLoadout, ToolLoadoutChanges};
 
-use crate::description::{
-    CODEMODE_TOOL_NAME, CodemodeDescriptionOptions, CodemodeMode, DEFAULT_CODEMODE_INLINE_BUDGET,
-    codemode_callable_tools, create_codemode_description, describe_script_call,
-};
+use crate::description::{CODEMODE_TOOL_NAME, CodemodeMode, DEFAULT_CODEMODE_INLINE_BUDGET, describe_script_call};
 use crate::host::CodemodeToolInfo;
 
 /// File name of the codemode reference (globals, tool results, `store()`, the `models` API).
@@ -19,11 +16,11 @@ pub const CODEMODE_DOCS_FILE_NAME: &str = "codemode.md";
 pub struct CodemodeToolOptions {
     /// The `codemode.mode` setting.
     pub mode: CodemodeMode,
-    /// Estimated tokens for tool declarations in the description (`codemode.inlineBudget`).
+    /// Estimated tokens for tool declarations in the `codemode` section (`codemode.inlineBudget`).
     pub inline_budget: usize,
     /// Expose the host's model registry to scripts as `models`.
     pub models: bool,
-    /// Path of the codemode reference that the description points to for the `models` API.
+    /// Path of the codemode reference that the description points to.
     pub docs_path: String,
 }
 
@@ -38,55 +35,43 @@ impl Default for CodemodeToolOptions {
     }
 }
 
-/// `on`: declared tools that scripts can call say how; the description lists callable tools that
-/// are not `direct`. `only`: the description lists every callable tool, and the declarations of
-/// registered `direct` tools are hidden. Listing by exposure keeps the description stable across loads.
-pub fn prepare_codemode_loadout(loadout: &ToolLoadout, options: &CodemodeToolOptions) -> ToolLoadoutChanges {
-    let is_direct = |tool: &CodemodeToolInfo| loadout.exposure(&tool.name) == ToolExposure::Direct;
-    // Listings show each tool with the guidelines the session normalized for it.
-    let info = |tool: &SharedTool| CodemodeToolInfo {
-        prompt_guidelines: loadout.prompt_guidelines(tool.name()),
-        namespace: loadout.namespace(tool.name()),
-        ..CodemodeToolInfo::from_tool(tool.as_ref())
-    };
-    let declared_infos: Vec<CodemodeToolInfo> = loadout.declared.iter().map(info).collect();
-    let callable_infos: Vec<CodemodeToolInfo> = loadout.callable.iter().map(info).collect();
-    let callable = codemode_callable_tools(&callable_infos);
-    let callable_names: HashSet<&str> = callable.iter().map(|tool| tool.name.as_str()).collect();
-    let mut descriptions = BTreeMap::new();
-    if options.mode == CodemodeMode::On {
-        for tool in declared_infos.iter().filter(|tool| callable_names.contains(tool.name.as_str())) {
-            descriptions.insert(tool.name.clone(), describe_script_call(tool));
-        }
-    }
-    let listed: Vec<CodemodeToolInfo> = match options.mode {
-        CodemodeMode::Only => callable.clone(),
-        CodemodeMode::On => callable.iter().filter(|tool| !is_direct(tool)).cloned().collect(),
-    };
-    let description = create_codemode_description(
-        &listed,
-        &CodemodeDescriptionOptions {
-            models_docs_path: options.models.then(|| options.docs_path.clone()),
-            deferred: listed
-                .iter()
-                .filter(|tool| loadout.exposure(&tool.name) == ToolExposure::Deferred)
-                .map(|tool| tool.name.clone())
-                .collect(),
-            inline_budget: Some(options.inline_budget),
-        },
-    );
-    descriptions.insert(CODEMODE_TOOL_NAME.into(), description);
-    // Inactive direct tools stay hidden too: a tool deactivated mid-run was never declared to the
-    // model, and filtering by the active set would bring it back into the first tool list.
-    let hidden_declarations = match options.mode {
-        CodemodeMode::Only => loadout
+/// How the codemode tool presents tools that are both declared and callable from scripts:
+/// - `on`: the descriptions of those that do not resolve to their text say how scripts call them and what the call
+///   resolves to; the `codemode` section lists only tools without `direct` exposure.
+/// - `only`: requests leave out the declarations of `direct` tools; the `codemode` section lists the active ones.
+///
+/// `listed` holds the direct tools active when the last `codemode` section was written: mode `only` hides only
+/// those, since the section lists no other (a tool activated during a run). `None`: every direct tool.
+pub fn prepare_codemode_loadout(
+    loadout: &ToolLoadout,
+    options: &CodemodeToolOptions,
+    listed: Option<&HashSet<String>>,
+) -> ToolLoadoutChanges {
+    if options.mode == CodemodeMode::Only {
+        // Inactive direct tools stay hidden too: a tool deactivated mid-run was never declared to the model, and
+        // filtering by the active set would bring it back into the first tool list. An active one the last section
+        // did not list (activated since) stays declared.
+        let active: HashSet<&str> = loadout.declared.iter().map(|tool| tool.name()).collect();
+        let hidden_declarations = loadout
             .registered
             .iter()
             .map(|tool| tool.name())
             .filter(|name| *name != CODEMODE_TOOL_NAME && loadout.exposure(name) == ToolExposure::Direct)
+            .filter(|name| !active.contains(name) || listed.is_none_or(|listed| listed.contains(*name)))
             .map(str::to_string)
-            .collect(),
-        CodemodeMode::On => Vec::new(),
-    };
-    ToolLoadoutChanges { descriptions, hidden_declarations }
+            .collect();
+        return ToolLoadoutChanges { descriptions: BTreeMap::new(), hidden_declarations };
+    }
+    let callable: HashSet<&str> =
+        loadout.callable.iter().map(|tool| tool.name()).filter(|name| *name != CODEMODE_TOOL_NAME).collect();
+    let descriptions = loadout
+        .declared
+        .iter()
+        .filter(|tool| callable.contains(tool.name()))
+        .filter_map(|tool| {
+            let info = CodemodeToolInfo::from_tool(tool.as_ref());
+            describe_script_call(&info).map(|description| (info.name, description))
+        })
+        .collect();
+    ToolLoadoutChanges { descriptions, hidden_declarations: Vec::new() }
 }

@@ -10,10 +10,11 @@ use serde_json::{Map, Value};
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
-use super::CodemodeGlobal;
 use super::call::CallResult;
+use super::describe::discovery_catalog;
 use super::models::{CATALOG_GLOBALS, CatalogError, catalog_call};
 use super::outcome::{describe, same_json};
+use super::{CodemodeGlobal, CodemodeNamespace};
 use crate::errors::{DurableError, DurableResult};
 use crate::harness::tool::{NESTED_CALL_DOC, NestedCallState, ToolTaskInput};
 use crate::harness::{ExecuteToolOptions, ToolExecutionApi};
@@ -68,10 +69,10 @@ pub(super) async fn call_tool(
     Ok(CallResult::Tool(result?))
 }
 
-/// What a host global runs: a discovery global's answer, computed from the start data, a catalog call, or one of
-/// the options' globals.
+/// What a host global runs: a discovery global, answered from the agent's tools in these namespaces, a catalog
+/// call, or one of the options' globals.
 pub(super) enum GlobalCall {
-    Answered(Result<Option<Value>, String>),
+    Discovery(Vec<CodemodeNamespace>),
     Catalog(Arc<dyn CodemodeModels>),
     Option(CodemodeGlobal),
     Unknown,
@@ -87,7 +88,12 @@ pub(super) async fn call_global(
     // `None` stays undefined: the journal omits the value, and a replay resolves with undefined again.
     let value = match global {
         GlobalCall::Unknown => return failed(format!("Unknown global {}", call.name)),
-        GlobalCall::Answered(answer) => answer,
+        GlobalCall::Discovery(namespaces) => {
+            let agent = api.agent(context).await?;
+            let catalog = discovery_catalog(&agent, &namespaces);
+            let args = call.args.as_ref().and_then(Value::as_array).cloned().unwrap_or_default();
+            pi_codemode::discover(&catalog, &call.name, &args)
+        }
         GlobalCall::Catalog(models) if CATALOG_GLOBALS.contains(&call.name.as_str()) => {
             match catalog_call(&call.name, call.args.as_ref(), &*models, context).await {
                 Ok(value) => Ok(value),

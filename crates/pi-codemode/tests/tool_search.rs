@@ -1,13 +1,13 @@
-//! Ported from upstream `coding-agent/test/tool-search.test.ts`: tokenizer, BM25 ranking, and the
-//! catalog in the codemode description.
+//! Ported from upstream `codemode/test/ranking.test.ts` and the coding agent's tool search and codemode section
+//! tests: tokenizer, BM25 ranking, `tool_search`, and the `codemode` section.
 
 use std::collections::HashSet;
 
 use pi_codemode::{
-    Bm25Ranker, CodemodeDescriptionOptions, CodemodeToolInfo, ContextSearchEntry, DeferredSearchResult, ToolExposure,
-    ToolNamespace, ToolRanker, create_codemode_description, create_tool_search_document, format_deferred_search_result,
-    format_tool_search_result, search_deferred, search_deferred_tools, tokenize, tool_search_document,
-    tool_search_limit,
+    Bm25Ranker, CodemodeMode, CodemodeToolInfo, ContextSearchEntry, DeferredSearchResult, SearchDocument, ToolExposure,
+    ToolNamespace, ToolRanker, create_codemode_section, create_tool_search_document, format_deferred_search_result,
+    format_tool_search_result, rank_documents, search_deferred, search_deferred_tools, tokenize, tool_search_document,
+    tool_search_limit, tool_search_text,
 };
 use serde_json::{Value, json};
 
@@ -186,92 +186,232 @@ fn formats_context_matches_after_tools() {
     );
 }
 
-fn catalog() -> Vec<CodemodeToolInfo> {
-    let github = ToolNamespace { description: Some("GitHub server".into()), ..ToolNamespace::new("mcp__github") };
-    let mut all = vec![tool("read_notes", "Read notes.", json!({}))];
-    for suffix in ["a", "b", "c"] {
+fn catalog() -> Vec<(CodemodeToolInfo, ToolExposure)> {
+    let github = ToolNamespace {
+        description: Some("GitHub server".into()),
+        instructions: Some("Long usage guide.".into()),
+        ..ToolNamespace::new("mcp__github")
+    };
+    let mut all = vec![
+        (tool("read", "Read a file.", json!({})), ToolExposure::Direct),
+        (tool("read_notes", "Read notes.", json!({})), ToolExposure::Codemode),
+    ];
+    for suffix in ["a", "b"] {
         let mut entry = tool(&format!("mcp__github__{suffix}"), &format!("GitHub {suffix}."), json!({}));
         entry.namespace = Some(github.clone());
-        all.push(entry);
+        all.push((entry, ToolExposure::Deferred));
     }
-    for (name, description) in
-        [("mcp__docs__search", "Search docs.".to_string()), ("mcp__docs__long", "Long ".repeat(200))]
-    {
-        let mut entry = tool(name, &description, json!({}));
-        entry.namespace = Some(ToolNamespace::new("mcp__docs"));
-        all.push(entry);
-    }
+    let mut search = tool("mcp__docs__search", "Search docs.", json!({}));
+    search.namespace = Some(ToolNamespace::new("mcp__docs"));
+    all.push((search, ToolExposure::Codemode));
     all
 }
 
-fn describe(tools: &[CodemodeToolInfo], budget: Option<usize>, deferred: &[&str]) -> String {
-    let options = CodemodeDescriptionOptions {
-        inline_budget: budget,
-        deferred: deferred.iter().map(|name| name.to_string()).collect::<HashSet<_>>(),
-        models_docs_path: None,
-    };
-    create_codemode_description(tools, &options)
+fn section(tools: &[(CodemodeToolInfo, ToolExposure)], mode: CodemodeMode, budget: usize) -> String {
+    let active: HashSet<String> = ["read".to_string()].into();
+    create_codemode_section(tools, &[], &active, mode, budget).unwrap_or_default()
 }
 
 #[test]
-fn says_that_tools_returning_an_object_also_resolve_on_failure() {
-    let description = describe(&catalog(), None, &[]);
-    assert!(description.contains(
-        "and rejects with an Error on failure. A tool whose declaration returns an object resolves on failure too when it returned that object; check its fields. Calls still running when the script ends are cancelled."
+fn the_section_names_tools_and_lists_namespaces_of_deferred_tools() {
+    assert_eq!(
+        section(&catalog(), CodemodeMode::On, 0),
+        "Tools scripts can call: read_notes\nNamespaces of tools scripts can call; a namespace is not a tool, api(\"<namespace>\") shows its tools:\n- mcp__docs\n- mcp__github: GitHub server"
+    );
+    // A budget shows declarations of listed tools; deferred tools are never named.
+    let budgeted = section(&catalog(), CodemodeMode::On, 10_000);
+    assert!(budgeted.contains("### `read_notes`") && budgeted.contains("### `mcp__docs__search`"));
+    assert!(!budgeted.contains("mcp__github__a") && !budgeted.contains("### `read`"));
+}
+
+#[test]
+fn only_mode_lists_active_direct_tools_with_their_declarations_and_guidelines() {
+    let mut tools = catalog();
+    tools[0].0.prompt_guidelines = vec!["Use read to examine files.".into()];
+    let text = section(&tools, CodemodeMode::Only, 0);
+    assert!(text.starts_with("\n### `read`\nRead a file.\n\n- Use read to examine files."), "{text}");
+    assert!(text.contains("Tools scripts can call: read_notes"));
+}
+
+#[test]
+fn the_section_lists_pending_namespaces_as_connecting() {
+    let pending = [ToolNamespace { description: Some("Blender".into()), ..ToolNamespace::new("mcp__blender") }];
+    let text = create_codemode_section(&catalog(), &pending, &HashSet::new(), CodemodeMode::On, 0).unwrap();
+    assert!(text.contains(
+        "- mcp__blender (connecting: its tools are not listed yet; a call to one by name waits for it): Blender"
     ));
+    assert_eq!(create_codemode_section(&[], &[], &HashSet::new(), CodemodeMode::On, 0), None);
 }
 
 #[test]
-fn lists_everything_without_a_budget() {
-    let description = describe(&catalog(), None, &[]);
-    assert!(description.contains("Nested tools:"));
-    assert!(description.contains("## mcp__github\nGitHub server"));
-    assert!(description.contains("## mcp__docs\n\n### `mcp__docs"));
-    assert!(description.contains("find unlisted tools, such as MCP tools"));
-    assert!(description.contains("`await searchTools(query, { limit?, namespace? })`"));
-    assert!(description.contains("`await describeTool(name)`"));
-    assert!(description.contains("`await describeNamespace(name)`"));
-    assert!(description.find("### `read_notes`").unwrap() < description.find("## mcp__docs").unwrap());
-    assert!(description.find("## mcp__docs").unwrap() < description.find("## mcp__github").unwrap());
+fn ranks_name_matches_above_mentions_and_more_terms_first() {
+    let ci = [
+        tool("mcp__ci__status", "Deploy status: last deploy, deploy log, deploy errors.", json!({})),
+        tool(
+            "mcp__ci__deploy_release",
+            "Start a release of the current branch to an environment, run the migrations, switch traffic over, and wait until the new version is live and healthy.",
+            json!({}),
+        ),
+    ]
+    .iter()
+    .map(tool_search_document)
+    .collect::<Vec<_>>();
+    assert_eq!(names(Bm25Ranker::default().rank("deploy", &ci, 1)), ["mcp__ci__deploy_release"]);
+    let peekaboo = [
+        tool(
+            "mcp__peekaboo__app",
+            "Launch, quit, focus, or switch applications by name or bundle identifier.",
+            json!({}),
+        ),
+        tool("mcp__peekaboo__see", "Capture the app window and describe the UI elements of the app.", json!({})),
+        tool("mcp__peekaboo__window", "Move, resize, or close a window of an app.", json!({})),
+        tool("mcp__peekaboo__image", "Take a screenshot of the screen, an app, or a window.", json!({})),
+    ]
+    .iter()
+    .map(tool_search_document)
+    .collect::<Vec<_>>();
+    // `window` and `app` are whole names, but each covers one of the two terms.
+    assert_eq!(names(Bm25Ranker::default().rank("screenshot window", &peekaboo, 1)), ["mcp__peekaboo__image"]);
+    assert_eq!(names(Bm25Ranker::default().rank("describe app", &peekaboo, 1)), ["mcp__peekaboo__see"]);
+    // An exact name still ranks first.
+    assert_eq!(names(Bm25Ranker::default().rank("window", &peekaboo, 1)), ["mcp__peekaboo__window"]);
+}
+
+fn top(query: &str, documents: &[SearchDocument]) -> Vec<String> {
+    rank_documents(query, documents, 1).into_iter().map(|ranked| ranked.name).collect()
+}
+
+// Upstream #11331.
+#[test]
+fn ranks_a_tool_first_when_the_query_contains_its_whole_name() {
+    let peekaboo = "mcp__peekaboo Peekaboo controls macOS apps by app name.";
+    let named = [
+        SearchDocument::new("mcp__peekaboo__see", "Capture the app window of the peekaboo app and describe the app.")
+            .with_namespace_text(peekaboo),
+        SearchDocument::new("mcp__peekaboo__menu", "Click a menu item of an app.").with_namespace_text(peekaboo),
+        SearchDocument::new(
+            "mcp__peekaboo__app",
+            "Launch, quit, relaunch, focus, hide, or switch applications. Targets an application by name, bundle identifier, or process ID, and can wait until it is ready.",
+        )
+        .with_namespace_text(peekaboo),
+        SearchDocument::new("mcp__app__queue_read", "Read a queued message of this thread."),
+        SearchDocument::new(
+            "mcp__dev-app__thread_read",
+            "Read durable state and a paginated timeline from any thread. The default view returns user messages, assistant messages and plans.",
+        ),
+    ];
+    assert_eq!(top("peekaboo app", &named), ["mcp__peekaboo__app"]);
+    assert_eq!(top("open the peekaboo app tool", &named), ["mcp__peekaboo__app"]);
+    assert_eq!(top("read thread_read state", &named), ["mcp__dev-app__thread_read"]);
+    // Without the whole name, mentions in descriptions decide.
+    assert_eq!(top("describe window", &named), ["mcp__peekaboo__see"]);
 }
 
 #[test]
-fn fills_the_budget_round_robin_cheapest_first() {
-    let description = describe(&catalog(), Some(170), &[]);
-    assert!(description.contains("### `read_notes`"));
-    assert!(description.contains("## mcp__docs (some tools not listed)"));
-    assert!(description.contains("### `mcp__docs__search`"));
-    assert!(!description.contains("### `mcp__docs__long`"));
-    assert!(description.contains("## mcp__github (some tools not listed)"));
-    assert_eq!(describe(&catalog(), Some(170), &[]), description);
-}
-
-#[test]
-fn leaves_deferred_tools_and_their_namespaces_out() {
-    let all = catalog();
-    let github: Vec<&str> = all[1..4].iter().map(|tool| tool.name.as_str()).collect();
-    let description = describe(&all, None, &github);
-    assert!(!description.contains("mcp__github"));
-    let without: Vec<CodemodeToolInfo> =
-        all.iter().filter(|tool| !github.contains(&tool.name.as_str())).cloned().collect();
-    assert_eq!(description, describe(&without, None, &[]));
-}
-
-#[test]
-fn leaves_namespace_instructions_out() {
-    let mut tools: Vec<CodemodeToolInfo> = catalog()[1..4].to_vec();
-    for entry in &mut tools {
-        entry.namespace =
-            Some(ToolNamespace { instructions: Some("Long usage guide.".into()), ..ToolNamespace::new("mcp__github") });
+fn matches_unicode_queries() {
+    let documents: Vec<SearchDocument> = [
+        ("mcp__github__list_issues", "List issues in a repository. state open or closed"),
+        ("mcp__github__create_pull_request", "Open a pull request."),
+        ("mcp__linear__search_issues", "Search Linear issues by text."),
+        ("mcp__docs__search", "Search the documentation."),
+    ]
+    .into_iter()
+    .map(|(name, text)| SearchDocument::new(name, text))
+    .collect();
+    for (text, query) in [
+        ("搜索仓库问题", "问题"),
+        ("文書を検索", "検索"),
+        ("문서 검색", "검색"),
+        ("ค้นหาเอกสาร", "เอกสาร"),
+        ("Поиск документов", "документов"),
+        ("البحث عن الملفات", "الملفات"),
+        ("फ़ाइल खोजें", "खोजें"),
+        ("Rechercher un café", "cafe\u{301}"),
+    ] {
+        let mut all = documents.clone();
+        all.push(SearchDocument::new("localized", text));
+        let found: Vec<String> = rank_documents(query, &all, 8).into_iter().map(|ranked| ranked.name).collect();
+        assert_eq!(found, ["localized"], "{text}");
     }
-    let description = describe(&tools, None, &[]);
-    assert!(description.contains("## mcp__github\n\n### `mcp__github__a`"));
-    assert!(!description.contains("Long usage guide."));
+    assert!(rank_documents("未知", &documents, 8).is_empty());
+}
+
+// Upstream #11803.
+#[test]
+fn reads_local_references_in_the_search_text() {
+    let text = |schema: Value| tool_search_text("Inspect records", &schema);
+    assert_eq!(
+        text(json!({
+            "type": "object",
+            "properties": { "options": { "$ref": "#/$defs/options" } },
+            "$defs": { "options": { "type": "object", "properties": { "mode": { "type": "string", "description": "reconciliation" } } } },
+        })),
+        "Inspect records options mode reconciliation"
+    );
+    // Escaped pointer segments.
+    assert_eq!(
+        text(json!({
+            "type": "object",
+            "properties": { "range": { "$ref": "#/$defs/date~1range" } },
+            "$defs": { "date/range": { "description": "fiscal period" } },
+        })),
+        "Inspect records range fiscal period"
+    );
+    // Recursive and shared definitions are read once.
+    assert_eq!(
+        text(json!({
+            "type": "object",
+            "properties": { "root": { "$ref": "#/$defs/node" }, "other": { "$ref": "#/$defs/node" }, "self": { "$ref": "#" } },
+            "$defs": { "node": { "description": "tree node", "properties": { "children": { "type": "array", "items": { "$ref": "#/$defs/node" } } } } },
+        })),
+        "Inspect records root tree node children other self"
+    );
+    // Unreferenced definitions and remote, missing, or malformed references add nothing.
+    assert_eq!(
+        text(json!({
+            "type": "object",
+            "properties": {
+                "remote": { "$ref": "https://example.com/schema.json#/$defs/x" },
+                "missing": { "$ref": "#/$defs/missing" },
+                "malformed": { "$ref": "#/$defs/%E0%A4%A" },
+            },
+            "$defs": { "unused": { "description": "reconciliation" } },
+        })),
+        "Inspect records remote missing malformed"
+    );
 }
 
 #[test]
-fn lists_only_namespaces_with_a_zero_budget() {
-    let description = describe(&catalog(), Some(0), &[]);
-    assert!(description.contains("## mcp__docs (tools not listed)"));
-    assert!(!description.contains("codemode tool declaration:"));
+fn segments_unicode_words() {
+    assert_eq!(tokenize("repo.issues/search:queries"), ["repo", "issue", "search", "query"]);
+    assert_eq!(tokenize("Поиск документов"), ["поиск", "документов"]);
+    assert_eq!(tokenize("Éléments cafés"), ["éléments", "cafés"]);
+    assert_eq!(tokenize("CAFÉ cafe\u{301}"), ["café", "café"]);
+    assert_eq!(tokenize("문서 검색"), ["문서", "검색"]);
+    assert!(tokenize(" \t，。!? 😀 ").is_empty());
+    // Mixed-language identifiers split at script and case boundaries.
+    let mixed = tokenize("搜索GitHub_repoIssues résumé cafés");
+    assert_eq!(&mixed[mixed.len() - 6..], ["git", "hub", "repo", "issue", "résumé", "cafés"]);
+    // Han and Thai text split into single characters (with their marks), where upstream's ICU dictionary finds words.
+    assert_eq!(tokenize("搜索仓库"), ["搜", "索", "仓", "库"]);
+    assert_eq!(tokenize("ค้นหา"), ["ค้", "น", "ห", "า"]);
+    // Han text without spaces is searchable by its characters.
+    let localized = vec![
+        pi_codemode::SearchDocument::new("localized", "搜索仓库问题"),
+        pi_codemode::SearchDocument::new("other", "Search the documentation."),
+    ];
+    assert_eq!(names(Bm25Ranker::default().rank("问题", &localized, 8)), ["localized"]);
+    let accents = vec![pi_codemode::SearchDocument::new("localized", "Rechercher un café")];
+    assert_eq!(names(Bm25Ranker::default().rank("cafe\u{301}", &accents, 8)), ["localized"]);
+}
+
+#[test]
+fn follows_local_refs_in_the_search_text() {
+    let parameters = json!({
+        "type": "object",
+        "properties": { "filter": { "$ref": "#/$defs/Filter" } },
+        "$defs": { "Filter": { "type": "object", "properties": { "milestone": { "type": "string", "description": "Release train" } } } },
+    });
+    let document = create_tool_search_document("mcp__x__issues", "List issues.", &parameters, None);
+    assert_eq!(names(Bm25Ranker::default().rank("milestone train", &[document], 8)), ["mcp__x__issues"]);
 }

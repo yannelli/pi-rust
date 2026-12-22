@@ -37,6 +37,8 @@ pub type AfterToolCallFn = Arc<
 /// Converts the transcript to provider messages before each request. The default
 /// drops `Message::Custom` entries; hosts map their custom roles to user messages.
 pub type ConvertToLlmFn = Arc<dyn Fn(&[Message]) -> Vec<Message> + Send + Sync>;
+/// The error text of a model's call naming a tool the turn does not have; `None`: `Tool <name> not found`.
+pub type MissingToolErrorFn = Arc<dyn Fn(&ToolCall) -> Option<String> + Send + Sync>;
 /// Tools that nested calls ([`crate::ToolContext::execute_tool`]) resolve against.
 pub type CallableToolsFn = Arc<dyn Fn() -> Vec<SharedTool> + Send + Sync>;
 /// Receives loop events in order; the loop awaits each before it goes on. For `MessageEnd`, a
@@ -101,6 +103,9 @@ pub struct AgentLoopConfig {
     pub get_follow_up_messages: Option<MessageSource>,
     pub before_tool_call: Option<BeforeToolCallFn>,
     pub after_tool_call: Option<AfterToolCallFn>,
+    /// The error text of a model's call naming a tool that is not in the context's tools, so the app can say where
+    /// such a tool is, as for a tool only other tools may call. The hooks do not run for the call.
+    pub missing_tool_error: Option<MissingToolErrorFn>,
     /// Rewrites the messages sent to the model, for example to compact old turns.
     pub transform_context: Option<TransformContextFn>,
     pub convert_to_llm: Option<ConvertToLlmFn>,
@@ -149,6 +154,7 @@ impl AgentLoopConfig {
             get_follow_up_messages: None,
             before_tool_call: None,
             after_tool_call: None,
+            missing_tool_error: None,
             transform_context: None,
             convert_to_llm: None,
             finish_turn: None,

@@ -2,6 +2,7 @@
 //! `mcp.json` (the project file only when the project is trusted) connect in the background, their
 //! tools register with the session, and codemode or `tool_search` is activated to reach them.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -54,9 +55,14 @@ fn mcp_source() -> ToolSource {
 
 /// Set or remove the `mcp_servers` section of prompt options.
 pub(crate) fn set_servers_section(options: &mut BuildSystemPromptOptions, section: Option<String>) {
-    options.sections.retain(|(name, _)| name != MCP_SERVERS_SECTION);
+    set_prompt_section(options, MCP_SERVERS_SECTION, section);
+}
+
+/// Set or remove the section `name` of prompt options.
+pub(crate) fn set_prompt_section(options: &mut BuildSystemPromptOptions, name: &str, section: Option<String>) {
+    options.sections.retain(|(existing, _)| existing != name);
     if let Some(section) = section {
-        options.sections.push((MCP_SERVERS_SECTION.to_string(), section));
+        options.sections.push((name.to_string(), section));
     }
 }
 
@@ -212,13 +218,14 @@ impl AgentSession {
     }
 
     /// Before a prompt: pick up sign-ins made elsewhere, wait once for servers with `direct`
-    /// tools, and return the `mcp_servers` section as the servers are now.
-    pub(crate) async fn prepare_mcp_for_prompt(&self) -> Option<String> {
+    /// tools, and return the `mcp_servers` section as the servers are now, without the servers
+    /// whose namespaces the `codemode` section lists (`listed`, taken before waiting).
+    pub(crate) async fn prepare_mcp_for_prompt(&self, listed: &HashSet<String>) -> Option<String> {
         let manager = self.mcp_manager()?;
         manager.reconnect_signed_in().await;
         manager.wait_for_direct_servers().await;
         self.ensure_mcp_discovery();
-        manager.servers_section()
+        manager.servers_section_without(listed)
     }
 
     /// At the start of a later turn: reconnect servers whose credentials were stored meanwhile.

@@ -2,7 +2,7 @@
 // the child session calls it (`host.sdkTool`), with a context of that session.
 import { call, signalFor } from "./bridge.js";
 import { createToolContext } from "./context.js";
-import { toolDescriptor } from "./host.js";
+import { loadoutView, toolDescriptor } from "./host.js";
 
 const definitions = new Map();
 let nextKey = 1;
@@ -42,11 +42,6 @@ export function customToolCall(runner, key, target, method, ...args) {
 	const [input] = args;
 	if (method === "prepareArguments") return tool.prepareArguments?.(input) ?? input;
 	if (method === "reachesTools") return tool.reachesTools?.(input) ?? [];
-	const view = {
-		...input,
-		getExposure: (name) => input.exposures?.[name] ?? "direct",
-		getNamespace: (name) => input.namespaces?.[name],
-		getPromptGuidelines: (name) => input.guidelines?.[name] ?? [],
-	};
-	return tool.prepareLoadout?.(view) ?? null;
+	if (method === "directCallError") return tool.directCallError?.(input, loadoutView(args[1])) ?? null;
+	return tool.prepareLoadout?.(loadoutView(input)) ?? null;
 }

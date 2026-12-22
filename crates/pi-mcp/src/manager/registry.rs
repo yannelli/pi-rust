@@ -224,12 +224,14 @@ impl Inner {
         {
             let mut state = self.lock();
             let Some(entry) = state.named(&server).map(|current| current.entry.clone()) else { return };
-            let description = entry.config.description.as_deref().map(str::trim).filter(|text| !text.is_empty());
+            // The `codemode` section lists the namespace with this summary once the server is connected.
+            let description =
+                crate::section::mcp_namespace_description(entry.config.description.as_deref(), instructions.as_deref());
             let namespace = ToolNamespace {
                 name: mcp_namespace(&server),
                 // `describeNamespace("docs")` finds `mcp__docs`.
                 aliases: vec![server.clone()],
-                description: description.map(str::to_string),
+                description,
                 instructions,
             };
             let registry = &mut state.registry;

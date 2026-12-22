@@ -9,7 +9,8 @@ use async_trait::async_trait;
 use futures::FutureExt;
 use pi_agent::{
     AfterToolCallFn, AfterToolCallResult, AgentContext, AgentTool, AgentToolResult, BeforeToolCallFn,
-    BeforeToolCallResult, RunToolCallOptions, SharedTool, ToolUpdateCallback, run_agent_loop, run_tool_call,
+    BeforeToolCallResult, MissingToolErrorFn, RunToolCallOptions, SharedTool, ToolUpdateCallback, run_agent_loop,
+    run_tool_call,
 };
 use pi_ai::{ContentBlock, Message, ToolCall};
 use serde_json::{Value, json};
@@ -138,6 +139,7 @@ async fn run_tool_call_validates_runs_hooks_and_reports_failures_as_errors() {
             context: &context,
             before_tool_call: Some(&before),
             after_tool_call: Some(&after),
+            missing_tool_error: None,
             parent_tool_call_id: None,
             tool_context: None,
             cancel: CancellationToken::new(),
@@ -158,6 +160,33 @@ async fn run_tool_call_validates_runs_hooks_and_reports_failures_as_errors() {
     assert!(failed.is_error && failed.result.details == Some(json!({"partial": true})));
     // Validation failures and unknown tools never reach the hooks; blocked calls skip `after`.
     assert_eq!(*hook_calls.lock().unwrap(), ["before a", "after a", "before c", "before e", "after e"]);
+}
+
+#[tokio::test]
+async fn run_tool_call_answers_a_missing_tool_with_the_missing_tool_error_text_else_not_found() {
+    let missing: MissingToolErrorFn =
+        Arc::new(|call: &ToolCall| (call.name == "hidden").then(|| "Call hidden from a script".to_string()));
+    let tools = vec![echo_tool()];
+    let (message, context) = (text(""), AgentContext::default());
+    let run = |call: ToolCall| {
+        let options = RunToolCallOptions {
+            tools: &tools,
+            assistant_message: &message,
+            context: &context,
+            before_tool_call: None,
+            after_tool_call: None,
+            missing_tool_error: Some(&missing),
+            parent_tool_call_id: None,
+            tool_context: None,
+            cancel: CancellationToken::new(),
+            on_update: None,
+        };
+        run_tool_call(call, options)
+    };
+    let hidden = run(tool_call("a", "hidden", json!({}))).await;
+    assert!(hidden.is_error && hidden.result.content[0].as_text() == Some("Call hidden from a script"));
+    let missing = run(tool_call("b", "missing", json!({}))).await;
+    assert!(missing.is_error && missing.result.content[0].as_text() == Some("Tool missing not found"));
 }
 
 #[tokio::test]
@@ -187,6 +216,7 @@ async fn after_hooks_replace_structured_content_and_drop_it_with_replaced_conten
             context: &context,
             before_tool_call: None,
             after_tool_call: Some(&after),
+            missing_tool_error: None,
             parent_tool_call_id: None,
             tool_context: None,
             cancel: CancellationToken::new(),

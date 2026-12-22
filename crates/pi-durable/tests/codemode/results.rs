@@ -303,3 +303,24 @@ async fn finds_tools_with_search_tools_describe_tool_and_describe_namespace_and_
     });
     assert_eq!(value, expected);
 }
+
+#[tokio::test]
+async fn looks_up_apis_with_api_from_the_tools_as_they_are_now() {
+    let github = CodemodeNamespace::new("github", "mcp__github__")
+        .with_description("GitHub MCP server")
+        .with_instructions("Pass repositories as owner/name.");
+    let chat = codemode_chat_with(vec![], vec![github]);
+    let list = tool("mcp__github__list_issues", |_, _, _| async {
+        Ok(ToolExecutionResult { output: Some(Vec::new()), ..ToolExecutionResult::default() })
+    });
+    add_tool(&chat.setup, list);
+    let code = r#"return [await api("GitHub"), await api("github.list_issues"), await api({ query: "echo" })];"#;
+    let (text, _) = run_script(code, chat).await;
+    let value: Value = serde_json::from_str(&without_header(&text)).unwrap();
+    let namespace = value[0].as_str().unwrap();
+    assert!(namespace.starts_with("// github\n// Pass repositories as owner/name.\n"), "{namespace}");
+    assert!(namespace.contains("tools.mcp__github__list_issues(args: "), "{namespace}");
+    assert!(value[1].as_str().unwrap().contains("tools.mcp__github__list_issues("), "{value}");
+    assert!(value[2].as_str().unwrap().starts_with("// best matches for \"echo\"\n"), "{value}");
+    assert!(value[2].as_str().unwrap().contains("tools.echo("), "{value}");
+}

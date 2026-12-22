@@ -85,7 +85,7 @@ async fn the_tool_listing_reports_reaches_tools_as_upstream_does() {
     assert_eq!(report["plain"], "undefined");
     assert_eq!(report["bash"], "undefined");
     assert_eq!(report["codemodeAll"], "all");
-    assert_eq!(report["codemode"], json!(["await", "tools", "mcp__docs__search"]));
+    assert_eq!(report["codemode"], json!(["await", "tools__mcp__docs__search"]));
     assert_eq!(report["serialized"], false, "a function has no JSON form");
 }
 
