@@ -2,6 +2,19 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.78] - 2026-12-21
+
+### Changed
+
+- **js:** compile extension modules on worker threads ([8e50d1e](https://github.com/yannelli/pi-rust/commit/8e50d1e66a754e9376a0207f9be74f7781563287))
+- **js:** compile extension modules on worker threads ([cb7170d](https://github.com/yannelli/pi-rust/commit/cb7170dd0e9381bad244532046f52be092fb5862))
+
+### Fixed
+
+- compile extension modules on worker threads ([00bbc75](https://github.com/yannelli/pi-rust/commit/00bbc75ce6a6df953f5a293fbdd638adba69efa2))
+- **extensions:** load user extensions once in projects with their own ([9f7a969](https://github.com/yannelli/pi-rust/commit/9f7a9697ed82691ba79f0a5eb4d482e441508959))
+- **js:** report failed and circular module loads instead of crashing ([a851e4c](https://github.com/yannelli/pi-rust/commit/a851e4c19b9b0955520f41f881129940e47ad3c1))
+
 ## [0.12.77] - 2026-12-21
 
 ### Fixed
