@@ -246,6 +246,14 @@ pub(crate) fn sync(runner: &ExtensionRunner, op: &str, args: &Args) -> Result<Ho
             Value::Null
         }
         "mcp.list" => runner.mcp_servers_json(),
+        "namespaces.declare" => {
+            let namespace: pi_agent::ToolNamespace = serde_json::from_value(args.json(0)).map_err(error)?;
+            json!(runner.pending_namespaces.declare(namespace))
+        }
+        "namespaces.settle" => {
+            runner.pending_namespaces.settle(args.u64(0), args.opt_str(1));
+            Value::Null
+        }
         "stream.event" => {
             if let Some(sink) = lock(&runner.sinks).get_mut(&args.u64(0)) {
                 sink.push(&args.json(1));

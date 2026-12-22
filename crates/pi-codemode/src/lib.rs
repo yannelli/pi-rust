@@ -15,6 +15,7 @@ mod model_checks;
 mod models;
 pub mod names;
 pub mod output;
+mod pending;
 pub mod ranking;
 pub mod sandbox;
 pub mod schema;
@@ -42,7 +43,8 @@ pub use execute::{
     set_codemode_worker_limit,
 };
 pub use host::{
-    CodemodeHost, CodemodeModels, CodemodeToolInfo, ModelType, NestedToolOutcome, ToolExposure, ToolNamespace,
+    CodemodeHost, CodemodeModels, CodemodeToolInfo, ModelType, NestedToolOutcome, PendingNamespace, PendingReady,
+    PendingSettle, ToolExposure, ToolNamespace,
 };
 pub use identifier::to_codemode_identifier;
 pub use loadout::{
@@ -66,8 +68,7 @@ pub use source::{
 };
 pub use store::{CODEMODE_STORE_ENTRY_TYPE, CodemodeStoreEntryData, read_codemode_store};
 pub use tool::{
-    CODEMODE_TOOL_EXPOSURE, CodemodeTool, codemode_constrained_sampling, codemode_schema, codemode_script_reach,
-    loadout_direct_call_error,
+    CODEMODE_TOOL_EXPOSURE, CodemodeTool, codemode_constrained_sampling, codemode_schema, loadout_direct_call_error,
 };
 pub use tool_search::{
     Bm25Ranker, ContextSearchEntry, DEFAULT_TOOL_SEARCH_LIMIT, DeferredSearchResult, TOOL_SEARCH_DESCRIPTION,

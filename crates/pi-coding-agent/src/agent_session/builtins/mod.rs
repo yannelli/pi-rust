@@ -12,7 +12,7 @@ mod tool_search;
 
 use std::sync::Arc;
 
-use pi_agent::SharedTool;
+use pi_agent::{PendingNamespace, SharedTool};
 use pi_mcp::McpManager;
 use pi_mcp::runtime::McpSignInPrompt;
 use serde_json::Value;
@@ -108,6 +108,21 @@ impl AgentSession {
             };
             runner.emit_notification(message, level, "pi", None);
         }
+    }
+
+    /// Namespaces whose tools are still coming (upstream `pi.getPendingNamespaces()`): the MCP servers that are
+    /// connecting without tools registered, then the namespaces extensions declared with
+    /// `pi.registerPendingNamespace()`. A later declaration of a name replaces an earlier one.
+    pub fn pending_namespaces(&self) -> Vec<PendingNamespace> {
+        let mut pending = self.mcp_manager().map(|manager| manager.pending_namespaces()).unwrap_or_default();
+        let declared = self.extension_runner().map(|runner| runner.pending_namespaces.list()).unwrap_or_default();
+        for entry in declared {
+            match pending.iter_mut().find(|known| known.namespace.name == entry.namespace.name) {
+                Some(known) => *known = entry,
+                None => pending.push(entry),
+            }
+        }
+        pending
     }
 
     /// Append a custom entry to the session (upstream `pi.appendEntry`), for extension state.

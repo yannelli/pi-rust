@@ -311,6 +311,9 @@ fn action(runner: &ExtensionRunner, session: &Arc<AgentSession>, name: &str, arg
         "getActiveTools" => Ok(json!(session.active_tool_names())),
         "getAllTools" => Ok(session.all_tools().iter().map(all_tools_entry).collect()),
         "toolReaches" => Ok(tool_reaches(session, &args.str(1)?, &args.json(2))),
+        "pendingNamespaces" => {
+            Ok(session.pending_namespaces().into_iter().map(|pending| json!(pending.namespace)).collect())
+        }
         "getSettings" => Ok(serde_json::to_value(session.settings().settings()).unwrap_or(Value::Null)),
         "setSettings" => {
             let scope = match args.str(1)?.as_str() {

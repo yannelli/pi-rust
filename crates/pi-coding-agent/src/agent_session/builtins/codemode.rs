@@ -1,7 +1,7 @@
 //! The built-in `codemode` tool (upstream `extensions/codemode`): registered inactive, with the
 //! `codemode.mode` and `codemode.inlineBudget` settings read whenever the loadout changes or a
-//! prompt starts, the `codemode` prompt section listing what scripts can call, and the codemode
-//! reference embedded in the binary.
+//! prompt starts, the `codemode` prompt section listing what scripts can call (pending namespaces
+//! as connecting), and the codemode reference embedded in the binary.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -203,9 +203,12 @@ impl AgentTool for SessionCodemodeTool {
 
 impl crate::agent_session::AgentSession {
     /// The `codemode` prompt section for the tools as they are when a prompt starts, while the
-    /// `codemode` tool is active, and the namespaces of the tools it lists (`codemode` and
-    /// `deferred` exposure), which the `mcp_servers` section then leaves out.
+    /// `codemode` tool is active, with the pending namespaces as connecting, and the namespaces it
+    /// lists (of `codemode` and `deferred` tools, and the pending ones), which the `mcp_servers`
+    /// section then leaves out.
     pub(crate) fn codemode_prompt_section(&self) -> (Option<String>, HashSet<String>) {
+        let pending: Vec<ToolNamespace> =
+            self.pending_namespaces().into_iter().map(|pending| pending.namespace).collect();
         let (codemode, tools, active) = {
             let state = crate::agent_session::lock(&self.tools);
             let registry = &state.registry;
@@ -229,7 +232,7 @@ impl crate::agent_session::AgentSession {
         let Some(section) = codemode
             .as_ref()
             .and_then(session_codemode_tool)
-            .and_then(|codemode| codemode.section(&tools, &[], &active))
+            .and_then(|codemode| codemode.section(&tools, &pending, &active))
         else {
             return (None, HashSet::new());
         };
@@ -237,6 +240,7 @@ impl crate::agent_session::AgentSession {
             .iter()
             .filter(|(_, exposure)| matches!(exposure, ToolExposure::Codemode | ToolExposure::Deferred))
             .filter_map(|(tool, _)| tool.namespace.as_ref().map(|namespace| namespace.name.clone()))
+            .chain(pending.into_iter().map(|namespace| namespace.name))
             .collect();
         (Some(section), listed)
     }

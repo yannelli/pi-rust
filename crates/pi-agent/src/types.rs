@@ -141,7 +141,8 @@ pub trait AgentTool: AsAnyTool + Send + Sync {
     }
 
     /// For tools that reach other tools: which ones a call with `input` may reach. `None` for tools
-    /// that do not reach other tools.
+    /// that do not reach other tools. A tool that waits for pending namespaces itself, as `codemode`
+    /// does, returns no words.
     fn reaches_tools(&self, _input: &Value) -> Option<ToolReach> {
         None
     }

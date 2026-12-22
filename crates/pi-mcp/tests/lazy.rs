@@ -150,14 +150,34 @@ async fn a_failed_connection_fails_the_call_with_the_server_and_reason() {
 async fn tool_search_connects_lazy_servers_without_a_cache() {
     let setup = lazy(tempfile::tempdir().unwrap(), Fake::new(FakeOptions::default()), json!({}));
     let cancel = CancellationToken::new();
-    // A script that names no server does not connect it.
+    // A call that reaches no server does not connect it.
     let unrelated = ToolReach::Words(vec!["return".into()]);
-    setup.manager.wait_for_tool_call("codemode", Some(&unrelated), &cancel).await;
+    setup.manager.wait_for_tool_call("reach", Some(&unrelated), &cancel).await;
     assert_eq!(connections(&setup), 0);
     setup.manager.wait_for_tool_call("tool_search", Some(&ToolReach::All), &cancel).await;
     assert_eq!(connections(&setup), 1);
     assert_eq!(setup.manager.tool("mcp__docs__search").map(|tool| tool.exposure()), Some(ToolExposure::Deferred));
     setup.manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn waiting_for_the_pending_namespace_of_a_lazy_server_without_a_cache_connects_it() {
+    let setup = lazy(tempfile::tempdir().unwrap(), Fake::new(FakeOptions::default()), json!({}));
+    let pending = setup.manager.pending_namespaces();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].namespace.name, "mcp__docs");
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert_eq!(connections(&setup), 0);
+    assert_eq!(pending[0].ready.wait().await, Ok(()));
+    assert_eq!(connections(&setup), 1);
+    assert!(setup.manager.tool("mcp__docs__search").is_some());
+    assert!(setup.manager.pending_namespaces().is_empty());
+    setup.manager.shutdown().await;
+
+    // A lazy server with a tool cache is not pending.
+    let cached = lazy(cached_dir(json!({})).await, Fake::new(FakeOptions::default()), json!({}));
+    assert!(cached.manager.pending_namespaces().is_empty());
+    cached.manager.shutdown().await;
 }
 
 #[tokio::test]

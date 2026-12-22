@@ -10,7 +10,7 @@ use pi_coding_agent::agent_session::McpSessionOptions;
 use pi_mcp::runtime::{InMemoryAuthStorageBackend, McpOAuthCredentialStore, TransportFactory};
 use pi_mcp::{
     InMemoryTransport, JsonRpcErrorObject, JsonRpcId, JsonRpcMessage, LATEST_PROTOCOL_VERSION, LoadedMcpConfig,
-    McpServerEntry, McpTransport, SharedTransport, TransportEvent, in_memory_pair,
+    McpError, McpServerEntry, McpTransport, SharedTransport, TransportEvent, in_memory_pair,
 };
 use serde_json::{Value, json};
 
@@ -41,6 +41,8 @@ pub struct FakeOptions {
     pub instructions: Option<String>,
     /// Delay of the answer to `initialize`; `Duration::MAX` never answers.
     pub initialize_delay: Option<Duration>,
+    /// The transport fails to open with this error.
+    pub fail_with: Option<String>,
 }
 
 #[derive(Clone)]
@@ -83,6 +85,9 @@ impl Fake {
     pub fn factory(&self) -> TransportFactory {
         let fake = self.clone();
         Arc::new(move |entry, _, _| {
+            if let Some(error) = &fake.options.fail_with {
+                return Err(McpError::other(error.clone()));
+            }
             fake.connected.lock().unwrap().push(entry.name.clone());
             let (client, server) = in_memory_pair();
             let mut events = server.start_channel().now_or_never().expect("starts at once").expect("starts");

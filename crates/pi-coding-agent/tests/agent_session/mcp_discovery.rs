@@ -14,8 +14,8 @@ use tokio_util::sync::CancellationToken;
 use crate::agent_session::harness::wait_until;
 use crate::agent_session::mcp_fake::FakeOptions;
 use crate::agent_session::tool_support::{
-    SetupOptions, declared_description, declared_tool_names, last_line, prompt_section, result_text, servers_section,
-    setup, tool_result,
+    Setup, SetupOptions, declared_description, declared_tool_names, last_line, prompt_section, result_text,
+    servers_section, setup, tool_result,
 };
 
 fn instructions(text: &str) -> FakeOptions {
@@ -229,8 +229,11 @@ async fn does_not_hold_the_first_prompt_for_codemode_servers_still_connecting() 
     assert_eq!(declared_tool_names(&s.h.session), ["codemode"]);
 }
 
+/// How the `codemode` section marks a namespace whose tools are still coming.
+const CONNECTING: &str = "(connecting: its tools are not listed yet; a call to one by name waits for it)";
+
 #[tokio::test]
-async fn lists_a_server_before_it_connects_and_appends_its_summary_with_the_next_prompt() {
+async fn lists_a_server_as_connecting_before_it_connects_and_appends_its_summary_with_the_next_prompt() {
     let fake = FakeOptions { initialize_delay: Some(Duration::from_millis(50)), ..instructions("Slow docs.\nMore.") };
     let s = setup(json!({}), SetupOptions { fake, wait_for_tools: false, ..SetupOptions::default() }).await;
     s.h.provider.push(FauxResponse::text("one"));
@@ -249,29 +252,31 @@ async fn lists_a_server_before_it_connects_and_appends_its_summary_with_the_next
             _ => None,
         })
         .collect();
-    // The first request lists the server by name; once connected, the codemode section lists it with its summary,
-    // as an appended patch.
+    // The first request lists the server as connecting; once connected, the codemode section lists it with its
+    // summary, as an appended patch.
     assert_eq!(systems.len(), 2);
     let first = systems[0].1.sections.as_ref().unwrap();
-    assert!(first["mcp_servers"].as_str().unwrap().contains("- mcp__docs (codemode)\n"));
-    assert!(!first.contains_key("codemode"));
+    assert!(!first.contains_key("mcp_servers"), "{first:?}");
+    assert!(first["codemode"].as_str().unwrap().contains(&format!("\n- mcp__docs {CONNECTING}")), "{first:?}");
     let patch = systems[1].1.sections.as_ref().unwrap();
-    assert_eq!(patch.keys().collect::<Vec<_>>(), ["codemode", "mcp_servers"]);
-    assert_eq!(patch["mcp_servers"], Value::Null);
+    assert_eq!(patch.keys().collect::<Vec<_>>(), ["codemode"]);
     assert!(patch["codemode"].as_str().unwrap().contains("\n- mcp__docs: Slow docs.\n"), "{patch:?}");
     let first_assistant = messages.iter().position(|message| matches!(message, Message::Assistant(_))).unwrap();
     assert!(systems[1].0 > first_assistant);
 }
 
 #[tokio::test]
-async fn waits_for_servers_with_direct_tools_before_listing_the_servers() {
+async fn lists_a_server_with_direct_tools_as_connecting_while_the_first_prompt_waits_for_it() {
     let fake = FakeOptions { initialize_delay: Some(Duration::from_millis(30)), ..instructions("Slow docs.") };
     let config = json!({ "exposure": "direct", "toolExposure": { "shot": "codemode" } });
     let s = setup(config, SetupOptions { fake, wait_for_tools: false, ..SetupOptions::default() }).await;
     s.h.provider.push(FauxResponse::text("ready"));
     s.h.session.prompt("start", Vec::new()).await.unwrap();
 
-    assert!(servers_section(&s.h.session).unwrap().contains("- mcp__docs (codemode): Slow docs."));
+    // The sections are taken before the wait; the server connected meanwhile shows with the next prompt.
+    assert_eq!(servers_section(&s.h.session), None);
+    let codemode = prompt_section(&s.h.session, "codemode").unwrap();
+    assert!(codemode.contains(&format!("- mcp__docs {CONNECTING}")), "{codemode}");
     assert!(declared_tool_names(&s.h.session).contains(&"mcp__docs__search".to_string()));
 }
 
@@ -306,7 +311,7 @@ async fn leaves_servers_with_only_direct_tools_out_of_the_servers_section() {
 }
 
 #[tokio::test]
-async fn waits_for_the_servers_a_codemode_script_names() {
+async fn calls_a_connecting_servers_tool_from_a_codemode_script_once_it_is_there() {
     for call in [
         "tools.mcp__docs__search",
         "tools.mcp.docs.search",
@@ -327,7 +332,96 @@ async fn waits_for_the_servers_a_codemode_script_names() {
         let returned: Value = serde_json::from_str(&last_line(&result)).unwrap();
         assert_eq!(returned, json!({ "hits": ["q guide", "q faq"] }), "{call}");
         assert_eq!(s.fake.calls(), [r#"search:{"query":"q"}"#], "{call}");
+        let calls = result.details.as_ref().unwrap()["calls"].as_array().unwrap().clone();
+        let rows: Vec<(&str, &str)> =
+            calls.iter().map(|row| (row["name"].as_str().unwrap(), row["status"].as_str().unwrap())).collect();
+        assert_eq!(rows, [("mcp__docs__search", "ok")], "{call}");
     }
+}
+
+/// A session with one server of `config`, served by a fake with `fake`, whose model runs `code` in codemode once.
+async fn run_script(fake: FakeOptions, config: Value, code: &str) -> Setup {
+    let s = setup(config, SetupOptions { fake, wait_for_tools: false, ..Default::default() }).await;
+    s.h.provider.push(FauxResponse::tool_call("c1", "codemode", json!({ "code": code })));
+    s.h.provider.push(FauxResponse::text("done"));
+    s.h.session.prompt("go", Vec::new()).await.unwrap();
+    s
+}
+
+#[tokio::test]
+async fn fails_a_scripts_call_to_a_tool_the_connecting_server_does_not_bring() {
+    let s = run_script(slow(Duration::from_millis(30)), json!({}), "return await tools.mcp__docs__nope({});").await;
+
+    let result = tool_result(&s.h.session, "codemode");
+    assert!(result.is_error);
+    assert!(
+        result_text(&result).contains(
+            r#"Tool "mcp__docs__nope" is not available: mcp__docs has no such tool. Its tools: mcp__docs__search, mcp__docs__fail, mcp__docs__shot"#
+        ),
+        "{}",
+        result_text(&result)
+    );
+    assert!(s.fake.calls().is_empty());
+}
+
+#[tokio::test]
+async fn waits_for_a_connecting_server_before_a_script_looks_up_tools() {
+    let s = run_script(slow(Duration::from_millis(30)), json!({}), r#"return await api("mcp__docs");"#).await;
+
+    let result = tool_result(&s.h.session, "codemode");
+    assert!(!result.is_error, "{}", result_text(&result));
+    assert!(result_text(&result).contains("mcp__docs__search"), "{}", result_text(&result));
+}
+
+#[tokio::test]
+async fn fails_a_scripts_call_to_a_server_that_failed_to_connect_with_why() {
+    let fake = FakeOptions { fail_with: Some("spawn blender ENOENT".into()), ..FakeOptions::default() };
+    let s = run_script(fake, json!({}), "return await tools.mcp__docs__search({});").await;
+
+    let text = result_text(&tool_result(&s.h.session, "codemode"));
+    assert!(
+        text.contains(
+            r#"Tool "mcp__docs__search" is not available: mcp__docs failed to connect: spawn blender ENOENT"#
+        ),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn answers_a_search_across_namespaces_without_waiting_for_a_connecting_server_and_says_so() {
+    let s = run_script(slow(Duration::MAX), json!({}), r#"return await api({ query: "search" });"#).await;
+
+    let text = result_text(&tool_result(&s.h.session, "codemode"));
+    assert!(
+        text.contains(
+            "// not searched, still connecting: mcp__docs; look again in a later script, or call a tool by name"
+        ),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn a_scripts_call_connects_a_lazy_server_without_a_tool_cache() {
+    let options = SetupOptions { wait_for_tools: false, ..Default::default() };
+    let s = setup(json!({ "lifecycle": "lazy" }), options).await;
+    s.h.provider.push(FauxResponse::tool_call("c1", "codemode", json!({ "code": "return 1;" })));
+    s.h.provider.push(FauxResponse::text("one"));
+    s.h.session.prompt("first", Vec::new()).await.unwrap();
+    // Listing the server as connecting, or a script that does not call it, does not connect it.
+    let codemode = prompt_section(&s.h.session, "codemode").unwrap();
+    assert!(codemode.contains(&format!("- mcp__docs {CONNECTING}")), "{codemode}");
+    assert_eq!(servers_section(&s.h.session), None);
+    assert!(s.fake.servers.lock().unwrap().is_empty());
+
+    let code = r#"return (await tools.mcp.docs.search({ query: "lazy" })).structuredContent;"#;
+    s.h.provider.push(FauxResponse::tool_call("c2", "codemode", json!({ "code": code })));
+    s.h.provider.push(FauxResponse::text("two"));
+    s.h.session.prompt("second", Vec::new()).await.unwrap();
+
+    let result = tool_result(&s.h.session, "codemode");
+    assert!(!result.is_error, "{}", result_text(&result));
+    assert_eq!(last_line(&result), r#"{"hits":["lazy guide","lazy faq"]}"#);
+    assert_eq!(s.fake.servers.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
