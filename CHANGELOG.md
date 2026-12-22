@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.1] - 2026-12-22
+
+### Fixed
+
+- **durable:** tell the model to call script-only tools from codemode (upstream c97567e53) ([0981765](https://github.com/yannelli/pi-rust/commit/0981765f2b2e6fb89ae5dea1f17e0d2e77c0f9e8))
+
 ## [0.13.0] - 2026-12-22
 
 ### Breaking Changes
