@@ -373,3 +373,23 @@ fn workers_compile_with_the_stack_limit_of_the_runtime() {
         assert_eq!(runtime.handle().shared().prefetch.compiled.ready(), compiled, "{limit}");
     }
 }
+
+#[test]
+fn a_required_module_from_bytecode_fails_on_a_running_import_before_a_missing_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let ordered = "let code;\ntry { require(\"./back.mjs\"); } catch (error) { code = error.code; }\nexport const z = 2;\n\
+                   globalThis.result = code;\n";
+    write(
+        dir.path(),
+        &[
+            ("main.mjs", "import \"./ordered.mjs\";\n"),
+            ("ordered.mjs", ordered),
+            ("back.mjs", "import { z } from \"./ordered.mjs\";\nimport \"./missing.mjs\";\nexport const back = z;\n"),
+        ],
+    );
+    let runtime = JsRuntime::new(JsRuntimeOptions::new(dir.path())).unwrap();
+    let shared = runtime.handle().shared().clone();
+    prefetch_here(&shared, dir.path(), &["main.mjs"]);
+    assert_eq!(shared.prefetch.compiled.ready(), 3, "the required module is bytecode too");
+    assert_eq!(import(&runtime, dir.path(), "main.mjs"), r#""ERR_REQUIRE_CYCLE_MODULE""#);
+}

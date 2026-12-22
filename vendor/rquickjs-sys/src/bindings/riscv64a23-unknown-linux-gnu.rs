@@ -1732,6 +1732,13 @@ unsafe extern "C" {
         filename: *const ::core::ffi::c_char,
     ) -> JSValue;
 }
+unsafe extern "C" {
+    pub fn JS_RequireModule(
+        ctx: *mut JSContext,
+        basename: *const ::core::ffi::c_char,
+        filename: *const ::core::ffi::c_char,
+    ) -> JSValue;
+}
 pub const JSCFunctionEnum_JS_CFUNC_generic: JSCFunctionEnum = 0;
 pub const JSCFunctionEnum_JS_CFUNC_generic_magic: JSCFunctionEnum = 1;
 pub const JSCFunctionEnum_JS_CFUNC_constructor: JSCFunctionEnum = 2;
