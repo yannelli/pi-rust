@@ -233,19 +233,10 @@ pub(crate) fn sync(runner: &ExtensionRunner, op: &str, args: &Args) -> Result<Ho
             Ok(()) => Value::Null,
             Err(message) => json!(message),
         },
-        "mcp.check" => {
-            let (path, name) = (args.str(0)?, args.str(1)?);
-            match pi_mcp::config::validate_mcp_server_config(&name, &args.json(2)) {
-                Err(failure) => json!(format!("Invalid MCP server registered by extension \"{path}\": {failure}")),
-                Ok(_) => match runner.mcp.get(&name) {
-                    Some(server) if server.extension_path != path => json!(format!(
-                        "MCP server \"{name}\" is already registered by extension \"{}\"",
-                        server.extension_path
-                    )),
-                    _ => Value::Null,
-                },
-            }
-        }
+        "mcp.check" => match runner.mcp.check(&args.str(0)?, &args.str(1)?, &args.json(2)) {
+            Ok(_) => Value::Null,
+            Err(message) => json!(message),
+        },
         "mcp.unregister" => {
             runner.mcp.unregister(&args.str(0)?, &args.str(1)?);
             Value::Null

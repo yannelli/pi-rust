@@ -48,34 +48,25 @@ impl McpServerRegistry {
     }
 
     /// Register or replace a server for `extension_path`, with the same config as an `mcpServers`
-    /// entry. Fails for invalid configs, names another extension registered, and names that share
-    /// a namespace with another registered server.
+    /// entry. Fails as [`Self::check`] does.
     pub fn register(&self, extension_path: &str, name: &str, config: &Value) -> Result<(), String> {
-        let config = validate_mcp_server_config(name, config)
-            .map_err(|error| format!("Invalid MCP server registered by extension \"{extension_path}\": {error}"))?;
         {
             let mut state = self.lock();
-            let existing = state.servers.iter().position(|server| server.name == name);
-            if let Some(owner) = existing.map(|index| &state.servers[index].extension_path)
-                && owner != extension_path
-            {
-                return Err(format!("MCP server \"{name}\" is already registered by extension \"{owner}\""));
-            }
-            // Names with the same server key, such as `a-b`, `a b`, and `a_b`, would share a namespace.
-            let namespace = mcp_namespace(name);
-            let clash =
-                state.servers.iter().find(|server| server.name != name && mcp_namespace(&server.name) == namespace);
-            if let Some(clash) = clash {
-                return Err(format!("MCP server \"{name}\" conflicts with registered server \"{}\"", clash.name));
-            }
+            let config = check(&state, extension_path, name, config)?;
             let server = RegisteredMcpServer { name: name.into(), config, extension_path: extension_path.into() };
-            match existing {
+            match state.servers.iter().position(|server| server.name == name) {
                 Some(index) => state.servers[index] = server,
                 None => state.servers.push(server),
             }
         }
         self.emit_change();
         Ok(())
+    }
+
+    /// The config [`Self::register`] would store. Fails for invalid configs, names another
+    /// extension registered, and names that share a namespace with another registered server.
+    pub fn check(&self, extension_path: &str, name: &str, config: &Value) -> Result<McpServerConfig, String> {
+        check(&self.lock(), extension_path, name, config)
     }
 
     /// Remove a server `extension_path` registered. Servers of other extensions are left alone.
@@ -137,4 +128,22 @@ impl McpServerRegistry {
             listener();
         }
     }
+}
+
+fn check(state: &RegistryState, extension_path: &str, name: &str, config: &Value) -> Result<McpServerConfig, String> {
+    let config = validate_mcp_server_config(name, config)
+        .map_err(|error| format!("Invalid MCP server registered by extension \"{extension_path}\": {error}"))?;
+    if let Some(owner) = state.servers.iter().find(|server| server.name == name).map(|server| &server.extension_path)
+        && owner != extension_path
+    {
+        return Err(format!("MCP server \"{name}\" is already registered by extension \"{owner}\""));
+    }
+    // Names with the same server key, such as `a-b`, `a b`, and `a_b`, would share a namespace.
+    let namespace = mcp_namespace(name);
+    if let Some(clash) =
+        state.servers.iter().find(|server| server.name != name && mcp_namespace(&server.name) == namespace)
+    {
+        return Err(format!("MCP server \"{name}\" conflicts with registered server \"{}\"", clash.name));
+    }
+    Ok(config)
 }
