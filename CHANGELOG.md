@@ -2,6 +2,13 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.4] - 2026-12-22
+
+### Fixed
+
+- **durable:** clean up provider resources when a harness closes (upstream 64c96d00d) ([573b4e9](https://github.com/yannelli/pi-rust/commit/573b4e91d2f3c7d753b99f2727e7d12b54f8bbf5))
+- **ai:** close cached Codex WebSockets when a session ends ([8b545f1](https://github.com/yannelli/pi-rust/commit/8b545f16e475c1bca8d27de8e7ea64c2d93b2741))
+
 ## [0.13.3] - 2026-12-22
 
 ### Fixed
