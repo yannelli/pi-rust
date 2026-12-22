@@ -211,7 +211,7 @@
     const handler = Module._extensions[findExtension(filename)];
     if (typeof handler === "function" && !handler[kBuiltinHandler]) return requireWith(handler, filename, parent);
     const compiled = native.modules.compile(filename);
-    if (compiled.format === "esm") return esmForRequire(native.modules.importSync(filename));
+    if (compiled.format === "esm") return esmForRequire(native.modules.requireSync(filename));
     const module = new Module(filename, parent);
     module.filename = filename;
     if (!mainModule && !parent) mainModule = module;
@@ -256,7 +256,7 @@
   const kBuiltinHandler = Symbol("builtinHandler");
   function builtinHandler(module, filename) {
     const compiled = native.modules.compile(filename);
-    if (compiled.format === "esm") module.exports = esmForRequire(native.modules.importSync(filename));
+    if (compiled.format === "esm") module.exports = esmForRequire(native.modules.requireSync(filename));
     else if (compiled.format === "json") module.exports = JSON.parse(compiled.text.charCodeAt(0) === 0xfeff ? compiled.text.slice(1) : compiled.text);
     else compiled.fn.call(module.exports, module.exports, makeRequire(module), module, filename, module.path);
   }
@@ -269,17 +269,23 @@
     return compiled.fn.call(this.exports, this.exports, makeRequire(this), this, filename, path.dirname(filename));
   };
 
-  // require() of an ES module returns its namespace, marked for Babel-style default interop.
+  // What require() of an ES module returns, as Node's populateCJSExportsFromESM: the export
+  // named "module.exports", the namespace, or for a default export a facade that adds
+  // `__esModule: true` for Babel-style interop.
   const esmWrappers = new WeakMap();
   function esmForRequire(namespace) {
-    if (!("default" in namespace)) return namespace;
+    if (Object.hasOwn(namespace, "module.exports")) return namespace["module.exports"];
+    if (!Object.hasOwn(namespace, "default") || Object.hasOwn(namespace, "__esModule")) return namespace;
     let wrapped = esmWrappers.get(namespace);
     if (!wrapped) {
-      wrapped = {};
-      for (const key of Object.keys(namespace)) {
-        Object.defineProperty(wrapped, key, { enumerable: true, get: () => namespace[key] });
+      wrapped = Object.create(null);
+      const names = Reflect.ownKeys(namespace).filter((key) => typeof key === "string");
+      for (const key of [...names, "__esModule"].sort()) {
+        const value = key === "__esModule" ? { value: true } : { get: () => namespace[key] };
+        Object.defineProperty(wrapped, key, { enumerable: true, ...value });
       }
-      Object.defineProperty(wrapped, "__esModule", { value: true });
+      Object.defineProperty(wrapped, Symbol.toStringTag, { value: "Module" });
+      Object.preventExtensions(wrapped);
       esmWrappers.set(namespace, wrapped);
     }
     return wrapped;
@@ -289,7 +295,7 @@
   function virtualValue(key) {
     if (virtualValues.has(key)) return virtualValues.get(key);
     const result = native.modules.virtualValue(key);
-    const value = result.source ? esmForRequire(native.modules.importSync(key)) : result.value;
+    const value = result.source ? esmForRequire(native.modules.requireSync(key)) : result.value;
     virtualValues.set(key, value);
     return value;
   }

@@ -52,8 +52,8 @@ pub use shell::{
     set_session_environment, shell_output_schema,
 };
 pub use shell_process::{
-    CommandTransport, LocalShellOperations, POWERSHELL_ARGS, ShellConfig, ShellDataCallback, ShellExecError,
-    ShellExecOptions, ShellOperations, bash_shell_config, powershell_shell_config, shell_env,
+    CommandTransport, LocalShellOperations, POWERSHELL_ARGS, SHELL_COMMAND_ENV_VAR, ShellConfig, ShellDataCallback,
+    ShellExecError, ShellExecOptions, ShellOperations, bash_shell_config, powershell_shell_config, shell_env,
 };
 pub use write::WriteTool;
 

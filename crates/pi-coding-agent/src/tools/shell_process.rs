@@ -16,6 +16,8 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+pub use crate::platform::shell::SHELL_COMMAND_ENV_VAR;
+
 const MAX_TIMEOUT_MS: f64 = 2_147_483_647.0;
 /// How long to keep reading after the shell exits while descendants still hold the pipes.
 const POST_EXIT_IDLE: Duration = Duration::from_millis(250);
@@ -35,6 +37,8 @@ pub enum CommandTransport {
     Argv,
     /// On standard input, for shells such as the legacy WSL `bash.exe`.
     Stdin,
+    /// In the environment variable [`SHELL_COMMAND_ENV_VAR`], for bash on Windows.
+    Env,
 }
 
 /// A shell program and the arguments that come before the command.
@@ -70,6 +74,18 @@ impl From<anyhow::Error> for ShellExecError {
     }
 }
 
+impl ShellConfig {
+    /// Hand `command` to `process`, whose other environment is already set.
+    pub(crate) fn pass_command(&self, process: &mut SessionCommand, command: &str) {
+        process.args(&self.args);
+        match self.transport {
+            CommandTransport::Argv => process.arg(command),
+            CommandTransport::Stdin => process.piped_stdin(true),
+            CommandTransport::Env => process.env(SHELL_COMMAND_ENV_VAR, command),
+        };
+    }
+}
+
 /// Runs shell commands for the shell tools. Implement it to run commands elsewhere, for
 /// example over SSH (upstream `BashOperations`).
 #[async_trait]
@@ -99,8 +115,39 @@ impl LocalShellOperations {
 
     /// Bash, or the `shellPath` setting when given (upstream `createLocalBashOperations`).
     pub fn bash(shell_path: Option<PathBuf>) -> Self {
-        Self::new("bash", move || bash_shell_config(shell_path.as_deref()))
+        Self::new("bash", cache_shell_config(move || bash_shell_config(shell_path.as_deref())))
     }
+}
+
+/// On Windows, keep the shell `resolve` found while its file exists and look it up again only once
+/// it is gone; elsewhere call `resolve` every time (upstream `cacheShellConfig`). A Windows bash lookup
+/// may run `git var GIT_SHELL_PATH` (~150 ms). A failed lookup is not kept.
+pub(crate) fn cache_shell_config(
+    resolve: impl Fn() -> anyhow::Result<ShellConfig> + Send + Sync + 'static,
+) -> Box<dyn Fn() -> anyhow::Result<ShellConfig> + Send + Sync> {
+    use crate::platform::shell::{ShellLookup, ShellPlatform, SystemShellLookup};
+    let exists = |path: &Path| SystemShellLookup.exists(&path.to_string_lossy());
+    cache_shell_config_on(ShellPlatform::current(), exists, resolve)
+}
+
+fn cache_shell_config_on(
+    platform: crate::platform::shell::ShellPlatform,
+    exists: impl Fn(&Path) -> bool + Send + Sync + 'static,
+    resolve: impl Fn() -> anyhow::Result<ShellConfig> + Send + Sync + 'static,
+) -> Box<dyn Fn() -> anyhow::Result<ShellConfig> + Send + Sync> {
+    if platform != crate::platform::shell::ShellPlatform::Windows {
+        return Box::new(resolve);
+    }
+    let cached: std::sync::Mutex<Option<ShellConfig>> = std::sync::Mutex::default();
+    Box::new(move || {
+        let mut cached = cached.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(config) = cached.as_ref().filter(|config| exists(&config.shell)) {
+            return Ok(config.clone());
+        }
+        let config = resolve()?;
+        *cached = Some(config.clone());
+        Ok(config)
+    })
 }
 
 pub(crate) fn resolve_timeout(timeout: Option<f64>) -> anyhow::Result<Option<Duration>> {
@@ -119,6 +166,7 @@ impl From<crate::platform::shell::ShellConfig> for ShellConfig {
         let transport = match config.command_transport {
             crate::platform::shell::CommandTransport::Argv => CommandTransport::Argv,
             crate::platform::shell::CommandTransport::Stdin => CommandTransport::Stdin,
+            crate::platform::shell::CommandTransport::Env => CommandTransport::Env,
         };
         Self { shell: PathBuf::from(config.shell), args: config.args, transport }
     }
@@ -222,17 +270,13 @@ impl ShellOperations for LocalShellOperations {
             return Err(anyhow!(message).into());
         }
 
-        let from_stdin = config.transport == CommandTransport::Stdin;
         let mut process = SessionCommand::new(&config.shell);
-        process.args(&config.args);
-        if !from_stdin {
-            process.arg(command);
-        }
         match options.env {
             Some(env) => process.env_clear().envs(env),
             None => process.envs(shell_env()),
         };
-        process.current_dir(cwd).piped_stdin(from_stdin).kill_on_drop(true).no_window();
+        config.pass_command(&mut process, command);
+        process.current_dir(cwd).kill_on_drop(true).no_window();
         let mut child = process.spawn().map_err(|e| anyhow!("Failed to start {}: {e}", self.shell_name))?;
         let _tracked = crate::signals::DetachedChildGuard::new(child.id());
         if let Some(mut stdin) = child.stdin.take() {
@@ -283,7 +327,11 @@ impl ShellOperations for LocalShellOperations {
         }
         kill_tree(&mut child).await;
         let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
-        while let Ok(Some(data)) = tokio::time::timeout(Duration::from_millis(50), rx.recv()).await {
+        // A descendant the kill missed may never stop printing.
+        let drained = Instant::now() + POST_EXIT_IDLE;
+        while let Ok(Some(data)) =
+            tokio::time::timeout_at(drained.min(Instant::now() + Duration::from_millis(50)), rx.recv()).await
+        {
             (options.on_data)(&data);
         }
         Err(match outcome {
@@ -306,6 +354,50 @@ mod tests {
     }
 
     #[test]
+    fn windows_keeps_the_shell_found_while_its_file_exists() {
+        use crate::platform::shell::ShellPlatform;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let lookups = Arc::new(AtomicUsize::new(0));
+        let (present, fail) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
+        let cached = |platform| {
+            let (lookups, present, fail) = (lookups.clone(), present.clone(), fail.clone());
+            cache_shell_config_on(
+                platform,
+                move |_: &Path| present.load(Ordering::SeqCst),
+                move || {
+                    lookups.fetch_add(1, Ordering::SeqCst);
+                    if fail.load(Ordering::SeqCst) {
+                        bail!("No bash shell found");
+                    }
+                    let shell = PathBuf::from(r"D:\Git\bin\bash.exe");
+                    Ok(ShellConfig { shell, args: vec!["-c".into()], transport: CommandTransport::Argv })
+                },
+            )
+        };
+        let windows = cached(ShellPlatform::Windows);
+        for _ in 0..3 {
+            windows().unwrap();
+        }
+        assert_eq!(lookups.load(Ordering::SeqCst), 1);
+        present.store(false, Ordering::SeqCst);
+        windows().unwrap();
+        assert_eq!(lookups.load(Ordering::SeqCst), 2);
+        fail.store(true, Ordering::SeqCst);
+        assert!(windows().is_err());
+        assert!(windows().is_err());
+        assert_eq!(lookups.load(Ordering::SeqCst), 4, "a failed lookup is not kept");
+
+        lookups.store(0, Ordering::SeqCst);
+        fail.store(false, Ordering::SeqCst);
+        present.store(true, Ordering::SeqCst);
+        let unix = cached(ShellPlatform::Unix);
+        for _ in 0..3 {
+            unix().unwrap();
+        }
+        assert_eq!(lookups.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
     fn resolves_custom_and_default_shells() {
         assert!(bash_shell_config(Some(Path::new("/no/such/shell"))).unwrap_err().to_string().contains("not found"));
         #[cfg(unix)]
@@ -315,6 +407,57 @@ mod tests {
             powershell_shell_config().unwrap_err().to_string(),
             "The powershell tool is only available on Windows."
         );
+    }
+
+    async fn output_of(
+        operations: LocalShellOperations,
+        command: &str,
+        timeout: Option<f64>,
+    ) -> (Result<Option<i32>, ShellExecError>, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let output: Arc<std::sync::Mutex<Vec<u8>>> = Arc::default();
+        let sink = output.clone();
+        let on_data: ShellDataCallback = Arc::new(move |data| sink.lock().unwrap().extend_from_slice(data));
+        let options = ShellExecOptions { on_data, cancel: CancellationToken::new(), timeout, env: None };
+        let result = operations.exec(command, dir.path(), options).await;
+        let output = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+        (result, output)
+    }
+
+    /// Upstream #12340: Git Bash cut long commands and ran only the first line of others. Runs bash as this
+    /// system starts it and as Windows does.
+    #[tokio::test]
+    async fn bash_runs_the_whole_command() {
+        use crate::platform::shell::{ShellPlatform, SystemShellLookup, resolve_shell_config};
+        let bash = bash_shell_config(None).unwrap().shell.to_string_lossy().into_owned();
+        let windows = move || {
+            let config = resolve_shell_config(Some(&bash), ShellPlatform::Windows, &SystemShellLookup);
+            Ok(ShellConfig::from(config.map_err(anyhow::Error::msg)?))
+        };
+        assert_eq!(windows().unwrap().transport, CommandTransport::Env);
+        for operations in [LocalShellOperations::bash(None), LocalShellOperations::new("bash", windows.clone())] {
+            let command = format!(
+                "echo START # {}\ntrue\necho \"${{PI_BASH_COMMAND-unset}}\"; env | grep -c PI_BASH_COMMAND; exit 3",
+                "a ".repeat(10_000)
+            );
+            let (result, output) = output_of(operations.clone(), &command, None).await;
+            assert_eq!((result.unwrap(), output.as_str()), (Some(3), "START\nunset\n0\n"));
+            assert_eq!(output_of(operations, "true\nfalse", None).await.0.unwrap(), Some(1));
+        }
+        let dashed = output_of(LocalShellOperations::new("bash", windows), "-no-such-command", None).await;
+        assert_eq!(dashed.0.unwrap(), Some(127), "eval must not read it as an option");
+    }
+
+    /// The kill does not reach a process in a session of its own, as with Git Bash children on Windows.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_timeout_ends_while_an_escaped_process_keeps_printing() {
+        let command = "setsid sh -c 'while :; do echo x; sleep 0.01; done' & sleep 30";
+        let run = output_of(LocalShellOperations::bash(None), command, Some(0.3));
+        let (result, output) =
+            tokio::time::timeout(Duration::from_secs(10), run).await.expect("timed out command ends");
+        assert!(matches!(result, Err(ShellExecError::TimedOut(_))), "{result:?}");
+        assert!(output.starts_with("x\n"), "{output}");
     }
 
     /// A command outside pi's session cannot open pi's terminal and take its foreground group.

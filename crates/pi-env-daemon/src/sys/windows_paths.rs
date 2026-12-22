@@ -53,6 +53,13 @@ pub fn is_legacy_wsl_bash(path: &str, system_root: Option<&str>) -> bool {
     )
 }
 
+/// `bash.exe` or `bash`. Launchers under `WindowsApps` start WSL, which does not receive Windows environment variables.
+pub fn is_windows_bash_path(path: &str) -> bool {
+    let normalized = win32_normalize(path).to_lowercase();
+    let mut segments = normalized.split('\\').rev();
+    matches!(segments.next(), Some("bash.exe" | "bash")) && !segments.any(|segment| segment == "windowsapps")
+}
+
 /// Git for Windows reports its POSIX shell as `<root>\usr\bin\sh.exe`.
 const GIT_FOR_WINDOWS_SHELL_SUFFIX: &str = "\\usr\\bin\\sh.exe";
 
@@ -93,6 +100,21 @@ mod tests {
         ];
         for (path, root, expected) in cases {
             assert_eq!(is_legacy_wsl_bash(path, root), expected, "{path} with SystemRoot={root:?}");
+        }
+    }
+
+    #[test]
+    fn windows_bash_is_any_bash_outside_the_windows_apps_directory() {
+        let cases = [
+            ("C:\\Program Files\\Git\\bin\\bash.exe", true),
+            ("C:/msys64/usr/bin/BASH.EXE", true),
+            ("D:\\cygwin64\\bin\\bash", true),
+            ("C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\bash.exe", false),
+            ("C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\Canonical.Ubuntu\\bash.exe", false),
+            ("C:\\Program Files\\Git\\usr\\bin\\dash.exe", false),
+        ];
+        for (path, expected) in cases {
+            assert_eq!(is_windows_bash_path(path), expected, "{path}");
         }
     }
 

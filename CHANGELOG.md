@@ -2,6 +2,35 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.79] - 2026-12-22
+
+### Fixed
+
+- **coding-agent:** run whole bash commands on Windows (upstream 4b9d057f0) ([65e71a3](https://github.com/yannelli/pi-rust/commit/65e71a3e6f43dc6efe2daa95a1a96dba7d7ea458))
+- **js:** run require() of ES modules as Node does ([7e86a9b](https://github.com/yannelli/pi-rust/commit/7e86a9bf839b04d6bce4f6f45e747ced9f7fa22e))
+- **extensions:** fail an extension whose MCP server name clashes with a registered one ([46c17c4](https://github.com/yannelli/pi-rust/commit/46c17c44d7e169ab037aa362f671337496024e01))
+
+## [0.12.78] - 2026-12-21
+
+### Changed
+
+- **js:** compile extension modules on worker threads ([8e50d1e](https://github.com/yannelli/pi-rust/commit/8e50d1e66a754e9376a0207f9be74f7781563287))
+- **js:** compile extension modules on worker threads ([cb7170d](https://github.com/yannelli/pi-rust/commit/cb7170dd0e9381bad244532046f52be092fb5862))
+
+### Fixed
+
+- compile extension modules on worker threads ([00bbc75](https://github.com/yannelli/pi-rust/commit/00bbc75ce6a6df953f5a293fbdd638adba69efa2))
+- **extensions:** load user extensions once in projects with their own ([9f7a969](https://github.com/yannelli/pi-rust/commit/9f7a9697ed82691ba79f0a5eb4d482e441508959))
+- **js:** report failed and circular module loads instead of crashing ([a851e4c](https://github.com/yannelli/pi-rust/commit/a851e4c19b9b0955520f41f881129940e47ad3c1))
+
+## [0.12.77] - 2026-12-21
+
+### Fixed
+
+- **deps:** bump ruzstd to 0.9.1 (RUSTSEC-2026-0344) ([5e5941b](https://github.com/yannelli/pi-rust/commit/5e5941bc2db272562c2082e8f1d03652f47c1c28))
+- **coding-agent:** keep the shell found on Windows while its file exists (upstream f710a8ba5) ([d5c13d3](https://github.com/yannelli/pi-rust/commit/d5c13d368c5d70b08ae6c0c9597f338db6cee018))
+- **deps:** bump rusqlite to 0.44 in pi-durable and pi-js ([55a8618](https://github.com/yannelli/pi-rust/commit/55a8618201685043677c09fa6fc7cdcbc90e51be))
+
 ## [0.12.76] - 2026-12-21
 
 ### Fixed

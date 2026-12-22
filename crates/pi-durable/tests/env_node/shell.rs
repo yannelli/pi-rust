@@ -125,6 +125,35 @@ async fn uses_stdin_command_transport_for_legacy_wsl_bash_paths() {
     assert!(output.contains("args:-s"), "{output}");
 }
 
+/// Upstream #12340: Git Bash on Windows cut long commands and ran only the first line of others.
+#[tokio::test]
+async fn runs_the_whole_command() {
+    let dir = temp_dir();
+    let command = format!(
+        "printf 'START\\n'; # {}\ntrue\nprintf '%s\\n' \"${{PI_BASH_COMMAND-unset}}\" DONE",
+        "a ".repeat(10_000)
+    );
+    let options = ShellExecOptions { inherit_env: Some(false), ..Default::default() };
+    let (result, output) = collect(&local_env(dir.path()), &command, options, &context()).await;
+    assert_eq!((result.unwrap().exit_code, output.as_str()), (0, "START\nunset\nDONE\n"));
+    let result = local_env(dir.path()).exec("true\nfalse".into(), ShellExecOptions::default(), &context()).await;
+    assert_eq!(result.unwrap().exit_code, 1);
+}
+
+/// The kill does not reach a process in a session of its own, as with Git Bash children on Windows.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_timeout_ends_while_an_escaped_process_keeps_printing() {
+    let dir = temp_dir();
+    let env = local_env(dir.path());
+    let command = "setsid sh -c 'while :; do echo x; sleep 0.01; done' & sleep 30";
+    let options = ShellExecOptions { timeout: Some(0.3), ..Default::default() };
+    let context = context();
+    let run = env.exec(command.into(), options, &context);
+    let result = tokio::time::timeout(Duration::from_secs(10), run).await.expect("timed out command ends");
+    assert_eq!(result.unwrap_err().code, ExecutionErrorCode::Timeout);
+}
+
 /// Not in upstream: a command outside the host's session cannot open its terminal and take the foreground group.
 #[cfg(unix)]
 #[tokio::test]

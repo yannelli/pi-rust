@@ -1,13 +1,12 @@
 //! Native functions behind the CommonJS loader in the bootstrap.
 
 use std::path::Path;
-use std::rc::Rc;
 
 use rquickjs::context::EvalOptions;
 use rquickjs::function::Opt;
 use rquickjs::{Ctx, Function, Object, Value};
 
-use super::{embeddable, import_sync, resolve_kind};
+use super::{embeddable, import_sync, require_sync, resolve_kind};
 use crate::error::JsError;
 use crate::resolve::ResolveKind;
 use crate::runtime::JsScope;
@@ -37,6 +36,7 @@ pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     )?;
     object.set("compile", Function::new(ctx.clone(), compile)?)?;
     object.set("importSync", Function::new(ctx.clone(), |ctx: Ctx<'js>, key: String| import_sync(&ctx, &key))?)?;
+    object.set("requireSync", Function::new(ctx.clone(), |ctx: Ctx<'js>, key: String| require_sync(&ctx, &key))?)?;
     object.set("virtualValue", Function::new(ctx.clone(), virtual_value)?)?;
     crate::node::set_fn(&object, "settle", |promise: rquickjs::Promise<'js>| promise.finish::<Value<'js>>())?;
     crate::node::set_fn(&object, "enableHooks", || state().module_hooks.set(true))?;
@@ -81,7 +81,11 @@ fn compile<'js>(ctx: Ctx<'js>, filename: String, source: Opt<String>) -> rquickj
         result.set("format", "esm")?;
         return Ok(result);
     }
-    register_source_map(&filename, transpiled.map.clone().map(Rc::new), WRAPPER.chars().count() as u32);
+    register_source_map(
+        &filename,
+        transpiled.map.is_some().then(|| transpiled.clone()),
+        WRAPPER.chars().count() as u32,
+    );
     let mut options = EvalOptions::default();
     options.strict = false;
     options.filename = Some(filename.clone());

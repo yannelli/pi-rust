@@ -24,7 +24,7 @@ members = [
 exclude = ["vendor/rquickjs-sys"]
 
 [workspace.package]
-version = "0.12.76"
+version = "0.12.79"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/yannelli/pi-rust"
@@ -49,17 +49,26 @@ ring = "0.17"
 base64 = "0.22"
 tempfile = "3"
 crc32fast = "1"
-ruzstd = "0.8"
+ruzstd = "0.9.1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "__rustls-tls"] }
 tokio-rustls = { version = "0.26", default-features = false }
 webpki-roots = "1"
 icu_segmenter = { version = "2.1", default-features = false, features = ["compiled_data"] }
 
-# rquickjs-sys 0.14.0 with one line added to quickjs.c: a module that only waited for an async
-# dependency clears `async_evaluation` when it runs (ECMA-262 AsyncModuleExecutionFulfilled),
-# so a later dynamic import of it settles. build.rs also passes the Android clang target to
-# bindgen (DelSkayn/rquickjs#834). Remove when a release of rquickjs-sys has both.
+# rquickjs-sys 0.14.0 with these changes to quickjs.c:
+# - A module that only waited for an async dependency clears `async_evaluation` when it runs
+#   (ECMA-262 AsyncModuleExecutionFulfilled), so a later dynamic import of it settles.
+# - A module that fails to load leaves no pointer to it in the modules that import it, and they
+#   load again on the next import. A module graph that is still loading fails to evaluate.
+#   JS_LoadModule settles at once when the module ran, so `module.register` runs no other jobs.
+# - JS_RequireModule, new, runs `require` of an ES module as Node does: at once, and only for a
+#   module graph without top-level await.
+# - A module read from bytecode loads its imports as one compiled from source does, and its
+#   template objects are frozen. Bytecode keeps the local names of exports, which tell whether
+#   two `export *` name one binding. Writing bytecode fails when memory runs out.
+# build.rs also watches the C sources, and passes the Android clang target to bindgen
+# (DelSkayn/rquickjs#834). Remove when a release of rquickjs-sys has all of these.
 [patch.crates-io]
 rquickjs-sys = { path = "vendor/rquickjs-sys" }
 

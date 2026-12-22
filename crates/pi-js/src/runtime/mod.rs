@@ -163,6 +163,7 @@ pub(crate) struct RuntimeConfig {
     pub env: BTreeMap<String, String>,
     pub on_uncaught: Option<UncaughtCallback>,
     pub on_exit: Option<ExitCallback>,
+    pub max_stack_size: usize,
 }
 
 /// Owns the JavaScript thread. Dropping it stops the event loop and joins the thread.
@@ -207,6 +208,7 @@ impl JsRuntime {
                 env,
                 on_uncaught: options.on_uncaught.clone(),
                 on_exit: options.on_exit.clone(),
+                max_stack_size: options.max_stack_size,
             },
             output: options.output.clone(),
         });

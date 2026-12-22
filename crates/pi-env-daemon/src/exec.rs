@@ -4,7 +4,7 @@ use crate::decode::{StreamDecoder, count_newlines};
 use crate::errors::Failure;
 use crate::frame::{EVENT, Frame};
 use crate::output::Output;
-use crate::sys;
+use crate::sys::{self, CommandTransport, SHELL_COMMAND_ENV_VAR};
 use crate::window::{Pending, Window};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
@@ -160,14 +160,20 @@ impl Spill {
     }
 }
 
-fn spawn(request: &ExecRequest, program: &str, args: &[String], piped_stdin: bool) -> std::io::Result<Child> {
+fn spawn(
+    request: &ExecRequest,
+    env: &Map<String, Value>,
+    program: &str,
+    args: &[String],
+    piped_stdin: bool,
+) -> std::io::Result<Child> {
     let mut command = Command::new(program);
     command
         .current_dir(&request.cwd)
         .stdin(if piped_stdin { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    sys::configure(&mut command, args, &request.env, request.inherit_env);
+    sys::configure(&mut command, args, env, request.inherit_env);
     let child = command.spawn()?;
     sys::after_spawn(&child);
     Ok(child)
@@ -215,16 +221,23 @@ pub fn run(
     if control.aborted.load(Ordering::SeqCst) {
         return Err(Failure::new("aborted", "aborted"));
     }
-    // A string runs through the shell (as its last argument, or on stdin for legacy WSL bash); argv runs directly.
+    // A string runs through the shell (as its last argument, on stdin for legacy WSL bash, or in an environment
+    // variable for bash on Windows); argv runs directly.
+    let mut env = std::borrow::Cow::Borrowed(&request.env);
     let (program, args, stdin_command) = match (&request.command, &request.argv) {
         (Some(command), _) => {
             let shell = sys::shell_config(request.shell_path.as_deref())?;
             let mut args = shell.args;
-            if shell.command_on_stdin {
-                (shell.program, args, Some(command.clone()))
-            } else {
-                args.push(command.clone());
-                (shell.program, args, None)
+            match shell.transport {
+                CommandTransport::Argv => {
+                    args.push(command.clone());
+                    (shell.program, args, None)
+                }
+                CommandTransport::Stdin => (shell.program, args, Some(command.clone())),
+                CommandTransport::Env => {
+                    env.to_mut().insert(SHELL_COMMAND_ENV_VAR.into(), Value::String(command.clone()));
+                    (shell.program, args, None)
+                }
             }
         }
         (None, Some(argv)) => match argv.split_first() {
@@ -239,7 +252,7 @@ pub fn run(
             format!("Working directory does not exist: {}\nCannot execute bash commands.", request.cwd),
         ));
     }
-    let mut child = spawn(&request, &program, &args, stdin_command.is_some())
+    let mut child = spawn(&request, &env, &program, &args, stdin_command.is_some())
         .map_err(|error| Failure::new("spawn_error", error.to_string()))?;
     if let (Some(command), Some(mut stdin)) = (stdin_command, child.stdin.take()) {
         let _ = stdin.write_all(command.as_bytes());
@@ -354,7 +367,8 @@ pub fn run(
                 if spill.as_ref().is_some_and(|spill| spill.failed.is_some()) {
                     kill(&mut killed);
                 }
-                if status.is_some() {
+                // After a kill, a descendant it missed may never stop printing.
+                if status.is_some() && !killed {
                     idle_until = Some(Instant::now() + EXIT_STDIO_GRACE);
                 }
             }

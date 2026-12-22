@@ -141,20 +141,28 @@ impl std::fmt::Debug for ExtensionRunner {
     }
 }
 
+/// The files among `entries` that the runtime imports; native programs run on their own.
+fn extension_files(entries: &[super::loader::LoadEntry]) -> Vec<PathBuf> {
+    entries.iter().filter(|entry| entry.native.is_none()).map(|entry| entry.resolved_path.clone()).collect()
+}
+
 fn js_error(error: JsError) -> anyhow::Error {
     anyhow::anyhow!(error.display_with_stack())
 }
 
 impl ExtensionRunner {
     /// Start a JavaScript runtime on `backend` with the host modules; no extension is loaded yet.
+    /// Background threads compile `entries` meanwhile, for the [`Self::load_entries`] that follows.
     pub fn start(
         cwd: &Path,
         agent_dir: &Path,
         model_runtime: Arc<ModelRuntime>,
         backend: JsBackend,
+        entries: &[super::loader::LoadEntry],
     ) -> BoxFuture<'static, anyhow::Result<Arc<Self>>> {
         let (cwd, agent_dir) = (cwd.to_path_buf(), agent_dir.to_path_buf());
-        Box::pin(async move { Self::start_at(cwd, agent_dir, model_runtime, backend).await })
+        let files = extension_files(entries);
+        Box::pin(async move { Self::start_at(cwd, agent_dir, model_runtime, backend, files).await })
     }
 
     async fn start_at(
@@ -162,6 +170,7 @@ impl ExtensionRunner {
         agent_dir: PathBuf,
         model_runtime: Arc<ModelRuntime>,
         backend: JsBackend,
+        files: Vec<PathBuf>,
     ) -> anyhow::Result<Arc<Self>> {
         let mut options = JsRuntimeOptions::new(&cwd);
         options.backend = backend.clone();
@@ -242,7 +251,7 @@ impl ExtensionRunner {
                 weak: weak.clone(),
             }
         });
-        runner.js.prefetch_modules([PathBuf::from(modules::host_specifier())]);
+        runner.js.prefetch_modules(std::iter::once(PathBuf::from(modules::host_specifier())).chain(files));
         let module = runner.js.import(modules::host_specifier()).await.map_err(js_error)?;
         let config = json!({ "cwd": cwd.display().to_string() });
         let host = module.call_method_ref("createHost", vec![config.into()]).await.map_err(js_error)?;
@@ -339,8 +348,22 @@ impl ExtensionRunner {
 
     /// Load extension files in order. Failures are kept as [`Self::load_errors`].
     pub async fn load_entries(&self, entries: &[super::loader::LoadEntry]) {
-        let files = entries.iter().filter(|entry| entry.native.is_none());
-        self.js.prefetch_modules(files.map(|entry| entry.resolved_path.clone()));
+        self.prefetch(entries);
+        self.load_prefetched(entries).await;
+        self.end_prefetch();
+    }
+
+    /// Compile `entries` and what they import on background threads until [`Self::end_prefetch`].
+    pub(crate) fn prefetch(&self, entries: &[super::loader::LoadEntry]) {
+        self.js.prefetch_modules(extension_files(entries));
+    }
+
+    pub(crate) fn end_prefetch(&self) {
+        self.js.end_prefetch();
+    }
+
+    /// [`Self::load_entries`] during a prefetch.
+    pub(crate) async fn load_prefetched(&self, entries: &[super::loader::LoadEntry]) {
         let entries: Vec<Value> = entries.iter().map(super::loader::LoadEntry::to_json).collect();
         let errors = match self.call_json("load", vec![Value::Array(entries)]).await {
             Ok(Value::Array(errors)) => errors
@@ -356,6 +379,12 @@ impl ExtensionRunner {
             }
         };
         lock(&self.load_errors).extend(errors);
+    }
+
+    /// Order the loaded extensions as `entries`, which sets the order their handlers run in.
+    pub(crate) async fn order_extensions(&self, entries: &[super::loader::LoadEntry]) {
+        let paths: Vec<&str> = entries.iter().map(|entry| entry.path.as_str()).collect();
+        let _ = self.call_json("order", vec![json!(paths)]).await;
     }
 
     pub fn load_errors(&self) -> Vec<ExtensionLoadError> {

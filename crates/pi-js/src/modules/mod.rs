@@ -2,21 +2,23 @@
 //! and value-backed virtual modules load through facades that re-export an object's keys.
 
 pub(crate) mod cjs;
+mod compile;
 pub(crate) mod prefetch;
 
 use std::borrow::Cow;
+use std::ffi::CString;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 
+use rquickjs::function::This;
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
-use rquickjs::{Ctx, Function, Module, Runtime, Value};
+use rquickjs::{Ctx, Function, Module, Runtime, Value, qjs};
 
 use crate::error::JsError;
 use crate::resolve::{ModuleResolver, ResolveKind, Resolved, normalize};
 use crate::runtime::convert::{caught, throw};
 use crate::runtime::state::{LoopState, Shared, state};
-use crate::transpile::{FreeGlobals, ModuleFormat, register_source_map};
+use crate::transpile::{FreeGlobals, ModuleFormat, Transpiled, register_source_map};
 use crate::virtual_modules::VirtualModule;
 
 pub(crate) fn install_loader(runtime: &Runtime) {
@@ -207,14 +209,21 @@ fn hooked_load<'js>(ctx: &Ctx<'js>, key: &str) -> Result<Option<Module<'js, Decl
 }
 
 fn load_source<'js>(ctx: &Ctx<'js>, key: &str, path: &Path, source: &str) -> Result<Module<'js, Declared>, JsError> {
-    let transpiled = state().shared.transpiler.get_or_transpile(path, source)?;
+    let shared = state().shared.clone();
+    let transpiled = shared.transpiler.get_or_transpile(path, source)?;
     match transpiled.format {
         ModuleFormat::Esm => {
-            let prefix = esm_prefix(key, &transpiled.free_globals);
-            let map = transpiled.map.clone().map(Rc::new);
-            register_source_map(key, map, prefix.chars().count() as u32);
-            Module::declare(ctx.clone(), key, format!("{prefix}{}", embeddable(&transpiled.code)))
-                .map_err(|error| caught(ctx, error))
+            let compiled = shared.prefetch.compiled.take(key, &transpiled);
+            let (text, offset) = match &compiled {
+                Some(_) => (String::new(), esm_prefix(key, &transpiled.free_globals).chars().count()),
+                None => esm_text(key, &transpiled),
+            };
+            register_source_map(key, transpiled.map.is_some().then_some(transpiled), offset as u32);
+            match compiled {
+                Some(code) => code.load(ctx),
+                None => Module::declare(ctx.clone(), key, text),
+            }
+            .map_err(|error| caught(ctx, error))
         }
         ModuleFormat::CommonJs => facade(ctx, key, "cjsFacade", (key.to_string(),)),
     }
@@ -275,6 +284,13 @@ fn js_string(text: &str) -> String {
     serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into())
 }
 
+/// The text QuickJS compiles for an ES module, and the characters put before its code.
+fn esm_text(key: &str, transpiled: &Transpiled) -> (String, usize) {
+    let prefix = esm_prefix(key, &transpiled.free_globals);
+    let offset = prefix.chars().count();
+    (prefix + &embeddable(&transpiled.code), offset)
+}
+
 /// One line put before an ES module: `import.meta` fields and any CommonJS globals it reads.
 fn esm_prefix(key: &str, globals: &FreeGlobals) -> String {
     let path = Path::new(key);
@@ -298,15 +314,71 @@ fn esm_prefix(key: &str, globals: &FreeGlobals) -> String {
     prefix
 }
 
-/// Import a module synchronously (for `require` of an ES module), running jobs until it settles.
+/// The error code of quickjs.c for a module that imports, directly or not, one that a caller is
+/// still loading or evaluating.
+const STILL_LOADING: &str = "ERR_MODULE_STILL_LOADING";
+const REQUIRE_ASYNC: &str = "ERR_REQUIRE_ASYNC_MODULE";
+/// The messages quickjs.c gives these errors. Errors from a nested `require` already have
+/// Node's message and pass through.
+const STILL_LOADING_MESSAGE: &str = "cannot import a module that is still loading";
+const REQUIRE_ASYNC_MESSAGE: &str = "require() cannot load a module with top-level await";
+
+/// `require` of an ES module, as in Node: it runs the module now and returns its namespace. It
+/// fails for a module graph with top-level await and runs no other jobs.
+pub(crate) fn require_sync<'js>(ctx: &Ctx<'js>, key: &str) -> rquickjs::Result<Value<'js>> {
+    require_module(ctx, key).map_err(|error| require_error(ctx, key, error))
+}
+
+#[allow(unsafe_code)]
+fn require_module<'js>(ctx: &Ctx<'js>, key: &str) -> rquickjs::Result<Value<'js>> {
+    let key = CString::new(key)?;
+    // The base `Module::import` passes; the key is resolved already.
+    let base = match ctx.script_or_module_name(1) {
+        Some(atom) => atom.to_string()?,
+        None => String::new(),
+    };
+    let base = CString::new(base)?;
+    // SAFETY: the context lives as long as `ctx`, and both strings outlive the call.
+    let value = unsafe { qjs::JS_RequireModule(ctx.as_raw().as_ptr(), base.as_ptr(), key.as_ptr()) };
+    // SAFETY: `JS_RequireModule` returns a value the caller owns, or `JS_EXCEPTION`.
+    let value = unsafe { Value::from_raw(ctx.clone(), value) };
+    if value.is_exception() { Err(rquickjs::Error::Exception) } else { Ok(value) }
+}
+
+/// Import a module synchronously for `module.register()`, running jobs until it settles. Node
+/// accepts hooks modules with top-level await.
 pub(crate) fn import_sync<'js>(ctx: &Ctx<'js>, key: &str) -> rquickjs::Result<Value<'js>> {
     let promise = Module::import(ctx, key)?;
+    // The caller throws the failure, so the promise must not count as an unhandled rejection.
+    let ignore = Function::new(ctx.clone(), || {})?;
+    promise.then()?.call::<_, ()>((This(promise.clone()), ignore.clone(), ignore))?;
     match promise.finish::<Value>() {
-        Err(rquickjs::Error::WouldBlock) => Err(throw(
-            ctx,
-            &JsError::new(format!("require() cannot load {key}: it uses top-level await; use import() instead"))
-                .with_code("ERR_REQUIRE_ASYNC_MODULE"),
-        )),
-        other => other,
+        Err(rquickjs::Error::WouldBlock) => {
+            let message = format!("cannot load {key}: its top-level await waits for the event loop");
+            Err(throw(ctx, &JsError::new(message).with_code(REQUIRE_ASYNC)))
+        }
+        other => other.map_err(|error| require_error(ctx, key, error)),
     }
+}
+
+/// The Node error for a failed `require` of the ES module `key`.
+fn require_error(ctx: &Ctx<'_>, key: &str, error: rquickjs::Error) -> rquickjs::Error {
+    if !matches!(error, rquickjs::Error::Exception) {
+        return error;
+    }
+    let error = ctx.catch();
+    let field = |name: &str| error.as_exception().and_then(|error| error.get::<_, Option<String>>(name).ok().flatten());
+    let (message, code) = match (field("code").as_deref(), field("message").as_deref()) {
+        (Some(STILL_LOADING), Some(STILL_LOADING_MESSAGE)) => {
+            (format!("Cannot require() ES Module {key} in a cycle."), "ERR_REQUIRE_CYCLE_MODULE")
+        }
+        (Some(REQUIRE_ASYNC), Some(REQUIRE_ASYNC_MESSAGE)) => (
+            format!(
+                "require() cannot be used on an ESM graph with top-level await. Use import() instead.\n  Requiring {key}"
+            ),
+            REQUIRE_ASYNC,
+        ),
+        _ => return ctx.throw(error),
+    };
+    throw(ctx, &JsError::new(message).with_code(code))
 }

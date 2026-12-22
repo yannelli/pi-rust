@@ -57,10 +57,11 @@ pub async fn load_extensions_unfinished(services: &AgentSessionServices, options
 }
 
 /// [`load_extensions`] that keeps the runner of `first`, an unfinished load (upstream
-/// `preTrustExtensions`), when `first` loaded the same inline extensions and the start of the
-/// same file list in the same mode. Then only the other files load, and providers register in
-/// the order of a single load. Otherwise `first` shuts down and everything loads again.
-/// `services` must share the model runtime of `first`.
+/// `preTrustExtensions`), when the file list still has every file that `first` loaded. Then only
+/// the other files load, and the extensions take the order of the list. Flag defaults, providers,
+/// and MCP servers keep the order the files loaded in, as in upstream `loadFinalExtensionSet`.
+/// Otherwise `first` shuts down and everything loads again. `services` must share the model
+/// runtime of `first`.
 pub async fn load_extensions_after(
     services: &AgentSessionServices,
     options: &LoadOptions,
@@ -71,7 +72,9 @@ pub async fn load_extensions_after(
         if continues(&first, runner, services, options, &entries) {
             // The time since the first pass went to other work, such as the trust prompt.
             crate::diagnostics::resume_timings(crate::diagnostics::timings::EXTENSIONS);
-            runner.load_entries(&entries[first.entries.len()..]).await;
+            let rest: Vec<LoadEntry> = entries.iter().filter(|entry| !first.entries.contains(entry)).cloned().collect();
+            runner.load_entries(&rest).await;
+            runner.order_extensions(&entries).await;
             return finish_load(runner.clone(), services, options, first.diagnostics, entries).await;
         }
         runner.unregister_models();
@@ -113,14 +116,16 @@ async fn start_and_load(
         runner.set_load_mode(mode);
     }
     runner.load_inline(&options.inline).await;
-    runner.load_entries(&entries).await;
+    runner.load_prefetched(&entries).await;
+    runner.end_prefetch();
     LoadedExtensions { runner: Some(runner), diagnostics, inline: options.inline.clone(), entries, finished: false }
 }
 
 /// Whether `runner` of `first` can take the rest of `entries`: `first` is unfinished, loaded the
-/// same inline extensions and the start of `entries` unchanged, in the same mode and with the same
-/// requested runtime, on the engine a new load would pick, in the same cwd and model runtime, and
-/// no load call failed.
+/// same inline extensions and only files that `entries` has unchanged, in the same mode and with
+/// the same requested runtime, on the engine a new load would pick, in the same cwd and model
+/// runtime, and no load call failed. Two entries with one path, such as native programs of the
+/// same name, cannot be told apart once they are loaded.
 fn continues(
     first: &LoadedExtensions,
     runner: &ExtensionRunner,
@@ -130,10 +135,14 @@ fn continues(
 ) -> bool {
     let same_inline = first.inline.len() == options.inline.len()
         && first.inline.iter().zip(&options.inline).all(|(loaded, wanted)| Arc::ptr_eq(loaded, wanted));
+    let distinct =
+        |list: &[LoadEntry]| list.iter().map(|entry| &entry.path).collect::<BTreeSet<_>>().len() == list.len();
     let (runtime, _) = super::backend::requested_runtime(services, options.runtime);
     !first.finished
         && same_inline
-        && entries.starts_with(&first.entries)
+        && first.entries.iter().all(|entry| entries.contains(entry))
+        && distinct(&first.entries)
+        && distinct(entries)
         && runner.load_mode() == options.mode
         && runner.requested_runtime() == options.runtime
         && runner.cwd() == services.cwd

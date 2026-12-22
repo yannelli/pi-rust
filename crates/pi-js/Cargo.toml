@@ -72,7 +72,7 @@ h2 = "0.4"
 http = "1"
 httparse = "1.10.1"
 bytes = "1"
-rusqlite = { version = "0.40", features = ["bundled", "backup", "column_decltype", "column_metadata", "functions", "window"] }
+rusqlite = { version = "0.44", features = ["bundled", "backup", "column_decltype", "column_metadata", "functions", "window"] }
 wasmi = { version = "0.46.0", default-features = false, features = ["std", "simd"] }
 
 [target.'cfg(unix)'.dependencies]
@@ -103,7 +103,8 @@ rquickjs = { version = "0.14.0", default-features = false, features = ["std", "l
 # Same lints as the workspace, except `unsafe_code` is `deny` instead of `forbid`: modules that
 # need FFI allow it locally: system calls (`node/sys.rs`, `node/os_cpus.rs`, `node/fs_meta.rs`,
 # `node/child_stdio.rs`, `node/dgram_ssm.rs`, `node/inherited.rs`), SharedArrayBuffer memory (`node/shared.rs`), SQLite
-# functions and iterators (`node/sqlite_fn.rs`, `node/sqlite_iter.rs`), and wasm memory (`node/wasm_objects.rs`).
+# functions and iterators (`node/sqlite_fn.rs`, `node/sqlite_iter.rs`), wasm memory (`node/wasm_objects.rs`),
+# module bytecode (`modules/compile.rs`), and `require` of ES modules (`modules/mod.rs`).
 [lints.rust]
 unsafe_code = "deny"
 
