@@ -6657,8 +6657,13 @@ JSValue JS_NewCFunctionData2(JSContext *ctx, JSCFunctionData *func,
     s->length = length;
     s->data_len = data_len;
     s->magic = magic;
-    for(i = 0; i < data_len; i++)
-        s->data[i] = js_dup(data[i]);
+    for(i = 0; i < data_len; i++) {
+        /* modules are borrowed, see js_c_function_data_finalizer() */
+        if (JS_VALUE_GET_TAG(data[i]) == JS_TAG_MODULE)
+            s->data[i] = unsafe_unconst(data[i]);
+        else
+            s->data[i] = js_dup(data[i]);
+    }
     JS_SetOpaqueInternal(func_obj, s);
     name_atom = JS_ATOM_empty_string;
     if (name && *name) {
