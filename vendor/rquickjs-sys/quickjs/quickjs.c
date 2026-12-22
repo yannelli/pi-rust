@@ -608,6 +608,7 @@ struct JSContext {
     int interrupt_counter;
 
     struct list_head loaded_modules; /* list of JSModuleDef.link */
+    uint64_t module_visit; /* last js_check_module_graph() */
 
     /* if NULL, RegExp compilation is not supported */
     JSValue (*compile_regexp)(JSContext *ctx, JSValueConst pattern,
@@ -1047,7 +1048,9 @@ struct JSModuleDef {
     JSModuleInitFunc *init_func; /* only used for C modules */
     bool has_tla; /* true if func_obj contains await */
     bool resolved;
+    bool resolving; /* the requested modules are being loaded */
     bool func_created;
+    uint64_t visit; /* temp use during js_check_module_graph() */
     JSModuleStatus status : 8;
     /* temp use during js_module_link() & js_module_evaluate() */
     int dfs_index, dfs_ancestor_index;
@@ -6568,7 +6571,10 @@ static void js_c_function_data_finalizer(JSRuntime *rt, JSValueConst val)
 
     if (s) {
         for(i = 0; i < s->data_len; i++) {
-            JS_FreeValueRT(rt, s->data[i]);
+            /* the context frees its modules whatever their reference count,
+               also before the functions that hold them */
+            if (JS_VALUE_GET_TAG(s->data[i]) != JS_TAG_MODULE)
+                JS_FreeValueRT(rt, s->data[i]);
         }
         js_free_rt(rt, s);
     }
@@ -6651,8 +6657,13 @@ JSValue JS_NewCFunctionData2(JSContext *ctx, JSCFunctionData *func,
     s->length = length;
     s->data_len = data_len;
     s->magic = magic;
-    for(i = 0; i < data_len; i++)
-        s->data[i] = js_dup(data[i]);
+    for(i = 0; i < data_len; i++) {
+        /* modules are borrowed, see js_c_function_data_finalizer() */
+        if (JS_VALUE_GET_TAG(data[i]) == JS_TAG_MODULE)
+            s->data[i] = unsafe_unconst(data[i]);
+        else
+            s->data[i] = js_dup(data[i]);
+    }
     JS_SetOpaqueInternal(func_obj, s);
     name_atom = JS_ATOM_empty_string;
     if (name && *name) {
@@ -31319,6 +31330,36 @@ JSValue JS_GetModuleNamespace(JSContext *ctx, JSModuleDef *m)
 #endif
 
 /* Load all the required modules for module 'm' */
+/* `m` failed to load. The modules that reach it load their requests again
+   when they are imported again, and keep no pointer to `m`, which the
+   caller may free. */
+static void js_unresolve_module(JSContext *ctx, JSModuleDef *m)
+{
+    struct list_head *el;
+    bool changed;
+    int i;
+
+    m->resolved = false;
+    /* importers come before the modules they load, so backwards usually
+       takes one pass and one to see that nothing changed */
+    do {
+        changed = false;
+        list_for_each_prev(el, &ctx->loaded_modules) {
+            JSModuleDef *m1 = list_entry(el, JSModuleDef, link);
+            for(i = 0; i < m1->req_module_entries_count; i++) {
+                JSReqModuleEntry *rme = &m1->req_module_entries[i];
+                if (!rme->module || rme->module->resolved)
+                    continue;
+                rme->module = NULL;
+                if (m1->resolved && !m1->resolving) {
+                    m1->resolved = false;
+                    changed = true;
+                }
+            }
+        }
+    } while (changed);
+}
+
 static int js_resolve_module(JSContext *ctx, JSModuleDef *m)
 {
     int i;
@@ -31333,6 +31374,7 @@ static int js_resolve_module(JSContext *ctx, JSModuleDef *m)
     }
 #endif
     m->resolved = true;
+    m->resolving = true;
     /* resolve each requested module */
     for(i = 0; i < m->req_module_entries_count; i++) {
         JSReqModuleEntry *rme = &m->req_module_entries[i];
@@ -31340,14 +31382,64 @@ static int js_resolve_module(JSContext *ctx, JSModuleDef *m)
                                                   rme->module_name,
                                                   rme->attributes);
         if (!m1)
-            return -1;
+            goto fail;
         rme->module = m1;
         /* already done in js_host_resolve_imported_module() except if
            the module was loaded with JS_EvalBinary() */
         if (js_resolve_module(ctx, m1) < 0)
+            goto fail;
+    }
+    m->resolving = false;
+    return 0;
+ fail:
+    m->resolving = false;
+    js_unresolve_module(ctx, m);
+    return -1;
+}
+
+static void js_throw_module_error(JSContext *ctx, const char *code,
+                                  const char *message)
+{
+    JSValue error;
+
+    JS_ThrowReferenceError(ctx, "%s", message);
+    error = JS_GetException(ctx);
+    JS_DefinePropertyValueStr(ctx, error, "code", JS_NewString(ctx, code),
+                              JS_PROP_C_W_E);
+    JS_Throw(ctx, error);
+}
+
+/* Fail when a module that `m` reaches is still being loaded or evaluated
+   by a caller, as when a CommonJS module requires a module that imports
+   it. Linking and evaluation need a graph that nothing else works on. */
+static int js_check_module_graph(JSContext *ctx, JSModuleDef *m,
+                                 uint64_t visit)
+{
+    int i;
+
+    if (js_check_stack_overflow(ctx->rt, 0)) {
+        JS_ThrowStackOverflow(ctx);
+        return -1;
+    }
+    /* what a module reaches is evaluated before or together with it */
+    if (m->visit == visit || m->status == JS_MODULE_STATUS_EVALUATED ||
+        m->status == JS_MODULE_STATUS_EVALUATING_ASYNC)
+        return 0;
+    m->visit = visit;
+    if (m->resolving || m->status == JS_MODULE_STATUS_EVALUATING)
+        goto fail;
+    for(i = 0; i < m->req_module_entries_count; i++) {
+        JSModuleDef *m1 = m->req_module_entries[i].module;
+        if (!m1)
+            goto fail;
+        if (js_check_module_graph(ctx, m1, visit))
             return -1;
     }
     return 0;
+ fail:
+    js_throw_module_error(ctx, "ERR_MODULE_STILL_LOADING",
+                          "cannot import a module that is still loading");
+    return -1;
 }
 
 static JSVarRef *js_create_module_var(JSContext *ctx, bool is_lexical)
@@ -31816,10 +31908,19 @@ static JSValue js_load_module_fulfilled(JSContext *ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
+static void fulfill_or_reject_promise(JSContext *ctx, JSValueConst promise,
+                                      JSValueConst value, bool is_reject);
+static bool js_settle_module_load(JSContext *ctx, JSModuleDef *m,
+                                  JSValueConst evaluate_promise,
+                                  JSValueConst promise);
+
+/* `promise` is what `resolving_funcs` settle when it may settle at once,
+   else JS_UNDEFINED */
 static void JS_LoadModuleInternal(JSContext *ctx, const char *basename,
                                   const char *filename,
                                   JSValueConst *resolving_funcs,
-                                  JSValueConst attributes)
+                                  JSValueConst attributes,
+                                  JSValueConst promise)
 {
     JSValue evaluate_promise;
     JSModuleDef *m;
@@ -31830,10 +31931,10 @@ static void JS_LoadModuleInternal(JSContext *ctx, const char *basename,
     if (!m)
         goto fail;
 
-    if (js_resolve_module(ctx, m) < 0) {
-        js_free_modules(ctx, JS_FREE_MODULE_NOT_RESOLVED);
+    /* a module that is not resolved stays, as its next import loads it
+       again and C modules never resolve */
+    if (js_resolve_module(ctx, m) < 0)
         goto fail;
-    }
 
     /* Evaluate the module code */
     func_obj = JS_NewModuleValue(ctx, m);
@@ -31844,6 +31945,12 @@ static void JS_LoadModuleInternal(JSContext *ctx, const char *basename,
         ret = JS_Call(ctx, resolving_funcs[1], JS_UNDEFINED, 1, vc(&err));
         JS_FreeValue(ctx, ret); /* XXX: what to do if exception ? */
         JS_FreeValue(ctx, err);
+        return;
+    }
+
+    if (JS_IsObject(promise) &&
+        js_settle_module_load(ctx, m, evaluate_promise, promise)) {
+        JS_FreeValue(ctx, evaluate_promise);
         return;
     }
 
@@ -31861,6 +31968,52 @@ static void JS_LoadModuleInternal(JSContext *ctx, const char *basename,
     JS_FreeValue(ctx, evaluate_promise);
 }
 
+/* The caller of JS_LoadModule() may run jobs until the promise settles, as
+   require() of an ES module does while its importer is evaluated. Settle
+   it now when the evaluation is done, so that no other job runs early,
+   and with the namespace itself, also when that exports `then`. Jobs must
+   not finish an async module while a module that waits for it is still
+   being evaluated. Return false when `promise` has to wait. */
+static bool js_settle_module_load(JSContext *ctx, JSModuleDef *m,
+                                  JSValueConst evaluate_promise,
+                                  JSValueConst promise)
+{
+    struct list_head *el;
+    JSValue value;
+    bool is_reject = true;
+
+    switch(JS_PromiseState(ctx, evaluate_promise)) {
+    case JS_PROMISE_FULFILLED:
+        value = JS_GetModuleNamespace(ctx, m);
+        if (JS_IsException(value))
+            value = JS_GetException(ctx);
+        else
+            is_reject = false;
+        break;
+    case JS_PROMISE_REJECTED:
+        value = JS_PromiseResult(ctx, evaluate_promise);
+        break;
+    default:
+        list_for_each(el, &ctx->loaded_modules) {
+            JSModuleDef *m1 = list_entry(el, JSModuleDef, link);
+            if (m1->status == JS_MODULE_STATUS_EVALUATING &&
+                m1->pending_async_dependencies > 0)
+                break;
+        }
+        if (el == &ctx->loaded_modules)
+            return false;
+        js_throw_module_error(ctx, "ERR_REQUIRE_ASYNC_MODULE",
+                              "cannot wait for a module with top-level await "
+                              "while its importer runs");
+        value = JS_GetException(ctx);
+        break;
+    }
+    JS_PromiseMarkAsHandled(ctx, evaluate_promise);
+    fulfill_or_reject_promise(ctx, promise, value, is_reject);
+    JS_FreeValue(ctx, value);
+    return true;
+}
+
 /* Return a promise or an exception in case of memory error. Used by
    os.Worker() */
 JSValue JS_LoadModule(JSContext *ctx, const char *basename,
@@ -31871,7 +32024,7 @@ JSValue JS_LoadModule(JSContext *ctx, const char *basename,
     promise = JS_NewPromiseCapability(ctx, resolving_funcs);
     if (JS_IsException(promise))
         return JS_EXCEPTION;
-    JS_LoadModuleInternal(ctx, basename, filename, vc(resolving_funcs), JS_UNDEFINED);
+    JS_LoadModuleInternal(ctx, basename, filename, vc(resolving_funcs), JS_UNDEFINED, promise);
     JS_FreeValue(ctx, resolving_funcs[0]);
     JS_FreeValue(ctx, resolving_funcs[1]);
     return promise;
@@ -31899,7 +32052,7 @@ static JSValue js_dynamic_import_job(JSContext *ctx,
     if (!filename)
         goto exception;
 
-    JS_LoadModuleInternal(ctx, basename, filename, resolving_funcs, attributes);
+    JS_LoadModuleInternal(ctx, basename, filename, resolving_funcs, attributes, JS_UNDEFINED);
     JS_FreeCString(ctx, filename);
     JS_FreeCString(ctx, basename);
     return JS_UNDEFINED;
@@ -38099,6 +38252,8 @@ static JSValue JS_EvalFunctionInternal(JSContext *ctx, JSValue fun_obj,
         m = JS_VALUE_GET_PTR(fun_obj);
         /* the module refcount should be >= 2 */
         JS_FreeValue(ctx, fun_obj);
+        if (js_check_module_graph(ctx, m, ++ctx->module_visit) < 0)
+            goto fail;
         if (js_create_module_function(ctx, m) < 0)
             goto fail;
         if (js_link_module(ctx, m) < 0)
@@ -38335,10 +38490,8 @@ int JS_ResolveModule(JSContext *ctx, JSValueConst obj)
 {
     if (JS_VALUE_GET_TAG(obj) == JS_TAG_MODULE) {
         JSModuleDef *m = JS_VALUE_GET_PTR(obj);
-        if (js_resolve_module(ctx, m) < 0) {
-            js_free_modules(ctx, JS_FREE_MODULE_NOT_RESOLVED);
+        if (js_resolve_module(ctx, m) < 0)
             return -1;
-        }
     }
     return 0;
 }

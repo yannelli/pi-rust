@@ -8,6 +8,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use rquickjs::function::This;
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
 use rquickjs::{Ctx, Function, Module, Runtime, Value};
@@ -298,15 +299,31 @@ fn esm_prefix(key: &str, globals: &FreeGlobals) -> String {
     prefix
 }
 
+/// The error code of quickjs.c for a module that imports, directly or not, one that a caller is
+/// still loading or evaluating.
+const STILL_LOADING: &str = "ERR_MODULE_STILL_LOADING";
+
 /// Import a module synchronously (for `require` of an ES module), running jobs until it settles.
 pub(crate) fn import_sync<'js>(ctx: &Ctx<'js>, key: &str) -> rquickjs::Result<Value<'js>> {
     let promise = Module::import(ctx, key)?;
+    // `require` throws the failure, so the promise must not count as an unhandled rejection.
+    let ignore = Function::new(ctx.clone(), || {})?;
+    promise.then()?.call::<_, ()>((This(promise.clone()), ignore.clone(), ignore))?;
     match promise.finish::<Value>() {
         Err(rquickjs::Error::WouldBlock) => Err(throw(
             ctx,
             &JsError::new(format!("require() cannot load {key}: it uses top-level await; use import() instead"))
                 .with_code("ERR_REQUIRE_ASYNC_MODULE"),
         )),
+        Err(rquickjs::Error::Exception) => {
+            let error = ctx.catch();
+            let code = error.as_exception().and_then(|error| error.get::<_, Option<String>>("code").ok().flatten());
+            if code.as_deref() == Some(STILL_LOADING) {
+                let message = format!("Cannot require() ES Module {key} in a cycle.");
+                return Err(throw(ctx, &JsError::new(message).with_code("ERR_REQUIRE_CYCLE_MODULE")));
+            }
+            Err(ctx.throw(error))
+        }
         other => other,
     }
 }

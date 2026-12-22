@@ -263,3 +263,189 @@ async fn a_module_that_waited_for_top_level_await_can_be_imported_again() {
         tokio::time::timeout(std::time::Duration::from_secs(20), import).await.expect("import settles").unwrap();
     assert_eq!(namespace.get("out").await.unwrap().into_json(), json!([1, 3]));
 }
+
+#[tokio::test]
+async fn a_failed_import_in_a_cycle_can_be_imported_again() {
+    let (_dir, root) = tempdir();
+    let files = [
+        ("a.ts", "import { b } from './b';\nimport { m } from './missing';\nexport const a = () => b() + m;\n"),
+        ("b.ts", "import { a } from './a';\nimport './c';\nexport const b = () => typeof a;\n"),
+        ("c.ts", "import './b';\nexport const c = 1;\n"),
+        (
+            "main.ts",
+            r#"import { writeFileSync } from "node:fs";
+const attempt = (file: string) => import(file).then(() => "loaded", (error) => error.code);
+const failed = [];
+for (const file of ["./a", "./b", "./c", "./a"]) failed.push(await attempt(file));
+writeFileSync(new URL("./missing.ts", import.meta.url), "export const m = '!';");
+export const result = [failed, await attempt("./c"), (await import("./a")).a()];
+"#,
+        ),
+    ];
+    for (name, source) in files {
+        write(&root, name, source);
+    }
+    let (runtime, _capture) = runtime(&root);
+    let module = runtime.import(root.join("main.ts").display().to_string()).await.unwrap();
+    let missing = "ERR_MODULE_NOT_FOUND";
+    let expected = json!([[missing, missing, missing, missing], "loaded", "function!"]);
+    assert_eq!(module.get("result").await.unwrap().into_json(), expected);
+}
+
+#[tokio::test]
+async fn require_of_an_es_module_that_is_loading_or_running_throws() {
+    let (_dir, root) = tempdir();
+    let probe = "try { module.exports = Object.keys(require(TARGET)); } catch (error) { module.exports = error.code; }";
+    let attempt = "const attempt = (file) => { try { return Object.keys(require(file)); } catch (error) { return error.code ?? error.message; } };\n";
+    let files = [
+        // Required while its importer loads: directly, and through another module.
+        (
+            "loading.mjs",
+            "import code from './loading.cjs';\nimport { z } from './z.mjs';\nexport const result = [code, z];\n",
+        ),
+        ("loading.cjs", &probe.replace("TARGET", "'./loading.mjs'")),
+        ("far.mjs", "import code from './far.cjs';\nimport { z } from './z.mjs';\nexport const result = [code, z];\n"),
+        ("far.cjs", &probe.replace("TARGET", "'./between.mjs'")),
+        ("between.mjs", "import { result } from './far.mjs';\nexport const between = () => result;\n"),
+        // Required while it runs: itself, and through another module. Node runs `second.mjs`, which is
+        // linked but did not run; see DIFFERENCES in `unsupported.rs`.
+        (
+            "running.mjs",
+            &format!("{attempt}export const z = 2;\nexport const result = [attempt('./running.mjs'), z];\n"),
+        ),
+        ("start.mjs", &format!("{attempt}export const z = 2;\nexport const result = [attempt('./back.mjs'), z];\n")),
+        ("back.mjs", "import { z } from './start.mjs';\nexport const back = () => z;\n"),
+        (
+            "top.mjs",
+            "import { code } from './first.mjs';\nimport { z } from './second.mjs';\nexport const top = 1;\nexport const result = [code, z];\n",
+        ),
+        ("first.mjs", &format!("{attempt}export const code = attempt('./second.mjs');\n")),
+        ("second.mjs", "import * as top from './top.mjs';\nexport const z = 2;\nexport const later = () => top;\n"),
+        ("z.mjs", "export const z = 2;\n"),
+    ];
+    for (name, source) in files {
+        write(&root, name, source);
+    }
+    let (runtime, capture) = runtime(&root);
+    for name in ["loading.mjs", "far.mjs", "running.mjs", "start.mjs", "top.mjs"] {
+        let module = runtime.import(root.join(name).display().to_string()).await.unwrap();
+        assert_eq!(module.get("result").await.unwrap().into_json(), json!(["ERR_REQUIRE_CYCLE_MODULE", 2]), "{name}");
+    }
+    for (name, call) in [("between.mjs", "between"), ("back.mjs", "back")] {
+        let module = runtime.import(root.join(name).display().to_string()).await.unwrap();
+        assert!(!module.call_method(call, Vec::new()).await.unwrap().is_undefined(), "{name} loads afterwards");
+    }
+    runtime.idle().await.unwrap();
+    assert!(capture.uncaught.lock().unwrap().is_empty(), "{:?}", capture.uncaught.lock().unwrap());
+}
+
+#[tokio::test]
+async fn require_of_an_es_module_runs_no_other_jobs() {
+    let (_dir, root) = tempdir();
+    let files = [
+        // `waits.mjs` must not finish while `entry.mjs`, which waits for it, still runs `requires.mjs`.
+        (
+            "entry.mjs",
+            "import { a } from './waits.mjs';\nimport { b } from './requires.mjs';\nexport const result = [a, b];\n",
+        ),
+        ("waits.mjs", "export const a = await Promise.resolve('waited');\n"),
+        ("requires.mjs", "export const b = require('./one.mjs').x + require('./two.mjs').x;\n"),
+        ("one.mjs", "export const x = 1;\n"),
+        ("two.mjs", "export const x = 2;\n"),
+        // `require` returns the module itself, also when it exports `then`, and throws what it threw.
+        (
+            "then.mjs",
+            "import './waits-then.mjs';\nimport { r } from './requires-then.mjs';\nexport const result = r;\n",
+        ),
+        ("waits-then.mjs", "await Promise.resolve('waited');\n"),
+        (
+            "requires-then.mjs",
+            "let thrown;\ntry { require('./throws.mjs'); } catch (error) { thrown = error.message; }\nexport const r = [Object.keys(require('./thenable.mjs')), thrown];\n",
+        ),
+        ("thenable.mjs", "export function then(resolve) { resolve('unwrapped'); }\nexport const x = 2;\n"),
+        ("throws.mjs", "throw new Error('thrown');\n"),
+        // An import of a running module settles after it, also when the module requires another one.
+        (
+            "itself.mjs",
+            "const order = [];\nimport('./itself.mjs').then((self) => order.push(Object.keys(self)));\nrequire('./one.mjs');\norder.push('ran');\nexport const result = order;\n",
+        ),
+        // Node refuses every module with top-level await; pi does when it cannot wait for it.
+        (
+            "async.mjs",
+            "import './waits-too.mjs';\nimport { b } from './requires-async.mjs';\nexport const result = b;\n",
+        ),
+        (
+            "requires-async.mjs",
+            "let code;\ntry { require('./late.mjs'); } catch (error) { code = error.code; }\nexport const b = code;\n",
+        ),
+        ("late.mjs", "export const late = await Promise.resolve(1);\n"),
+        ("waits-too.mjs", "await Promise.resolve('waited');\n"),
+    ];
+    for (name, source) in files {
+        write(&root, name, source);
+    }
+    let (runtime, capture) = runtime(&root);
+    let expected = [
+        ("entry.mjs", json!(["waited", 3])),
+        ("itself.mjs", json!(["ran", ["result"]])),
+        ("async.mjs", json!("ERR_REQUIRE_ASYNC_MODULE")),
+        ("then.mjs", json!([["then", "x"], "thrown"])),
+    ];
+    for (name, expected) in expected {
+        let module = runtime.import(root.join(name).display().to_string()).await.unwrap();
+        runtime.idle().await.unwrap();
+        assert_eq!(module.get("result").await.unwrap().into_json(), expected, "{name}");
+    }
+    assert!(capture.uncaught.lock().unwrap().is_empty(), "{:?}", capture.uncaught.lock().unwrap());
+}
+
+#[tokio::test]
+async fn a_caught_require_failure_is_not_an_unhandled_rejection() {
+    let (_dir, root) = tempdir();
+    write(&root, "throws.mjs", "throw new Error('cannot import a module that is still loading');\n");
+    let main = "let seen;\ntry { require('./throws.mjs'); } catch (error) { seen = [error.message, error.code ?? null]; }\nexport const result = seen;\n";
+    write(&root, "main.mjs", main);
+    let (runtime, capture) = runtime(&root);
+    let module = runtime.import(root.join("main.mjs").display().to_string()).await.unwrap();
+    let expected = json!(["cannot import a module that is still loading", null]);
+    assert_eq!(module.get("result").await.unwrap().into_json(), expected);
+    runtime.idle().await.unwrap();
+    assert!(capture.uncaught.lock().unwrap().is_empty(), "{:?}", capture.uncaught.lock().unwrap());
+}
+
+#[test]
+fn importing_a_failed_cycle_again_keeps_modules_made_by_the_host() {
+    use pi_js::rquickjs::loader::{BuiltinLoader, BuiltinResolver};
+    use pi_js::rquickjs::module::{Declarations, Exports, ModuleDef};
+    use pi_js::rquickjs::{Context, Ctx, Module, Object, Result, Runtime};
+
+    struct Host;
+    impl ModuleDef for Host {
+        fn declare(declarations: &Declarations<'_>) -> Result<()> {
+            declarations.declare("value").map(drop)
+        }
+        fn evaluate<'js>(_ctx: &Ctx<'js>, exports: &Exports<'js>) -> Result<()> {
+            exports.export("value", 7).map(drop)
+        }
+    }
+
+    let runtime = Runtime::new().unwrap();
+    let resolver = ["a", "b", "host"].into_iter().fold(BuiltinResolver::default(), |all, name| all.with_module(name));
+    let loader = BuiltinLoader::default()
+        .with_module("a", "import './b'; import './missing'; export const a = 1;")
+        .with_module("b", "import './a'; export const b = 1;");
+    runtime.set_loader(resolver, loader);
+    let context = Context::full(&runtime).unwrap();
+    context.with(|ctx| {
+        let (host, evaluated) = Module::evaluate_def::<Host, _>(ctx.clone(), "host").unwrap();
+        evaluated.finish::<()>().unwrap();
+        for name in ["a", "b", "a", "b"] {
+            let failed = Module::import(&ctx, name).and_then(|promise| promise.finish::<Object>());
+            assert!(failed.is_err(), "{name}");
+            ctx.catch();
+        }
+        assert_eq!(host.get::<_, i32>("value").unwrap(), 7);
+        let again: Object = Module::import(&ctx, "host").unwrap().finish().unwrap();
+        assert_eq!(again.get::<_, i32>("value").unwrap(), 7);
+    });
+}
