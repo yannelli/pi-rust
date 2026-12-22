@@ -352,6 +352,18 @@ async fn require_of_an_es_module_runs_no_other_jobs() {
         ("requires.mjs", "export const b = require('./one.mjs').x + require('./two.mjs').x;\n"),
         ("one.mjs", "export const x = 1;\n"),
         ("two.mjs", "export const x = 2;\n"),
+        // `require` returns the module itself, also when it exports `then`, and throws what it threw.
+        (
+            "then.mjs",
+            "import './waits-then.mjs';\nimport { r } from './requires-then.mjs';\nexport const result = r;\n",
+        ),
+        ("waits-then.mjs", "await Promise.resolve('waited');\n"),
+        (
+            "requires-then.mjs",
+            "let thrown;\ntry { require('./throws.mjs'); } catch (error) { thrown = error.message; }\nexport const r = [Object.keys(require('./thenable.mjs')), thrown];\n",
+        ),
+        ("thenable.mjs", "export function then(resolve) { resolve('unwrapped'); }\nexport const x = 2;\n"),
+        ("throws.mjs", "throw new Error('thrown');\n"),
         // An import of a running module settles after it, also when the module requires another one.
         (
             "itself.mjs",
@@ -377,6 +389,7 @@ async fn require_of_an_es_module_runs_no_other_jobs() {
         ("entry.mjs", json!(["waited", 3])),
         ("itself.mjs", json!(["ran", ["result"]])),
         ("async.mjs", json!("ERR_REQUIRE_ASYNC_MODULE")),
+        ("then.mjs", json!([["then", "x"], "thrown"])),
     ];
     for (name, expected) in expected {
         let module = runtime.import(root.join(name).display().to_string()).await.unwrap();
