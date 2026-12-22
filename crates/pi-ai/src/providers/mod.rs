@@ -33,4 +33,5 @@ mod plumbing_tests;
 mod provider_env;
 #[cfg(test)]
 mod streaming_arguments_tests;
+pub mod strict_tool_rejections;
 mod transform;

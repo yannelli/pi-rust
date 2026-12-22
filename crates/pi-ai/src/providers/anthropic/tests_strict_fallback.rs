@@ -64,11 +64,22 @@ async fn run(
 #[tokio::test]
 async fn retries_known_limits_with_original_non_strict_schemas_and_keeps_required_tools() {
     let limits = [
-        GRAMMAR_ERROR,
-        "Too many strict tools (32). The maximum number of strict tools supported is 20. Try reducing the number of tools marked as strict.",
-        "Schemas contains too many parameters with union types (480 parameters with type arrays or anyOf). This causes exponential compilation cost.",
+        (GRAMMAR_ERROR, "strict_tool_limits_exceeded"),
+        (
+            "Too many strict tools (32). The maximum number of strict tools supported is 20. Try reducing the number of tools marked as strict.",
+            "strict_tool_limits_exceeded",
+        ),
+        (
+            "Schemas contains too many parameters with union types (480 parameters with type arrays or anyOf). This causes exponential compilation cost.",
+            "strict_tool_limits_exceeded",
+        ),
+        // Observed from the live API on Claude Opus 5.6 and Sonnet 5.6, which reject keywords outside JSON Schema.
+        (
+            "tools.create_ticket.input_schema: property 'x-order' at '#/properties/title' is not supported, because it is not a JSON Schema keyword. Remove it. Text for the model can go in 'description'.",
+            "strict_tool_schema_unsupported",
+        ),
     ];
-    for limit in limits {
+    for (limit, reason) in limits {
         let context =
             context(vec![tool("preferred", Some("prefer")), tool("required", Some("require")), tool("ordinary", None)]);
         let payloads = Arc::new(AtomicUsize::new(0));
@@ -109,7 +120,7 @@ async fn retries_known_limits_with_original_non_strict_schemas_and_keeps_require
         assert_eq!(bodies[1]["inference_geo"], "us");
         let diagnostic = &message.diagnostics[0];
         assert_eq!(diagnostic["type"], "anthropic_strict_tools_fallback");
-        assert_eq!(diagnostic["details"]["reason"], "strict_tool_limits_exceeded");
+        assert_eq!(diagnostic["details"]["reason"], reason);
     }
 }
 
@@ -220,7 +231,7 @@ async fn does_not_retry_an_sse_error_after_the_response_started() {
 }
 
 #[tokio::test]
-async fn later_requests_send_strict_tools_again() {
+async fn later_requests_without_a_session_send_strict_tools_again() {
     let server = MockServer::sequence(vec![grammar_rejection(), success(), success()]).await;
     let model = model(&server.base_url, json!({"supportsStrictTools": true}));
     let context = context(vec![tool("lookup", Some("prefer"))]);
@@ -230,6 +241,100 @@ async fn later_requests_send_strict_tools_again() {
     let strict: Vec<Value> =
         server.requests().iter().map(|request| request.body["tools"][0]["strict"].clone()).collect();
     assert_eq!(strict, [json!(true), Value::Null, json!(true)]);
+}
+
+fn session(id: &str) -> StreamOptions {
+    StreamOptions { session_id: Some(id.into()), ..strict_options() }
+}
+
+/// The `strict` field of each tool of each request.
+fn strict_flags(server: &MockServer) -> Vec<Vec<Value>> {
+    let tools = |body: &Value| body["tools"].as_array().unwrap().iter().map(|tool| tool["strict"].clone()).collect();
+    server.requests().iter().map(|request| tools(&request.body)).collect()
+}
+
+fn stopped(reason: &str) -> MockResponse {
+    let mut frames = vec![message_start(json!({"input_tokens": 10, "output_tokens": 0}))];
+    frames.extend(message_end(reason, json!({"output_tokens": 1})));
+    MockResponse::Sse(frames)
+}
+
+// Upstream #11626.
+#[tokio::test]
+async fn sends_preferred_tools_non_strict_right_away_on_later_requests_of_a_rejected_session() {
+    let server = MockServer::sequence(vec![grammar_rejection(), success(), success(), success()]).await;
+    let model = model(&server.base_url, json!({"supportsStrictTools": true}));
+    let context = context(vec![tool("lookup", Some("prefer")), tool("required", Some("require"))]);
+    let (_, first) = collect(AnthropicMessages.stream(&model, &context, session("anthropic-rejected"))).await;
+    let (_, second) = collect(AnthropicMessages.stream(&model, &context, session("anthropic-rejected"))).await;
+    collect(AnthropicMessages.stream(&model, &context, session("anthropic-not-rejected"))).await;
+    assert_eq!(first.diagnostics[0]["type"], "anthropic_strict_tools_fallback");
+    assert_eq!(second.stop_reason, StopReason::Stop);
+    assert!(second.diagnostics.is_empty());
+    let (strict, plain) = (json!(true), Value::Null);
+    assert_eq!(
+        strict_flags(&server),
+        [
+            [strict.clone(), strict.clone()],
+            [plain.clone(), strict.clone()],
+            [plain, strict.clone()],
+            [strict.clone(), strict]
+        ]
+    );
+}
+
+#[tokio::test]
+async fn tries_strict_sampling_again_after_the_session_resources_are_cleaned_up() {
+    let server = MockServer::sequence(vec![grammar_rejection(), success(), success()]).await;
+    let model = model(&server.base_url, json!({"supportsStrictTools": true}));
+    let context = context(vec![tool("lookup", Some("prefer"))]);
+    collect(AnthropicMessages.stream(&model, &context, session("anthropic-cleaned"))).await;
+    crate::session_resources::cleanup_session_resources(Some("anthropic-cleaned"));
+    collect(AnthropicMessages.stream(&model, &context, session("anthropic-cleaned"))).await;
+    assert_eq!(strict_flags(&server), [[json!(true)], [Value::Null], [json!(true)]]);
+}
+
+#[tokio::test]
+async fn surfaces_a_rejection_of_a_remembered_session_s_required_tools_without_retrying() {
+    let server = MockServer::sequence(vec![grammar_rejection(), success(), grammar_rejection()]).await;
+    let model = model(&server.base_url, json!({"supportsStrictTools": true}));
+    let context = context(vec![tool("lookup", Some("prefer")), tool("required", Some("require"))]);
+    collect(AnthropicMessages.stream(&model, &context, session("anthropic-required"))).await;
+    let (_, message) = collect(AnthropicMessages.stream(&model, &context, session("anthropic-required"))).await;
+    assert_eq!(message.stop_reason, StopReason::Error);
+    assert!(message.error_message.unwrap().contains(GRAMMAR_ERROR));
+    assert_eq!(server.requests().len(), 3);
+}
+
+// Claude 5.6 and later stop with `schema_enforcement_failed` when their output cannot match a strict schema.
+#[tokio::test]
+async fn schema_enforcement_failed_fails_retryably_and_sends_preferred_strict_tools_non_strict_next() {
+    let server = MockServer::sequence(vec![stopped("schema_enforcement_failed"), success()]).await;
+    let model = model(&server.base_url, json!({"supportsStrictTools": true}));
+    let context = context(vec![tool("lookup", Some("prefer")), tool("required", Some("require"))]);
+    let (_, failed) = collect(AnthropicMessages.stream(&model, &context, session("anthropic-unmatched"))).await;
+    let (_, retried) = collect(AnthropicMessages.stream(&model, &context, session("anthropic-unmatched"))).await;
+    assert_eq!(failed.stop_reason, StopReason::Error);
+    assert_eq!(failed.raw_stop_reason.as_deref(), Some("schema_enforcement_failed"));
+    assert!(failed.error_message.as_deref().unwrap().contains("schema_enforcement_failed"));
+    assert!(crate::retry::is_retryable_assistant_error(&failed));
+    assert_eq!(failed.diagnostics[0]["type"], "anthropic_strict_tools_fallback");
+    assert_eq!(failed.diagnostics[0]["details"], json!({"reason": "schema_enforcement_failed"}));
+    assert_eq!(retried.stop_reason, StopReason::Stop);
+    assert_eq!(strict_flags(&server), [[json!(true), json!(true)], [Value::Null, json!(true)]]);
+}
+
+#[tokio::test]
+async fn schema_enforcement_failed_keeps_required_strict_tools_strict_when_no_preferred_tool_can_be_downgraded() {
+    let server = MockServer::sequence(vec![stopped("schema_enforcement_failed"), success()]).await;
+    let model = model(&server.base_url, json!({"supportsStrictTools": true}));
+    let context = context(vec![tool("required", Some("require"))]);
+    let (_, failed) = collect(AnthropicMessages.stream(&model, &context, session("anthropic-required-only"))).await;
+    collect(AnthropicMessages.stream(&model, &context, session("anthropic-required-only"))).await;
+    assert_eq!(failed.stop_reason, StopReason::Error);
+    assert!(crate::retry::is_retryable_assistant_error(&failed));
+    assert!(failed.diagnostics.is_empty());
+    assert_eq!(strict_flags(&server), [[json!(true)], [json!(true)]]);
 }
 
 #[tokio::test]

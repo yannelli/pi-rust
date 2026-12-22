@@ -272,6 +272,9 @@ const RETRYABLE_PATTERNS: &[&str] = &[
     "timed? out",
     "timeout",
     "terminated",
+    // Claude 5.6 and later output that never matched a strict schema. The request is valid and a new attempt can
+    // succeed; the Anthropic provider also sends the session's preferred strict tools non-strict.
+    "schema_enforcement_failed",
     "websocket.?closed",
     "websocket.?error",
     // The Codex 60-minute WebSocket lifetime limit; a retry opens a fresh connection.
