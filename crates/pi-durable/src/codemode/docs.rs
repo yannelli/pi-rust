@@ -12,17 +12,14 @@ use crate::documents::{DocSpec, DocToken, RewindableConversation, TaskScope, def
 use crate::harness::ToolExecutionResult;
 use crate::types::DocumentFork;
 
-/// One tool as the script sees it: `tools.<js_name>`. `structured`: the tool declares a structured output schema, so
-/// an error result with a value resolves with it. `hidden`: an internal tool (`pi.codemode.*`), which scripts reach
-/// only through a global such as `models.classify()`; never in `tools`, `ALL_TOOLS`, or tool search.
+/// One tool as the script sees it: `tools.<js_name>`. `hidden`: an internal tool (`pi.codemode.*`), which scripts
+/// reach only through a global such as `models.classify()`; never in `tools`, `ALL_TOOLS`, or tool search.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeclaredTool {
     pub name: String,
     pub js_name: String,
     pub description: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub structured: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
 }
@@ -59,6 +56,9 @@ pub struct CodemodeStart {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deadline: Option<f64>,
     pub tools: Vec<DeclaredTool>,
+    /// Namespaces whose tools may still arrive (`ToolNamespace::pending`): the script calls their tools by name.
+    #[serde(default)]
+    pub pending_namespaces: Vec<String>,
     pub namespaces: Vec<DeclaredNamespace>,
     pub globals: Vec<DeclaredGlobal>,
     /// `max_output_tokens` of the script's options line, or the default.

@@ -2,8 +2,9 @@
 //! environment and `api()`, which looks up APIs), and the `codemode` prompt section, which says what the tools the
 //! model is offered resolve to in scripts and lists the namespaces of the other tools scripts can call, one line each,
 //! and the names of the other tools, with declarations only within a token budget (none by default). Every
-//! configured namespace is listed whether or not it has tools yet, so the section stays the same when deferred tools
-//! come and go (an MCP server connecting); the tool's description never changes.
+//! configured namespace, and every namespace the extensions declare, is listed whether or not it has tools yet, so the
+//! section stays the same when deferred tools come and go (an MCP server connecting); a pending one is listed as
+//! connecting while none of its tools are there. The tool's description never changes.
 
 use std::sync::Arc;
 
@@ -15,7 +16,8 @@ use pi_codemode::{
 use serde_json::{Value, json};
 
 use super::models::{CODEMODE_INTERNAL_PREFIX, MODELS_DESCRIPTION};
-use crate::harness::{Agent, ToolRegistration};
+use crate::harness::namespaces::{declared_namespaces, pending_namespaces};
+use crate::harness::{Agent, Extension, ToolRegistration};
 
 /// A group of tools named by a common prefix, such as an MCP server's `mcp__github__`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -91,8 +93,29 @@ fn discovery_tool(tool: &ToolRegistration, namespaces: &[CodemodeNamespace]) -> 
     }
 }
 
-/// The namespaces as the discovery globals and the section list them, the first of each name.
-fn declared_namespaces(namespaces: &[CodemodeNamespace]) -> Vec<DiscoveryNamespace> {
+/// The configured namespaces, then those the extensions declare (`Extension::namespaces`) under other names, whose
+/// tools are named `<name>__<tool>`.
+pub(super) fn listed_namespaces(
+    configured: &[CodemodeNamespace],
+    extensions: &[Arc<Extension>],
+) -> Vec<CodemodeNamespace> {
+    let mut listed = configured.to_vec();
+    for namespace in declared_namespaces(extensions) {
+        if !listed.iter().any(|known| known.name == namespace.name) {
+            listed.push(CodemodeNamespace {
+                prefix: format!("{}__", namespace.name),
+                name: namespace.name,
+                description: Some(namespace.description),
+                instructions: namespace.instructions,
+            });
+        }
+    }
+    listed
+}
+
+/// The namespaces as the discovery globals and the section list them, the first of each name; those named in
+/// `pending` may still get tools.
+fn discovery_namespaces(namespaces: &[CodemodeNamespace], pending: &[String]) -> Vec<DiscoveryNamespace> {
     let mut declared: Vec<DiscoveryNamespace> = Vec::new();
     for namespace in namespaces {
         if declared.iter().any(|known| known.name == namespace.name) {
@@ -103,35 +126,37 @@ fn declared_namespaces(namespaces: &[CodemodeNamespace]) -> Vec<DiscoveryNamespa
             description: namespace.description.clone(),
             instructions: namespace.instructions.clone(),
             aliases: Vec::new(),
-            pending: false,
+            pending: pending.contains(&namespace.name),
         });
     }
     declared
 }
 
 /// What `api()` and the other discovery globals answer from for `agent`: the tools its scripts can call, each in
-/// its namespace, and the configured namespaces. A subagent tool can hand a child
+/// its namespace, and the configured namespaces and those its extensions declare. A subagent tool can hand a child
 /// `discover(&discovery_catalog(agent, namespaces), "api", names)` so it starts with the APIs its task needs.
 pub fn discovery_catalog(agent: &Agent, namespaces: &[CodemodeNamespace]) -> DiscoveryCatalog {
+    let namespaces = listed_namespaces(namespaces, &agent.extensions);
     DiscoveryCatalog {
         tools: agent
             .callable
             .iter()
             .filter(|tool| !tool.name().starts_with(CODEMODE_INTERNAL_PREFIX))
-            .map(|tool| discovery_tool(tool, namespaces))
+            .map(|tool| discovery_tool(tool, &namespaces))
             .collect(),
-        namespaces: declared_namespaces(namespaces),
+        namespaces: discovery_namespaces(&namespaces, &pending_namespaces(&agent.extensions)),
     }
 }
 
 /// The `codemode` section: what the `offered` tools (offered to the model, callable by scripts too) resolve to in
 /// scripts when that is not their text, which their declarations do not say; then the names of the `tools` scripts
-/// can call that have no namespace, then every configured namespace, by name, one line each with its description,
-/// and tool declarations as far as `budget` allows (see `codemode_section` of pi-codemode). `None` without any of
-/// them.
+/// can call that have no namespace, then every configured namespace and every namespace the `extensions` declare, by
+/// name, one line each with its description, and tool declarations as far as `budget` allows (see `codemode_section`
+/// of pi-codemode). `None` without any of them.
 pub fn codemode_section(
     tools: &[Arc<ToolRegistration>],
     namespaces: &[CodemodeNamespace],
+    extensions: &[Arc<Extension>],
     budget: usize,
     offered: &[Arc<ToolRegistration>],
 ) -> Option<String> {
@@ -143,9 +168,10 @@ pub fn codemode_section(
         })
         .collect();
     let line = offered_tools_line(schemas.iter().map(|(name, schema)| (name.as_str(), Some(schema))));
+    let namespaces = listed_namespaces(namespaces, extensions);
     let catalog = DiscoveryCatalog {
-        tools: tools.iter().map(|tool| discovery_tool(tool, namespaces)).collect(),
-        namespaces: declared_namespaces(namespaces),
+        tools: tools.iter().map(|tool| discovery_tool(tool, &namespaces)).collect(),
+        namespaces: discovery_namespaces(&namespaces, &pending_namespaces(extensions)),
     };
     let section = pi_codemode::codemode_section(&catalog, budget, &Default::default());
     let parts: Vec<String> = line.into_iter().chain(section).collect();

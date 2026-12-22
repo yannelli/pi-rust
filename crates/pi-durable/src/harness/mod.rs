@@ -12,6 +12,7 @@ mod host;
 pub mod inbox;
 mod json;
 pub mod live;
+pub(crate) mod namespaces;
 pub mod output;
 mod partial_changes;
 pub mod progress;

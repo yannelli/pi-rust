@@ -16,7 +16,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio_util::sync::CancellationToken;
 
 use super::call::{CodemodeCall, Event, clock};
-use super::describe::{namespace_of, sample_of};
+use super::describe::{listed_namespaces, namespace_of, sample_of};
 use super::details::CodemodeToolDetails;
 use super::discover::DISCOVERY_GLOBALS;
 use super::docs::{
@@ -28,6 +28,7 @@ use super::models::{CATALOG_GLOBALS, CODEMODE_INTERNAL_PREFIX, MODEL_CALL_GLOBAL
 use super::output::{FormatOptions, format_result};
 use super::{CODEMODE_MODULE_VERSION, CodemodeToolOptions, OUTPUT_LIMITS};
 use crate::errors::{DurableError, DurableResult};
+use crate::harness::namespaces::pending_namespaces;
 use crate::harness::{ToolExecutionApi, ToolExecutionResult, ToolRegistration};
 use crate::session::Tx;
 use crate::util::random_bytes;
@@ -64,7 +65,7 @@ impl Drop for AbortLink {
 
 enum Found {
     Done(StoredResult),
-    Run { start: CodemodeStart, journal: JournalState, rerun: bool },
+    Run { start: Box<CodemodeStart>, journal: JournalState, rerun: bool },
 }
 
 fn random_seed() -> u32 {
@@ -89,19 +90,20 @@ pub(super) async fn execute(
             name: tool.name().to_owned(),
             js_name: to_codemode_identifier(tool.name()),
             description: sample_of(tool),
-            structured: tool.structured_output_schema.is_some(),
             hidden: internal(tool),
         })
         .collect();
+    let pending_namespaces = pending_namespaces(&agent.extensions);
     let models = options.models.iter().flat_map(|_| CATALOG_GLOBALS.iter().chain(&MODEL_CALL_GLOBALS));
     let spread = |name: &&str| DeclaredGlobal { name: (*name).to_owned(), spread: true };
     let mut globals: Vec<DeclaredGlobal> = DISCOVERY_GLOBALS.iter().chain(models).map(spread).collect();
     globals.extend(
         options.globals.iter().map(|global| DeclaredGlobal { name: global.name.clone(), spread: global.spread }),
     );
+    let listed = listed_namespaces(&options.namespaces, &agent.extensions);
     let mut namespaces: Vec<DeclaredNamespace> = Vec::new();
     for tool in agent.callable.iter().filter(|tool| !internal(tool)) {
-        let Some(namespace) = namespace_of(tool.name(), &options.namespaces) else { continue };
+        let Some(namespace) = namespace_of(tool.name(), &listed) else { continue };
         let index = match namespaces.iter().position(|candidate| candidate.name == namespace.name) {
             Some(index) => index,
             None => {
@@ -139,6 +141,7 @@ pub(super) async fn execute(
                     fingerprint: None,
                     deadline: timeout.map(|timeout| now + timeout as f64),
                     tools,
+                    pending_namespaces,
                     namespaces,
                     globals,
                     max_output_tokens,
@@ -149,11 +152,11 @@ pub(super) async fn execute(
             }
         };
         let journal = tx.doc(&CODEMODE_JOURNAL_DOC, task).await?.get()?;
-        Ok(Found::Run { start, journal, rerun })
+        Ok(Found::Run { start: Box::new(start), journal, rerun })
     };
     let (start, journal, rerun) = match api.commit(change, &context).await? {
         Found::Done(result) => return Ok(result.into_tool_result()),
-        Found::Run { start, journal, rerun } => (start, journal, rerun),
+        Found::Run { start, journal, rerun } => (*start, journal, rerun),
     };
     let call = CodemodeCall::new(options, api, context, start, journal, rerun);
     if call.start.version != CODEMODE_MODULE_VERSION {
@@ -195,6 +198,7 @@ impl CodemodeCall {
             .iter()
             .map(|global| CodemodeDeclaredGlobal { name: global.name.clone(), spread: global.spread })
             .collect();
+        options.pending_namespaces = self.start.pending_namespaces.clone();
         options.store = self.start.store.clone();
         options.cancel = Some(self.cancel.clone());
         options.timeout = match remaining {

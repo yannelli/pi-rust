@@ -167,15 +167,18 @@ pub(crate) fn structured_output_error(tool: &ToolRegistration, result: &ToolExec
     Some(format!("Tool {name} returned structuredOutput that does not match its schema: {first}"))
 }
 
-/// A nested call's result, as stored and returned: without `output` and `control`.
+/// A nested call's result, as stored and returned: without `output` and `control`. `structured`: the tool ran and
+/// declares a structured output schema.
 pub(crate) fn nested_result(
     task_id: TaskId,
     result: &ToolExecutionResult,
     duration_ms: Option<u64>,
+    structured: bool,
 ) -> NestedToolExecutionResult {
     NestedToolExecutionResult {
         task_id,
         structured_output: result.structured_output.clone(),
+        structured,
         is_error: result.is_error.unwrap_or(false),
         details: result.details.clone(),
         diagnostics: result.diagnostics.clone().unwrap_or_default(),
@@ -195,6 +198,7 @@ pub(crate) fn fallback_result(task_id: TaskId, name: &str, outcome: Option<&Task
     NestedToolExecutionResult {
         task_id,
         structured_output: None,
+        structured: false,
         is_error: true,
         details: None,
         diagnostics: vec![tool_diagnostic(code, &message)],

@@ -233,6 +233,9 @@ pub struct NestedToolExecutionResult {
         skip_serializing_if = "Option::is_none"
     )]
     pub structured_output: Option<Json>,
+    /// The tool ran and declares `structured_output_schema`: `structured_output` is its value, not its output.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub structured: bool,
     pub is_error: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<Json>,

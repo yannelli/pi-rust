@@ -121,10 +121,32 @@ pub fn wrap_section(
     Wrap::Section { section: key.into(), wrap: Arc::new(wrapper) }
 }
 
+/// A named group of tools for code mode. `description` is one line, shown in the `codemode` prompt section;
+/// `instructions` is the longer how-to that `api()` shows with the namespace's tools. `pending`: its tools may still
+/// arrive (an MCP server connecting). A script may call `<name>__<tool>` before it is registered
+/// ([`ExecuteToolOptions::namespace`](super::ExecuteToolOptions::namespace)): the nested call waits for it, a minute at
+/// most, and runs once it is there; once the namespace is no longer pending (the first declaration of its name
+/// decides), a tool still missing fails as unavailable. The namespace's tools must be named `<name>__<tool>`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ToolNamespace {
+    pub name: String,
+    pub description: String,
+    pub instructions: Option<String>,
+    pub pending: bool,
+}
+
+impl ToolNamespace {
+    pub fn new(name: impl Into<String>, description: impl Into<String>) -> Self {
+        Self { name: name.into(), description: description.into(), ..Self::default() }
+    }
+}
+
 /// Named bundle of code; installed in a registry and selected by conversations by name.
 #[derive(Clone, Default)]
 pub struct Extension {
     pub name: String,
+    /// Code mode namespaces it declares, such as those of MCP servers whose tools are not there yet.
+    pub namespaces: Vec<ToolNamespace>,
     pub tools: Vec<Arc<ToolRegistration>>,
     pub sections: Vec<Arc<PromptSection>>,
     pub hooks: Vec<HookRegistration>,
@@ -143,6 +165,11 @@ impl fmt::Debug for Extension {
 impl Extension {
     pub fn new(name: impl Into<String>) -> Self {
         Self { name: name.into(), ..Self::default() }
+    }
+
+    pub fn namespace(mut self, namespace: ToolNamespace) -> Self {
+        self.namespaces.push(namespace);
+        self
     }
 
     pub fn tool(mut self, tool: impl Into<Arc<ToolRegistration>>) -> Self {

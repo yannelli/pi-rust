@@ -60,6 +60,13 @@ pub struct ExecuteToolOptions {
     pub key: Option<String>,
     /// `Some(false)`: commit no running progress to the nested call's slot.
     pub progress: Option<bool>,
+    /// The call names a tool of this namespace (`<namespace>__<tool>`) that may still arrive, as code mode calls a
+    /// pending namespace's tools. The name resolves among the namespace's tools, the one of that exact name, else the
+    /// only one that differs from it only in case and punctuation; the call runs, and hooks see it, under the tool's
+    /// name. While the namespace is pending ([`ToolNamespace::pending`](crate::harness::ToolNamespace::pending)) and
+    /// the tool is missing, the call parks until a registry change brings it, a minute at most from its first wait;
+    /// then it fails `tool_unavailable`, saying whether the namespace is still connecting or has no such tool.
+    pub namespace: Option<String>,
 }
 
 /// Operations available to one tool invocation; cheap to clone.
@@ -299,6 +306,7 @@ impl ToolExecutionApi {
                 args,
                 &call_key,
                 options.progress,
+                options.namespace,
                 abandon,
                 &admission_context,
             )

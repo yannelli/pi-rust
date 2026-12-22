@@ -34,12 +34,14 @@ impl ModelSlots {
     }
 }
 
-/// Run a nested tool call under key `c<id>`; a model call waits for a slot first.
+/// Run a nested tool call under key `c<id>`; a model call waits for a slot first. `namespace`: the call names a tool of
+/// this pending namespace that the script started without.
 pub(super) async fn call_tool(
     api: &ToolExecutionApi,
     context: &Context,
     call: &CodemodeHostCall,
     model: Option<ModelSlots>,
+    namespace: Option<String>,
 ) -> DurableResult<CallResult> {
     let args = match &call.args {
         None => Map::new(),
@@ -63,7 +65,7 @@ pub(super) async fn call_tool(
         }
         None => None,
     };
-    let options = ExecuteToolOptions { key: Some(format!("c{}", call.id)), ..ExecuteToolOptions::default() };
+    let options = ExecuteToolOptions { key: Some(format!("c{}", call.id)), namespace, ..ExecuteToolOptions::default() };
     let result = api.execute_tool(&call.name, args, context, options).await;
     drop(permit);
     Ok(CallResult::Tool(result?))

@@ -134,8 +134,8 @@ impl Scheduler {
                     || record.status() == TaskStatus::Completing
                     || !waiting_on(&state, &record, true).is_empty()
                     // A sleep returns at the first pass after its time comes, which the timer, `resume()`, or any change
-                    // starts.
-                    || not_due(&record, now);
+                    // starts, or a gate wake.
+                    || state.asleep(&record, now);
                 if busy {
                     state.runnable.remove(&id);
                     continue;
@@ -285,7 +285,7 @@ impl Scheduler {
                 return TaskInspectionState::Waiting { on };
             }
             if let TaskState::Sleeping { until, .. } = record.state
-                && not_due(record, self.core.now())
+                && state.asleep(record, self.core.now())
             {
                 return TaskInspectionState::Sleeping { until };
             }
