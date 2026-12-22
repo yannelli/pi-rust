@@ -6571,7 +6571,10 @@ static void js_c_function_data_finalizer(JSRuntime *rt, JSValueConst val)
 
     if (s) {
         for(i = 0; i < s->data_len; i++) {
-            JS_FreeValueRT(rt, s->data[i]);
+            /* the context frees its modules whatever their reference count,
+               also before the functions that hold them */
+            if (JS_VALUE_GET_TAG(s->data[i]) != JS_TAG_MODULE)
+                JS_FreeValueRT(rt, s->data[i]);
         }
         js_free_rt(rt, s);
     }
