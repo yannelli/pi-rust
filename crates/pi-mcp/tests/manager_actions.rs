@@ -41,6 +41,43 @@ async fn does_not_hold_the_first_prompt_for_codemode_servers_that_are_still_conn
     setup.manager.shutdown().await;
 }
 
+fn pending_names(manager: &McpManager) -> Vec<String> {
+    manager.pending_namespaces().into_iter().map(|pending| pending.namespace.name).collect()
+}
+
+#[tokio::test]
+async fn a_connecting_server_is_a_pending_namespace_until_its_tools_are_registered() {
+    let setup = slow(json!({ "description": "Slow docs" }), Duration::from_millis(30), None);
+    let pending = setup.manager.pending_namespaces();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].namespace.name, "mcp__slow");
+    assert_eq!(pending[0].namespace.aliases, ["slow"]);
+    assert_eq!(pending[0].namespace.description.as_deref(), Some("Slow docs"));
+    assert_eq!(pending[0].ready.wait().await, Ok(()));
+    assert!(setup.manager.tool("mcp__slow__search").is_some());
+    assert!(pending_names(&setup.manager).is_empty());
+    setup.manager.shutdown().await;
+
+    // Servers whose tools are all declared to the model are not pending.
+    let direct = slow(json!({ "exposure": "direct" }), Duration::MAX, None);
+    assert!(pending_names(&direct.manager).is_empty());
+    direct.manager.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_pending_server_that_fails_to_connect_says_why() {
+    let server = entry("docs", json!({ "url": "http://unused.invalid" }));
+    let loaded = LoadedMcpConfig { servers: vec![server], ..LoadedMcpConfig::default() };
+    let setup = setup(Fake::new(FakeOptions::default()), loaded, |options| {
+        options.create_transport = Arc::new(|_, _, _| Err(pi_mcp::McpError::other("spawn failed\nmore")));
+    });
+    let pending = setup.manager.pending_namespaces();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].ready.wait().await, Err("spawn failed".into()));
+    assert!(pending_names(&setup.manager).is_empty());
+    setup.manager.shutdown().await;
+}
+
 #[tokio::test]
 async fn holds_the_first_prompt_for_servers_with_direct_tools() {
     let setup = slow(json!({ "exposure": "direct" }), Duration::from_millis(30), None);
@@ -64,18 +101,18 @@ async fn holds_the_first_prompt_for_servers_with_direct_tools_only_up_to_the_sta
 }
 
 #[tokio::test]
-async fn waits_for_the_servers_a_codemode_script_names() {
+async fn waits_for_the_servers_a_call_reaches() {
     let setup = slow(json!({}), Duration::from_millis(30), None);
     let cancel = CancellationToken::new();
     let named = ToolReach::Words(["tools", "mcp__slow__search"].map(String::from).to_vec());
-    setup.manager.wait_for_tool_call("codemode", Some(&named), &cancel).await;
+    setup.manager.wait_for_tool_call("reach", Some(&named), &cancel).await;
     assert!(setup.manager.tool("mcp__slow__search").is_some());
     setup.manager.shutdown().await;
 
     let never = slow(json!({}), Duration::MAX, None);
     let started = Instant::now();
     let unrelated = ToolReach::Words(["return", "1", "1"].map(String::from).to_vec());
-    never.manager.wait_for_tool_call("codemode", Some(&unrelated), &cancel).await;
+    never.manager.wait_for_tool_call("reach", Some(&unrelated), &cancel).await;
     assert!(started.elapsed() < Duration::from_secs(1));
     // tool_search waits for every server; cancelling stops the wait.
     let stop = CancellationToken::new();

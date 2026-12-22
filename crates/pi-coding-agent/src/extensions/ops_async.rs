@@ -269,6 +269,15 @@ pub(crate) async fn run(runner: Arc<ExtensionRunner>, op: &str, args: Vec<HostVa
                     }
                     Value::Null
                 }
+                "waitPendingNamespace" => {
+                    let name = args.str(1)?;
+                    let pending =
+                        session.pending_namespaces().into_iter().find(|pending| pending.namespace.name == name);
+                    match pending {
+                        Some(pending) => json!(pending.ready.wait().await.err()),
+                        None => Value::Null,
+                    }
+                }
                 "sendUserMessage" => {
                     let epoch = session.abort_epoch();
                     let result = session.send_extension_user_message(args.json(1), &args.json(2), epoch).await;

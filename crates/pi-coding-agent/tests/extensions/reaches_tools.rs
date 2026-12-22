@@ -1,6 +1,6 @@
 //! `reachesTools` on tools extensions register (upstream `ToolDefinition.reachesTools`): the agent
-//! tool carries it, `pi.getAllTools()` reports it, and codemode and MCP treat the tool as reaching
-//! the tools it names.
+//! tool carries it, `pi.getAllTools()` reports it, and MCP treats the tool as reaching the tools it
+//! names. The built-in `codemode` reaches none: its scripts' calls wait for pending namespaces.
 
 use std::time::Duration;
 
@@ -84,8 +84,8 @@ async fn the_tool_listing_reports_reaches_tools_as_upstream_does() {
     assert_eq!(report["reach"], json!(["docs", "search"]));
     assert_eq!(report["plain"], "undefined");
     assert_eq!(report["bash"], "undefined");
-    assert_eq!(report["codemodeAll"], "all");
-    assert_eq!(report["codemode"], json!(["await", "tools__mcp__docs__search"]));
+    assert_eq!(report["codemodeAll"], json!([]));
+    assert_eq!(report["codemode"], json!([]));
     assert_eq!(report["serialized"], false, "a function has no JSON form");
 }
 

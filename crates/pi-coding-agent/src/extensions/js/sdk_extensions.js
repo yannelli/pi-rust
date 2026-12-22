@@ -12,6 +12,7 @@ import { unsupportedError } from "./unsupported.js";
 
 const HOOKS = ["prepareArguments", "reachesTools", "prepareLoadout", "directCallError"];
 const MCP = ["registerMcpServer", "unregisterMcpServer", "getMcpServers", "callMcpTool"];
+const PENDING_NAMESPACES = ["registerPendingNamespace", "getPendingNamespaces"];
 const FILE_ONLY = ["handlers", "shortcuts", "messageRenderers", "entryRenderers", "toolRenderers"];
 const groups = new Map();
 
@@ -154,7 +155,7 @@ async function loadFactories(loader, groupId, builtins) {
 			: { path, source: "inline", scope: "temporary", origin: "top-level" };
 		const extension = createExtension(path, path, source);
 		const load = createExtensionAPI(extension, group.runtime, loader.cwd, loader.eventBus);
-		for (const name of MCP) {
+		for (const name of [...MCP, ...PENDING_NAMESPACES]) {
 			load.api[name] = () => {
 				throw unsupportedError(`extensionFactories pi.${name}`);
 			};

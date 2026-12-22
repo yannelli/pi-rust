@@ -6,6 +6,7 @@
 mod actions;
 mod call;
 mod lazy;
+mod pending;
 mod registered;
 mod registry;
 mod status;
@@ -127,6 +128,8 @@ struct Server {
     cached: bool,
     /// Server instructions from the tool cache, until the server connects.
     cached_instructions: Option<String>,
+    /// The latest declaration of the server's namespace as pending.
+    pending: Option<pending::PendingCell>,
 }
 
 impl Server {
@@ -142,6 +145,7 @@ impl Server {
             registered_config,
             cached: false,
             cached_instructions: None,
+            pending: None,
         }
     }
 
@@ -409,7 +413,8 @@ impl Inner {
     }
 
     /// Connect the server in the background, after `after`, unless it is disabled, replaced, or
-    /// shut down meanwhile. The returned future settles when it connected or failed.
+    /// shut down meanwhile. The returned future settles when it connected or failed. Until then, a
+    /// server with tools not declared to the model is a pending namespace.
     fn start_connection(self: &Arc<Self>, id: u64, after: Option<Ready>) -> Ready {
         let (attempt, session) = {
             let mut state = self.lock();
@@ -438,6 +443,7 @@ impl Inner {
         if let Some(server) = self.lock().server_mut(id) {
             server.ready = Some(ready.clone());
         }
+        self.declare_pending(id, ready.clone());
         ready
     }
 

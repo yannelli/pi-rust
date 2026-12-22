@@ -9,7 +9,7 @@ use futures::future::BoxFuture;
 use pi_ai::ContentBlock;
 use pi_codemode::{
     CodemodeHost, CodemodeModels, CodemodeStoreEntryData, CodemodeToolInfo, CodemodeToolOptions, CodemodeToolOutput,
-    NestedToolOutcome, execute_codemode, read_codemode_store, set_codemode_worker_limit,
+    NestedToolOutcome, PendingNamespace, execute_codemode, read_codemode_store, set_codemode_worker_limit,
 };
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
@@ -26,6 +26,7 @@ pub struct FakeHost {
     calls: AtomicUsize,
     pub entries: Mutex<Vec<Value>>,
     pub models: Option<Box<dyn CodemodeModels>>,
+    pending: Vec<PendingNamespace>,
 }
 
 impl Default for FakeHost {
@@ -38,6 +39,7 @@ impl Default for FakeHost {
             calls: AtomicUsize::new(0),
             entries: Mutex::new(Vec::new()),
             models: None,
+            pending: Vec::new(),
         }
     }
 }
@@ -115,6 +117,11 @@ impl FakeHost {
         self
     }
 
+    pub fn with_pending(mut self, pending: PendingNamespace) -> Self {
+        self.pending.push(pending);
+        self
+    }
+
     pub fn store_entries(&self) -> Vec<Value> {
         self.entries.lock().unwrap().clone()
     }
@@ -124,6 +131,10 @@ impl FakeHost {
 impl CodemodeHost for FakeHost {
     fn tools(&self) -> Vec<CodemodeToolInfo> {
         self.tools.clone()
+    }
+
+    fn pending_namespaces(&self) -> Vec<PendingNamespace> {
+        self.pending.clone()
     }
 
     async fn execute_tool(

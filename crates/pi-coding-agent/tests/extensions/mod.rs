@@ -21,6 +21,7 @@ mod native;
 mod native_contracts;
 mod native_provider;
 mod native_usage;
+mod pending_namespaces;
 mod provider;
 mod provider_compose;
 mod provider_hooks;

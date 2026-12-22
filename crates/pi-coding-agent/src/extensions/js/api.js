@@ -129,6 +129,7 @@ export function createRuntime(onChange) {
 		modelsBound: false,
 		staleMessage: undefined,
 		flagValues: new Map(),
+		pendingNamespaces: new Map(),
 		pendingProviders: [],
 		pendingNativeProviders: [],
 		pendingVirtualModels: [],
@@ -266,6 +267,23 @@ export function createRuntime(onChange) {
 		},
 	};
 	return Object.assign(runtime, nativeRuntime(runtime));
+}
+
+/**
+ * A pending namespace of the session, such as an MCP server that is still connecting. Reading `ready` waits for it,
+ * which connects a `lazy` server, so only a reader that waits starts it.
+ */
+function sessionPendingNamespace(runtime, namespace) {
+	let ready;
+	return {
+		namespace,
+		get ready() {
+			ready ??= callAsync("action.waitPendingNamespace", runtime.target, namespace.name).then((reason) => {
+				if (reason !== null) throw new Error(reason);
+			});
+			return ready;
+		},
+	};
 }
 
 /** Provider config without its functions; Rust calls those back by provider name. */
@@ -453,6 +471,29 @@ export function createExtensionAPI(extension, runtime, cwd, eventBus) {
 				const reachesTools = typeof own === "function" ? own : (input) => runtime.action("action.toolReaches", info.name, input);
 				return { ...info, reachesTools };
 			});
+		},
+		registerPendingNamespace(namespace, ready) {
+			assertActive();
+			const entry = { namespace, ready: ready.then(() => undefined) };
+			runtime.pendingNamespaces.set(namespace.name, entry);
+			const id = call("namespaces.declare", namespace);
+			// A later declaration of the name replaced this entry, so its end leaves the later one.
+			const end = (reason) => {
+				if (runtime.pendingNamespaces.get(namespace.name) === entry) runtime.pendingNamespaces.delete(namespace.name);
+				call("namespaces.settle", id, reason);
+			};
+			entry.ready.then(
+				() => end(null),
+				(error) => end(error instanceof Error ? error.message : String(error)),
+			);
+		},
+		getPendingNamespaces() {
+			assertActive();
+			const own = [...runtime.pendingNamespaces.values()];
+			if (!runtime.bound) return own;
+			// pi-rust: the built-in MCP's connecting servers.
+			const session = runtime.action("action.pendingNamespaces").filter(({ name }) => !runtime.pendingNamespaces.has(name));
+			return [...own, ...session.map((namespace) => sessionPendingNamespace(runtime, namespace))];
 		},
 		getSettings() {
 			assertActive();

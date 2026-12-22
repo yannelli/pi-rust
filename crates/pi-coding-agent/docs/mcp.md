@@ -50,7 +50,8 @@ A lazy server connects in these cases:
   - `MCP server "<name>" failed to connect: <reason>`
   - `MCP server "<name>" did not connect within <n>s.`
   - The sign-in message of an OAuth server.
-- `tool_search`, or a codemode script that calls `api()` or uses `searchTools`, `describeNamespace`, `describeTool`, or `ALL_TOOLS`, or that names the server's namespace. This applies only when the server has no valid tool cache. pi connects these servers first and then runs the tool.
+- `tool_search`, when the server has no valid tool cache. pi connects these servers first and then runs the tool.
+- A codemode script's call of one of its tools by name (`tools.mcp__<server>__<tool>`), or a lookup that names the server, such as `api("<server>")`, when the server has no valid tool cache. Until then, the `codemode` section lists the server as connecting, as it lists a server that is still connecting at startup. The call or lookup connects the server and waits for it, a minute at most. A search across namespaces does not connect it.
 - The first prompt, when the server has `direct` tools and no valid tool cache. A lazy server with a valid cache does not connect for the first prompt.
 - `pi.callMcpTool` and the native method `mcp.callTool`.
 - **Connect** in the `/mcp` server menu, or `/mcp reconnect <server>`.
