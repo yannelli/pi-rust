@@ -2,6 +2,14 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.12.79] - 2026-12-22
+
+### Fixed
+
+- **coding-agent:** run whole bash commands on Windows (upstream 4b9d057f0) ([65e71a3](https://github.com/yannelli/pi-rust/commit/65e71a3e6f43dc6efe2daa95a1a96dba7d7ea458))
+- **js:** run require() of ES modules as Node does ([7e86a9b](https://github.com/yannelli/pi-rust/commit/7e86a9bf839b04d6bce4f6f45e747ced9f7fa22e))
+- **extensions:** fail an extension whose MCP server name clashes with a registered one ([46c17c4](https://github.com/yannelli/pi-rust/commit/46c17c44d7e169ab037aa362f671337496024e01))
+
 ## [0.12.78] - 2026-12-21
 
 ### Changed
