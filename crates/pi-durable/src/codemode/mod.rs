@@ -46,7 +46,7 @@ use crate::harness::{
 
 /// Version of everything in this module that turns stored results into what a script sees: result mapping, globals,
 /// start data. Bump it when that changes, so a call started before an upgrade is not replayed by different code.
-pub const CODEMODE_MODULE_VERSION: u32 = 2;
+pub const CODEMODE_MODULE_VERSION: u32 = 3;
 
 pub const CODEMODE_TOOL_NAME: &str = "codemode";
 
@@ -103,7 +103,8 @@ impl std::fmt::Debug for CodemodeGlobal {
 pub struct CodemodeToolOptions {
     /// Runs the scripts, usually a [`CodemodeSandbox`].
     pub sandbox: Arc<dyn CodemodeSandboxBase>,
-    /// Groups of tools by name prefix, such as MCP servers, for the `codemode` section and tool search.
+    /// Groups of tools by name prefix, such as MCP servers, for the `codemode` section and tool search, before the
+    /// namespaces extensions declare (`Extension::namespaces`).
     pub namespaces: Vec<CodemodeNamespace>,
     /// Estimated tokens the tool declarations in the `codemode` section may use. Default 0: namespaces and names only.
     pub inline_budget: Option<usize>,
@@ -174,7 +175,7 @@ pub fn create_codemode_extension(options: CodemodeToolOptions) -> Extension {
             |tool: &Arc<ToolRegistration>| input.agent.tools.iter().any(|offered| offered.name() == tool.name());
         let (offered, tools): (Vec<_>, Vec<_>) = callable.into_iter().partition(is_offered);
         let budget = budget.unwrap_or(DEFAULT_CODEMODE_INLINE_BUDGET);
-        std::future::ready(Ok(codemode_section(&tools, &namespaces, budget, &offered)))
+        std::future::ready(Ok(codemode_section(&tools, &namespaces, &input.agent.extensions, budget, &offered)))
     };
     let hint = ToolHooks { before_tool: None, after_tool: Some(Arc::new(script_only_hint)) };
     extension.hook(hook(&tool_task(), hint)).section(section("codemode", render, None))

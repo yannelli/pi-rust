@@ -132,6 +132,14 @@ impl Scheduler {
             };
             current = self.phase(invocation, &record, handled).await?;
         }
+        // A tool call parked before it runs under a snapshot the registry has since replaced: woken as the registry
+        // change would have woken it, had the call slept by then.
+        if !lock(&state).snapshot.ptr_eq(&self.core.registry.snapshot()) {
+            let mut scheduler = lock(&self.state);
+            if let Some(record) = scheduler.live.get(&invocation.task_id).cloned() {
+                scheduler.wake_gate(&record);
+            }
+        }
         Ok(())
     }
 

@@ -156,6 +156,8 @@ pub(crate) struct SchedState {
     pub waiters: BTreeMap<TaskId, BTreeSet<TaskId>>,
     /// Sleeping live tasks, due or not: the candidates of `wake_due`.
     pub sleeping: BTreeSet<TaskId>,
+    /// Sleeping tool calls parked before they run that a registry change or open woke before their time.
+    pub gate_wakes: BTreeSet<TaskId>,
     pub fail_fast_checks: BTreeSet<TaskId>,
     /// Live `abandon_on_restart` tasks found at open; the first reservation pass abort-marks them.
     pub abandoned: BTreeSet<TaskId>,
@@ -266,6 +268,8 @@ impl Scheduler {
         let unsubscribe = self.core.registry.subscribe(Arc::new(move || {
             if let Some(scheduler) = weak.upgrade() {
                 scheduler.notify_blocked();
+                // Tool calls parked before they run resolve their tool again under the registry installed now.
+                lock(&scheduler.state).wake_gates();
                 scheduler.kick();
             }
         }));
@@ -304,6 +308,8 @@ impl Scheduler {
                         _ => {}
                     }
                     state.track(None, &record);
+                    // The registry may differ from the one a call parked before it runs under.
+                    state.wake_gate(&record);
                 }
                 Ok(())
             },
@@ -398,7 +404,7 @@ impl Scheduler {
                     {
                         continue;
                     }
-                    TaskState::Sleeping { until, .. } if !record.abort_requested && *until > now => {
+                    TaskState::Sleeping { until, .. } if state.asleep(record, now) => {
                         at = Some(at.map_or(*until, |at| at.min(*until)));
                         continue;
                     }

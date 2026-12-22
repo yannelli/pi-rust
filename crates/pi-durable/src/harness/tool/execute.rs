@@ -5,22 +5,23 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use pi_ai::{ContentBlock, JsonObject};
-use pi_chord::Context;
+use pi_chord::{Context, Json};
 
 use super::api::{CallState, Reported, ToolExecutionApi};
 use super::result::{
     bound_content, harness_error, output_limits, output_value, structured_output_error, tool_diagnostic, truncated,
 };
-use super::settle::{Ending, publish_progress, reject, settle, settle_from_slot, tool_for_limits};
+use super::settle::{Ending, Executed, publish_progress, reject, settle, settle_from_slot, tool_for_limits};
 use super::{
     BeforeToolDecision, ToolHookCall, ToolHooks, ToolTaskCheckpoint, ToolTaskInput, decode_input, is_unoffered,
-    json_equal, prepare, read_call, resolve_tool, validate,
+    json_equal, prepare, read_call, resolve_tool, resolved_call, tools_under, validate,
 };
 use crate::documents::encode;
 use crate::env::ShellOutputWindow;
 use crate::errors::{DurableError, DurableResult};
 use crate::harness::agent::tool_extension;
 use crate::harness::live::{LIVE_DOC, SlotRef, SlotStatus, tool_slot};
+use crate::harness::namespaces::pending_namespaces;
 use crate::harness::output::OutputBuffer;
 use crate::harness::progress::PROGRESS_BYTES_PER_SECOND;
 use crate::harness::scheduler::TaskRuntime;
@@ -36,16 +37,22 @@ fn invalid(message: &str) -> ToolExecutionResult {
 
 pub(super) async fn call(task: TaskRecord, runtime: TaskRuntime, context: Context) -> DurableResult<()> {
     let input = decode_input(&task)?;
-    let call = read_call(&runtime, &input, &context).await?;
+    let made = read_call(&runtime, &input, &context).await?;
     if crate::harness::live::cut_off_too_often(&task, &runtime) {
-        return end_cut_off(&task, &runtime, &input, &call, &context).await;
+        return end_cut_off(&task, &runtime, &input, &made, &context).await;
     }
     let tool =
-        if is_unoffered(&input) { None } else { resolve_tool(&runtime, &input, &call.call.name, &context).await? };
+        if is_unoffered(&input) { None } else { resolve_tool(&runtime, &input, &made.call.name, &context).await? };
     let Some(tool) = tool else {
-        let error = harness_error("tool_unavailable", &format!("Tool {} is not available", call.call.name));
-        return reject(&runtime, &input, &call, None, error, &context).await;
+        return match missing_tool(&runtime, &input, &made.call.name, &context).await? {
+            Missing::Wait { until } => park_at_gate(&runtime, until, &context).await,
+            Missing::Unavailable(message) => {
+                let error = harness_error("tool_unavailable", &message);
+                reject(&runtime, &input, &made, None, error, &context).await
+            }
+        };
     };
+    let call = resolved_call(made, Some(tool.name()), &context);
     let checked = prepare(&tool, &call.call.arguments).and_then(|args| validate(&tool, &call.call, args));
     let mut args = match checked {
         Ok(args) => args,
@@ -89,6 +96,7 @@ pub(super) async fn call(task: TaskRecord, runtime: TaskRuntime, context: Contex
         ToolTaskInput::Model { .. } => false,
     };
     let intent = args.clone();
+    let renamed = renamed(&input, &call);
     let change = move |tx: Tx, _| async move {
         tx.doc(&LIVE_DOC, conversation_id).await?.edit(|live| match tool_slot(live, task_id) {
             Some(SlotRef::Nested(slot)) => {
@@ -99,11 +107,14 @@ pub(super) async fn call(task: TaskRecord, runtime: TaskRuntime, context: Contex
                         .cloned()
                         .unwrap_or_default();
                 }
+                if let Some(tool) = &renamed {
+                    slot.name = tool.clone();
+                }
             }
             Some(mut slot) => slot.set_status(SlotStatus::Running),
             None => {}
         })?;
-        let checkpoint = ToolTaskCheckpoint::Execute { arguments: intent, replay };
+        let checkpoint = ToolTaskCheckpoint::Execute { arguments: intent, replay, tool: renamed };
         Ok(Some(TaskState::Running { checkpoint: encode(&checkpoint)? }))
     };
     runtime.commit(change, &context).await?;
@@ -114,10 +125,10 @@ pub(super) async fn call(task: TaskRecord, runtime: TaskRuntime, context: Contex
 pub(super) async fn execute(task: TaskRecord, runtime: TaskRuntime, context: Context) -> DurableResult<()> {
     let input = decode_input(&task)?;
     let checkpoint = task.state.checkpoint().cloned().unwrap_or(pi_chord::Json::Null);
-    let ToolTaskCheckpoint::Execute { arguments, replay } = checkpoint.deserialize_into()? else {
+    let ToolTaskCheckpoint::Execute { arguments, replay, tool: resolved } = checkpoint.deserialize_into()? else {
         return Err(DurableError::error("Tool checkpoint is not in phase execute"));
     };
-    let call = read_call(&runtime, &input, &context).await?;
+    let call = resolved_call(read_call(&runtime, &input, &context).await?, resolved.as_deref(), &context);
     // Also before an interruption result: its `after_tool` hooks may be what cut the task off.
     if crate::harness::live::cut_off_too_often(&task, &runtime) {
         return end_cut_off(&task, &runtime, &input, &call, &context).await;
@@ -168,7 +179,8 @@ async fn end_cut_off(
 
 pub(super) async fn abort(task: TaskRecord, runtime: TaskRuntime, context: Context) -> DurableResult<()> {
     let input = decode_input(&task)?;
-    let call = read_call(&runtime, &input, &context).await?;
+    let resolved = task.state.checkpoint().and_then(|c| c.get("tool")).and_then(|tool| tool.as_str());
+    let call = resolved_call(read_call(&runtime, &input, &context).await?, resolved, &context);
     let name = &call.call.name;
     let executing = task.state.checkpoint().and_then(|c| c.get("phase")).and_then(|p| p.as_str()) == Some("execute");
     // An unoffered call could not run in any case, and its result says so.
@@ -188,6 +200,76 @@ pub(super) async fn abort(task: TaskRecord, runtime: TaskRuntime, context: Conte
     let tool = if last_attempt { None } else { Some(tool_for_limits(&runtime, &input, name, &context).await) };
     let hooks = tool.as_ref().map(Option::as_deref);
     settle_from_slot(&runtime, &input, &call, hooks, Ending::Aborted, (code, &message), &context).await
+}
+
+/// Why a call's tool did not resolve, or until when the call waits for it.
+enum Missing {
+    Wait { until: f64 },
+    Unavailable(String),
+}
+
+/// How long a nested call waits for a pending namespace's tool.
+const PENDING_TOOL_WAIT_MS: f64 = 60_000.0;
+
+/// The memo of when a nested call stops waiting for its tool.
+const PENDING_UNTIL: &str = "pi.tool.pendingUntil";
+
+/// Tools a missing tool's message lists of its namespace.
+const MISSING_TOOL_LIST: usize = 10;
+
+/// Why a call's tool did not resolve, or until when the call waits for it: a call naming a tool of a pending namespace
+/// (`ToolNamespace::pending`: its tools may still arrive) waits a minute at most from its first wait, waking at every
+/// registry change to resolve again. The message tells a namespace still connecting from one without such a tool.
+async fn missing_tool(
+    runtime: &TaskRuntime,
+    input: &ToolTaskInput,
+    name: &str,
+    context: &Context,
+) -> DurableResult<Missing> {
+    let unavailable = format!("Tool {name} is not available");
+    let ToolTaskInput::Nested { namespace: Some(namespace), .. } = input else {
+        return Ok(Missing::Unavailable(unavailable));
+    };
+    let agent = runtime.agent(context).await?;
+    if pending_namespaces(&agent.extensions).contains(namespace) {
+        let candidate = Json::from(runtime.now() + PENDING_TOOL_WAIT_MS);
+        let until = runtime.memo_or(PENDING_UNTIL, candidate, context).await?.as_f64().unwrap_or_default();
+        if runtime.now() < until {
+            return Ok(Missing::Wait { until });
+        }
+        return Ok(Missing::Unavailable(format!("{unavailable}: {namespace} is still connecting after a minute")));
+    }
+    let tools: Vec<String> =
+        tools_under(&agent.callable, namespace).iter().map(|tool| tool.name().to_owned()).collect();
+    if tools.is_empty() {
+        return Ok(Missing::Unavailable(format!("{unavailable}: {namespace} has no tools")));
+    }
+    let listed = tools[..tools.len().min(MISSING_TOOL_LIST)].join(", ");
+    let more = if tools.len() > MISSING_TOOL_LIST { ", ..." } else { "" };
+    Ok(Missing::Unavailable(format!("{unavailable}: {namespace} has no such tool. Its tools: {listed}{more}")))
+}
+
+/// Park the call before it runs: the task sleeps at `call` until `until`, its slot `sleeping`, and every wake runs the
+/// whole phase again.
+async fn park_at_gate(runtime: &TaskRuntime, until: f64, context: &Context) -> DurableResult<()> {
+    let (conversation_id, task_id) = (runtime.conversation_id(), runtime.task_id());
+    let change = move |tx: Tx, _| async move {
+        tx.doc(&LIVE_DOC, conversation_id).await?.edit(|live| {
+            if let Some(mut slot) = tool_slot(live, task_id) {
+                slot.set_status(SlotStatus::Sleeping);
+            }
+        })?;
+        Ok(Some(TaskState::Sleeping { checkpoint: encode(&ToolTaskCheckpoint::Call)?, until }))
+    };
+    runtime.commit(change, context).await
+}
+
+/// A checkpoint's `tool`: the name the call runs under, when it is not the one the call was made with.
+fn renamed(input: &ToolTaskInput, call: &ToolHookCall) -> Option<String> {
+    match input {
+        ToolTaskInput::Nested { call: made, .. } if made.name != call.call.name => Some(call.call.name.clone()),
+        _ => None,
+    }
 }
 
 /// Execute with the resolved implementation, then settle its result.
@@ -266,7 +348,8 @@ async fn run(
     let pending = progress.stop().await;
     let settled = async {
         let result = final_result(runtime, input, call, &tool, result, &state, context).await?;
-        settle(runtime, input, call, ending, result, context, duration_ms).await
+        let executed = Executed { duration_ms, structured: tool.structured_output_schema.is_some() };
+        settle(runtime, input, call, ending, result, context, Some(executed)).await
     }
     .await;
     for waiter in pending {

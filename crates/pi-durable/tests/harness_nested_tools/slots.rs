@@ -370,7 +370,7 @@ async fn migrates_a_pending_version_1_task_and_runs_it_as_a_model_issued_call() 
     assert_eq!(harness.get_task(id, &ctx()).await.unwrap().unwrap().version, 1);
     harness.resume().unwrap();
     let settled = harness.wait_for_task(id, &ctx()).await.unwrap();
-    assert_eq!(settled.version, 3);
+    assert_eq!(settled.version, 5);
     assert_eq!((settled.input["kind"].to_serde(), settled.input["callId"].to_serde()), (json!("model"), json!("c1")));
     let outcome = serde_json::to_value(settled.state.outcome()).unwrap();
     assert_eq!((outcome["status"].clone(), outcome["result"]["kind"].clone()), (json!("completed"), json!("model")));
@@ -391,7 +391,7 @@ async fn migrates_a_version_1_task_interrupted_after_intent_and_settles_it_inter
     let (harness, root) = open_chat(Arc::new(open_sqlite_storage(&path).await.unwrap()), &setup).await;
     harness.resume().unwrap();
     let settled = harness.wait_for_task(id, &ctx()).await.unwrap();
-    assert_eq!(settled.version, 3);
+    assert_eq!(settled.version, 5);
     let outcome = serde_json::to_value(settled.state.outcome()).unwrap();
     assert_eq!((outcome["status"].clone(), outcome["result"]["kind"].clone()), (json!("failed"), json!("model")));
     assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 0);
@@ -402,7 +402,7 @@ async fn migrates_a_version_1_task_interrupted_after_intent_and_settles_it_inter
 }
 
 #[tokio::test]
-async fn reserves_a_stored_version_2_task_under_version_3_and_runs_it_as_a_model_issued_call() {
+async fn reserves_a_stored_version_2_task_under_version_5_and_runs_it_as_a_model_issued_call() {
     let directory = tempfile::tempdir().unwrap();
     let setup = chat_setup(Default::default());
     let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -412,7 +412,7 @@ async fn reserves_a_stored_version_2_task_under_version_3_and_runs_it_as_a_model
     assert_eq!(harness.get_task(id, &ctx()).await.unwrap().unwrap().version, 2);
     harness.resume().unwrap();
     let settled = harness.wait_for_task(id, &ctx()).await.unwrap();
-    assert_eq!(settled.version, 3);
+    assert_eq!(settled.version, 5);
     let input = settled.input.to_serde();
     assert!(input["assistant"].is_u64(), "{input}");
     assert_eq!(input, json!({ "kind": "model", "assistant": input["assistant"], "callId": "c1" }));

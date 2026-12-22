@@ -53,7 +53,7 @@ fn keeps_the_tool_description_the_same_for_every_conversation() {
 fn lists_each_namespace_in_one_line_then_the_names_of_the_other_tools() {
     let tools = [described("read", "Read a file."), described("mcp__github__list_issues", "List issues.")];
     assert_eq!(
-        codemode_section(&tools, &[github()], 0, &[]).unwrap(),
+        codemode_section(&tools, &[github()], &[], 0, &[]).unwrap(),
         "Tools scripts can call: read\nNamespaces of tools scripts can call; a namespace is not a tool, api(\"<namespace>\") shows its tools:\n- mcp__github: GitHub MCP server"
     );
 }
@@ -61,7 +61,7 @@ fn lists_each_namespace_in_one_line_then_the_names_of_the_other_tools() {
 #[test]
 fn with_a_budget_lists_ungrouped_tools_first_then_each_namespace_line_then_its_declarations() {
     let tools = [described("read", "Read a file."), described("mcp__github__list_issues", "List issues.")];
-    let section = codemode_section(&tools, &[github()], 3000, &[]).unwrap();
+    let section = codemode_section(&tools, &[github()], &[], 3000, &[]).unwrap();
     assert!(section.contains("### `read`\nRead a file."), "{section}");
     assert!(section.contains("read(args: {"), "{section}");
     assert!(section.contains("- mcp__github: GitHub MCP server"), "{section}");
@@ -78,22 +78,22 @@ fn with_a_budget_lists_ungrouped_tools_first_then_each_namespace_line_then_its_d
 fn starts_with_what_offered_tools_resolve_to_in_scripts() {
     let read = described("read", "Read a file.");
     assert_eq!(
-        codemode_section(&[], &[], 0, &[read.clone(), bash()]).as_deref(),
+        codemode_section(&[], &[], &[], 0, &[read.clone(), bash()]).as_deref(),
         Some(
             "In scripts, the tools you are offered resolve to text, except: `tools.bash()` to `{ output, exitCode }`."
         )
     );
-    assert_eq!(codemode_section(&[], &[], 0, &[read]), None);
+    assert_eq!(codemode_section(&[], &[], &[], 0, &[read]), None);
 }
 
 #[test]
 fn lists_a_namespace_without_tools_and_keeps_the_section_when_its_tools_appear() {
     let read = described("read", "Read a file.");
-    let before = codemode_section(std::slice::from_ref(&read), &[github()], 0, &[]).unwrap();
+    let before = codemode_section(std::slice::from_ref(&read), &[github()], &[], 0, &[]).unwrap();
     assert!(before.contains("- mcp__github: GitHub MCP server"));
     // The server connected: its tools are deferred, so the caller leaves them out.
-    assert_eq!(codemode_section(&[read], &[github()], 0, &[]).unwrap(), before);
-    assert_eq!(codemode_section(&[], &[], 3000, &[]), None);
+    assert_eq!(codemode_section(&[read], &[github()], &[], 0, &[]).unwrap(), before);
+    assert_eq!(codemode_section(&[], &[], &[], 3000, &[]), None);
 }
 
 #[test]
@@ -102,7 +102,7 @@ fn lists_what_fits_the_budget_every_namespace_before_any_is_complete() {
         (0..30).map(|index| described(&format!("mcp__github__tool{index}"), &"x".repeat(200))).collect();
     let mut tools = vec![described("read", "Read a file.")];
     tools.extend(github_tools.iter().cloned());
-    let section = codemode_section(&tools, &[github()], 400, &[]).unwrap();
+    let section = codemode_section(&tools, &[github()], &[], 400, &[]).unwrap();
     assert!(section.contains("### `read`"), "{section}");
     assert!(section.contains("- mcp__github: GitHub MCP server"), "{section}");
     assert!(!section.contains("tool29"), "{section}");
@@ -110,9 +110,24 @@ fn lists_what_fits_the_budget_every_namespace_before_any_is_complete() {
 }
 
 #[test]
+fn lists_a_pending_namespace_an_extension_declares_as_connecting_until_its_tools_are_there() {
+    let docs = ToolNamespace { pending: true, ..ToolNamespace::new("docs", "Docs") };
+    let extensions = [Arc::new(Extension::new("docs").namespace(docs))];
+    let read = described("read", "Read a file.");
+    let head = "Tools scripts can call: read\nNamespaces of tools scripts can call; a namespace is not a tool, api(\"<namespace>\") shows its tools:";
+    assert_eq!(
+        codemode_section(std::slice::from_ref(&read), &[], &extensions, 0, &[]).unwrap(),
+        format!("{head}\n- docs (connecting: its tools are not listed yet; a call to one by name waits for it): Docs")
+    );
+    // Its tools are named `<namespace>__<tool>`, so they are listed under it.
+    let tools = [read, described("docs__search", "Search the docs.")];
+    assert_eq!(codemode_section(&tools, &[], &extensions, 0, &[]).unwrap(), format!("{head}\n- docs: Docs"));
+}
+
+#[test]
 fn uses_the_longest_matching_namespace_prefix() {
     let namespaces = [CodemodeNamespace::new("git", "mcp__git"), github()];
-    let section = codemode_section(&[described("mcp__github__x", "x")], &namespaces, 3000, &[]).unwrap();
+    let section = codemode_section(&[described("mcp__github__x", "x")], &namespaces, &[], 3000, &[]).unwrap();
     assert!(section.contains("- mcp__github: GitHub MCP server\n\n### `mcp__github__x`"), "{section}");
 }
 

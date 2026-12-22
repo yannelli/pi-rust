@@ -3,7 +3,7 @@
 use std::mem::take;
 
 use pi_chord::Json;
-use pi_codemode::{CodemodeCallTarget, CodemodeHostCall, CodemodeOutcome};
+use pi_codemode::{CodemodeCallTarget, CodemodeHostCall, CodemodeOutcome, pending_namespace_of};
 
 use super::call::{CallResult, CodemodeCall, Done, Event, Finished, clock};
 use super::calls::{GlobalCall, ModelSlots, call_global, call_tool, first_other, record};
@@ -52,8 +52,8 @@ impl CodemodeCall {
                 if call.name == GENERATE_IMAGES_TOOL {
                     self.generated_images += count_images(result.structured_output.as_ref());
                 }
-                let tool = self.start.tools.iter().find(|tool| tool.name == call.name);
-                let outcome = outcome_of(&call.name, tool.is_some_and(|tool| tool.structured), &result);
+                // From the result: a pending namespace's tool was not declared when the script started.
+                let outcome = outcome_of(&call.name, result.structured, &result);
                 let error = match &outcome {
                     CodemodeOutcome::Err { message, .. } => message.clone(),
                     CodemodeOutcome::Ok(_) => error_diagnostics(&result),
@@ -180,10 +180,19 @@ impl CodemodeCall {
     /// Reattach a journaled tool call to its nested call; its result is delivered in journal order.
     fn replay_tool(&mut self, call: CodemodeHostCall) {
         let (api, context, slots) = (self.api.clone(), self.context.clone(), self.model_slots(&call));
+        let namespace = self.pending_namespace(&call);
         self.calls.push(Box::pin(async move {
-            let result = call_tool(&api, &context, &call, slots).await;
+            let result = call_tool(&api, &context, &call, slots, namespace).await;
             Done::Replayed(call, result)
         }));
+    }
+
+    /// The pending namespace of a tool the script started without, which may still arrive.
+    fn pending_namespace(&self, call: &CodemodeHostCall) -> Option<String> {
+        if self.start.tools.iter().any(|tool| tool.name == call.name) {
+            return None;
+        }
+        pending_namespace_of(&call.name, &self.start.pending_namespaces).map(str::to_owned)
     }
 
     /// A model call's slots; `None` for other calls.
@@ -333,13 +342,13 @@ impl CodemodeCall {
             return;
         }
         let (api, context) = (self.api.clone(), self.context.clone());
-        let (slots, global) = match call.target {
-            CodemodeCallTarget::Tool => (self.model_slots(&call), None),
-            CodemodeCallTarget::Global => (None, Some(self.global_call(&call))),
+        let (slots, global, namespace) = match call.target {
+            CodemodeCallTarget::Tool => (self.model_slots(&call), None, self.pending_namespace(&call)),
+            CodemodeCallTarget::Global => (None, Some(self.global_call(&call)), None),
         };
         self.calls.push(Box::pin(async move {
             let result = match global {
-                None => call_tool(&api, &context, &call, slots).await,
+                None => call_tool(&api, &context, &call, slots, namespace).await,
                 Some(global) => call_global(&api, &context, &call, global).await,
             };
             Done::Launched(call, result)

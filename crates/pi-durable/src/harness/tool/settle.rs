@@ -39,6 +39,13 @@ pub(crate) enum Ending {
     Failed { message: String, reason: Option<String> },
 }
 
+/// What a tool that ran reports to `settle`: how long this attempt took, and whether the tool declares a structured
+/// output schema.
+pub(crate) struct Executed {
+    pub duration_ms: Option<u64>,
+    pub structured: bool,
+}
+
 /// Settle a result the Harness decided in the `call` phase, without running the tool: the tool did not resolve, the
 /// arguments are invalid, or `before_tool` blocked the call. `after_tool` applies as to an executed call's result.
 pub(crate) async fn reject(
@@ -130,7 +137,7 @@ async fn after_harness_result(
 }
 
 /// Commit the tool's terminal state and mark its slot done. Nested calls this call left running are aborted
-/// first. `control` applies only when the task completes.
+/// first. `control` applies only when the task completes. `executed`: the tool ran.
 pub(crate) async fn settle(
     runtime: &TaskRuntime,
     input: &ToolTaskInput,
@@ -138,8 +145,10 @@ pub(crate) async fn settle(
     ending: Ending,
     result: ToolExecutionResult,
     context: &Context,
-    duration_ms: Option<u64>,
+    executed: Option<Executed>,
 ) -> DurableResult<()> {
+    let duration_ms = executed.as_ref().and_then(|executed| executed.duration_ms);
+    let structured = executed.is_some_and(|executed| executed.structured);
     let task_id = runtime.task_id();
     // Every live nested call the task owns, also those an earlier attempt made and this one never called again.
     let name = tool_task().name.clone();
@@ -161,7 +170,7 @@ pub(crate) async fn settle(
         let mut live = draft.get()?;
         let settled = match &input {
             ToolTaskInput::Nested { parent, key, .. } => {
-                let nested = nested_result(task_id, &result, duration_ms);
+                let nested = nested_result(task_id, &result, duration_ms, structured);
                 if let Some(usage) = &nested.usage {
                     record_usage(&tx, conversation_id, UsageBucket::Tools, &call.name, usage).await?;
                 }
@@ -221,6 +230,7 @@ pub(crate) async fn start_nested_call(
     args: JsonObject,
     key: &str,
     progress: Option<bool>,
+    namespace: Option<String>,
     abandon_on_restart: bool,
     context: &Context,
 ) -> DurableResult<TaskId> {
@@ -266,7 +276,8 @@ pub(crate) async fn start_nested_call(
             summary: None,
         };
         let progress = progress.filter(|progress| !progress);
-        let input = ToolTaskInput::Nested { parent: owner, parent_call_id, key: key.clone(), call, progress };
+        let input =
+            ToolTaskInput::Nested { parent: owner, parent_call_id, key: key.clone(), call, progress, namespace };
         let options = TaskOptions {
             ownership: TaskOwnership::Task(owner),
             conversation_id: None,

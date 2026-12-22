@@ -21,6 +21,8 @@ use crate::types::{CommitOptions, SubmissionSettlement, TaskOutcome, TaskRecord}
 pub enum SlotStatus {
     Pending,
     Running,
+    /// Parked before it runs, waiting for its tool.
+    Sleeping,
     Done,
 }
 

@@ -3,6 +3,7 @@
 
 use pi_ai::ToolResultMessage;
 use pi_durable::env::SharedEnv;
+use pi_durable::harness::tool::{ToolHookCall, ToolHooks, tool_task};
 
 use super::env::{HookedEnv, local_env};
 use super::*;
@@ -259,6 +260,112 @@ async fn calls_a_deferred_tool_the_model_is_not_offered_and_finds_it_in_all_tool
     let code = r#"return [await tools.later({}), ALL_TOOLS.some((tool) => tool.name === "later")];"#;
     let (text, _) = run_script(code, chat).await;
     assert!(text.contains(r#"["later ran",true]"#), "{text}");
+}
+
+/// Wait until the nested call to `name` sleeps, waiting for its tool.
+async fn parked(harness: &Harness, name: &str) {
+    eventually(|| async move {
+        let inspection = harness.inspect(&ctx()).await.unwrap();
+        inspection.tasks.iter().any(|task| {
+            let input = &task.record.input;
+            matches!(task.state, TaskInspectionState::Sleeping { .. })
+                && input["kind"] == Json::from("nested")
+                && input["call"]["name"] == Json::from(name)
+        })
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn waits_for_a_pending_namespace_s_tool_runs_it_once_installed_and_fails_one_the_namespace_never_brings() {
+    let chat = codemode_chat(vec![]);
+    chat.holds.block.store(false, Ordering::SeqCst);
+    let docs = ToolNamespace { pending: true, ..ToolNamespace::new("docs", "Docs") };
+    chat.setup.registry.install(Extension::new("docs").namespace(docs.clone())).unwrap();
+    // Spelled differently: the call names the namespace and the rest as written, which resolves once installed.
+    let code = r#"return [await tools.Docs.Search({ text: "a" }), await tools.docs__missing({}).catch((error) => error.message)];"#;
+    chat.setup.faux.set_responses([script(code), done()]);
+    // Hooks see the call under the tool's name, not as the script spelled it.
+    let hooked = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = hooked.clone();
+    let hooks = ToolHooks {
+        before_tool: Some(Arc::new(move |call: ToolHookCall, _, _| {
+            if call.parent.is_some() {
+                seen.lock().unwrap().push(call.call.name);
+            }
+            Box::pin(async { Ok(None) })
+        })),
+        after_tool: None,
+    };
+    chat.setup.registry.install(Extension::new("hooks").hook(hook(&tool_task(), hooks))).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let (harness, root) = open(&sqlite_path(&directory), &chat.setup).await;
+    harness.resume().unwrap();
+    let id = submit(&root, "go").await;
+    parked(&harness, "docs__Search").await;
+    let search = tool("docs__search", |args, _, _| async move {
+        Ok(ToolExecutionResult::text(format!("found {}", arg(&args, "text"))))
+    });
+    chat.setup.registry.install(Extension::new("docs").namespace(docs.clone()).tool(search.clone())).unwrap();
+    parked(&harness, "docs__missing").await;
+    let connected = ToolNamespace { pending: false, ..docs };
+    chat.setup.registry.install(Extension::new("docs").namespace(connected).tool(search)).unwrap();
+    assert_eq!(wait(&harness, id).await, SubmissionStatus::Done);
+    let text = r#"["found a","Tool docs__missing is not available: docs has no such tool. Its tools: docs__search"]"#;
+    assert_eq!(result_text(&root).await, (text.into(), false));
+    assert_eq!(*hooked.lock().unwrap(), ["docs__search"]);
+    harness.close(&ctx()).await.unwrap();
+}
+
+#[tokio::test]
+async fn runs_a_call_parked_for_its_tool_once_a_restart_brings_the_tool() {
+    let chat = codemode_chat(vec![]);
+    chat.holds.block.store(false, Ordering::SeqCst);
+    let docs = ToolNamespace { pending: true, ..ToolNamespace::new("docs", "Docs") };
+    chat.setup.registry.install(Extension::new("docs").namespace(docs.clone())).unwrap();
+    chat.setup.faux.set_responses([script(r#"return await tools.docs.search({ text: "a" });"#), done()]);
+    let directory = tempfile::tempdir().unwrap();
+    let path = sqlite_path(&directory);
+    let (harness, root) = open(&path, &chat.setup).await;
+    harness.resume().unwrap();
+    let id = submit(&root, "go").await;
+    parked(&harness, "docs__search").await;
+    harness.close(&ctx()).await.unwrap();
+    // The tool arrives while no Harness runs: the open wakes the parked call, which resolves it then, not a minute later.
+    let search = tool("docs__search", |args, _, _| async move {
+        Ok(ToolExecutionResult::text(format!("found {}", arg(&args, "text"))))
+    });
+    chat.setup.registry.install(Extension::new("docs").namespace(docs).tool(search)).unwrap();
+    let (harness, root) = open(&path, &chat.setup).await;
+    harness.resume().unwrap();
+    let status = tokio::time::timeout(Duration::from_secs(10), wait(&harness, id)).await;
+    assert_eq!(status.expect("the parked call ran after the open"), SubmissionStatus::Done);
+    assert_eq!(result_text(&root).await, ("found a".into(), false));
+    harness.close(&ctx()).await.unwrap();
+}
+
+#[tokio::test]
+async fn fails_a_call_to_a_namespace_still_connecting_after_a_minute_saying_so() {
+    let chat = codemode_chat(vec![]);
+    chat.holds.block.store(false, Ordering::SeqCst);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as f64;
+    *chat.setup.now.lock().unwrap() = Some(now);
+    let blender = ToolNamespace { pending: true, ..ToolNamespace::new("blender", "Blender") };
+    chat.setup.registry.install(Extension::new("blender").namespace(blender)).unwrap();
+    let code = "return await tools.blender.render({}).catch((error) => error.message);";
+    chat.setup.faux.set_responses([script(code), done()]);
+    let directory = tempfile::tempdir().unwrap();
+    let (harness, root) = open(&sqlite_path(&directory), &chat.setup).await;
+    harness.resume().unwrap();
+    let id = submit(&root, "go").await;
+    parked(&harness, "blender__render").await;
+    *chat.setup.now.lock().unwrap() = Some(now + 61_000.0);
+    // Any registry change wakes the parked call to look again.
+    chat.setup.registry.install(Extension::new("other")).unwrap();
+    assert_eq!(wait(&harness, id).await, SubmissionStatus::Done);
+    let text = "Tool blender__render is not available: blender is still connecting after a minute";
+    assert_eq!(result_text(&root).await, (text.into(), false));
+    harness.close(&ctx()).await.unwrap();
 }
 
 #[tokio::test]

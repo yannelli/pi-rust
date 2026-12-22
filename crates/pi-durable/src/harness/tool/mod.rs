@@ -12,6 +12,7 @@ use std::sync::{Arc, LazyLock};
 use futures::future::BoxFuture;
 use pi_ai::{JsonObject, ToolCall};
 use pi_chord::{Context, Json};
+use pi_codemode::find_tool_named;
 use pi_telemetry::SpanAttributes;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -27,7 +28,7 @@ use crate::documents::{DocFamilySpec, DocFamilyToken, TaskScope, define_doc_fami
 use crate::entries::ASSISTANT_ENTRY;
 use crate::errors::{DurableError, DurableResult};
 use crate::ids::{EntryId, TaskId};
-use crate::types::TaskRecord;
+use crate::types::{TaskRecord, TaskState};
 
 /// A tool call stored with its content `type`, as upstream keeps it.
 mod tool_call_block {
@@ -67,15 +68,26 @@ pub enum ToolTaskInput {
         /// `false`: commit no running output, details, or diagnostics to the slot.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         progress: Option<bool>,
+        /// The call names a tool of this namespace that may still arrive (`ExecuteToolOptions::namespace`): it resolves
+        /// among the namespace's tools by `find_tool_named`, and waits while the namespace is pending.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        namespace: Option<String>,
     },
 }
 
-/// Checkpoint of a tool task: before intent, or the recorded intent of an execution.
+/// Checkpoint of a tool task: before intent, or the recorded intent of an execution. `tool`: the tool the call resolved
+/// to, when it is not the name the call was made with (a namespace's tool the call spelled otherwise), so later phases
+/// run that tool.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "camelCase")]
 pub enum ToolTaskCheckpoint {
     Call,
-    Execute { arguments: JsonObject, replay: ToolReplay },
+    Execute {
+        arguments: JsonObject,
+        replay: ToolReplay,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<String>,
+    },
 }
 
 /// Result of a tool task: a model-issued call's entry, or a nested call's receipt.
@@ -142,9 +154,11 @@ pub static NESTED_CALL_DOC: LazyLock<DocFamilyToken<NestedCallState, (), TaskSco
 });
 
 static TOOL_TASK: LazyLock<Task> = LazyLock::new(|| {
-    let definition = TaskDefinition::new("pi.tool", 3, |_| encode(&ToolTaskCheckpoint::Call))
+    let definition = TaskDefinition::new("pi.tool", 5, |_| encode(&ToolTaskCheckpoint::Call))
         .migrate(|input, checkpoint, from_version| {
-            // Version 1 had only model-issued calls, without `kind`; version 3 added `unoffered`, absent in version 2.
+            // Version 1 had only model-issued calls, without `kind`; version 3 added `unoffered`, absent in version 2;
+            // version 5 added the nested input's `namespace` and the checkpoints' `tool`, absent in older ones. Upstream's
+            // version 4 added tools that park, which this port does not have: its `parked` phase does not run here.
             let mut input = input.clone();
             if from_version == 1
                 && let Some(map) = input.as_object_mut()
@@ -173,7 +187,16 @@ pub(crate) fn is_unoffered(input: &ToolTaskInput) -> bool {
     matches!(input, ToolTaskInput::Model { unoffered: Some(true), .. })
 }
 
-/// The called tool: among the tools offered to the model for a model-issued call, else among those tools call.
+/// Whether a sleeping task is a tool call parked before it runs (phase `call`): a registry change, and every open, wake
+/// it, so it resolves its tool again.
+pub(crate) fn gated_call(record: &TaskRecord) -> bool {
+    let TaskState::Sleeping { checkpoint, .. } = &record.state else { return false };
+    record.kind == TOOL_TASK.name && checkpoint.get("phase").and_then(Json::as_str) == Some("call")
+}
+
+/// The called tool: among the tools offered to the model for a model-issued call, else among those tools call, by its
+/// exact name; for a call naming a namespace's tool that may still arrive (the input's `namespace`), among that
+/// namespace's tools by `find_tool_named`, as code mode matches the members scripts write.
 pub(crate) async fn resolve_tool(
     runtime: &TaskRuntime,
     input: &ToolTaskInput,
@@ -181,8 +204,31 @@ pub(crate) async fn resolve_tool(
     context: &Context,
 ) -> DurableResult<Option<Arc<ToolRegistration>>> {
     let agent = runtime.agent(context).await?;
-    let tools = if matches!(input, ToolTaskInput::Model { .. }) { agent.tools } else { agent.callable };
-    Ok(tools.into_iter().find(|tool| tool.name() == name))
+    let found = match input {
+        ToolTaskInput::Model { .. } => agent.tools.into_iter().find(|tool| tool.name() == name),
+        ToolTaskInput::Nested { namespace: None, .. } => agent.callable.into_iter().find(|tool| tool.name() == name),
+        ToolTaskInput::Nested { namespace: Some(namespace), .. } => {
+            find_tool_named(&tools_under(&agent.callable, namespace), name, |tool| tool.name()).cloned()
+        }
+    };
+    Ok(found)
+}
+
+/// The tools named `<namespace>__<tool>`.
+pub(crate) fn tools_under(tools: &[Arc<ToolRegistration>], namespace: &str) -> Vec<Arc<ToolRegistration>> {
+    let prefix = format!("{namespace}__");
+    tools.iter().filter(|tool| tool.name().starts_with(&prefix)).cloned().collect()
+}
+
+/// The call as it runs: named after the tool it resolved to, when that is not the name it was made with.
+pub(crate) fn resolved_call(call: ToolHookCall, tool: Option<&str>, context: &Context) -> ToolHookCall {
+    match tool {
+        Some(tool) if tool != call.call.name => {
+            context.telemetry().set_attributes(SpanAttributes::new().with("tool.name", tool));
+            ToolHookCall { call: ToolCall { name: tool.to_owned(), ..call.call }, ..call }
+        }
+        _ => call,
+    }
 }
 
 /// The call: from the input for a nested call, else from the assistant entry.
