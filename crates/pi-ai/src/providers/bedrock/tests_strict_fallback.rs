@@ -107,17 +107,99 @@ async fn retries_a_strict_tool_limit_rejection_with_preferred_tools_non_strict_a
 #[tokio::test]
 async fn retries_each_known_strict_tool_limit() {
     let limits = [
-        "The compiled grammar is too large, which would cause performance issues.",
-        "Too many strict tools (32). The maximum number of strict tools supported is 20.",
-        UNION_LIMIT,
+        ("The compiled grammar is too large, which would cause performance issues.", "strict_tool_limits_exceeded"),
+        (
+            "Too many strict tools (32). The maximum number of strict tools supported is 20.",
+            "strict_tool_limits_exceeded",
+        ),
+        (UNION_LIMIT, "strict_tool_limits_exceeded"),
+        (
+            "tools.create_ticket.input_schema: property 'x-order' at '#/properties/title' is not supported, because it is not a JSON Schema keyword. Remove it.",
+            "strict_tool_schema_unsupported",
+        ),
     ];
-    for limit in limits {
+    for (limit, reason) in limits {
         let reply =
             move |attempt: usize| if attempt == 1 { rejection("ValidationException", limit) } else { success() };
         let (bodies, _, message) = run(reply, vec![tool("preferred", Some("prefer"))], options()).await;
         assert_eq!((message.stop_reason, bodies.len()), (StopReason::Stop, 2), "{limit}");
         assert_eq!(message.diagnostics[0]["error"]["message"], limit);
+        assert_eq!(message.diagnostics[0]["details"], json!({ "reason": reason }));
     }
+}
+
+/// A server whose first reply rejects the strict tools and whose later replies succeed.
+struct RejectOnce(RouteServer);
+
+impl RejectOnce {
+    async fn start() -> Self {
+        let attempts = AtomicUsize::new(0);
+        let first = move || attempts.fetch_add(1, Ordering::SeqCst) == 0;
+        Self(
+            RouteServer::start(
+                move |_| if first() { rejection("ValidationException", UNION_LIMIT) } else { success() },
+            )
+            .await,
+        )
+    }
+
+    async fn run(&self, tools: &[Tool], session: Option<&str>) -> AssistantMessage {
+        let context = Context { messages: vec![Message::user("Hello")], tools: tools.to_vec(), ..Context::default() };
+        let options = StreamOptions { session_id: session.map(str::to_string), ..options() };
+        collect(BedrockConverseStream.stream(&model(&self.0.base_url), &context, options)).await.1
+    }
+
+    /// The `strict` field of each tool of each request.
+    fn strict_flags(&self) -> Vec<Vec<Value>> {
+        let tools = |body: &Value| -> Vec<Value> {
+            body["toolConfig"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|tool| tool["toolSpec"]["strict"].clone())
+                .collect()
+        };
+        self.0.requests().iter().map(|request| tools(&request.json())).collect()
+    }
+}
+
+#[tokio::test]
+async fn does_not_remember_a_rejection_without_a_session() {
+    let (server, tools) = (RejectOnce::start().await, [tool("preferred", Some("prefer"))]);
+    server.run(&tools, None).await;
+    server.run(&tools, None).await;
+    assert_eq!(server.strict_flags(), [[json!(true)], [Value::Null], [json!(true)]]);
+}
+
+// Upstream #11626.
+#[tokio::test]
+async fn sends_preferred_tools_non_strict_right_away_on_later_requests_of_a_rejected_session() {
+    let server = RejectOnce::start().await;
+    let tools = [tool("preferred", Some("prefer")), tool("required", Some("require"))];
+    server.run(&tools, Some("bedrock-rejected")).await;
+    let second = server.run(&tools, Some("bedrock-rejected")).await;
+    server.run(&tools, Some("bedrock-not-rejected")).await;
+    assert_eq!(second.stop_reason, StopReason::Stop);
+    assert!(second.diagnostics.is_empty());
+    let (strict, plain) = (json!(true), Value::Null);
+    assert_eq!(
+        server.strict_flags(),
+        [
+            [strict.clone(), strict.clone()],
+            [plain.clone(), strict.clone()],
+            [plain, strict.clone()],
+            [strict.clone(), strict]
+        ]
+    );
+}
+
+#[tokio::test]
+async fn tries_strict_sampling_again_after_the_session_resources_are_cleaned_up() {
+    let (server, tools) = (RejectOnce::start().await, [tool("preferred", Some("prefer"))]);
+    server.run(&tools, Some("bedrock-cleaned")).await;
+    crate::session_resources::cleanup_session_resources(Some("bedrock-cleaned"));
+    server.run(&tools, Some("bedrock-cleaned")).await;
+    assert_eq!(server.strict_flags(), [[json!(true)], [Value::Null], [json!(true)]]);
 }
 
 #[tokio::test]

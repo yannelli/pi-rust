@@ -22,7 +22,7 @@ use std::sync::Arc;
 use futures::StreamExt;
 use reqwest::header::{HeaderMap, HeaderValue};
 
-use self::events::AnthropicStream;
+use self::events::{AnthropicStream, PreferredStrictTools};
 pub(crate) use self::federation::OAUTH_API_BETA;
 use self::federation::{FederationConfig, access_token, federation_config, invalidate};
 pub(crate) use self::request::CLAUDE_CODE_VERSION;
@@ -32,8 +32,10 @@ use crate::providers::common::{
     HttpRequest, RequestFallback, RequestRewrite, endpoint, has_header, header_map_with,
     spawn_provider_stream_with_fallback,
 };
-use crate::providers::constrained_sampling::is_strict_tool_limit_error_message;
 use crate::providers::github_copilot::{copilot_anthropic_auth_headers, copilot_dynamic_headers};
+use crate::providers::strict_tool_rejections::{
+    have_strict_tools_been_rejected, mark_strict_tools_rejected, strict_tool_rejection_reason,
+};
 use crate::registry::{ApiProvider, CacheRetention, StreamOptions};
 use crate::retry::ProviderRequestError;
 use crate::simple_options::resolve_cache_retention;
@@ -84,7 +86,7 @@ impl ApiProvider for AnthropicMessages {
             compat: &compat,
             thinking: &thinking,
             oauth,
-            disable_preferred_strict_tools: false,
+            disable_preferred_strict_tools: have_strict_tools_been_rejected(options.session_id.as_deref()),
         };
         let Built { body, betas, preferred_strict_tools } = match build_params(&params) {
             Ok(built) => built,
@@ -127,11 +129,15 @@ impl ApiProvider for AnthropicMessages {
         let oauth_tools = if oauth { current_tools(&messages) } else { Vec::new() };
         let provider_thinking_level = effort_messages(model, &compat, &thinking)
             .then(|| thinking.effort.clone().unwrap_or_else(|| "high".into()));
-        let handler_model = model.clone();
-        let handler =
-            move || AnthropicStream::new(&handler_model, oauth_tools.clone(), provider_thinking_level.clone());
+        let strict = PreferredStrictTools::new(preferred_strict_tools, options.session_id.clone());
+        let (handler_model, handler_strict) = (model.clone(), strict.clone());
+        let handler = move || {
+            let strict = handler_strict.clone();
+            AnthropicStream::new(&handler_model, oauth_tools.clone(), provider_thinking_level.clone(), strict)
+        };
         let fallback = preferred_strict_tools.then(|| {
-            strict_tool_fallback(model.clone(), messages.into_owned(), options.clone(), compat, thinking, oauth)
+            let messages = messages.into_owned();
+            strict_tool_fallback(model.clone(), messages, options.clone(), compat, thinking, oauth, strict)
         });
         match federation {
             Some(config) => federated_stream(model, options, request, fallback, config, handler),
@@ -140,18 +146,23 @@ impl ApiProvider for AnthropicMessages {
     }
 }
 
-/// A 400 `invalid_request_error` that names one of the strict tool limits.
-fn rejects_strict_tool_limits(error: &ProviderRequestError) -> Option<String> {
+/// A 400 `invalid_request_error` that rejects the request's strict tools: its message and why.
+fn rejects_strict_tools(error: &ProviderRequestError) -> Option<(String, &'static str)> {
     let body = error.body.as_deref()?;
     let parsed: serde_json::Value = serde_json::from_str(body).ok()?;
-    let rejected = error.status == Some(400)
-        && parsed.pointer("/error/type").and_then(|kind| kind.as_str()) == Some("invalid_request_error")
-        && is_strict_tool_limit_error_message(body);
-    rejected.then(|| parsed.pointer("/error/message").and_then(|m| m.as_str()).unwrap_or(&error.message).to_string())
+    if error.status != Some(400)
+        || parsed.pointer("/error/type").and_then(|kind| kind.as_str()) != Some("invalid_request_error")
+    {
+        return None;
+    }
+    let reason = strict_tool_rejection_reason(body)?;
+    let message = parsed.pointer("/error/message").and_then(|m| m.as_str()).unwrap_or(&error.message).to_string();
+    Some((message, reason))
 }
 
 /// Retries a rejected strict tool set once with `strict: "prefer"` tools using their original
-/// non-strict schemas, keeping `strict: "require"` tools strict.
+/// non-strict schemas, keeping `strict: "require"` tools strict. The session's later requests send
+/// them non-strict right away.
 fn strict_tool_fallback(
     model: Model,
     messages: Vec<Message>,
@@ -159,9 +170,10 @@ fn strict_tool_fallback(
     compat: Compat,
     thinking: Thinking,
     oauth: bool,
+    strict: PreferredStrictTools,
 ) -> RequestFallback {
     Arc::new(move |error| {
-        let message = rejects_strict_tool_limits(error)?;
+        let (message, reason) = rejects_strict_tools(error)?;
         let params = Params {
             model: &model,
             messages: &messages,
@@ -172,7 +184,9 @@ fn strict_tool_fallback(
             disable_preferred_strict_tools: true,
         };
         let body = build_params(&params).ok()?.body;
-        let details = serde_json::json!({"reason": "strict_tool_limits_exceeded"}).as_object().cloned();
+        mark_strict_tools_rejected(options.session_id.as_deref());
+        strict.sent_non_strict();
+        let details = serde_json::json!({ "reason": reason }).as_object().cloned();
         let diagnostic = diagnostic("anthropic_strict_tools_fallback", Some(&message), details);
         Some(RequestRewrite { body, diagnostic })
     })

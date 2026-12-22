@@ -18,6 +18,7 @@ pub mod providers;
 pub mod registry;
 pub mod request;
 pub mod retry;
+pub mod session_resources;
 pub mod simple_options;
 pub mod sse;
 pub mod stream;

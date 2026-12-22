@@ -24,8 +24,10 @@ use crate::providers::aws::credentials::{self, ChainInput, profile_region};
 use crate::providers::aws::endpoint::{regional_endpoint, standard_bedrock_endpoint_region};
 use crate::providers::aws::event_stream::Decoder;
 use crate::providers::aws::sigv4::{Credentials, SignableRequest, sign, uri_encode};
-use crate::providers::constrained_sampling::is_strict_tool_limit_error_message;
 use crate::providers::provider_env::{process_env_value, provider_env_value};
+use crate::providers::strict_tool_rejections::{
+    have_strict_tools_been_rejected, mark_strict_tools_rejected, strict_tool_rejection_reason,
+};
 use crate::registry::{ApiProvider, StreamOptions};
 use crate::request::{error_chain, provider_response};
 use crate::stream::{AssistantMessageEventStream, MessageBuilder, diagnostic, event_channel};
@@ -198,10 +200,11 @@ async fn request_target(
     Ok((url, serde_json::to_vec(&body).unwrap_or_default()))
 }
 
-/// A `ValidationException` that names one of the strict tool limits.
-fn rejects_strict_tool_limits(failure: &Failure) -> bool {
-    failure.error_code.as_deref() == Some("ValidationException")
-        && failure.provider_message.as_deref().is_some_and(is_strict_tool_limit_error_message)
+/// Why a `ValidationException` rejects the request's strict tools, if it does.
+fn rejects_strict_tools(failure: &Failure) -> Option<&'static str> {
+    let message =
+        failure.provider_message.as_deref().filter(|_| failure.error_code.as_deref() == Some("ValidationException"));
+    message.and_then(strict_tool_rejection_reason)
 }
 
 struct Run {
@@ -226,7 +229,7 @@ impl Run {
         let custom = options.headers.iter().filter(|(name, _)| !is_reserved_header(name));
         headers.extend(custom.map(|(name, value)| (name.clone(), value.clone())));
         let mut resolved_auth = None;
-        let mut disable_preferred_strict_tools = false;
+        let mut disable_preferred_strict_tools = have_strict_tools_been_rejected(options.session_id.as_deref());
         let response = loop {
             let region = target.configured_region.as_deref();
             let built = request::build_request(model, context, options, region, disable_preferred_strict_tools)
@@ -243,15 +246,14 @@ impl Run {
                 Err(failure) => failure,
             };
             // Bedrock checks the tool schemas before it starts the stream, so a retry never repeats streamed output.
-            let retry = !disable_preferred_strict_tools
-                && built.preferred_strict_tools
-                && !options.cancel.is_cancelled()
-                && rejects_strict_tool_limits(&failure);
-            if !retry {
+            let retry =
+                !disable_preferred_strict_tools && built.preferred_strict_tools && !options.cancel.is_cancelled();
+            let Some(reason) = rejects_strict_tools(&failure).filter(|_| retry) else {
                 return Err(failure);
-            }
+            };
             disable_preferred_strict_tools = true;
-            let details = serde_json::json!({"reason": "strict_tool_limits_exceeded"}).as_object().cloned();
+            mark_strict_tools_rejected(options.session_id.as_deref());
+            let details = serde_json::json!({ "reason": reason }).as_object().cloned();
             let fallback = diagnostic("bedrock_strict_tools_fallback", failure.provider_message.as_deref(), details);
             builder.message_mut().diagnostics.push(fallback);
         };

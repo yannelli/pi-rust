@@ -432,6 +432,7 @@ impl AgentSession {
             self.agent.unsubscribe(id);
         }
         lock(&self.listeners).clear();
+        pi_ai::session_resources::cleanup_session_resources(Some(&self.session_id()));
     }
 
     /// Stop the active run, retry, compaction, and branch summary without waiting.

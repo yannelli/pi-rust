@@ -282,6 +282,11 @@ async fn stop_reasons_keep_raw_values_and_explanations() {
         ("refusal", Value::Null, "The model refused to complete the request"),
         ("sensitive", Value::Null, "Provider stopped with: sensitive"),
         ("brand_new", Value::Null, "Unhandled stop reason: brand_new"),
+        (
+            "schema_enforcement_failed",
+            Value::Null,
+            "Claude's output did not match a strict schema (schema_enforcement_failed); the request can be sent again",
+        ),
     ] {
         let frames = vec![
             message_start(json!({"input_tokens": 1})),

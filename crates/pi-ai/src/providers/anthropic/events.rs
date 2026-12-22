@@ -2,12 +2,15 @@
 //! (`iterateAnthropicEvents` and the event loop of `stream`).
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Map, Value};
 
 use super::convert::from_claude_code_name;
 use crate::json::parse_json_with_repair;
 use crate::providers::common::{SseHandler, compat_value};
+use crate::providers::strict_tool_rejections::{SCHEMA_ENFORCEMENT_FAILED, mark_strict_tools_rejected};
 use crate::sse::SseEvent;
 use crate::stream::{MessageBuilder, diagnostic};
 use crate::types::{Model, ModelCost, StopReason, Tool, Usage};
@@ -28,6 +31,25 @@ enum Block {
     Tool(usize),
 }
 
+/// Whether the streaming request sent `strict: "prefer"` tools strict, and its session: a `schema_enforcement_failed`
+/// stop then sends them non-strict from the session's next request on.
+#[derive(Clone)]
+pub(super) struct PreferredStrictTools {
+    sent_strict: Arc<AtomicBool>,
+    session_id: Option<String>,
+}
+
+impl PreferredStrictTools {
+    pub(super) fn new(sent_strict: bool, session_id: Option<String>) -> Self {
+        Self { sent_strict: Arc::new(AtomicBool::new(sent_strict)), session_id }
+    }
+
+    /// The strict tool fallback sent them non-strict.
+    pub(super) fn sent_non_strict(&self) {
+        self.sent_strict.store(false, Ordering::SeqCst);
+    }
+}
+
 pub(super) struct AnthropicStream {
     model: Model,
     cost: ModelCost,
@@ -36,6 +58,7 @@ pub(super) struct AnthropicStream {
     /// Current tools, for mapping Claude Code casing back under OAuth; empty otherwise.
     oauth_tools: Vec<Tool>,
     provider_thinking_level: Option<String>,
+    strict: PreferredStrictTools,
     blocks: HashMap<u64, Block>,
     stop: Option<Result<StopReason, String>>,
     input_transformations: Option<Vec<Value>>,
@@ -44,13 +67,19 @@ pub(super) struct AnthropicStream {
 }
 
 impl AnthropicStream {
-    pub(super) fn new(model: &Model, oauth_tools: Vec<Tool>, provider_thinking_level: Option<String>) -> Self {
+    pub(super) fn new(
+        model: &Model,
+        oauth_tools: Vec<Tool>,
+        provider_thinking_level: Option<String>,
+        strict: PreferredStrictTools,
+    ) -> Self {
         Self {
             model: model.clone(),
             cost: model.cost.clone(),
             fast: false,
             oauth_tools,
             provider_thinking_level,
+            strict,
             blocks: HashMap::new(),
             stop: None,
             input_transformations: None,
@@ -183,6 +212,13 @@ impl AnthropicStream {
         }
         if let Some(reason) = data.pointer("/delta/stop_reason").and_then(Value::as_str) {
             builder.message_mut().raw_stop_reason = Some(reason.to_string());
+            // The reply is unusable and must be sent again (the error is retryable). Its preferred strict tools go
+            // non-strict from now on, so the next attempt cannot fail the same way.
+            if reason == SCHEMA_ENFORCEMENT_FAILED && self.strict.sent_strict.load(Ordering::SeqCst) {
+                mark_strict_tools_rejected(self.strict.session_id.as_deref());
+                let details = Map::from_iter([("reason".to_string(), Value::from(SCHEMA_ENFORCEMENT_FAILED))]);
+                builder.add_diagnostic(diagnostic("anthropic_strict_tools_fallback", None, Some(details)));
+            }
             self.stop = Some(map_stop_reason(reason, data.pointer("/delta/stop_details/explanation"))?);
         }
         let raw = &data["usage"];
@@ -286,6 +322,11 @@ fn map_stop_reason(reason: &str, explanation: Option<&Value>) -> Result<Result<S
             .unwrap_or("The model refused to complete the request")
             .to_string()),
         "sensitive" => Err("Provider stopped with: sensitive".into()),
+        // Claude 5.6 and later, when the output cannot match a strict tool schema or output format; Anthropic advises
+        // sending the request again.
+        SCHEMA_ENFORCEMENT_FAILED => Err(format!(
+            "Claude's output did not match a strict schema ({SCHEMA_ENFORCEMENT_FAILED}); the request can be sent again"
+        )),
         other => return Err(format!("Unhandled stop reason: {other}")),
     })
 }
