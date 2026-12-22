@@ -1,5 +1,6 @@
 //! The `pi.provider` and `pi.usage` documents (upstream `harness/provider.ts` and `harness/usage.ts`).
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use pi_ai::Usage;
@@ -31,9 +32,33 @@ pub static PROVIDER_DOC: LazyLock<DocToken<ProviderState, LatestConversation>> =
     define_doc(spec).unwrap_or_else(|_| unreachable!("pi.provider is a valid definition"))
 });
 
-/// The persisted identity, without a write in the normal path. A conversation without `pi.provider` gets one
-/// migration commit before the provider request starts.
+/// Provider session IDs the tasks of one Harness used.
+#[derive(Default)]
+pub(crate) struct ProviderSessions(Mutex<BTreeSet<String>>);
+
+impl ProviderSessions {
+    fn record(&self, session_id: &str) {
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).insert(session_id.to_owned());
+    }
+
+    /// Free what pi-ai keeps for these sessions; sessions of other Harnesses in the process keep theirs.
+    pub fn cleanup(&self) {
+        let sessions = std::mem::take(&mut *self.0.lock().unwrap_or_else(|p| p.into_inner()));
+        for session_id in &sessions {
+            pi_ai::session_resources::cleanup_session_resources(Some(session_id));
+        }
+    }
+}
+
+/// The persisted identity, recorded for the cleanup at close, without a write in the normal path. A conversation
+/// without `pi.provider` gets one migration commit before the provider request starts.
 pub async fn ensure_provider_session_id(runtime: &TaskRuntime, context: &Context) -> DurableResult<String> {
+    let session_id = persisted_provider_session_id(runtime, context).await?;
+    runtime.scheduler.core.provider_sessions.record(&session_id);
+    Ok(session_id)
+}
+
+async fn persisted_provider_session_id(runtime: &TaskRuntime, context: &Context) -> DurableResult<String> {
     let conversation_id = runtime.conversation_id();
     if let Some(existing) = runtime.snapshot(&PROVIDER_DOC, conversation_id, context).await? {
         return Ok(PROVIDER_DOC.decode(&existing)?.session_id);
