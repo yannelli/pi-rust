@@ -17,30 +17,19 @@ pub struct ModuleRequests {
     /// `require("...")` specifiers outside functions and conditions, which run when the module
     /// loads.
     pub requires: Vec<String>,
-    /// Whether a static import or export has attributes (`with { type: "json" }`).
-    #[serde(default)]
-    pub attributes: bool,
 }
 
 /// The requests of `program`; for TypeScript, the program after the transform removed the imports
 /// that only types use. `source` is the text of the file.
 pub(crate) fn collect(program: &Program<'_>, source: &str) -> ModuleRequests {
     let mut imports: Vec<String> = Vec::new();
-    let mut attributes = false;
     for statement in &program.body {
-        let (specifier, with_clause) = match statement {
-            Statement::ImportDeclaration(import) if import.import_kind.is_value() => {
-                (&import.source.value, &import.with_clause)
-            }
-            Statement::ExportAllDeclaration(export) if export.export_kind.is_value() => {
-                (&export.source.value, &export.with_clause)
-            }
-            Statement::ExportFromDeclaration(export) if export.export_kind.is_value() => {
-                (&export.source.value, &export.with_clause)
-            }
+        let specifier = match statement {
+            Statement::ImportDeclaration(import) if import.import_kind.is_value() => &import.source.value,
+            Statement::ExportAllDeclaration(export) if export.export_kind.is_value() => &export.source.value,
+            Statement::ExportFromDeclaration(export) if export.export_kind.is_value() => &export.source.value,
             _ => continue,
         };
-        attributes |= with_clause.is_some();
         if !imports.iter().any(|known| known == specifier.as_str()) {
             imports.push(specifier.to_string());
         }
@@ -49,7 +38,7 @@ pub(crate) fn collect(program: &Program<'_>, source: &str) -> ModuleRequests {
     if source.contains("require") {
         requires.visit_program(program);
     }
-    ModuleRequests { imports, requires: requires.0, attributes }
+    ModuleRequests { imports, requires: requires.0 }
 }
 
 #[derive(Default)]

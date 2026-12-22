@@ -74,7 +74,7 @@ fn factory_source(index: usize, events: &[String]) -> String {
 }
 
 impl ExtensionRunner {
-    /// Load inline extensions, then a later [`Self::load_prefetched`] loads the files.
+    /// Load inline extensions, then a later [`Self::load_entries`] loads the files.
     pub(crate) async fn load_inline(&self, extensions: &[Arc<dyn InlineExtension>]) {
         if extensions.is_empty() {
             return;
@@ -102,7 +102,7 @@ impl ExtensionRunner {
             entries.push(LoadEntry { path, resolved_path: file, source_info: None, native: None });
         }
         self.js().register_source_files(files);
-        self.load_prefetched(&entries).await;
+        self.load_entries(&entries).await;
     }
 
     /// Tools of the inline extensions by extension path.

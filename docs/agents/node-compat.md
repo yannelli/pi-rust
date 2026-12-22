@@ -13,17 +13,7 @@ Extensions run on pi-js, an embedded QuickJS runtime with Node 22 built-in modul
 | APIs that throw `ERR_PI_UNSUPPORTED` | `UNSUPPORTED_APIS` in `crates/pi-js/src/unsupported.rs` |
 | APIs that work but are different from Node | `DIFFERENCES` in the same file |
 | Tests | `crates/pi-js/tests/node_*.rs` |
-| The QuickJS engine, patched for top-level await, bytecode modules, and Android bindgen (see `[patch.crates-io]` in `Cargo.toml`) | `vendor/rquickjs-sys` |
-| Compiling modules ahead of an import | `crates/pi-js/src/modules/prefetch.rs`, `compile.rs` |
-
-## Compiling ahead of an import
-
-Before pi loads extensions, up to four worker threads follow the static imports and top-level `require` calls of the extension files. They transpile each file, and compile ES modules to bytecode in QuickJS engines of their own. The JavaScript thread still reads and resolves each file. It loads the bytecode only when the file has the text the worker compiled, and compiles the source otherwise.
-
-- Bytecode stays in the process that made it. pi does not write it to disk, because QuickJS cannot check bytecode it loads.
-- Files with import attributes compile from source. Bytecode does not keep the attributes.
-- The workers stop after 8,192 files or 64 MiB of source, and when the extensions are loaded. A single-core machine starts no workers.
-- If a change makes a module behave differently, compare it with the prefetch off: run `taskset -c 0 pi` on Linux.
+| The QuickJS engine, patched for top-level await and Android bindgen (see `[patch.crates-io]` in `Cargo.toml`) | `vendor/rquickjs-sys` |
 
 ## Node backend
 

@@ -2,11 +2,9 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
-
-use super::Transpiled;
 
 /// A 1-based line and column in the original file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,20 +46,14 @@ impl PositionMap {
 
 /// The tokens of the map registered for `file`, for `module.findSourceMap`.
 pub(crate) fn registered_tokens(file: &str) -> Option<Vec<[u32; 4]>> {
-    REGISTRY.with(|registry| registry.borrow().get(file).and_then(|entry| entry.map().map(|map| map.tokens.clone())))
+    REGISTRY
+        .with(|registry| registry.borrow().get(file).and_then(|entry| entry.map.as_ref().map(|map| map.tokens.clone())))
 }
 
 struct Registered {
-    /// The transpiled file, for its map; `None` when the code is the original text.
-    transpiled: Option<Arc<Transpiled>>,
+    map: Option<Rc<PositionMap>>,
     /// Characters the loader put before the code on the first line.
     first_line_offset: u32,
-}
-
-impl Registered {
-    fn map(&self) -> Option<&PositionMap> {
-        self.transpiled.as_ref()?.map.as_ref()
-    }
 }
 
 thread_local! {
@@ -69,9 +61,9 @@ thread_local! {
 }
 
 /// Record how the module named `file` maps back to its source, for stack rewriting.
-pub(crate) fn register_source_map(file: &str, transpiled: Option<Arc<Transpiled>>, first_line_offset: u32) {
+pub(crate) fn register_source_map(file: &str, map: Option<Rc<PositionMap>>, first_line_offset: u32) {
     REGISTRY.with(|registry| {
-        registry.borrow_mut().insert(file.to_string(), Registered { transpiled, first_line_offset });
+        registry.borrow_mut().insert(file.to_string(), Registered { map, first_line_offset });
     });
 }
 
@@ -101,7 +93,7 @@ fn remap_frame(line: &str, registry: &HashMap<String, Registered>) -> String {
         return line.to_string();
     };
     let column = if line_number == 1 { column.saturating_sub(entry.first_line_offset).max(1) } else { column };
-    let position = match entry.map() {
+    let position = match &entry.map {
         Some(map) => map.original(line_number, column),
         None => Some(SourcePosition { line: line_number, column }),
     };
@@ -133,14 +125,7 @@ mod tests {
     #[test]
     fn rewrites_registered_frames_only() {
         let map = PositionMap { tokens: vec![[1, 0, 4, 2]] };
-        let transpiled = Transpiled {
-            code: String::new(),
-            format: crate::transpile::ModuleFormat::Esm,
-            free_globals: Default::default(),
-            map: Some(map),
-            requests: Default::default(),
-        };
-        register_source_map("/x/a.ts", Some(Arc::new(transpiled)), 0);
+        register_source_map("/x/a.ts", Some(Rc::new(map)), 0);
         register_source_map("/x/b.js", None, 10);
         let stack = "    at f (/x/a.ts:2:5)\n    at /x/b.js:1:15\n    at g (/x/c.js:1:1)";
         assert_eq!(remap_stack(stack), "    at f (/x/a.ts:5:7)\n    at /x/b.js:1:5\n    at g (/x/c.js:1:1)");

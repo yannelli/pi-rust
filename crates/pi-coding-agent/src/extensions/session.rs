@@ -113,8 +113,7 @@ async fn start_and_load(
         runner.set_load_mode(mode);
     }
     runner.load_inline(&options.inline).await;
-    runner.load_prefetched(&entries).await;
-    runner.end_prefetch();
+    runner.load_entries(&entries).await;
     LoadedExtensions { runner: Some(runner), diagnostics, inline: options.inline.clone(), entries, finished: false }
 }
 
