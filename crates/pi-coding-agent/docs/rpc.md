@@ -78,6 +78,12 @@ When an extension command sends a prompt, the response can come before the run s
 
 A `prompt` that arrives while an aborted run ends waits for the run to end and then starts a new run. Upstream pi rejects it with `Agent is already processing`, or with `streamingBehavior` adds it to the run that stops. A prompt, or an extension message with `triggerTurn`, that arrives while `agent_settled` handlers run starts after them, as in upstream pi.
 
+## Thinking levels
+
+`get_available_models` includes `thinkingLevels` on each model. Use this ordered list of IDs for a picker before selecting the model. `thinkingLevelMap` maps levels to provider values and can omit [thinking modes](providers.md#thinking-modes-pi-rust-extension) that pi supports. For example, `openai/gpt-6.3-astra` offers `ultra` and `persistent`, while the same model on GitHub Copilot offers `ultra` only among the modes.
+
+`get_available_thinking_levels` lists the current model's levels. Pass one of the IDs to `set_thinking_level`, for example `{"type":"set_thinking_level","level":"persistent"}`.
+
 ## Other additions
 
 - `set_fast_mode` and the `fastMode` and `fastModeAvailable` fields of `get_state`. See [Fast mode](providers.md#fast-mode-pi-rust-extension).
