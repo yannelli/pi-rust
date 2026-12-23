@@ -84,7 +84,7 @@ Run `pi --help` to see all options. In interactive mode, type `/` to see the com
 
 ## Configuration
 
-pi-rust reads the same files as upstream pi, so the two can use one setup. To use a different folder in place of `~/.pi/agent`, set `PI_CODING_AGENT_DIR`.
+pi-rust reads the same files as upstream pi, so the two can use one setup. To use a different folder in place of `~/.pi/agent`, set `PI_CODING_AGENT_DIR` or pass `--agent-dir <dir>`, which takes precedence.
 
 | Path | Contents |
 | --- | --- |

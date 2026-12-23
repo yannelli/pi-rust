@@ -37,6 +37,10 @@ fn options_section() -> String {
         }
         for (index, line) in option.help.iter().enumerate() {
             let first = if index == 0 { usage.as_str() } else { "" };
+            // The table names upstream's variables; a rebranded build has its own.
+            let line = line
+                .replace("PI_CODING_AGENT_SESSION_DIR", &session_dir_env_var())
+                .replace("PI_CODING_AGENT_DIR", &agent_dir_env_var());
             text.push_str(&format!("  {first:<31}{line}\n"));
         }
     }
@@ -177,7 +181,7 @@ Environment Variables:
   XIAOMI_TOKEN_PLAN_CN_API_KEY     - Xiaomi MiMo Token Plan API key (China region)
   XIAOMI_TOKEN_PLAN_AMS_API_KEY    - Xiaomi MiMo Token Plan API key (Amsterdam region)
   XIAOMI_TOKEN_PLAN_SGP_API_KEY    - Xiaomi MiMo Token Plan API key (Singapore region)
-  {agent_dir_env:<32} - Config directory (default: ~/{config_dir}/agent)
+  {agent_dir_env:<32} - Config directory (default: ~/{config_dir}/agent, overridden by --agent-dir)
   {session_dir_env:<32} - Session storage directory (overridden by --session-dir)
   PI_OFFLINE                       - Disable startup network operations when set to 1/true/yes
   PI_EXTENSION_RUNTIME             - Extension engine: quickjs, node, or auto (overridden by --extension-runtime)
@@ -220,8 +224,10 @@ mod tests {
         ] {
             assert!(text.contains(example), "missing {example}");
         }
-        let agent_dir =
-            format!("  {:<32} - Config directory (default: ~/{CONFIG_DIR_NAME}/agent)", agent_dir_env_var());
+        let agent_dir = format!(
+            "  {:<32} - Config directory (default: ~/{CONFIG_DIR_NAME}/agent, overridden by --agent-dir)",
+            agent_dir_env_var()
+        );
         assert!(text.contains(&agent_dir));
         assert!(text.contains(&format!("~/{CONFIG_DIR_NAME}/agent/sessions/--path--/session.jsonl")));
         assert!(text.contains(&session_dir_env_var()));

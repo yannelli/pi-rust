@@ -218,6 +218,8 @@ pub fn parse_args(raw: &[String]) -> Args {
             "--session-id" => args.session_id = value(&mut index, arg, &mut args.errors),
             "--fork" => args.fork = value(&mut index, arg, &mut args.errors),
             "--session-dir" => args.session_dir = value(&mut index, arg, &mut args.errors),
+            // Applied by `config::apply_agent_dir_arg` before parsing; skipped here with its value.
+            "--agent-dir" => drop(value(&mut index, arg, &mut args.errors)),
             "--models" => args.models = value(&mut index, arg, &mut args.errors).map(|list| split_list(&list)),
             "-nt" | "--no-tools" => args.no_tools = true,
             "-nbt" | "--no-builtin-tools" => args.no_builtin_tools = true,

@@ -202,7 +202,7 @@ fn is_official_distribution(distribution: &DistributionMetadata<'_>) -> bool {
 /// Whether to run first-time setup: the official distribution, `PI_EXPERIMENTAL=1`, no custom agent
 /// directory, and no `settings.json` yet.
 pub fn should_run_first_time_setup(settings_path: &Path) -> bool {
-    should_run_first_time_setup_with(&DISTRIBUTION, |name| std::env::var(name).ok(), settings_path)
+    should_run_first_time_setup_with(&DISTRIBUTION, pi_ai::env::process_env_value, settings_path)
 }
 
 /// [`should_run_first_time_setup`] with an explicit distribution and environment lookup.
