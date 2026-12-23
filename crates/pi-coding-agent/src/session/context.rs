@@ -7,7 +7,10 @@ use pi_ai::{ContentBlock, Message, ThinkingLevel, UserContent};
 use serde_json::Value;
 
 use super::entry::{ContextReplacement, Entry, EntryData};
-use crate::messages::{create_branch_summary_message, create_compaction_summary_message, create_custom_message};
+use super::retained_requests;
+use crate::messages::{
+    RETAINED_USER_MESSAGES, create_branch_summary_message, create_compaction_summary_message, create_custom_message,
+};
 
 /// Which entry a path ends at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,19 +109,22 @@ pub fn build_context_entries<'a>(entries: &'a [Entry], leaf: Leaf<'_>) -> Vec<&'
 }
 
 pub(crate) fn context_entries_of_path(path: Vec<&Entry>) -> Vec<&Entry> {
-    let Some(compaction_index) = path.iter().rposition(|entry| entry.compaction().is_some()) else { return path };
-    let compaction = path[compaction_index];
-    let first_kept = compaction.compaction().map(|data| data.first_kept_entry_id.as_str()).unwrap_or_default();
+    split_context(path).1
+}
+
+/// The prefix replaced by the latest summary and the entries still in context.
+fn split_context(mut path: Vec<&Entry>) -> (Vec<&Entry>, Vec<&Entry>) {
+    let Some(index) = path.iter().rposition(|entry| entry.compaction().is_some()) else {
+        return (Vec::new(), path);
+    };
+    let compaction = path[index];
+    let first_kept = &compaction.compaction().unwrap().first_kept_entry_id;
+    let cut = path[..index].iter().position(|entry| entry.id() == first_kept).unwrap_or(index);
     let mut selected = vec![compaction];
-    let mut found = false;
-    for entry in &path[..compaction_index] {
-        found |= entry.id() == first_kept;
-        if found && !entry.is_message_role("system") {
-            selected.push(entry);
-        }
-    }
-    selected.extend(&path[compaction_index + 1..]);
-    selected
+    selected.extend(path[cut..index].iter().copied().filter(|entry| !entry.is_message_role("system")));
+    selected.extend_from_slice(&path[index + 1..]);
+    path.truncate(cut);
+    (path, selected)
 }
 
 /// Messages one entry contributes to context, before context edits.
@@ -151,11 +157,16 @@ fn block_content(content: &Value) -> Vec<ContentBlock> {
     }
 }
 
+impl ContextReplacement {
+    pub(super) fn user_content(&self) -> UserContent {
+        serde_json::from_value(self.content.clone()).unwrap_or(UserContent::Blocks(Vec::new()))
+    }
+}
+
 fn replace_content(message: Message, replacement: &ContextReplacement) -> Message {
     match message {
         Message::User(mut user) => {
-            user.content =
-                serde_json::from_value(replacement.content.clone()).unwrap_or(UserContent::Blocks(Vec::new()));
+            user.content = replacement.user_content();
             Message::User(user)
         }
         Message::Assistant(mut assistant) => {
@@ -240,13 +251,13 @@ pub(crate) fn shared_system_message(projection: &[SharedEntry<'_>]) -> Option<pi
 
 /// Project `path` without copying unedited messages.
 pub(crate) fn project_path_shared(path: Vec<&Entry>) -> Vec<SharedEntry<'_>> {
-    let selected = context_entries_of_path(path);
     let mut edits: HashMap<&str, &Entry> = HashMap::new();
-    for entry in &selected {
-        if let EntryData::ContextEdit { target_id, .. } = entry.data() {
+    for entry in &path {
+        if let Some(EntryData::ContextEdit { target_id, .. }) = entry.metadata_view() {
             edits.insert(target_id.as_str(), entry);
         }
     }
+    let (history, selected) = split_context(path);
     selected
         .iter()
         .enumerate()
@@ -258,7 +269,14 @@ pub(crate) fn project_path_shared(path: Vec<&Entry>) -> Vec<SharedEntry<'_>> {
             } else if edit.is_none() && matches!(entry.data(), EntryData::Message(_)) {
                 None
             } else {
-                Some(project_entry(entry, edit))
+                let mut messages = project_entry(entry, edit);
+                if let Some(compaction) = entry.compaction()
+                    && let Some(Message::Custom(summary)) = messages.last_mut()
+                    && let Some(requests) = retained_requests::build(&history, &edits, compaction.tokens_before)
+                {
+                    summary.fields.insert(RETAINED_USER_MESSAGES.into(), Value::String(requests));
+                }
+                Some(messages)
             };
             (*entry, messages)
         })

@@ -78,7 +78,7 @@ async fn compacts_after_crossing_the_threshold() {
         ..Options::default()
     })
     .await;
-    h.session.prompt(&format!("first question {long}"), Vec::new()).await.unwrap();
+    h.session.prompt(&format!("first question {long}\nKeep the API unchanged."), Vec::new()).await.unwrap();
     h.session.prompt(&format!("second question {long}"), Vec::new()).await.unwrap();
     h.session.prompt("third question", Vec::new()).await.unwrap();
 
@@ -87,6 +87,7 @@ async fn compacts_after_crossing_the_threshold() {
     assert!(is_summary_request(&requests[2]));
     let after = &requests[3].messages;
     assert!(text(&after[0]).contains("Summarized"));
+    assert!(text(&after[0]).contains("Keep the API unchanged."));
     assert!(after.len() < 6, "older turns were replaced by the summary");
     let events = compaction_events(&h.events());
     assert_eq!(events[0], json!({"type": "compaction_start", "reason": "threshold"}));

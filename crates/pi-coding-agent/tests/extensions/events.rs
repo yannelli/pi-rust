@@ -368,6 +368,44 @@ async fn an_instructions_result_keeps_the_compaction_of_an_earlier_handler() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn extension_summary_cannot_clip_the_original_request_out_of_the_next_turn() {
+    let body = r#"
+    pi.on("session_before_compact", event => ({
+        compaction: {
+            summary: "Work on CSV export",
+            firstKeptEntryId: event.branchEntries.at(-1).id,
+            tokensBefore: 256000,
+        },
+    }));
+"#;
+    let h = harness(Setup {
+        files: vec![("compact.ts", with_probe(body))],
+        load: vec!["compact.ts"],
+        responses: ["working", "noted", "continued"].map(FauxResponse::text).to_vec(),
+        settings: json!({"compaction": {"keepRecentTokens": 1}}),
+        ..Setup::default()
+    })
+    .await;
+    let original = format!(
+        "Implement CSV export.\n{}\nDo not change the public API or the database schema.",
+        "details ".repeat(400)
+    );
+    let correction = "Correction: use semicolons instead of commas.";
+    h.session.prompt(&original, Vec::new()).await.unwrap();
+    h.session.prompt(correction, Vec::new()).await.unwrap();
+    let result = h.session.compact(None).await.unwrap();
+    assert_eq!(result.summary, "Work on CSV export");
+    h.session.prompt("Continue", Vec::new()).await.unwrap();
+    let requests = h.provider.requests();
+    assert_eq!(requests.len(), 3);
+    let Message::User(checkpoint) = &requests[2].messages[0] else { panic!("missing checkpoint") };
+    let text = checkpoint.content.text();
+    assert!(text.contains("Work on CSV export"));
+    assert!(text.find(&original).unwrap() < text.find(correction).unwrap());
+    assert_eq!(text.matches(&original).count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_message_that_triggers_a_turn_during_compaction_runs_after_it() {
     let body = r#"
 	pi.on("session_before_compact", async () => {

@@ -208,7 +208,7 @@ How each event uses a patch:
 
 pi builds no result for `before_agent_start`: a built `systemPrompt` would replace the whole system prompt.
 
-A `session_before_compact` result with `customInstructions` and no `compaction` sets the instructions of pi's summary for that compaction. The text replaces `event.customInstructions` (the text of `/compact <text>`), so add to that text to keep it. When several handlers return a result, pi uses the last one. A result with `customInstructions` and no `compaction` keeps the `compaction` of an earlier result.
+A `session_before_compact` result with `customInstructions` and no `compaction` sets the instructions of pi's summary for that compaction. See [Compaction](#compaction) for the user text pi retains alongside that summary. The text replaces `event.customInstructions` (the text of `/compact <text>`), so add to that text to keep it. When several handlers return a result, pi uses the last one. A result with `customInstructions` and no `compaction` keeps the `compaction` of an earlier result.
 
 A `resources_discover` result can also have `contextEntries` (pi-rust only): entries such as agent configs that pi lists in the system prompt or defers to `tool_search`. See [Deferred context](../../crates/pi-coding-agent/docs/deferred-context.md#extension-api-context-entries).
 
@@ -232,6 +232,14 @@ The ctx snapshot is `{ cwd, mode, hasUI, model, scopedModels, thinkingLevel, ses
 - `terminalHeight` is the terminal height in rows in `tui` mode, else `null`. It is also `null` when the host does not know the height.
 - `flags` maps each flag of this extension to its value.
 - `footer` is `{ gitBranch, sessionStats?, runState? }`, when the host supplies it.
+
+#### Compaction
+
+After automatic or manual compaction, pi sends the summary, earlier user text, then the recent messages that start at `firstKeptEntryId`. This also applies when an extension supplies the summary. The optional `retainedUserMessages` string on the projected `compactionSummary` message holds the earlier text. A `context` handler that replaces messages should preserve this field unless it also intends to remove or redact that text.
+
+Pi reads user text from the active branch before the cut. It applies replacements and omissions from `context_edit`, skips images, and labels each request with its zero-based branch index. The session file keeps the original entries. Pi rebuilds this text on resume and after each compaction. It does not copy the text into the stored summary or `previousSummary`.
+
+The text budget is 10% of `tokensBefore`, up to 20,000 estimated tokens, separate from `keepRecentTokens`. Pi prioritizes the opening request and the latest corrections, in chronological order. When a request is too long, pi keeps both ends and marks the omission. If the budget cannot fit the labels and two short excerpts, pi sends only the summary and recent messages.
 
 #### pi-rust events
 

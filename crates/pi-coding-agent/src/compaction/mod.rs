@@ -12,7 +12,7 @@ pub mod utils;
 use pi_ai::{ContentBlock, Message, StopReason, SystemMessage, Usage, UserContent};
 use serde_json::Value;
 
-use crate::messages::{BashExecutionMessage, CustomRole};
+use crate::messages::{BashExecutionMessage, CustomRole, RETAINED_USER_MESSAGES};
 use crate::session::context::{SharedEntry, project_path_shared, shared_messages, shared_system_message};
 use crate::session::ids::js_len;
 use crate::session::{Entry, SessionManager, SessionProjection};
@@ -118,7 +118,10 @@ fn custom_chars(custom: &pi_ai::CustomMessage) -> usize {
         },
         "bashExecution" => BashExecutionMessage::from_message(&Message::Custom(custom.clone()))
             .map_or(0, |bash| js_len(&bash.command) + js_len(&bash.output)),
-        "branchSummary" | "compactionSummary" => custom.str_field("summary").map_or(0, js_len),
+        "branchSummary" => custom.str_field("summary").map_or(0, js_len),
+        "compactionSummary" => {
+            custom.str_field("summary").map_or(0, js_len) + custom.str_field(RETAINED_USER_MESSAGES).map_or(0, js_len)
+        }
         _ => 0,
     }
 }
