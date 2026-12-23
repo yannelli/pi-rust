@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.5] - 2026-12-22
+
+### Fixed
+
+- **mcp:** stop what a stdio MCP server started when it exits first ([f500ff1](https://github.com/yannelli/pi-rust/commit/f500ff1524f85c22abb1b95fc2a5281bba26aac2))
+
 ## [0.13.4] - 2026-12-22
 
 ### Fixed
