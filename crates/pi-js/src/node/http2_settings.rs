@@ -214,7 +214,7 @@ fn frame_length(header: &[u8]) -> usize {
 
 fn pairs(entries: &[u32]) -> Vec<u8> {
     let mut bytes = Vec::new();
-    for pair in entries.chunks_exact(2) {
+    for pair in entries.as_chunks::<2>().0 {
         if let Ok(id) = u16::try_from(pair[0]) {
             bytes.extend_from_slice(&id.to_be_bytes());
             bytes.extend_from_slice(&pair[1].to_be_bytes());
@@ -225,7 +225,7 @@ fn pairs(entries: &[u32]) -> Vec<u8> {
 
 fn entries(payload: &[u8]) -> Vec<u32> {
     let mut list = Vec::new();
-    for entry in payload.chunks_exact(6) {
+    for entry in payload.as_chunks::<6>().0 {
         list.push(u32::from(u16::from_be_bytes([entry[0], entry[1]])));
         list.push(u32::from_be_bytes([entry[2], entry[3], entry[4], entry[5]]));
     }

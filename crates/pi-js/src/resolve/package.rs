@@ -135,10 +135,10 @@ fn resolve_target(
         }
         Value::Object(object) => {
             for (condition, value) in object {
-                if condition == "default" || conditions.contains(&condition.as_str()) {
-                    if let Some(found) = resolve_target(value, matched, conditions, allow_bare)? {
-                        return Ok(Some(found));
-                    }
+                if (condition == "default" || conditions.contains(&condition.as_str()))
+                    && let Some(found) = resolve_target(value, matched, conditions, allow_bare)?
+                {
+                    return Ok(Some(found));
                 }
             }
             Ok(None)

@@ -146,10 +146,8 @@ fn sql_value<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rusqlite::Result<SqlValu
         .and_then(|buffer| buffer.get::<_, Function>("isView"))
         .and_then(|is_view| is_view.call::<_, bool>((value.clone(),)))
         .unwrap_or(false);
-    if is_view {
-        if let Ok(Some(bytes)) = js_bytes(ctx, &value) {
-            return Ok(SqlValue::Blob(bytes));
-        }
+    if is_view && let Ok(Some(bytes)) = js_bytes(ctx, &value) {
+        return Ok(SqlValue::Blob(bytes));
     }
     Err(user_error("Returned JavaScript value cannot be converted to a SQLite value"))
 }

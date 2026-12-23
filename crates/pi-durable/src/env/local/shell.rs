@@ -168,10 +168,10 @@ async fn take_chunk(
     if !output.decode(stream, bytes) {
         guard.kill();
     }
-    if let Some(spill) = spill.as_mut() {
-        if !spill.feed(bytes, env, output.context).await {
-            guard.kill();
-        }
+    if let Some(spill) = spill.as_mut()
+        && !spill.feed(bytes, env, output.context).await
+    {
+        guard.kill();
     }
 }
 

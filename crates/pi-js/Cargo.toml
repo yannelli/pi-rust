@@ -56,13 +56,13 @@ oxc_span = "0.153.0"
 oxc_transformer = "0.153.0"
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "ecdh", "std"] }
 p384 = { version = "0.14.0", default-features = false, features = ["ecdsa", "ecdh", "std"] }
-p521 = { version = "0.14.0", default-features = false, features = ["ecdsa", "ecdh", "std"] }
+p521 = { version = "0.14.1", default-features = false, features = ["ecdsa", "ecdh", "std"] }
 pkcs8 = { version = "0.11.0", default-features = false, features = ["encryption", "3des"] }
 rsa = { version = "0.10.0", default-features = false, features = ["std", "hazmat", "pkcs1v15"] }
 sha1 = "0.11.0"
 socket2 = { version = "0.6.5", features = ["all"] }
 unicode-segmentation = "1.12"
-url = "2.5.8"
+url = "2.5.9"
 webpki-root-certs = "1"
 x25519-dalek = { version = "3.0.0", features = ["static_secrets"] }
 zstd = { version = "0.13.3", default-features = false }
@@ -73,7 +73,7 @@ http = "1"
 httparse = "1.10.1"
 bytes = "1"
 rusqlite = { version = "0.44", features = ["bundled", "backup", "column_decltype", "column_metadata", "functions", "window"] }
-wasmi = { version = "0.46.0", default-features = false, features = ["std", "simd"] }
+wasmi = { version = "0.47.1", default-features = false, features = ["std", "simd"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.190"

@@ -13,12 +13,11 @@ pub fn hyperlink(text: &str, url: &str) -> String {
 }
 
 fn shorten_image_path(filename: &str, home: Option<&str>) -> String {
-    if let Some(home) = home.filter(|home| !home.is_empty()) {
-        if let Some(rest) = filename.strip_prefix(home) {
-            if rest.is_empty() || rest.starts_with('/') || rest.starts_with('\\') {
-                return format!("~{rest}");
-            }
-        }
+    if let Some(home) = home.filter(|home| !home.is_empty())
+        && let Some(rest) = filename.strip_prefix(home)
+        && (rest.is_empty() || rest.starts_with('/') || rest.starts_with('\\'))
+    {
+        return format!("~{rest}");
     }
     filename.to_owned()
 }

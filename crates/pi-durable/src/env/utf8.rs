@@ -254,8 +254,8 @@ mod dfa {
         (0..=255).all(|byte| STATES.iter().all(|&state| step(state, byte) & 31 == next(state, byte)))
     }
 
-    fn word(bytes: &[u8]) -> usize {
-        usize::from_le_bytes(bytes.try_into().expect("a word"))
+    fn word(bytes: &[u8; WORD]) -> usize {
+        usize::from_le_bytes(*bytes)
     }
 
     /// Bytes of 0x80 or more, a machine word at a time.
@@ -263,15 +263,15 @@ mod dfa {
         let mut total = 0;
         // Each byte lane counts to at most 255 before the lanes are added up.
         for run in bytes.chunks(255 * WORD) {
-            let mut words = run.chunks_exact(WORD);
+            let (words, rest) = run.as_chunks::<WORD>();
             let mut lanes = 0;
-            for word in &mut words {
+            for word in words {
                 lanes += (self::word(word) >> 7) & ONES;
             }
             let low = usize::MAX / 0xffff * 0xff;
             let pairs = (lanes & low) + ((lanes >> 8) & low);
             total += pairs.wrapping_mul(usize::MAX / 0xffff) >> (usize::BITS - 16);
-            total += words.remainder().iter().filter(|byte| **byte >= 0x80).count();
+            total += rest.iter().filter(|byte| **byte >= 0x80).count();
         }
         total
     }
@@ -301,9 +301,9 @@ mod dfa {
 
     /// Runs `bytes` from `state` as one stream that skips 16-byte chunks of ASCII between characters.
     fn run_sparse(mut state: u32, bytes: &[u8]) -> u32 {
-        let mut chunks = bytes.chunks_exact(16);
-        for chunk in &mut chunks {
-            let any = chunk.chunks_exact(WORD).fold(0, |any, bytes| any | word(bytes));
+        let (chunks, rest) = bytes.as_chunks::<16>();
+        for chunk in chunks {
+            let any = chunk.as_chunks::<WORD>().0.iter().fold(0, |any, bytes| any | word(bytes));
             if state & 31 == BGN && any & (ONES << 7) == 0 {
                 continue;
             }
@@ -311,7 +311,7 @@ mod dfa {
                 state = step(state, byte);
             }
         }
-        chunks.remainder().iter().fold(state, |state, &byte| step(state, byte))
+        rest.iter().fold(state, |state, &byte| step(state, byte))
     }
 
     /// The end of the last block that ended on a character boundary with no error before it.
@@ -404,7 +404,7 @@ mod kernel {
                 // to one byte. A block of ASCII still costs one reduction for its 16 parts.
                 let mut lanes = [[0u8; LANES]; BLOCK / PART];
                 let mut all = [0u8; LANES];
-                for (lanes, part) in lanes.iter_mut().zip(c.chunks_exact(PART)) {
+                for (lanes, part) in lanes.iter_mut().zip(c.as_chunks::<PART>().0) {
                     for lane in 0..LANES {
                         lanes[lane] =
                             part[lane].max(part[LANES + lane]).max(part[2 * LANES + lane]).max(part[3 * LANES + lane]);
@@ -688,8 +688,8 @@ mod kernel {
             rest &= rest - 1;
             for piece in 0..PER_PART {
                 let at = part * PART + piece * PIECE;
-                let words = c[at..at + PIECE].chunks_exact(8);
-                let high = words.fold(0, |all, word| all | u64::from_le_bytes(word.try_into().expect("8 bytes")));
+                let words = c[at..at + PIECE].as_chunks::<8>().0;
+                let high = words.iter().fold(0, |all, word| all | u64::from_le_bytes(*word));
                 pieces |= u64::from(high & HIGH != 0) << (part * PER_PART + piece);
             }
         }

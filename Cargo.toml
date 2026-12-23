@@ -28,7 +28,7 @@ version = "0.13.5"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/yannelli/pi-rust"
-rust-version = "1.85"
+rust-version = "1.88"
 publish = false
 
 [workspace.dependencies]

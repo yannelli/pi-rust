@@ -38,8 +38,7 @@ fn block_mix(input: &[u32], output: &mut [u32], r: usize) {
 
 fn ro_mix(block: &mut [u8], n: usize, r: usize) {
     let words = 32 * r;
-    let mut x: Vec<u32> =
-        block.chunks_exact(4).map(|chunk| u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])).collect();
+    let mut x: Vec<u32> = block.as_chunks::<4>().0.iter().map(|chunk| u32::from_le_bytes(*chunk)).collect();
     let mut table = vec![0u32; n * words];
     let mut scratch = vec![0u32; words];
     for i in 0..n {
@@ -53,8 +52,8 @@ fn ro_mix(block: &mut [u8], n: usize, r: usize) {
         block_mix(&x, &mut scratch, r);
         std::mem::swap(&mut x, &mut scratch);
     }
-    for (chunk, word) in block.chunks_exact_mut(4).zip(x) {
-        chunk.copy_from_slice(&word.to_le_bytes());
+    for (chunk, word) in block.as_chunks_mut::<4>().0.iter_mut().zip(x) {
+        *chunk = word.to_le_bytes();
     }
 }
 

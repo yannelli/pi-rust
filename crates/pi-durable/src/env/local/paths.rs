@@ -49,10 +49,10 @@ pub(crate) fn resolve_path(cwd: &str, path: &str) -> String {
         normalized = home_dir().join(rest);
     } else if cfg!(windows) && path.starts_with("~\\") {
         normalized = home_dir().join(&path[2..]);
-    } else if path.starts_with("file://") {
-        if let Some(file) = file_url_path(path) {
-            normalized = file;
-        }
+    } else if path.starts_with("file://")
+        && let Some(file) = file_url_path(path)
+    {
+        normalized = file;
     }
     let joined = if normalized.is_absolute() { normalized } else { Path::new(cwd).join(normalized) };
     normalize(&joined).to_string_lossy().into_owned()

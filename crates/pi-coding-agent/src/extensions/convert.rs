@@ -270,7 +270,7 @@ impl JsSink {
         if !self.apply_meta(meta) {
             return;
         }
-        for delta in batch.chunks_exact(3) {
+        for delta in batch.as_chunks::<3>().0 {
             let index = delta[1].as_u64().and_then(|index| usize::try_from(index).ok());
             if let (Some(kind), Some(index), Some(text)) = (delta[0].as_str(), index, delta[2].as_str()) {
                 self.push_delta(kind, index, text, None, None);

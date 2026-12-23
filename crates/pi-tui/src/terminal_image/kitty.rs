@@ -180,10 +180,10 @@ pub fn register_kitty_image_metadata(metadata: KittyImageMetadata) {
     }
     registry.entries.insert(metadata.image_id, RegisteredMetadata { metadata, transmission_generation });
     registry.order.push_back(metadata.image_id);
-    if registry.entries.len() > MAX_REGISTERED_IMAGES {
-        if let Some(oldest) = registry.order.pop_front() {
-            registry.entries.remove(&oldest);
-        }
+    if registry.entries.len() > MAX_REGISTERED_IMAGES
+        && let Some(oldest) = registry.order.pop_front()
+    {
+        registry.entries.remove(&oldest);
     }
 }
 

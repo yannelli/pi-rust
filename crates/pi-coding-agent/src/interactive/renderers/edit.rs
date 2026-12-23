@@ -160,12 +160,14 @@ impl ToolRenderer for EditRenderer {
                 Err(oneshot::error::TryRecvError::Empty) => {}
             }
         }
-        if context.args_complete && state.preview.is_none() && state.pending.is_none() {
-            if let Some((path, edits)) = input {
-                match redraw {
-                    Some(redraw) => state.pending = Some(start_preview(path, edits, context.cwd.to_owned(), redraw)),
-                    None => state.preview = Some(compute_edits_diff(&path, &edits, context.cwd)),
-                }
+        if context.args_complete
+            && state.preview.is_none()
+            && state.pending.is_none()
+            && let Some((path, edits)) = input
+        {
+            match redraw {
+                Some(redraw) => state.pending = Some(start_preview(path, edits, context.cwd.to_owned(), redraw)),
+                None => state.preview = Some(compute_edits_diff(&path, &edits, context.cwd)),
             }
         }
         let path = render_tool_path(path_arg(context.args).as_deref(), context.cwd, None);

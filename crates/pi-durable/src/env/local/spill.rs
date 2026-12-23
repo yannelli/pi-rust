@@ -102,10 +102,10 @@ impl Spill {
 
     /// Flush and close the spill file.
     pub async fn finish(&mut self) {
-        if let Some(mut file) = self.file.take() {
-            if let Err(error) = file.shutdown().await {
-                self.error.get_or_insert_with(|| spill_failure(error.to_string(), Some(Arc::new(error))));
-            }
+        if let Some(mut file) = self.file.take()
+            && let Err(error) = file.shutdown().await
+        {
+            self.error.get_or_insert_with(|| spill_failure(error.to_string(), Some(Arc::new(error))));
         }
     }
 }

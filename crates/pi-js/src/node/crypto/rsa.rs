@@ -161,7 +161,7 @@ impl Rsa {
         if bits < 512 {
             return Err(JsError::new("error:1C8000AB:Provider routines::key size too small"));
         }
-        if e < 3 || e % 2 == 0 {
+        if e < 3 || e.is_multiple_of(2) {
             return Err(JsError::new("error:020000B2:rsa routines::pub exponent out of range"));
         }
         // The checked `new_with_exp` refuses moduli under 1024 bits, and Node takes 512.

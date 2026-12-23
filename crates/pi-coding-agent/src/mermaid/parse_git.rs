@@ -117,10 +117,10 @@ impl Builder {
             }
         }
         let index = self.graph.commits.len();
-        if let Some(id) = &id {
-            if self.by_id.insert(id.clone(), index).is_some() {
-                return None;
-            }
+        if let Some(id) = &id
+            && self.by_id.insert(id.clone(), index).is_some()
+        {
+            return None;
         }
         let branch = &mut self.graph.branches[self.current];
         let parents = branch.head.into_iter().chain(extra_parent).collect();
