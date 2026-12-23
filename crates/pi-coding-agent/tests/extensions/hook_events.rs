@@ -30,12 +30,16 @@ async fn instructions_loaded_reports_each_context_file_after_session_start() {
         ..Setup::default()
     })
     .await;
-    eventually(|| recorded(&h, "instructions_loaded").len() >= 2).await;
-    let root = h.cwd.parent().unwrap().to_path_buf();
-    let mine: Vec<Value> = recorded(&h, "instructions_loaded")
-        .into_iter()
-        .filter(|event| event["path"].as_str().is_some_and(|path| path.starts_with(&*root.to_string_lossy())))
-        .collect();
+    // Context files outside the test root (a host's `/AGENTS.md`) also report, so wait for this root's two.
+    let root = h.cwd.parent().unwrap().to_string_lossy().into_owned();
+    let mine = || -> Vec<Value> {
+        recorded(&h, "instructions_loaded")
+            .into_iter()
+            .filter(|event| event["path"].as_str().is_some_and(|path| path.starts_with(&root)))
+            .collect()
+    };
+    eventually(|| mine().len() >= 2).await;
+    let mine = mine();
     let event = |path: std::path::PathBuf, scope: &str| json!({"type": "instructions_loaded", "path": path.display().to_string(), "scope": scope, "reason": "startup"});
     assert_eq!(mine, vec![event(h.agent_dir.join("AGENTS.md"), "user"), event(h.cwd.join("CLAUDE.md"), "project")]);
 }
