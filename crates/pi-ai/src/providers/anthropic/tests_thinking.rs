@@ -175,6 +175,23 @@ async fn temperature_needs_support_and_no_thinking() {
     assert!(payload(&managed(), vec![Message::user("x")], with(None)).await.get("temperature").is_none());
 }
 
+/// Claude Sonnet 5 rejects temperature on every host (upstream `4b9777737`).
+#[tokio::test]
+async fn catalog_claude_sonnet_5_omits_temperature() {
+    let models: Vec<&Model> = crate::models::builtin_models()
+        .iter()
+        .filter(|model| model.api == API && model.id.contains("sonnet-5"))
+        .collect();
+    assert!(models.iter().any(|model| model.provider == "anthropic" && model.id == "claude-sonnet-5"));
+    for model in models {
+        let mut model = model.clone();
+        model.base_url = UNREACHABLE.into();
+        let options = StreamOptions { temperature: Some(0.0), ..reasoning(None) };
+        let body = payload(&model, vec![Message::user("x")], options).await;
+        assert!(body.get("temperature").is_none(), "{}/{} sent temperature", model.provider, model.id);
+    }
+}
+
 async fn stream_frames(
     model: &mut Model,
     frames: Vec<String>,
