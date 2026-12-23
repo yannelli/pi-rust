@@ -206,6 +206,38 @@ fn binaries_come_out_of_zip_and_tar_archives() {
     assert!(extract_binary(&gz.finish().unwrap(), ArchiveKind::TarGz, "pi").is_err());
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_update_waits_for_a_reader_to_release_the_executable() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let executable = installed(dir.path());
+    let reader = std::fs::File::options().read(true).share_mode(0).open(&executable).unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        drop(reader);
+    });
+    let quarantined = replace_by_quarantine(&executable, b"fresh").unwrap();
+    release.join().unwrap();
+    assert_eq!(std::fs::read(&executable).unwrap(), b"fresh");
+    assert_eq!(std::fs::read(quarantined).unwrap(), b"old binary");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_update_preserves_the_executable_when_it_stays_busy() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let executable = installed(dir.path());
+    let reader = std::fs::File::options().read(true).share_mode(0).open(&executable).unwrap();
+    let error = replace_by_quarantine(&executable, b"fresh").unwrap_err();
+    drop(reader);
+    assert!(error.to_string().contains("os error 32"), "{error}");
+    assert_eq!(std::fs::read(&executable).unwrap(), b"old binary");
+}
+
 #[test]
 fn windows_style_replacement_moves_the_running_binary_aside() {
     let dir = tempfile::tempdir().unwrap();

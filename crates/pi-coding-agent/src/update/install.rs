@@ -99,6 +99,20 @@ pub fn replace_by_rename(executable: &Path, data: &[u8]) -> Result<(), UpdateErr
     })
 }
 
+fn move_to_quarantine(executable: &Path, quarantined: &Path) -> std::io::Result<()> {
+    // A Windows reader can briefly hold the binary without FILE_SHARE_DELETE.
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    for delay_ms in [20, 40, 80, 160, 320, 640] {
+        match std::fs::rename(executable, quarantined) {
+            Err(error) if cfg!(windows) && error.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => {
+                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+            }
+            result => return result,
+        }
+    }
+    std::fs::rename(executable, quarantined)
+}
+
 /// Windows cannot overwrite a running executable but can rename it: move it into the
 /// quarantine directory, then write the new binary in its place.
 pub fn replace_by_quarantine(executable: &Path, data: &[u8]) -> Result<PathBuf, UpdateError> {
@@ -106,7 +120,7 @@ pub fn replace_by_quarantine(executable: &Path, data: &[u8]) -> Result<PathBuf, 
     std::fs::create_dir_all(&directory)?;
     let name = executable.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let quarantined = directory.join(format!("{}-{}-{name}", pi_ai::now_ms(), std::process::id()));
-    std::fs::rename(executable, &quarantined)
+    move_to_quarantine(executable, &quarantined)
         .map_err(|error| UpdateError::Io(format!("Could not move {} aside: {error}", executable.display())))?;
     if let Err(error) = write_executable(executable, data, &quarantined) {
         let _ = std::fs::remove_file(executable);
