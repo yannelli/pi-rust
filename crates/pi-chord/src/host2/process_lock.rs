@@ -200,10 +200,10 @@ mod file {
         fn drop(&mut self) {
             self.stop.store(true, Ordering::SeqCst);
             // A connection wakes the accept loop. When the file is gone nobody can reach the socket: leave the thread.
-            if let Some(thread) = self.thread.take() {
-                if UnixStream::connect(&self.path).is_ok() {
-                    let _ = thread.join();
-                }
+            if let Some(thread) = self.thread.take()
+                && UnixStream::connect(&self.path).is_ok()
+            {
+                let _ = thread.join();
             }
             let _ = fs::remove_file(&self.path);
         }

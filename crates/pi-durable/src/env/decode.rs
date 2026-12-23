@@ -16,17 +16,17 @@ pub fn count_newlines(bytes: &[u8]) -> usize {
     let mut total = 0;
     // Each byte lane counts to at most 255 before the lanes are summed.
     for run in bytes.chunks(255 * 8) {
-        let mut words = run.chunks_exact(8);
+        let (words, rest) = run.as_chunks::<8>();
         let mut lanes = 0u64;
-        for word in &mut words {
-            let other = u64::from_le_bytes(word.try_into().expect("8 bytes")) ^ (ONES * u64::from(b'\n'));
+        for word in words {
+            let other = u64::from_le_bytes(*word) ^ (ONES * u64::from(b'\n'));
             // A lane's high bit is set when the lane is nonzero, without carries between lanes.
             let nonzero = ((other & LOW7) + LOW7) | other;
             lanes += (!nonzero >> 7) & ONES;
         }
         let pairs = (lanes & 0x00ff_00ff_00ff_00ff) + ((lanes >> 8) & 0x00ff_00ff_00ff_00ff);
         total += (pairs.wrapping_mul(0x0001_0001_0001_0001) >> 48) as usize;
-        total += words.remainder().iter().filter(|byte| **byte == b'\n').count();
+        total += rest.iter().filter(|byte| **byte == b'\n').count();
     }
     total
 }

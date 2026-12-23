@@ -139,10 +139,11 @@ pub fn read_clipboard_image_with(context: &ClipboardContext<'_>) -> Option<Clipb
             image = read_via_xclip(context);
         }
         // Windows screenshots reach WSL only through PowerShell; keep Linux's answer otherwise.
-        if wsl && !matches!(image, Read::Image(_)) {
-            if let Some(bytes) = windows::read_image_png(context, true) {
-                image = Read::Image(png(bytes));
-            }
+        if wsl
+            && !matches!(image, Read::Image(_))
+            && let Some(bytes) = windows::read_image_png(context, true)
+        {
+            image = Read::Image(png(bytes));
         }
         if matches!(image, Read::Unavailable) {
             image = read_native(context);

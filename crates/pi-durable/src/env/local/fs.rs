@@ -127,10 +127,10 @@ fn refuse_windows_rename(from: &str, to: &str) -> io::Result<()> {
         if source_is_dir && Path::new(to).starts_with(from) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        if let (Ok(source), Ok(target)) = (std::fs::symlink_metadata(from), std::fs::symlink_metadata(to)) {
-            if source.is_dir() || target.is_dir() {
-                return Err(io::ErrorKind::PermissionDenied.into());
-            }
+        if let (Ok(source), Ok(target)) = (std::fs::symlink_metadata(from), std::fs::symlink_metadata(to))
+            && (source.is_dir() || target.is_dir())
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
         }
     }
     Ok(())
@@ -174,12 +174,11 @@ fn remove_path(path: &str, options: RemoveOptions) -> io::Result<()> {
 /// `realpath`, without the `\\?\` prefix Windows adds to canonical paths.
 fn canonicalize(path: &str) -> io::Result<String> {
     let canonical = std::fs::canonicalize(path)?.to_string_lossy().into_owned();
-    if cfg!(windows) {
-        if let Some(rest) = canonical.strip_prefix(r"\\?\") {
-            if !rest.starts_with("UNC\\") {
-                return Ok(rest.to_string());
-            }
-        }
+    if cfg!(windows)
+        && let Some(rest) = canonical.strip_prefix(r"\\?\")
+        && !rest.starts_with("UNC\\")
+    {
+        return Ok(rest.to_string());
     }
     Ok(canonical)
 }

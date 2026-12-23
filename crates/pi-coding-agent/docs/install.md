@@ -153,7 +153,7 @@ On Windows, use the `.zip` file name.
 
 ## Build from source
 
-You need Rust 1.85 or newer.
+You need Rust 1.88 or newer.
 
 ```sh
 cargo install --path crates/pi-coding-agent

@@ -17,9 +17,9 @@ impl<'a> Lines<'a> {
         const NEWLINES: u64 = 0x0a0a_0a0a_0a0a_0a0a;
         let mut bounds = known.to_vec();
         let from = known.last().copied().unwrap_or(0);
-        let mut chunks = text.as_bytes()[from..].chunks_exact(8);
-        for (i, chunk) in chunks.by_ref().enumerate() {
-            let word = u64::from_le_bytes(chunk.try_into().unwrap_or_default()) ^ NEWLINES;
+        let (chunks, rest) = text.as_bytes()[from..].as_chunks::<8>();
+        for (i, chunk) in chunks.iter().enumerate() {
+            let word = u64::from_le_bytes(*chunk) ^ NEWLINES;
             // The high bit of each byte of `word` that is zero, so of each `\n`.
             let mut newlines = !(((word & LOW_BITS) + LOW_BITS) | word | LOW_BITS);
             while newlines != 0 {
@@ -27,10 +27,8 @@ impl<'a> Lines<'a> {
                 newlines &= newlines - 1;
             }
         }
-        let tail = text.len() - chunks.remainder().len();
-        bounds.extend(
-            chunks.remainder().iter().enumerate().filter(|&(_, &byte)| byte == b'\n').map(|(i, _)| tail + i + 1),
-        );
+        let tail = text.len() - rest.len();
+        bounds.extend(rest.iter().enumerate().filter(|&(_, &byte)| byte == b'\n').map(|(i, _)| tail + i + 1));
         if bounds.last() != Some(&text.len()) {
             bounds.push(text.len());
         }
@@ -56,7 +54,7 @@ impl<'a> Lines<'a> {
 }
 
 fn common_prefix_len(a: &[u8], b: &[u8]) -> usize {
-    let blocks = a.chunks_exact(32).zip(b.chunks_exact(32)).take_while(|(x, y)| x == y).count() * 32;
+    let blocks = a.as_chunks::<32>().0.iter().zip(b.as_chunks::<32>().0).take_while(|(x, y)| x == y).count() * 32;
     blocks + a[blocks..].iter().zip(&b[blocks..]).take_while(|(x, y)| x == y).count()
 }
 

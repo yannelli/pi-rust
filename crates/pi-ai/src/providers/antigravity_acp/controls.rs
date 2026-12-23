@@ -155,10 +155,8 @@ pub(super) async fn ensure(slot: &mut Slot, shape: Shape, seen: Option<usize>) -
                 || seen.is_some_and(|seen| runtime.seen > seen)
                 || runtime.connection.closed_reason().is_some())
     });
-    if stale {
-        if let Some(old) = slot.runtime.take() {
-            old.shutdown().await;
-        }
+    if stale && let Some(old) = slot.runtime.take() {
+        old.shutdown().await;
     }
     if slot.runtime.is_some() {
         return Ok(());

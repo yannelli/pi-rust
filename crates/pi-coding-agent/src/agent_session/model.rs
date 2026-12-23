@@ -169,10 +169,10 @@ impl AgentSession {
     pub(crate) fn apply_cycle_target(&self, target: ModelCycleResult, persist: bool) -> ModelCycleResult {
         let current = self.model();
         self.apply_model(target.model.clone(), target.thinking_level, persist);
-        if let Some(event) = model_select_event(&target.model, current.as_ref(), "cycle") {
-            if let Some(runner) = self.extension_runner() {
-                runner.emit_detached(event);
-            }
+        if let Some(event) = model_select_event(&target.model, current.as_ref(), "cycle")
+            && let Some(runner) = self.extension_runner()
+        {
+            runner.emit_detached(event);
         }
         ModelCycleResult { model: target.model, thinking_level: self.thinking_level(), is_scoped: target.is_scoped }
     }

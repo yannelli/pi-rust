@@ -140,7 +140,7 @@ fn pi_fixed(bits: u64) -> BigUint {
         let mut k = 0u32;
         while !power.is_zero() {
             let term = &power / (2 * k + 1);
-            if k % 2 == 0 {
+            if k.is_multiple_of(2) {
                 positive += term;
             } else {
                 negative += term;

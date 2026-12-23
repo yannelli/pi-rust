@@ -28,7 +28,7 @@ pub fn format_http_idle_timeout_ms(timeout_ms: u64) -> String {
     if let Some((label, _)) = HTTP_IDLE_TIMEOUT_CHOICES.iter().find(|(_, ms)| *ms == timeout_ms) {
         return (*label).to_string();
     }
-    if timeout_ms % 1000 == 0 {
+    if timeout_ms.is_multiple_of(1000) {
         format!("{} sec", timeout_ms / 1000)
     } else {
         format!("{} sec", timeout_ms as f64 / 1000.0)

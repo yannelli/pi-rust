@@ -98,9 +98,13 @@ fn access_method(oid: &str) -> Option<&'static str> {
 /// Code points of a string by its type, or its bytes for UTF8String and unknown types.
 fn units(tag: u8, value: &[u8]) -> Option<Vec<u32>> {
     match tag {
-        30 => (value.len() % 2 == 0)
+        30 => value
+            .len()
+            .is_multiple_of(2)
             .then(|| value.chunks(2).map(|pair| (u32::from(pair[0]) << 8) | u32::from(pair[1])).collect()),
-        28 => (value.len() % 4 == 0)
+        28 => value
+            .len()
+            .is_multiple_of(4)
             .then(|| value.chunks(4).map(|quad| u32::from_be_bytes([quad[0], quad[1], quad[2], quad[3]])).collect()),
         _ => Some(value.iter().map(|byte| u32::from(*byte)).collect()),
     }

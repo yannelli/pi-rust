@@ -211,10 +211,10 @@ fn memory_of(ctx: &Ctx<'_>, wasm: &Wasm, id: u32) -> rquickjs::Result<Memory> {
 
 fn detach(ctx: &Ctx<'_>, reference: u64) -> rquickjs::Result<()> {
     let saved = state().refs.borrow_mut().remove(&reference);
-    if let Some(saved) = saved {
-        if let Some(mut buffer) = ArrayBuffer::from_value(saved.restore(ctx)?) {
-            buffer.detach();
-        }
+    if let Some(saved) = saved
+        && let Some(mut buffer) = ArrayBuffer::from_value(saved.restore(ctx)?)
+    {
+        buffer.detach();
     }
     Ok(())
 }

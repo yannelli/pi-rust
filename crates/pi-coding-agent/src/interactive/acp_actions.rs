@@ -70,10 +70,10 @@ impl InteractiveMode {
             else {
                 return;
             };
-            if let Some(terminal) = &method.terminal {
-                if let Err(error) = run_in_terminal(&mode, terminal).await {
-                    return mode.show_error(&error);
-                }
+            if let Some(terminal) = &method.terminal
+                && let Err(error) = run_in_terminal(&mode, terminal).await
+            {
+                return mode.show_error(&error);
             }
             mode.show_status(&format!("Checking the {} login...", entry.name));
             let method_id = method.terminal.is_none().then(|| method.id.clone());

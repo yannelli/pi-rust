@@ -176,10 +176,12 @@ pub(super) fn paint_box(layout_box: &LayoutBox, screen: &mut [String], total_wid
                 if hidden_rows < metadata.rows {
                     let visible_rows = (rect.height as usize).min(metadata.rows - hidden_rows);
                     let cropped = crop_kitty_image_line(image_line, hidden_rows, visible_rows);
-                    if rect.x == 0 && rect.width >= total_width as i64 && rect.y >= 0 {
-                        if let Some(slot) = screen.get_mut(rect.y as usize) {
-                            *slot = cropped;
-                        }
+                    if rect.x == 0
+                        && rect.width >= total_width as i64
+                        && rect.y >= 0
+                        && let Some(slot) = screen.get_mut(rect.y as usize)
+                    {
+                        *slot = cropped;
                     }
                 }
                 break;

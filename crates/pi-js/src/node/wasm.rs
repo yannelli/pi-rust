@@ -315,10 +315,10 @@ fn import_extern<'js>(ctx: &Ctx<'js>, wasm: &Wasm, ty: &ExternType, given: &Obje
         }
         (_, expected) => {
             let item = wasm.externs.borrow().get(given.get("id")?).ok_or_else(|| link_error("unknown import"))?;
-            if let (Extern::Func(func), ExternType::Func(func_type)) = (&item, expected) {
-                if func.ty(&*wasm.store.borrow()) != *func_type {
-                    return Err(link_error("imported function does not match the expected type"));
-                }
+            if let (Extern::Func(func), ExternType::Func(func_type)) = (&item, expected)
+                && func.ty(&*wasm.store.borrow()) != *func_type
+            {
+                return Err(link_error("imported function does not match the expected type"));
             }
             Ok(item)
         }

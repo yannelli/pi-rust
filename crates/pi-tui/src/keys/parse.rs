@@ -200,10 +200,10 @@ pub fn decode_kitty_printable(data: &str) -> Option<String> {
         return None;
     }
     let mut effective = codepoint;
-    if bits & SHIFT != 0 {
-        if let Some(shifted) = shifted_key {
-            effective = shifted;
-        }
+    if bits & SHIFT != 0
+        && let Some(shifted) = shifted_key
+    {
+        effective = shifted;
     }
     let effective = normalize_kitty_functional_codepoint(effective);
     // Unmapped Kitty functional keys (F13 to F35, media keys) are not text; keypad keys were

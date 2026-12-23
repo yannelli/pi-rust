@@ -304,11 +304,14 @@ pub(crate) fn diff_array(before: &[Json], after: &[Json], path: &[Seg], out: &mu
         return;
     }
     let n = before.len();
-    if n == after.len() && n > 1 && !same_value(&before[0], &after[0]) && !same_value(&before[n - 1], &after[n - 1]) {
-        if let Some(order) = permutation(before, after) {
-            out.emit(Op::Move(path.to_vec(), order));
-            return;
-        }
+    if n == after.len()
+        && n > 1
+        && !same_value(&before[0], &after[0])
+        && !same_value(&before[n - 1], &after[n - 1])
+        && let Some(order) = permutation(before, after)
+    {
+        out.emit(Op::Move(path.to_vec(), order));
+        return;
     }
     Regions { before, after, path }.region(out, (0, n), (0, after.len()), 0);
 }

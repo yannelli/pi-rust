@@ -194,10 +194,8 @@ async fn run(
             false => unresolved = true,
         }
     }
-    if unresolved {
-        if let Some(old) = state.runtime.take() {
-            old.shutdown().await;
-        }
+    if unresolved && let Some(old) = state.runtime.take() {
+        old.shutdown().await;
     }
     ensure(&mut state, session_shape(context), Some(messages.len())).await?;
     let runtime = state.runtime.as_mut().expect("ensured above");
@@ -218,12 +216,12 @@ async fn run(
     }
     out.start();
     let result = drive(out, runtime, messages.len(), &model.cost, &options.cancel).await;
-    if result.is_err() {
-        if let Some(mut runtime) = state.runtime.take() {
-            runtime.connection.notify("session/cancel", json!({"sessionId": runtime.session_id}));
-            resolve_parked(&mut runtime, &[]);
-            runtime.shutdown().await;
-        }
+    if result.is_err()
+        && let Some(mut runtime) = state.runtime.take()
+    {
+        runtime.connection.notify("session/cancel", json!({"sessionId": runtime.session_id}));
+        resolve_parked(&mut runtime, &[]);
+        runtime.shutdown().await;
     }
     result
 }

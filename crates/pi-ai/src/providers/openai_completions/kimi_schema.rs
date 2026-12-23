@@ -4,10 +4,11 @@ use serde_json::{Map, Value};
 pub(super) fn normalize(schema: &mut Value) {
     let Some(node) = schema.as_object_mut() else { return };
     let composed = ["$ref", "anyOf", "oneOf", "allOf", "not", "if", "then", "else"];
-    if !node.contains_key("type") && !composed.iter().any(|key| node.contains_key(*key)) {
-        if let Some(kind) = infer_type(node) {
-            node.insert("type".into(), Value::String(kind.into()));
-        }
+    if !node.contains_key("type")
+        && !composed.iter().any(|key| node.contains_key(*key))
+        && let Some(kind) = infer_type(node)
+    {
+        node.insert("type".into(), Value::String(kind.into()));
     }
     for key in ["properties", "patternProperties", "$defs", "definitions", "dependentSchemas", "dependencies"] {
         if let Some(children) = node.get_mut(key).and_then(Value::as_object_mut) {

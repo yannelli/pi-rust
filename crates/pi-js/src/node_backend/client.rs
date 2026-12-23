@@ -100,10 +100,10 @@ impl NodeClient {
         frame.insert("id".into(), json!(id));
         lock(&self.pending).insert(id, waiter);
         let written = self.write(&Value::Object(frame));
-        if written.is_err() || !alive.load(Ordering::SeqCst) {
-            if let Some(waiter) = lock(&self.pending).remove(&id) {
-                waiter.send(Err(self.exited()));
-            }
+        if (written.is_err() || !alive.load(Ordering::SeqCst))
+            && let Some(waiter) = lock(&self.pending).remove(&id)
+        {
+            waiter.send(Err(self.exited()));
         }
         Ok(())
     }

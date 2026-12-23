@@ -9,9 +9,9 @@ const TIMEOUTS: &[u64] = &[30_000, 60_000, 120_000, 300_000, 600_000];
 const NO_LIMIT: &str = "no limit";
 
 fn duration(ms: u64) -> String {
-    if ms > 0 && ms % 60_000 == 0 {
+    if ms > 0 && ms.is_multiple_of(60_000) {
         format!("{} min", ms / 60_000)
-    } else if ms % 1_000 == 0 {
+    } else if ms.is_multiple_of(1_000) {
         format!("{} sec", ms / 1_000)
     } else {
         format!("{} ms", ms)
