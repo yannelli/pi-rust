@@ -126,7 +126,22 @@ pub const CLI_OPTIONS: &[CliOption] = &[
         File,
         &["Fork a session by file path or full/partial ID into the current directory"],
     ),
-    valued("--session-dir", None, "<dir>", Dir, &["Directory for session storage and lookup"]),
+    valued(
+        "--session-dir",
+        None,
+        "<dir>",
+        Dir,
+        &[
+            "Directory for session storage and lookup (overrides PI_CODING_AGENT_SESSION_DIR and the sessionDir setting)",
+        ],
+    ),
+    valued(
+        "--agent-dir",
+        None,
+        "<dir>",
+        Dir,
+        &["Config directory for settings, auth, and resources (overrides PI_CODING_AGENT_DIR)"],
+    ),
     flag("--no-session", None, &["Don't save session (ephemeral)"]),
     valued("--name", Some("-n"), "<name>", Text, &["Set session display name"]),
     valued(

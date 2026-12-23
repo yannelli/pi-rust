@@ -146,6 +146,39 @@ fn rejects_unknown_flags_and_lists_models() {
 }
 
 #[test]
+fn agent_dir_flag_overrides_the_variable_in_any_position() {
+    let root = tempfile::tempdir().unwrap();
+    setup(root.path(), "http://127.0.0.1:9/v1");
+    let other = root.path().join("other-agent");
+    std::fs::create_dir_all(&other).unwrap();
+    let run = |args: &[&str]| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_pi"));
+        cli_support::isolate(&mut command, root.path());
+        let output = command
+            .env("PI_CODING_AGENT_DIR", &other)
+            .args(args)
+            .current_dir(root.path().join("work"))
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        (output.status.code(), String::from_utf8_lossy(&output.stdout).into_owned(), output.stderr)
+    };
+    let (_, stdout, _) = run(&["--list-models", "mock"]);
+    assert!(!stdout.contains("mock-model"), "the variable's directory has no models.json: {stdout}");
+    for args in [
+        &["--agent-dir", "../agent", "--list-models", "mock"][..],
+        &["--list-models", "mock", "--agent-dir", "../agent"],
+    ] {
+        let (code, stdout, stderr) = run(args);
+        assert_eq!(code, Some(0), "{}", String::from_utf8_lossy(&stderr));
+        assert!(stdout.contains("mock-model"), "{args:?}: {stdout}");
+    }
+    let (code, _, stderr) = run(&["--list-models", "--agent-dir"]);
+    assert_eq!(code, Some(1));
+    assert_eq!(String::from_utf8_lossy(&stderr).trim(), "Error: --agent-dir requires a directory");
+}
+
+#[test]
 fn metadata_commands_run_migrations_and_keep_stdout_free_outside_plain_mode() {
     let root = tempfile::tempdir().unwrap();
     setup(root.path(), "http://127.0.0.1:9/v1");

@@ -329,6 +329,14 @@ async fn run(raw: Vec<String>) -> anyhow::Result<i32> {
     if pi_coding_agent::experimental::process::run_internal_process_from_env(&raw).await? {
         return Ok(0);
     }
+    // Before anything reads the agent directory, and before subcommands, so `pi --agent-dir D install` works.
+    let raw = match pi_coding_agent::config::apply_agent_dir_arg(&raw) {
+        Ok(raw) => raw,
+        Err(message) => {
+            eprintln!("Error: {message}");
+            return Ok(1);
+        }
+    };
     if let Some(code) = pi_coding_agent::experimental::entry::run_experimental_entry(&raw).await {
         return Ok(code);
     }

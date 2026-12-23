@@ -107,19 +107,55 @@ pub fn resume_command(session: &crate::agent_session::AgentSession, agent_dir: &
     if !manager.is_persisted() || !file.exists() {
         return None;
     }
+    Some(resume_args(&manager, agent_dir).join(" "))
+}
+
+/// The resume command's words. A resumed process may not get pi's environment, so a non-default
+/// agent directory goes in as `--agent-dir` (upstream `getResumeArgs`).
+fn resume_args(manager: &crate::session::SessionManager, agent_dir: &Path) -> Vec<String> {
     let mut args = vec![crate::resources::brand::APP_NAME.to_string()];
+    if !crate::config::uses_default_agent_dir(agent_dir) {
+        args.push("--agent-dir".into());
+        args.push(quote_if_needed(&crate::resources::paths::absolute(agent_dir).display().to_string()));
+    }
     if !manager.uses_default_session_dir(agent_dir) {
         args.push("--session-dir".into());
         args.push(quote_if_needed(&manager.session_dir().display().to_string()));
     }
     args.push("--session".into());
     args.push(manager.session_id().to_string());
-    Some(args.join(" "))
+    args
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_args_carry_a_non_default_agent_dir() {
+        use crate::session::{NewSessionOptions, SessionManager};
+        let root = tempfile::tempdir().unwrap();
+        let agent = root.path().join("custom agent");
+        let sessions = agent.join("sessions");
+        let options = || NewSessionOptions { id: Some("test-session".into()), parent_session: None };
+        let custom = SessionManager::create_with(root.path(), Some(&sessions), options()).unwrap();
+        let quoted = |path: &Path| quote_if_needed(&path.display().to_string());
+        assert_eq!(
+            resume_args(&custom, &agent).join(" "),
+            format!(
+                "{} --agent-dir {} --session-dir {} --session test-session",
+                crate::resources::brand::APP_NAME,
+                quoted(&agent),
+                quoted(&sessions)
+            )
+        );
+
+        let home = crate::resources::brand::default_agent_dir(&crate::config::home_dir());
+        assert_eq!(
+            resume_args(&custom, &home).join(" "),
+            format!("{} --session-dir {} --session test-session", crate::resources::brand::APP_NAME, quoted(&sessions))
+        );
+    }
 
     #[test]
     fn formats_numbers_like_javascript() {
