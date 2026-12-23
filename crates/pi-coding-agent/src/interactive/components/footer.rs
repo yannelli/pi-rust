@@ -302,6 +302,18 @@ impl FooterComponent {
             ));
         }
 
+        let pwd_line =
+            truncate_to_width_with(&theme.fg(ThemeColor::Dim, &pwd), width, &theme.fg(ThemeColor::Dim, "..."), false);
+        // Reserve the active speed before truncating usage or the model name.
+        let fast = if snapshot.fast {
+            let label = if width >= visible_width("⚡ FAST") { "⚡ FAST" } else { "⚡" };
+            let label = truncate_to_width_with(label, width, "", false);
+            let gap = width.saturating_sub(visible_width(&label)).min(2);
+            format!("{}{}", " ".repeat(gap), theme.bold(&theme.fg(ThemeColor::Warning, &label)))
+        } else {
+            String::new()
+        };
+        let width = width.saturating_sub(visible_width(&fast));
         let mut stats_left = parts.join(" ");
         let mut stats_left_width = visible_width(&stats_left);
         if stats_left_width > width {
@@ -316,9 +328,6 @@ impl FooterComponent {
                 ThinkingLevel::Off => format!("{model_name} • thinking off"),
                 level => format!("{model_name} • {}", level.as_str()),
             };
-        }
-        if snapshot.fast {
-            right.push_str(" • ⚡ fast");
         }
         if let Some((routed, level)) = &snapshot.routed {
             let level = level.map(|level| format!(" • {}", level.as_str())).unwrap_or_default();
@@ -337,16 +346,22 @@ impl FooterComponent {
         let stats_line = if stats_left_width + min_padding + right_width <= width {
             format!("{stats_left}{}{right}", " ".repeat(width - stats_left_width - right_width))
         } else if width > stats_left_width + min_padding {
-            let right = truncate_to_width_with(&right, width - stats_left_width - min_padding, "", false);
+            let remaining = width - stats_left_width - min_padding;
+            let right = if snapshot.fast && snapshot.routed.is_none() {
+                truncate_to_width_with(&model_name, remaining, "…", false)
+            } else {
+                truncate_to_width_with(&right, remaining, "", false)
+            };
             let padding = width.saturating_sub(stats_left_width + visible_width(&right));
             format!("{stats_left}{}{right}", " ".repeat(padding))
         } else {
             stats_left.clone()
         };
         let remainder = &stats_line[stats_left.len()..];
-        let pwd_line =
-            truncate_to_width_with(&theme.fg(ThemeColor::Dim, &pwd), width, &theme.fg(ThemeColor::Dim, "..."), false);
-        vec![pwd_line, format!("{}{}", theme.fg(ThemeColor::Dim, &stats_left), theme.fg(ThemeColor::Dim, remainder))]
+        vec![
+            pwd_line,
+            format!("{}{}{fast}", theme.fg(ThemeColor::Dim, &stats_left), theme.fg(ThemeColor::Dim, remainder)),
+        ]
     }
 }
 
@@ -377,6 +392,27 @@ mod tests {
         assert_eq!(inside, format!("~{}project", std::path::MAIN_SEPARATOR));
         assert_eq!(format_cwd_for_footer(Path::new("/home/username"), Some(home)), "/home/username");
         assert_eq!(format_cwd_for_footer(Path::new("/srv"), None), "/srv");
+    }
+
+    #[test]
+    fn fast_status_survives_a_crowded_footer() {
+        let mut snapshot = FooterSnapshot {
+            fast: true,
+            model: Some(FooterModel { provider: "openai".into(), id: "gpt-6.3-astra".into(), reasoning: true }),
+            thinking: ThinkingLevel::High,
+            ..Default::default()
+        };
+        for width in [1, 7, 24, 40, 80, 120] {
+            let lines = FooterComponent::default_lines(&snapshot, 2, width);
+            assert!(visible_width(&lines[1]) <= width);
+            if width >= visible_width("⚡ FAST") {
+                assert!(lines[1].contains("⚡ FAST"), "{lines:?}");
+            }
+        }
+        let narrow = FooterComponent::default_lines(&snapshot, 2, 30);
+        assert!(narrow[1].contains("gpt-6.3-astra") && !narrow[1].contains(" • "), "{narrow:?}");
+        snapshot.fast = false;
+        assert!(!FooterComponent::default_lines(&snapshot, 2, 120)[1].contains("FAST"));
     }
 
     #[test]

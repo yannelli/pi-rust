@@ -90,6 +90,7 @@ impl SessionConfigOption {
 pub enum SessionConfigOptionCategory {
     Mode,
     Model,
+    Speed,
     ThoughtLevel,
     #[serde(untagged)]
     Other(String),

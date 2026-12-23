@@ -6,6 +6,7 @@ use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use pi_ai::Model;
+use pi_ai::simple_options::supports_fast;
 use pi_tui::components::{Input, Text};
 use pi_tui::list_overflow::ListRow;
 use pi_tui::{Component, Container, Tui, component, get_keybindings, get_select_page_index};
@@ -268,7 +269,8 @@ impl ModelSelector {
                 .map_or_else(String::new, |name| fg(ThemeColor::Muted, &format!(" ({name})")));
             let provider = fg(ThemeColor::Muted, &format!("[{}]", model.provider));
             let badge = if self.is_default_model(model) { fg(ThemeColor::Muted, " · default") } else { String::new() };
-            rows.push(ListRow::new(format!("{cursor}{marker}"), format!("{id}{name} {provider}{badge}")));
+            let fast = if supports_fast(model) { fg(ThemeColor::Muted, " · Fast available") } else { String::new() };
+            rows.push(ListRow::new(format!("{cursor}{marker}"), format!("{id}{name} {provider}{fast}{badge}")));
         }
         list.add_child(list_rows(rows, self.selected_index, MAX_VISIBLE));
         if let Some(error) = &self.error_message {

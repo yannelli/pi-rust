@@ -105,6 +105,12 @@ async fn sets_cycles_and_lists_thinking_levels() {
 async fn sets_fast_mode_and_reports_it_in_state() {
     let options = Options { tiny: json!({"compat": {"fastMode": true}}), ..Options::default() };
     let mut rpc = start(options).await;
+    let catalog = rpc.data(json!({"id": "models", "type": "get_available_models"})).await;
+    let models = catalog["models"].as_array().unwrap();
+    for (id, available) in [("tiny", true), ("other", false)] {
+        let model = models.iter().find(|model| model["provider"] == "local" && model["id"] == id).unwrap();
+        assert_eq!(model["fastModeAvailable"], available);
+    }
     let state = rpc.data(json!({"id": "s0", "type": "get_state"})).await;
     assert_eq!((state["fastMode"].clone(), state["fastModeAvailable"].clone()), (json!(false), json!(true)));
 

@@ -12,6 +12,7 @@ use async_trait::async_trait;
 use futures::FutureExt;
 use pi_agent::{AgentEvent, QueueMode};
 use pi_ai::models::{clamp_thinking_level, supported_thinking_levels};
+use pi_ai::simple_options::supports_fast;
 use pi_ai::{AssistantMessageEvent, ContentBlock, ThinkingLevel};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -320,6 +321,7 @@ impl PiBackend for RuntimeBackend {
                 if let Some(name) = runtime.registry().provider_name(&model.provider) {
                     value["providerName"] = json!(name);
                 }
+                value["fastModeAvailable"] = json!(supports_fast(model));
                 // The model's thinking levels, and the level pi would use with it.
                 let levels: Vec<&str> = supported_thinking_levels(model).iter().map(|level| level.as_str()).collect();
                 value["thinkingLevels"] = json!(levels);

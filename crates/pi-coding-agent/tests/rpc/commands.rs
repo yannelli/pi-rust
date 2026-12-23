@@ -18,6 +18,22 @@ async fn run_command(rpc: &mut Rpc, id: &str, message: &str) -> String {
 }
 
 #[tokio::test]
+async fn fast_status_reports_the_active_model_without_changing_the_setting() {
+    let mut rpc = start(Options { tiny: json!({"compat": {"fastMode": true}}), ..Options::default() }).await;
+    assert_eq!(run_command(&mut rpc, "off", "/fast status").await, "Fast mode off for local/tiny");
+    rpc.request(json!({"id": "enable", "type": "set_fast_mode", "enabled": true})).await;
+    assert_eq!(run_command(&mut rpc, "on", "/fast status").await, "Fast mode on for local/tiny");
+    rpc.data(json!({"id": "model", "type": "set_model", "provider": "local", "modelId": "other"})).await;
+    assert_eq!(
+        run_command(&mut rpc, "unsupported", "/fast status").await,
+        "Fast mode unavailable for local/other. Fast mode is on for supported models."
+    );
+    assert!(!rpc.h.settings.fast_mode());
+    assert!(rpc.h.requests().is_empty());
+    rpc.finish().await;
+}
+
+#[tokio::test]
 async fn lists_and_runs_the_builtin_commands_without_a_model_call() {
     let mut rpc = start(Options::default()).await;
     let commands = rpc.data(json!({"id": "c", "type": "get_commands"})).await["commands"].clone();
@@ -30,10 +46,13 @@ async fn lists_and_runs_the_builtin_commands_without_a_model_call() {
     }
 
     let fast = run_command(&mut rpc, "f", "/fast on").await;
-    assert_eq!(fast, "Fast mode on (the current model has no fast mode)");
+    assert_eq!(fast, "Fast mode unavailable on this model. Enabled for supported models.");
     assert!(rpc.h.settings.fast_mode(), "/fast saves fastMode");
     assert_eq!(run_command(&mut rpc, "f2", "/fast").await, "Fast mode off");
-    assert_eq!(run_command(&mut rpc, "f3", "/fast later").await, "Unknown fast mode \"later\". Use on or off.");
+    assert_eq!(
+        run_command(&mut rpc, "f3", "/fast later").await,
+        "Unknown fast mode \"later\". Use on, off, or status."
+    );
 
     let list = run_command(&mut rpc, "e", "/extensions list").await;
     assert!(list.starts_with("```text\nExtensions ([x] enabled, [ ] disabled):"), "{list}");
@@ -127,6 +146,9 @@ async fn an_extension_command_replaces_the_builtin_command_of_its_name() {
     assert_eq!(named.len(), 1, "{commands}");
     assert_eq!(named[0]["description"], "Name from the extension");
     assert!(commands.as_array().unwrap().iter().any(|command| command["name"] == "session"), "{commands}");
-    assert_eq!(run_command(&mut rpc, "x", "/fast on").await, "Fast mode on (the current model has no fast mode)");
+    assert_eq!(
+        run_command(&mut rpc, "x", "/fast on").await,
+        "Fast mode unavailable on this model. Enabled for supported models."
+    );
     rpc.finish().await;
 }

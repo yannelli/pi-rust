@@ -86,6 +86,20 @@ fn keeps_the_current_model_marked_while_browsing() {
 }
 
 #[test]
+fn fast_availability_depends_on_the_provider_as_well_as_the_model() {
+    let _kb = setup();
+    let mut openai = model("openai", "gpt-6.3-astra", "Astra");
+    openai.api = "openai-responses".into();
+    let gateway = Model { provider: "gateway".into(), ..openai.clone() };
+    let harness = Harness::new_shared(120, 30, |tui| {
+        ModelSelector::new(tui, None, source(vec![openai, gateway]), Vec::new(), |_| {}, || {}, Default::default())
+    });
+    let screen = harness.screen();
+    assert!(screen.contains("[openai] · Fast available"), "{screen}");
+    assert!(!screen.contains("[gateway] · Fast available"));
+}
+
+#[test]
 fn moves_by_one_page_with_remapped_selection_page_keys() {
     let _kb = setup_with(&[("tui.select.pageUp", "alt+v"), ("tui.select.pageDown", "ctrl+v")]);
     let models: Vec<Model> = (0..12).map(|i| model("faux", &format!("model-{i:02}"), "")).collect();
