@@ -23407,15 +23407,13 @@ typedef struct JSFunctionDef {
        or of the function, see js_v8_top_end() */
     int v8_depth; /* depth of V8's statement visitors */
     int v8_ystar_open_count;
-    DynBuf v8_ystar; /* JSV8YieldStar of the current expression */
-    DynBuf v8_ystar_open; /* JSV8YieldStarOpen until the function end */
-    DynBuf v8_ystar_text; /* their names */
     bool v8_fn_or_eval; /* a function or eval() was parsed, see
                            js_v8_desugar_for() */
-    /* the calls of the iteration roots being parsed, see
-       js_v8_name_iteration_root() */
+    /* the iteration roots being parsed, see js_v8_name_iteration_root() */
     int v8_root_depth;
-    DynBuf v8_calls; /* JSV8RootCallSite, until the next statement */
+    /* NULL until the first yield* or call in an iteration root: the
+       function def stays small, which its parse speed depends on */
+    struct JSV8FuncState *v8;
 
     char *source;  /* raw source, utf-8 encoded */
     int source_len;
@@ -23533,6 +23531,13 @@ typedef struct JSParseState {
     /* not NULL while naming an iteration root, see js_v8_name_iteration_root() */
     struct JSV8RootCall *v8_root_call;
 } JSParseState;
+
+typedef struct JSV8FuncState {
+    DynBuf ystar; /* JSV8YieldStar of the current expression */
+    DynBuf ystar_open; /* JSV8YieldStarOpen until the function end */
+    DynBuf ystar_text; /* their names */
+    DynBuf calls; /* JSV8RootCallSite, until the next statement */
+} JSV8FuncState;
 
 /* a call parsed in an iteration root */
 typedef struct JSV8RootCallSite {
@@ -25734,6 +25739,48 @@ static int emit_callee_site(JSParseState *s, const JSExprText *t,
 
 static bool expr_text_is_plain(const JSExprText *t);
 
+static no_inline JSV8FuncState *js_v8_state(JSParseState *s)
+{
+    JSFunctionDef *fd = s->cur_func;
+    JSV8FuncState *v8 = fd->v8;
+
+    if (v8)
+        return v8;
+    v8 = js_mallocz(s->ctx, sizeof(*v8));
+    if (!v8)
+        return NULL;
+    js_dbuf_init(s->ctx, &v8->ystar);
+    js_dbuf_init(s->ctx, &v8->ystar_open);
+    js_dbuf_init(s->ctx, &v8->ystar_text);
+    js_dbuf_init(s->ctx, &v8->calls);
+    fd->v8 = v8;
+    return v8;
+}
+
+static void js_v8_state_free(JSContext *ctx, JSFunctionDef *fd)
+{
+    JSV8FuncState *v8 = fd->v8;
+
+    if (!v8)
+        return;
+    dbuf_free(&v8->ystar);
+    dbuf_free(&v8->ystar_open);
+    dbuf_free(&v8->ystar_text);
+    dbuf_free(&v8->calls);
+    js_free(ctx, v8);
+    fd->v8 = NULL;
+}
+
+static inline size_t js_v8_calls_size(const JSFunctionDef *fd)
+{
+    return fd->v8 ? fd->v8->calls.size : 0;
+}
+
+static inline size_t js_v8_open_size(const JSFunctionDef *fd)
+{
+    return fd->v8 ? fd->v8->ystar_open.size : 0;
+}
+
 /* record the call or new expression whose call site was emitted since
    the bytecode had 'size' bytes, in an iteration root, which V8 may name
    by the root. A call is keyed by the end of its callee, a new expression
@@ -25742,14 +25789,18 @@ static int js_v8_add_root_call(JSParseState *s, int size, const uint8_t *key,
                                bool is_new)
 {
     JSFunctionDef *fd = s->cur_func;
+    JSV8FuncState *v8;
     JSV8RootCallSite c;
 
     if (likely(!fd->v8_root_depth) || fd->byte_code.size == size)
         return 0;
+    v8 = js_v8_state(s);
+    if (!v8)
+        return -1;
     c.is_new = is_new;
     c.callee_end = key;
     c.slot = fd->byte_code.size - 4;
-    if (dbuf_put(&fd->v8_calls, (const uint8_t *)&c, sizeof(c))) {
+    if (dbuf_put(&v8->calls, (const uint8_t *)&c, sizeof(c))) {
         JS_ThrowOutOfMemory(s->ctx);
         return -1;
     }
@@ -25775,7 +25826,7 @@ static inline size_t js_v8_root_begin(JSParseState *s)
     JSFunctionDef *fd = s->cur_func;
 
     fd->v8_root_depth++;
-    return fd->v8_calls.size;
+    return js_v8_calls_size(fd);
 }
 
 static inline void js_v8_root_end(JSParseState *s)
@@ -25784,18 +25835,17 @@ static inline void js_v8_root_end(JSParseState *s)
 }
 
 /* the call site of the call or new expression recorded in [mark, end) of
-   v8_calls with 'key', or of the last one if NULL and it is a call; -1 if
+   v8->calls with 'key', or of the last one if NULL and it is a call; -1 if
    none */
 static int js_v8_root_call_slot(const JSFunctionDef *fd, size_t mark,
                                 size_t end, const uint8_t *key, bool is_new)
 {
-    const JSV8RootCallSite *c =
-        (const JSV8RootCallSite *)(fd->v8_calls.buf + mark);
-    const JSV8RootCallSite *e =
-        (const JSV8RootCallSite *)(fd->v8_calls.buf + end);
+    const JSV8RootCallSite *c, *e;
 
-    if (c == e)
+    if (mark == end)
         return -1;
+    c = (const JSV8RootCallSite *)(fd->v8->calls.buf + mark);
+    e = (const JSV8RootCallSite *)(fd->v8->calls.buf + end);
     if (!key)
         return e[-1].is_new ? -1 : e[-1].slot;
     for (; c < e; c++) {
@@ -25831,7 +25881,7 @@ static int js_v8_put_call_site_text(JSParseState *s, int slot,
 }
 
 /* name the iteration root 't', and its call site 'slot' if not -1. The
-   calls parsed in the root start at 'mark' in v8_calls: V8's CallPrinter
+   calls parsed in the root start at 'mark' in v8->calls: V8's CallPrinter
    finds the root at its position before a call there, so such a call
    that is not a function throws with the root's text and the hint of an
    iteration, see JS_ThrowTypeErrorNotAFunction(), and such a new
@@ -25863,7 +25913,7 @@ static int js_v8_name_iteration_root(JSParseState *s, int slot,
         const char *p = t->ptr ? t->ptr : t->buf;
 
         if (rc.callee_end) {
-            call_slot = js_v8_root_call_slot(fd, mark, fd->v8_calls.size,
+            call_slot = js_v8_root_call_slot(fd, mark, js_v8_calls_size(fd),
                                              rc.callee_end, rc.is_new);
             if (call_slot >= 0)
                 ret = js_v8_put_call_site_text(s, call_slot,
@@ -25873,7 +25923,7 @@ static int js_v8_name_iteration_root(JSParseState *s, int slot,
                    !memchr(p, EXPR_RANGE_MARK, t->len) &&
                    !memcmp(p + t->len - 5, "(...)", 5)) {
             /* a plain text: the root is the call parsed last */
-            call_slot = js_v8_root_call_slot(fd, mark, fd->v8_calls.size,
+            call_slot = js_v8_root_call_slot(fd, mark, js_v8_calls_size(fd),
                                              NULL, false);
             if (call_slot >= 0)
                 ret = js_v8_put_call_site_text(s, call_slot, prefix,
@@ -28380,7 +28430,7 @@ static __exception int js_parse_array_literal(JSParseState *s)
             js_v8_root_end(s);
             expr_text_init(&spread);
             js_cat_iterable_text(s, &spread, spread_start, EXPR_RANGE_SPREAD);
-            if (s->cur_func->v8_calls.size != v8_mark && spread.len >= 0) {
+            if (js_v8_calls_size(s->cur_func) != v8_mark && spread.len >= 0) {
                 if (js_v8_name_iteration_root(s, emit_call_site_slot(s),
                                               &spread, v8_mark, false))
                     return -1;
@@ -29404,7 +29454,7 @@ static int js_parse_destructuring_element(JSParseState *s, int tok,
         s->v8_lead = saved_lead;
         if (ret || (v8_top && js_v8_top_end(s, &top)))
             return -1;
-        if (v8_root && s->cur_func->v8_calls.size != v8_mark) {
+        if (v8_root && js_v8_calls_size(s->cur_func) != v8_mark) {
             JSExprText value;
 
             expr_text_init(&value);
@@ -31700,7 +31750,7 @@ static int js_print_yield_star(JSParseState *s, DynBuf *out,
 typedef struct JSV8YieldStar {
     const uint8_t *tok; /* the yield token */
     int slot; /* the operand of its OP_call_site */
-    size_t calls, calls_end; /* the calls of its operand in v8_calls */
+    size_t calls, calls_end; /* the calls of its operand in v8->calls */
 } JSV8YieldStar;
 
 typedef struct JSV8YieldStarOpen {
@@ -31709,7 +31759,7 @@ typedef struct JSV8YieldStarOpen {
     bool is_new; /* the call is a new expression */
     int count; /* the placeholders V8 prints after the name */
     int depth; /* the statement visitor whose children V8 prints */
-    uint32_t text, text_len; /* the name in v8_ystar_text */
+    uint32_t text, text_len; /* the name in v8->ystar_text */
 } JSV8YieldStarOpen;
 
 /* name the call site at 'pos' with 'len' bytes of printed text */
@@ -31741,14 +31791,16 @@ static int js_set_call_site_text(JSParseState *s, JSFunctionDef *fd, int pos,
 static int js_v8_add_yield_star(JSParseState *s, const uint8_t *tok,
                                 size_t calls)
 {
-    JSFunctionDef *fd = s->cur_func;
+    JSV8FuncState *v8 = js_v8_state(s);
     JSV8YieldStar e;
 
+    if (!v8)
+        return -1;
     e.tok = tok;
     e.calls = calls;
-    e.calls_end = fd->v8_calls.size;
+    e.calls_end = v8->calls.size;
     e.slot = emit_call_site_slot(s);
-    if (dbuf_put(&fd->v8_ystar, (const uint8_t *)&e, sizeof(e))) {
+    if (dbuf_put(&v8->ystar, (const uint8_t *)&e, sizeof(e))) {
         JS_ThrowOutOfMemory(s->ctx);
         return -1;
     }
@@ -31764,16 +31816,19 @@ static void js_v8_top_begin(JSParseState *s, JSV8Top *top, JSV8TopKind kind,
     top->kw = kw;
     top->kind = kind;
     /* a yield* outside such an expression keeps no name */
-    s->cur_func->v8_ystar.size = 0;
-    s->cur_func->v8_calls.size = 0;
+    if (unlikely(s->cur_func->v8)) {
+        s->cur_func->v8->ystar.size = 0;
+        s->cur_func->v8->calls.size = 0;
+    }
 }
 
 static no_inline int js_v8_name_yield_stars(JSParseState *s,
                                             const JSV8Top *top)
 {
     JSFunctionDef *fd = s->cur_func;
-    const JSV8YieldStar *e = (const JSV8YieldStar *)fd->v8_ystar.buf;
-    size_t i, n = fd->v8_ystar.size / sizeof(*e);
+    JSV8FuncState *v8 = fd->v8;
+    const JSV8YieldStar *e = (const JSV8YieldStar *)v8->ystar.buf;
+    size_t i, n = v8->ystar.size / sizeof(*e);
     JSV8YieldStarOpen o;
     DynBuf text;
     JSCallPrinterCall call;
@@ -31783,7 +31838,7 @@ static no_inline int js_v8_name_yield_stars(JSParseState *s,
     /* see CALL_SITE_RANGE_MAX: printing a longer expression for each
        yield* in it costs too much, so they keep no name */
     if (s->last_ptr - top->start > CALL_SITE_RANGE_MAX) {
-        fd->v8_ystar.size = 0;
+        v8->ystar.size = 0;
         return 0;
     }
     js_dbuf_init(s->ctx, &text);
@@ -31820,9 +31875,9 @@ static no_inline int js_v8_name_yield_stars(JSParseState *s,
         }
         o.count = 0;
         o.depth = fd->v8_depth;
-        o.text = fd->v8_ystar_text.size;
+        o.text = v8->ystar_text.size;
         o.text_len = text.size;
-        if (dbuf_put(&fd->v8_ystar_text, text.buf, text.size)) {
+        if (dbuf_put(&v8->ystar_text, text.buf, text.size)) {
             ret = -1;
             JS_ThrowOutOfMemory(s->ctx);
             break;
@@ -31831,7 +31886,7 @@ static no_inline int js_v8_name_yield_stars(JSParseState *s,
             o.slot = e[i].slot;
             o.call = false;
             o.is_new = false;
-            if (dbuf_put(&fd->v8_ystar_open, (const uint8_t *)&o,
+            if (dbuf_put(&v8->ystar_open, (const uint8_t *)&o,
                          sizeof(o))) {
                 ret = -1;
                 JS_ThrowOutOfMemory(s->ctx);
@@ -31843,7 +31898,7 @@ static no_inline int js_v8_name_yield_stars(JSParseState *s,
             o.slot = call_slot;
             o.call = true;
             o.is_new = call.is_new;
-            if (dbuf_put(&fd->v8_ystar_open, (const uint8_t *)&o,
+            if (dbuf_put(&v8->ystar_open, (const uint8_t *)&o,
                          sizeof(o))) {
                 ret = -1;
                 JS_ThrowOutOfMemory(s->ctx);
@@ -31852,7 +31907,7 @@ static no_inline int js_v8_name_yield_stars(JSParseState *s,
             fd->v8_ystar_open_count++;
         }
     }
-    fd->v8_ystar.size = 0;
+    v8->ystar.size = 0;
     dbuf_free(&text);
     return ret;
 }
@@ -31860,15 +31915,15 @@ static no_inline int js_v8_name_yield_stars(JSParseState *s,
 /* the statement-level expression ended: name its yield* sites */
 static int js_v8_top_end(JSParseState *s, const JSV8Top *top)
 {
-    if (likely(!s->cur_func->v8_ystar.size))
+    if (likely(!s->cur_func->v8 || !s->cur_func->v8->ystar.size))
         return 0;
     return js_v8_name_yield_stars(s, top);
 }
 
 static no_inline void js_v8_count_child(JSFunctionDef *fd)
 {
-    JSV8YieldStarOpen *o = (JSV8YieldStarOpen *)fd->v8_ystar_open.buf;
-    size_t i, n = fd->v8_ystar_open.size / sizeof(*o);
+    JSV8YieldStarOpen *o = (JSV8YieldStarOpen *)fd->v8->ystar_open.buf;
+    size_t i, n = fd->v8->ystar_open.size / sizeof(*o);
 
     for (i = 0; i < n; i++) {
         if (o[i].depth == fd->v8_depth)
@@ -31941,8 +31996,8 @@ static inline void js_v8_enter(JSParseState *s)
 
 static no_inline void js_v8_lower_depth(JSFunctionDef *fd)
 {
-    JSV8YieldStarOpen *o = (JSV8YieldStarOpen *)fd->v8_ystar_open.buf;
-    size_t i, n = fd->v8_ystar_open.size / sizeof(*o);
+    JSV8YieldStarOpen *o = (JSV8YieldStarOpen *)fd->v8->ystar_open.buf;
+    size_t i, n = fd->v8->ystar_open.size / sizeof(*o);
 
     for (i = 0; i < n; i++) {
         if (o[i].depth > fd->v8_depth)
@@ -31964,8 +32019,8 @@ static inline void js_v8_leave(JSParseState *s)
 static int js_v8_close_yield_stars(JSParseState *s, JSFunctionDef *fd)
 {
     const JSV8YieldStarOpen *o =
-        (const JSV8YieldStarOpen *)fd->v8_ystar_open.buf;
-    size_t i, n = fd->v8_ystar_open.size / sizeof(*o);
+        (const JSV8YieldStarOpen *)fd->v8->ystar_open.buf;
+    size_t i, n = fd->v8->ystar_open.size / sizeof(*o);
     DynBuf *names = fd->call_site_text;
     uint32_t name;
     char num[16];
@@ -31988,7 +32043,7 @@ static int js_v8_close_yield_stars(JSParseState *s, JSFunctionDef *fd)
                  !o[i].call || o[i].is_new ? "" : is_async ? "\x05" : "\x03",
                  o[i].count + tail);
         dbuf_putstr(names, num);
-        dbuf_put(names, fd->v8_ystar_text.buf + o[i].text, o[i].text_len);
+        dbuf_put(names, fd->v8->ystar_text.buf + o[i].text, o[i].text_len);
         dbuf_putc(names, '\0');
         if (dbuf_error(names)) {
             JS_ThrowOutOfMemory(s->ctx);
@@ -31997,8 +32052,8 @@ static int js_v8_close_yield_stars(JSParseState *s, JSFunctionDef *fd)
         fd->call_site_text_len += names->size - name;
         put_u32(fd->byte_code.buf + o[i].slot, name);
     }
-    fd->v8_ystar_open.size = 0;
-    fd->v8_ystar_text.size = 0;
+    fd->v8->ystar_open.size = 0;
+    fd->v8->ystar_text.size = 0;
     fd->v8_ystar_open_count = 0;
     return 0;
 }
@@ -32007,8 +32062,8 @@ static int js_v8_close_yield_stars(JSParseState *s, JSFunctionDef *fd)
 static no_inline void js_v8_move_yield_stars(JSFunctionDef *fd, int from,
                                              int to, int offset)
 {
-    JSV8YieldStarOpen *o = (JSV8YieldStarOpen *)fd->v8_ystar_open.buf;
-    size_t i, n = fd->v8_ystar_open.size / sizeof(*o);
+    JSV8YieldStarOpen *o = (JSV8YieldStarOpen *)fd->v8->ystar_open.buf;
+    size_t i, n = fd->v8->ystar_open.size / sizeof(*o);
 
     for (i = 0; i < n; i++) {
         if (o[i].slot >= from && o[i].slot < to)
@@ -32048,8 +32103,8 @@ static no_inline void js_v8_desugar_for(JSFunctionDef *fd, const size_t *at,
                                         int scope, bool has_cond,
                                         bool has_next)
 {
-    JSV8YieldStarOpen *o = (JSV8YieldStarOpen *)fd->v8_ystar_open.buf;
-    size_t i, end = fd->v8_ystar_open.size / sizeof(*o);
+    JSV8YieldStarOpen *o = (JSV8YieldStarOpen *)fd->v8->ystar_open.buf;
+    size_t i, end = fd->v8->ystar_open.size / sizeof(*o);
     int part, names, extra[4];
 
     names = js_v8_scope_names(fd, scope);
@@ -34677,7 +34732,7 @@ static __exception int js_parse_for_in_of(JSParseState *s, int label_name,
         break_entry.has_iterator = true;
         break_entry.is_async_iterator = is_async;
         break_entry.drop_count += 2;
-        if (v8_root && s->cur_func->v8_calls.size != v8_mark &&
+        if (v8_root && js_v8_calls_size(s->cur_func) != v8_mark &&
             iterable.len >= 0) {
             if (js_v8_name_iteration_root(s, emit_call_site_slot(s),
                                           &iterable, v8_mark, is_async))
@@ -35144,7 +35199,7 @@ static __exception int js_parse_statement_or_decl(JSParseState *s,
             for_scope_level = s->cur_func->scope_level;
             js_v8_enter(s);
             v8_lexical = false;
-            v8_at[0] = s->cur_func->v8_ystar_open.size;
+            v8_at[0] = js_v8_open_size(s->cur_func);
             /* V8 records a function or eval() in the loop */
             v8_fn_or_eval = s->cur_func->v8_fn_or_eval;
             s->cur_func->v8_fn_or_eval = false;
@@ -35225,7 +35280,7 @@ static __exception int js_parse_statement_or_decl(JSParseState *s,
                 js_v8_child(s);
                 js_v8_enter(s);
             }
-            v8_at[1] = s->cur_func->v8_ystar_open.size;
+            v8_at[1] = js_v8_open_size(s->cur_func);
 
             label_test = new_label(s);
             label_cont = new_label(s);
@@ -35254,7 +35309,7 @@ static __exception int js_parse_statement_or_decl(JSParseState *s,
             }
             if (js_parse_expect(s, ';'))
                 goto fail;
-            v8_at[2] = s->cur_func->v8_ystar_open.size;
+            v8_at[2] = js_v8_open_size(s->cur_func);
 
             if (s->token.val == ')') {
                 /* no end expression */
@@ -35277,7 +35332,7 @@ static __exception int js_parse_statement_or_decl(JSParseState *s,
             if (js_parse_expect(s, ')'))
                 goto fail;
 
-            v8_at[3] = s->cur_func->v8_ystar_open.size;
+            v8_at[3] = js_v8_open_size(s->cur_func);
             pos_body = s->cur_func->byte_code.size;
             emit_label(s, label_body);
             js_v8_child(s);
@@ -35339,7 +35394,7 @@ static __exception int js_parse_statement_or_decl(JSParseState *s,
             }
             if (v8_block) {
                 js_v8_leave(s);
-                if (unlikely(s->cur_func->v8_ystar_open.size > v8_at[0]) &&
+                if (unlikely(js_v8_open_size(s->cur_func) > v8_at[0]) &&
                     s->cur_func->v8_fn_or_eval)
                     js_v8_desugar_for(s->cur_func, v8_at, for_scope_level,
                                       label_test != label_body,
@@ -39181,10 +39236,6 @@ static JSFunctionDef *js_new_function_def(JSContext *ctx,
     fd->is_eval = is_eval;
     fd->is_func_expr = is_func_expr;
     js_dbuf_init(ctx, &fd->byte_code);
-    js_dbuf_init(ctx, &fd->v8_ystar);
-    js_dbuf_init(ctx, &fd->v8_ystar_open);
-    js_dbuf_init(ctx, &fd->v8_ystar_text);
-    js_dbuf_init(ctx, &fd->v8_calls);
     fd->last_opcode_pos = -1;
     fd->call_target_pos = -1;
     fd->private_opt_chain_end = -1;
@@ -39284,10 +39335,7 @@ static void js_free_function_def(JSContext *ctx, JSFunctionDef *fd)
     js_free(ctx, fd->source_loc_slots);
     dbuf_free(&fd->call_site_text_root);
     js_free(ctx, fd->call_sites);
-    dbuf_free(&fd->v8_ystar);
-    dbuf_free(&fd->v8_ystar_open);
-    dbuf_free(&fd->v8_ystar_text);
-    dbuf_free(&fd->v8_calls);
+    js_v8_state_free(ctx, fd);
 
     for(i = 0; i < fd->cpool_count; i++) {
         JS_FreeValue(ctx, fd->cpool[i]);
@@ -43456,10 +43504,7 @@ static JSValue js_create_function(JSContext *ctx, JSFunctionDef *fd)
 
     /* the child functions are already created */
     dbuf_free(&fd->call_site_text_root);
-    dbuf_free(&fd->v8_ystar);
-    dbuf_free(&fd->v8_ystar_open);
-    dbuf_free(&fd->v8_ystar_text);
-    dbuf_free(&fd->v8_calls);
+    js_v8_state_free(ctx, fd);
     js_free(ctx, fd);
     return JS_MKPTR(JS_TAG_FUNCTION_BYTECODE, b);
  fail:
