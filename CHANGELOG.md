@@ -2,6 +2,18 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.8] - 2026-12-23
+
+### Added
+
+- **coding-agent:** show active fast mode and advertise model support ([cc6c7ec](https://github.com/yannelli/pi-rust/commit/cc6c7ec91bac9dc9d60f317207b1dfded9c21910))
+
+### Fixed
+
+- **update:** retry Windows sharing violations when moving pi.exe aside ([de8d84f](https://github.com/yannelli/pi-rust/commit/de8d84ff063dc83dfe7e235dc6e6481b8bb40126))
+- **compaction:** retain original user messages ([03e325c](https://github.com/yannelli/pi-rust/commit/03e325c8d51d19f76ab7558ac2e984e132eb543b))
+- **rpc:** list the thinking levels available for each model ([92169ab](https://github.com/yannelli/pi-rust/commit/92169ab8f5a4c467b9373bbb669fa59bedc2937e))
+
 ## [0.13.7] - 2026-12-23
 
 ### Fixed
