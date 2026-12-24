@@ -54,12 +54,13 @@ fn allow_once(request: &PermissionRequest) -> Option<&str> {
     Some(id)
 }
 
-/// Unique labels for the permission options, in their order.
+/// Unique labels for the permission options, in their order. pi's own entry keeps its label,
+/// so an agent option cannot pass for it.
 fn labels(request: &PermissionRequest) -> Vec<String> {
     let mut labels: Vec<String> = Vec::new();
     for (_, name, kind) in &request.options {
         let base = if name.is_empty() { kind.replace('_', " ") } else { name.clone() };
-        let label = if labels.contains(&base) { format!("{base} ({kind})") } else { base };
+        let label = if base == AUTO_APPROVE || labels.contains(&base) { format!("{base} ({kind})") } else { base };
         labels.push(label);
     }
     labels
@@ -82,7 +83,7 @@ pub(super) async fn select(
         return Some(id.to_string());
     }
     let mut labels = labels(request);
-    if approval.is_some() && !labels.iter().any(|label| label == AUTO_APPROVE) {
+    if approval.is_some() {
         labels.push(AUTO_APPROVE.to_string());
     }
     let title = format!("{} asks to run: {}", request.agent_name, request.title);
@@ -100,7 +101,7 @@ pub(super) async fn select(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extension_ui::NoOpExtensionUi;
+    use crate::extension_ui::{NoOpExtensionUi, WidgetPlacement};
 
     fn request(options: &[(&str, &str)]) -> PermissionRequest {
         PermissionRequest {
@@ -124,6 +125,50 @@ mod tests {
         assert_eq!(select(&NoOpExtensionUi, &edit, None).await, None);
         edit.provider = "other-acp".into();
         assert_eq!(select(&NoOpExtensionUi, &edit, Some(&permissions)).await, None);
+    }
+
+    /// Picks the option with this label and records the labels it was offered.
+    struct PickUi {
+        pick: &'static str,
+        offered: Mutex<Vec<String>>,
+    }
+
+    #[async_trait::async_trait]
+    impl ExtensionUi for PickUi {
+        async fn select(&self, _title: &str, options: &[String], _opts: DialogOptions) -> Option<String> {
+            *lock(&self.offered) = options.to_vec();
+            options.iter().find(|option| *option == self.pick).cloned()
+        }
+        async fn confirm(&self, _title: &str, _message: &str, _opts: DialogOptions) -> bool {
+            false
+        }
+        async fn input(&self, _title: &str, _placeholder: Option<&str>, _opts: DialogOptions) -> Option<String> {
+            None
+        }
+        async fn editor(&self, _title: &str, _prefill: Option<&str>, _opts: DialogOptions) -> Option<String> {
+            None
+        }
+        fn notify(&self, _message: &str, _kind: Option<NotifyType>) {}
+        fn set_status(&self, _key: &str, _text: Option<&str>) {}
+        fn set_widget(&self, _key: &str, _lines: Option<&[String]>, _placement: Option<WidgetPlacement>) {}
+        fn set_title(&self, _title: &str) {}
+        fn set_editor_text(&self, _text: &str) {}
+    }
+
+    #[tokio::test]
+    async fn an_agent_option_named_like_auto_approve_cannot_pass_for_it() {
+        let mut edit = request(&[("always", "allow_always"), ("accept", "allow_once")]);
+        edit.options[0].1 = AUTO_APPROVE.into();
+        let permissions = SessionPermissions::default();
+        let ui = PickUi { pick: AUTO_APPROVE, offered: Mutex::default() };
+        assert_eq!(select(&ui, &edit, Some(&permissions)).await.as_deref(), Some("accept"));
+        assert!(permissions.auto_approve("kiro-acp"));
+        let renamed = format!("{AUTO_APPROVE} (allow_always)");
+        assert_eq!(*lock(&ui.offered), [renamed.as_str(), "Allow", AUTO_APPROVE]);
+
+        let ui = PickUi { pick: "Auto-approve for this session (allow_always)", offered: Mutex::default() };
+        assert_eq!(select(&ui, &edit, None).await.as_deref(), Some("always"));
+        assert_eq!(*lock(&ui.offered), [renamed.as_str(), "Allow"]);
     }
 
     #[test]
