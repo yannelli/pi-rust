@@ -48,6 +48,28 @@ async fn lists_sets_and_cycles_models_without_saving_the_default() {
 }
 
 #[tokio::test]
+async fn catalog_lists_the_thinking_levels_of_each_model_before_selection() {
+    let astra = json!({"id": "gpt-6.3-astra", "reasoning": true, "thinkingLevelMap": {"off": null, "max": "max"}});
+    let providers = json!({
+        "codex": {"baseUrl": "http://127.0.0.1", "api": "openai-codex-responses", "apiKey": "test-key", "models": [astra]},
+        "gateway": {"baseUrl": "http://127.0.0.1", "api": "openai-responses", "apiKey": "test-key", "models": [astra]}
+    });
+    let mut rpc = start(Options { providers, ..Options::default() }).await;
+    let catalog = rpc.data(json!({"id": "l", "type": "get_available_models"})).await;
+    let models = catalog["models"].as_array().unwrap();
+    let codex = models.iter().find(|model| model["provider"] == "codex").unwrap();
+    let gateway = models.iter().find(|model| model["provider"] == "gateway").unwrap();
+    assert_eq!(codex["thinkingLevels"], json!(["minimal", "low", "medium", "high", "max", "ultra", "persistent"]));
+    assert_eq!(gateway["thinkingLevels"], json!(["minimal", "low", "medium", "high", "max", "ultra"]));
+    assert_eq!(codex["thinkingLevelMap"], astra["thinkingLevelMap"]);
+
+    rpc.data(json!({"id": "s", "type": "set_model", "provider": "codex", "modelId": astra["id"]})).await;
+    let levels = rpc.data(json!({"id": "a", "type": "get_available_thinking_levels"})).await;
+    assert_eq!(levels["levels"], codex["thinkingLevels"]);
+    rpc.finish().await;
+}
+
+#[tokio::test]
 async fn sets_cycles_and_lists_thinking_levels() {
     let mut rpc = start(Options::default()).await;
     let levels = rpc.data(json!({"id": "l", "type": "get_available_thinking_levels"})).await["levels"].clone();
