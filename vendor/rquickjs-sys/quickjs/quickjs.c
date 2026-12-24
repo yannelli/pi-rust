@@ -25365,6 +25365,13 @@ static void expr_text_value(JSParseState *s, JSExprText *t, JSValueConst val)
 #define EXPR_RANGE_CALLEE (1 << 1) /* the callee of the named call */
 #define EXPR_RANGE_NAME   (1 << 2) /* a string literal printed as a name */
 #define EXPR_RANGE_ITERATOR (1 << 3) /* a value V8 found not iterable */
+/* Names are printed at parse time for every site, so these bound the work
+   and the text: a longer source range or name prints as V8's placeholder,
+   and no site is named once a parse's names reach CALL_SITE_TEXT_MAX
+   (offsets are 32-bit). */
+#define CALL_SITE_RANGE_MAX 1024
+#define CALL_SITE_NAME_MAX 4096
+#define CALL_SITE_TEXT_MAX (UINT32_MAX / 2)
 
 static void expr_text_range(JSParseState *s, JSExprText *t,
                             const uint8_t *start, const uint8_t *end,
@@ -25466,8 +25473,10 @@ static int expr_text_put(JSParseState *s, DynBuf *out, const JSExprText *t)
             a |= (uint64_t)(q[2 + i] & 0x7f) << (7 * i);
             b |= (uint64_t)(q[7 + i] & 0x7f) << (7 * i);
         }
-        if (js_print_source_range(s, out, s->buf_start + a, s->buf_start + b,
-                                  q[1] & 0x7f))
+        if (b - a > CALL_SITE_RANGE_MAX)
+            dbuf_putstr(out, "(intermediate value)");
+        else if (js_print_source_range(s, out, s->buf_start + a,
+                                       s->buf_start + b, q[1] & 0x7f))
             return -1;
         p = q + EXPR_RANGE_SIZE;
     }
@@ -25482,10 +25491,15 @@ static int set_call_site_name(JSParseState *s, int pos, const JSExprText *t)
     DynBuf *names = fd->call_site_text;
     uint32_t name = names->size;
 
-    if (t->len < 0 || dbuf_error(&fd->byte_code))
+    if (t->len < 0 || dbuf_error(&fd->byte_code) ||
+        names->size >= CALL_SITE_TEXT_MAX)
         return 0;
     if (expr_text_put(s, names, t))
         return -1;
+    if (names->size - name > CALL_SITE_NAME_MAX) {
+        names->size = name;
+        dbuf_putstr(names, "(intermediate value)");
+    }
     dbuf_putc(names, '\0');
     if (dbuf_error(names)) {
         JS_ThrowOutOfMemory(s->ctx);
@@ -25591,7 +25605,8 @@ static int set_destructuring_site_name(JSParseState *s, int idx, int pattern,
 
     if (pattern == '[')
         return subject->len > 0 ? set_call_site_name(s, idx, subject) : 0;
-    if ((mode != 'e' && prop->len < 0) || dbuf_error(&fd->byte_code))
+    if ((mode != 'e' && prop->len < 0) || dbuf_error(&fd->byte_code) ||
+        names->size >= CALL_SITE_TEXT_MAX)
         return 0;
     /* "<mode><prop length>:<prop><subject>", no subject for the value */
     js_dbuf_init(s->ctx, &prop_text);
@@ -25608,6 +25623,11 @@ static int set_destructuring_site_name(JSParseState *s, int idx, int pattern,
     dbuf_free(&prop_text);
     if (ret)
         return -1;
+    if (names->size - name > CALL_SITE_NAME_MAX) {
+        /* unnamed: the generic message, as the prefix can't be cut */
+        names->size = name;
+        return 0;
+    }
     dbuf_putc(names, '\0');
     if (dbuf_error(names)) {
         JS_ThrowOutOfMemory(s->ctx);

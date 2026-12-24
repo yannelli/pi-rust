@@ -110,3 +110,21 @@ const NODE_22: &str = r##"{
   "arrowNested": "SyntaxError: Invalid destructuring assignment target"
 }
 "##;
+
+/// Each call of a chain names the whole chain before it, so printing every callee in full made
+/// the names grow with the square of the chain: 42,000 calls wrapped the 32-bit name offsets
+/// and overflowed the heap, and 8,000 method calls took 14 s to parse.
+#[tokio::test]
+async fn long_call_chains_compile_with_bounded_names() {
+    let calls = "()".repeat(42_000);
+    let links = ".add({a:1,b:[1,2,3],c:'some string here',d:{e:2}})".repeat(8_000);
+    let main = format!(
+        "var a = function () {{ return a; }};\nconst calls = typeof a{calls};\n\
+         const b = {{ add() {{ return b; }} }};\nconst start = Date.now();\n\
+         const chain = new Function(\"b\", \"return b{links}\");\n\
+         const fast = Date.now() - start < 5000;\n\
+         export const result = {{ calls, fast, chained: chain(b) === b }};\n"
+    );
+    let result = import_result(&[("main.mjs", &main)]).await;
+    assert_eq!(result, serde_json::json!({ "calls": "function", "fast": true, "chained": true }));
+}
