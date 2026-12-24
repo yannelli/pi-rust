@@ -215,3 +215,36 @@ async fn builtins_compiled_to_bytecode_load() {
     .await;
     assert_eq!(result, json!([[1, 2], [[1, 2]], [{ "a": 1 }]]));
 }
+
+/// A stack frame prints the function's name as UTF-8, `<anonymous>` for an empty or non-string
+/// name, and the text before a NUL, as before the frames were formatted without C strings.
+#[tokio::test]
+async fn stack_frames_print_function_names() {
+    let main = r#"const out = {};
+function named() { null.x; }
+const anon = [function () { null.x; }][0];
+const é = { ünï() { null.x; } };
+const emptyName = function () { null.x; }; Object.defineProperty(emptyName, 'name', { value: '' });
+const nulName = function () { null.x; }; Object.defineProperty(nulName, 'name', { value: 'a\0b' });
+const numName = function () { null.x; }; Object.defineProperty(numName, 'name', { value: 42 });
+const wide = function () { null.x; }; Object.defineProperty(wide, 'name', { value: '漢字' });
+const frame = (f) => { try { f(); } catch (e) { return e.stack.split('\n')[0].trim().replace(/\(.*[\\/]/, '('); } };
+const cases = { named, anon, unicode: é.ünï, emptyName, nulName, numName, wide, evalCode: () => eval('null.x') };
+for (const [k, f] of Object.entries(cases)) out[k] = frame(f);
+export const result = out;
+"#;
+    let result = import_result(&[("main.mjs", main)]).await;
+    assert_eq!(
+        result,
+        json!({
+            "named": "at named (main.mjs:2:20)",
+            "anon": "at <anonymous> (main.mjs:3:29)",
+            "unicode": "at ünï (main.mjs:4:24)",
+            "emptyName": "at <anonymous> (main.mjs:5:33)",
+            "nulName": "at a (main.mjs:6:31)",
+            "numName": "at <anonymous> (main.mjs:7:31)",
+            "wide": "at 漢字 (main.mjs:8:28)",
+            "evalCode": "at <eval> (<input>:1:1)"
+        })
+    );
+}
