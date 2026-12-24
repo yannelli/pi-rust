@@ -8846,6 +8846,10 @@ static JSValue JS_ThrowTypeErrorReadNullish(JSContext *ctx, JSValueConst obj,
                                             JSAtom prop)
 {
     char buf[ATOM_GET_STR_BUF_SIZE];
+    /* V8 words a missing iterator method as an iteration error */
+    if (prop == JS_ATOM_Symbol_iterator)
+        return JS_ThrowTypeError(ctx, "%s is not iterable (cannot read property Symbol(Symbol.iterator))",
+                                 JS_IsNull(obj) ? "object null" : "undefined");
     return JS_ThrowTypeError(ctx, "Cannot read properties of %s (reading '%s')",
                              JS_IsNull(obj) ? "null" : "undefined",
                              js_key_str(ctx, buf, sizeof(buf), prop));
