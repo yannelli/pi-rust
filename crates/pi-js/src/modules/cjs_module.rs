@@ -4,15 +4,15 @@
 #![allow(unsafe_code)]
 
 use std::cell::RefCell;
-use std::ffi::{CString, c_char, c_int};
+use std::ffi::c_char;
 use std::ptr::null_mut;
 
 use rquickjs::module::Declared;
-use rquickjs::{Ctx, Function, Module, qjs};
+use rquickjs::{Array, Ctx, Function, Module, qjs};
 
 /// What [`declare`] passes to [`new_module`], which QuickJS calls with the name only.
 struct Pending {
-    names: Vec<CString>,
+    names: qjs::JSValue,
     evaluate: qjs::JSValue,
 }
 
@@ -20,18 +20,18 @@ thread_local! {
     static PENDING: RefCell<Option<Pending>> = const { RefCell::new(None) };
 }
 
-/// Declare module `key` with exports `names`. Evaluating it calls `evaluate`, which runs the file
-/// and returns an object of the exports' values; its other own names become exports too.
+/// Declare module `key` with the exports `names`, an array of strings. Evaluating it calls
+/// `evaluate`, which runs the file and returns an object of the exports' values; its other own
+/// names become exports too.
 pub(crate) fn declare<'js>(
     ctx: &Ctx<'js>,
     key: &str,
-    names: Vec<String>,
+    names: &Array<'js>,
     evaluate: &Function<'js>,
 ) -> rquickjs::Result<Module<'js, Declared>> {
-    let names = names.into_iter().map(CString::new).collect::<Result<Vec<_>, _>>()?;
-    PENDING.with_borrow_mut(|slot| *slot = Some(Pending { names, evaluate: evaluate.as_raw() }));
-    // SAFETY: `new_module` returns a module it made in this context, or null with an exception
-    // thrown.
+    PENDING.with_borrow_mut(|slot| *slot = Some(Pending { names: names.as_raw(), evaluate: evaluate.as_raw() }));
+    // SAFETY: `new_module` returns a module it made in this context, or null; rquickjs takes
+    // null as an error and reads the exception, if any, from the context.
     let module = unsafe { Module::from_load_fn(ctx.clone(), key, new_module) };
     PENDING.with_borrow_mut(|slot| *slot = None);
     module
@@ -39,9 +39,7 @@ pub(crate) fn declare<'js>(
 
 unsafe extern "C" fn new_module(ctx: *mut qjs::JSContext, name: *const c_char) -> *mut qjs::JSModuleDef {
     let Some(Pending { names, evaluate }) = PENDING.with_borrow_mut(Option::take) else { return null_mut() };
-    let pointers: Vec<*const c_char> = names.iter().map(|name| name.as_ptr()).collect();
-    let Ok(count) = c_int::try_from(pointers.len()) else { return null_mut() };
-    // SAFETY: `declare` passes its live context and a function it holds; the C strings live to
-    // the end of this call, and QuickJS copies them.
-    unsafe { qjs::JS_NewCommonJSModule(ctx, name, evaluate, pointers.as_ptr(), count) }
+    // SAFETY: `declare` passes its live context and values it holds for this call; QuickJS
+    // copies the names and takes its own reference to `evaluate`.
+    unsafe { qjs::JS_NewCommonJSModule(ctx, name, evaluate, names) }
 }

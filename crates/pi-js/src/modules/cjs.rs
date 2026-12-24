@@ -118,7 +118,10 @@ fn cjs_exports<'js>(
     if path.extension().is_some_and(|ext| ext == "json") {
         return Ok(None);
     }
-    let transpiled = state().shared.transpiler.get_or_transpile(path, &source).map_err(|error| throw(&ctx, &error))?;
+    // As Node's lexer: a file the scan cannot parse has no names. Running it reports the error.
+    let Ok(transpiled) = state().shared.transpiler.get_or_transpile(path, &source) else {
+        return exports_object(&ctx, &CjsExports::default()).map(Some);
+    };
     if transpiled.format != ModuleFormat::CommonJs {
         return Ok(None);
     }

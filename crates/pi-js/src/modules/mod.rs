@@ -244,7 +244,7 @@ fn cjs_module<'js>(
         let prepare: Function = internal.get("cjsModule")?;
         let scanned = scanned.map(|scanned| cjs::exports_object(ctx, scanned)).transpose()?;
         let prepared: Object = prepare.call((key, source, scanned))?;
-        cjs_module::declare(ctx, key, prepared.get("names")?, &prepared.get("evaluate")?)
+        cjs_module::declare(ctx, key, &prepared.get("names")?, &prepared.get("evaluate")?)
     })();
     module.map_err(|error| caught(ctx, error))
 }

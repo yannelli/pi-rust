@@ -423,11 +423,12 @@
         return undefined;
       }
     };
-    if (exports !== null && (typeof exports === "object" || typeof exports === "function")) {
+    const isObject = exports !== null && (typeof exports === "object" || typeof exports === "function");
+    if (isObject) {
       for (const name of Object.keys(exports)) bindings[name] = read(name);
       for (const name of names) if (!(name in bindings) && Object.hasOwn(exports, name)) bindings[name] = read(name);
     }
-    bindings.default = exports?.__esModule ? exports.default : exports;
+    bindings.default = isObject && read("__esModule") ? read("default") : exports;
     bindings["module.exports"] = exports;
     return bindings;
   }

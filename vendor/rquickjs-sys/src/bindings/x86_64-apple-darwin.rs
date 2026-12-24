@@ -1745,8 +1745,7 @@ unsafe extern "C" {
         ctx: *mut JSContext,
         name_str: *const ::core::ffi::c_char,
         evaluate: JSValue,
-        export_names: *const *const ::core::ffi::c_char,
-        count: ::core::ffi::c_int,
+        export_names: JSValue,
     ) -> *mut JSModuleDef;
 }
 pub const JSCFunctionEnum_JS_CFUNC_generic: JSCFunctionEnum = 0;

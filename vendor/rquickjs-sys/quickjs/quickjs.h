@@ -1289,11 +1289,11 @@ JS_EXTERN JSValue JS_LoadModule(JSContext *ctx, const char *basename,
 JS_EXTERN JSValue JS_RequireModule(JSContext *ctx, const char *basename,
                                    const char *filename);
 /* A CommonJS module whose file `evaluate` runs at evaluation, returning an
-   object of its bindings; `export_names` are its exports before it runs */
+   object of its bindings; `export_names` is an array of its exports before
+   it runs */
 JS_EXTERN JSModuleDef *JS_NewCommonJSModule(JSContext *ctx, const char *name_str,
                                             JSValueConst evaluate,
-                                            const char *const *export_names,
-                                            int count);
+                                            JSValueConst export_names);
 
 /* C function definition */
 typedef enum JSCFunctionEnum {  /* XXX: should rename for namespace isolation */
