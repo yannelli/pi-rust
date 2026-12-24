@@ -78,8 +78,11 @@ async fn an_async_module_that_imports_a_missing_name_rejects() {
 #[tokio::test]
 async fn require_cycles_throw_nodes_errors() {
     let require = "import { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\n";
+    // Paths in the messages use the platform's separator, as in Node.
     let catch = |call: &str, set: &str| {
-        format!("try {{ {call}; }} catch (e) {{ {set} = [e.code, e.message.replaceAll(__dirname, 'R')]; }}\n")
+        format!(
+            "try {{ {call}; }} catch (e) {{ {set} = [e.code, e.message.replaceAll(__dirname, 'R').replaceAll('\\\\', '/')]; }}\n"
+        )
     };
     let result = import_result(&[
         // require() of a module that is running.
