@@ -211,7 +211,7 @@
     const handler = Module._extensions[findExtension(filename)];
     if (typeof handler === "function" && !handler[kBuiltinHandler]) return requireWith(handler, filename, parent);
     const compiled = native.modules.compile(filename);
-    if (compiled.format === "esm") return requireEsm(filename);
+    if (compiled.format === "esm") return requireEsm(filename, parent?.filename);
     const module = new Module(filename, parent);
     module.filename = filename;
     if (!mainModule && !parent) mainModule = module;
@@ -256,7 +256,7 @@
   const kBuiltinHandler = Symbol("builtinHandler");
   function builtinHandler(module, filename) {
     const compiled = native.modules.compile(filename);
-    if (compiled.format === "esm") module.exports = requireEsm(filename);
+    if (compiled.format === "esm") module.exports = requireEsm(filename, module.parent?.filename);
     else if (compiled.format === "json") module.exports = JSON.parse(compiled.text.charCodeAt(0) === 0xfeff ? compiled.text.slice(1) : compiled.text);
     else compiled.fn.call(module.exports, module.exports, makeRequire(module), module, filename, module.path);
   }
@@ -272,10 +272,10 @@
   // How many require() calls of ES modules are loading or running theirs, during which an
   // import of a CommonJS file that is still running fails, as in Node.
   let requiringEsm = 0;
-  function requireEsm(key) {
+  function requireEsm(key, parentFilename) {
     requiringEsm++;
     try {
-      return esmForRequire(native.modules.requireSync(key));
+      return esmForRequire(native.modules.requireSync(key, parentFilename));
     } finally {
       requiringEsm--;
     }
@@ -432,10 +432,12 @@
     bindings["module.exports"] = exports;
     return bindings;
   }
-  internal.cjsModule = (filename, source, scanned) => {
+  // `specifier` and `importer` name the import that loads the file, when the loader knows it.
+  internal.cjsModule = (filename, source, scanned, specifier, importer) => {
     const running = moduleCache[filename];
     if (requiringEsm && running && !running.loaded) {
-      const message = `Cannot import CommonJS Module ${filename} in a cycle.`;
+      const from = importer ? ` (from ${importer})` : "";
+      const message = `Cannot import CommonJS Module ${specifier ?? filename} in a cycle.${from}`;
       throw Object.assign(new Error(message), { code: "ERR_REQUIRE_CYCLE_MODULE" });
     }
     const names = new Set(cjsExportNames(filename, source, scanned));

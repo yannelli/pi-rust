@@ -8,6 +8,7 @@ mod compile;
 pub(crate) mod prefetch;
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::ffi::CString;
 use std::path::{Path, PathBuf};
 
@@ -130,6 +131,12 @@ pub(crate) fn register_inline(name: &str, source: String) -> String {
     key
 }
 
+thread_local! {
+    /// The last import resolved, as (key, specifier, base). QuickJS loads a module right after
+    /// it resolves the import that first names it, so the loader can tell which import that was.
+    static LAST_IMPORT: RefCell<Option<(String, String, String)>> = const { RefCell::new(None) };
+}
+
 struct PiResolver;
 
 impl Resolver for PiResolver {
@@ -140,12 +147,15 @@ impl Resolver for PiResolver {
         name: &str,
         _attributes: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<String> {
-        if state().module_hooks.get() {
+        let key: String = if state().module_hooks.get() {
             let internal = state().internal(ctx)?;
             let hook: Function = internal.get("hookResolve")?;
-            return hook.call((name, base));
-        }
-        resolve_key(name, Some(base)).map_err(|error| throw(ctx, &error))
+            hook.call((name, base))?
+        } else {
+            resolve_key(name, Some(base)).map_err(|error| throw(ctx, &error))?
+        };
+        LAST_IMPORT.set(Some((key.clone(), name.to_string(), base.to_string())));
+        Ok(key)
     }
 }
 
@@ -243,7 +253,11 @@ fn cjs_module<'js>(
         let internal = state().internal(ctx)?;
         let prepare: Function = internal.get("cjsModule")?;
         let scanned = scanned.map(|scanned| cjs::exports_object(ctx, scanned)).transpose()?;
-        let prepared: Object = prepare.call((key, source, scanned))?;
+        let (specifier, base) = LAST_IMPORT.with_borrow(|last| match last {
+            Some((last_key, specifier, base)) if last_key == key => (Some(specifier.clone()), Some(base.clone())),
+            _ => (None, None),
+        });
+        let prepared: Object = prepare.call((key, source, scanned, specifier, base))?;
         cjs_module::declare(ctx, key, &prepared.get("names")?, &prepared.get("evaluate")?)
     })();
     module.map_err(|error| caught(ctx, error))
@@ -345,8 +359,9 @@ const REQUIRE_ASYNC_MESSAGE: &str = "require() cannot load a module with top-lev
 
 /// `require` of an ES module, as in Node: it runs the module now and returns its namespace. It
 /// fails for a module graph with top-level await and runs no other jobs.
-pub(crate) fn require_sync<'js>(ctx: &Ctx<'js>, key: &str) -> rquickjs::Result<Value<'js>> {
-    require_module(ctx, key).map_err(|error| require_error(ctx, key, error))
+/// `parent` is the file of the module that calls `require`.
+pub(crate) fn require_sync<'js>(ctx: &Ctx<'js>, key: &str, parent: Option<&str>) -> rquickjs::Result<Value<'js>> {
+    require_module(ctx, key).map_err(|error| require_error(ctx, key, parent, error))
 }
 
 #[allow(unsafe_code)]
@@ -377,12 +392,12 @@ pub(crate) fn import_sync<'js>(ctx: &Ctx<'js>, key: &str) -> rquickjs::Result<Va
             let message = format!("cannot load {key}: its top-level await waits for the event loop");
             Err(throw(ctx, &JsError::new(message).with_code(REQUIRE_ASYNC)))
         }
-        other => other.map_err(|error| require_error(ctx, key, error)),
+        other => other.map_err(|error| require_error(ctx, key, None, error)),
     }
 }
 
 /// The Node error for a failed `require` of the ES module `key`.
-fn require_error(ctx: &Ctx<'_>, key: &str, error: rquickjs::Error) -> rquickjs::Error {
+fn require_error(ctx: &Ctx<'_>, key: &str, parent: Option<&str>, error: rquickjs::Error) -> rquickjs::Error {
     if !matches!(error, rquickjs::Error::Exception) {
         return error;
     }
@@ -390,7 +405,13 @@ fn require_error(ctx: &Ctx<'_>, key: &str, error: rquickjs::Error) -> rquickjs::
     let field = |name: &str| error.as_exception().and_then(|error| error.get::<_, Option<String>>(name).ok().flatten());
     let (message, code) = match (field("code").as_deref(), field("message").as_deref()) {
         (Some(STILL_LOADING), Some(STILL_LOADING_MESSAGE)) => {
-            (format!("Cannot require() ES Module {key} in a cycle."), "ERR_REQUIRE_CYCLE_MODULE")
+            let from = parent.map(|parent| format!(" (from {parent})")).unwrap_or_default();
+            let message = format!(
+                "Cannot require() ES Module {key} in a cycle.{from} A cycle involving require(esm) is not allowed to \
+                 maintain invariants mandated by the ECMAScript specification. Try making at least part of the \
+                 dependency in the graph lazily loaded."
+            );
+            (message, "ERR_REQUIRE_CYCLE_MODULE")
         }
         (Some(REQUIRE_ASYNC), Some(REQUIRE_ASYNC_MESSAGE)) => (
             format!(

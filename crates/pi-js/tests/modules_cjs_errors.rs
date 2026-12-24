@@ -74,3 +74,48 @@ async fn an_async_module_that_imports_a_missing_name_rejects() {
     .await;
     assert_eq!(result, json!(["SyntaxError", missing("nope", "./b.cjs")]));
 }
+
+#[tokio::test]
+async fn require_cycles_throw_nodes_errors() {
+    let require = "import { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\n";
+    let catch = |call: &str, set: &str| {
+        format!("try {{ {call}; }} catch (e) {{ {set} = [e.code, e.message.replaceAll(__dirname, 'R')]; }}\n")
+    };
+    let result = import_result(&[
+        // require() of a module that is running.
+        ("loading.mjs", "import code from './loading.cjs';\nexport const result = code;\n"),
+        ("loading.cjs", &catch("require('./loading.mjs')", "module.exports")),
+        // A module that require() loads imports one that is running.
+        ("far.mjs", "import code from './far.cjs';\nexport const result = code;\n"),
+        ("far.cjs", &catch("require('./between.mjs')", "module.exports")),
+        ("between.mjs", "import './far.mjs';\n"),
+        ("facade.mjs", "import { code } from './facade.cjs';\nexport const result = code;\n"),
+        ("facade.cjs", &catch("require('./facade-back.mjs')", "exports.code")),
+        ("facade-back.mjs", "import './facade.cjs';\n"),
+        // ... imports a CommonJS file that require() is running.
+        ("required.mjs", &format!("{require}export const result = require('./required.cjs');\n")),
+        ("required.cjs", &catch("require('./required-back.mjs')", "module.exports")),
+        ("required-back.mjs", "import './required.cjs';\n"),
+        (
+            "main.mjs",
+            "const out = [];\nfor (const name of ['loading', 'far', 'facade', 'required']) out.push((await import(`./${name}.mjs`)).result);\n\
+             export const result = out;\n",
+        ),
+    ])
+    .await;
+    let code = "ERR_REQUIRE_CYCLE_MODULE";
+    assert_eq!(
+        result,
+        json!([
+            [
+                code,
+                "Cannot require() ES Module R/loading.mjs in a cycle. (from R/loading.cjs) A cycle involving \
+                 require(esm) is not allowed to maintain invariants mandated by the ECMAScript specification. Try \
+                 making at least part of the dependency in the graph lazily loaded."
+            ],
+            [code, "Cannot import Module ./far.mjs in a cycle. (from R/between.mjs)"],
+            [code, "Cannot import Module ./facade.cjs in a cycle. (from R/facade-back.mjs)"],
+            [code, "Cannot import CommonJS Module ./required.cjs in a cycle. (from R/required-back.mjs)"],
+        ])
+    );
+}

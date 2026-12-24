@@ -37,7 +37,10 @@ pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     object.set("compile", Function::new(ctx.clone(), compile)?)?;
     object.set("cjsExports", Function::new(ctx.clone(), cjs_exports)?)?;
     object.set("importSync", Function::new(ctx.clone(), |ctx: Ctx<'js>, key: String| import_sync(&ctx, &key))?)?;
-    object.set("requireSync", Function::new(ctx.clone(), |ctx: Ctx<'js>, key: String| require_sync(&ctx, &key))?)?;
+    let require = |ctx: Ctx<'js>, key: String, parent: Opt<Option<String>>| {
+        require_sync(&ctx, &key, parent.0.flatten().as_deref())
+    };
+    object.set("requireSync", Function::new(ctx.clone(), require)?)?;
     object.set("virtualValue", Function::new(ctx.clone(), virtual_value)?)?;
     crate::node::set_fn(&object, "settle", |promise: rquickjs::Promise<'js>| promise.finish::<Value<'js>>())?;
     crate::node::set_fn(&object, "enableHooks", || state().module_hooks.set(true))?;

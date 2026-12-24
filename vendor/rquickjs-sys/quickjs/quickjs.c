@@ -31661,14 +31661,49 @@ static void js_unresolve_module(JSContext *ctx, JSModuleDef *m)
 static void js_throw_module_error(JSContext *ctx, const char *code,
                                   const char *message);
 
+/* As Node: a module that require() loads imports one that is running.
+   `specifier` is the import's, `importer` the importing module's name. */
+static void js_throw_import_cycle(JSContext *ctx, JSAtom specifier,
+                                  JSAtom importer)
+{
+    static const char fmt[] = "Cannot import Module %s in a cycle. (from %s)";
+    const char *spec, *from;
+    char *message;
+    size_t size;
+    JSValue error;
+
+    spec = JS_AtomToCString(ctx, specifier);
+    from = JS_AtomToCString(ctx, importer);
+    if (!spec || !from)
+        goto done;
+    size = sizeof(fmt) + strlen(spec) + strlen(from);
+    message = js_malloc(ctx, size);
+    if (!message)
+        goto done;
+    snprintf(message, size, fmt, spec, from);
+    error = JS_MakeError2(ctx, JS_PLAIN_ERROR, true, message);
+    js_free(ctx, message);
+    /* on failure the out of memory error is already thrown */
+    if (JS_IsException(error))
+        goto done;
+    JS_DefinePropertyValueStr(ctx, error, "code",
+                              JS_NewString(ctx, "ERR_REQUIRE_CYCLE_MODULE"),
+                              JS_PROP_C_W_E);
+    JS_Throw(ctx, error);
+ done:
+    JS_FreeCString(ctx, spec);
+    JS_FreeCString(ctx, from);
+}
+
 /* An import of a module that is being evaluated fails before the next
    import loads, as in Node */
-static int js_check_import_running(JSContext *ctx, JSModuleDef *m)
+static int js_check_import_running(JSContext *ctx, JSModuleDef *m, int idx)
 {
-    if (m->status != JS_MODULE_STATUS_EVALUATING)
+    JSReqModuleEntry *rme = &m->req_module_entries[idx];
+
+    if (rme->module->status != JS_MODULE_STATUS_EVALUATING)
         return 0;
-    js_throw_module_error(ctx, "ERR_MODULE_STILL_LOADING",
-                          "cannot import a module that is still loading");
+    js_throw_import_cycle(ctx, rme->module_name, m->module_name);
     return -1;
 }
 
@@ -31695,9 +31730,9 @@ static int js_resolve_module(JSContext *ctx, JSModuleDef *m)
                                                   rme->attributes);
         if (!m1)
             goto fail;
-        if (js_check_import_running(ctx, m1) < 0)
-            goto fail;
         rme->module = m1;
+        if (js_check_import_running(ctx, m, i) < 0)
+            goto fail;
         /* already done in js_host_resolve_imported_module() except if
            the module was loaded with JS_EvalBinary() */
         if (js_resolve_module(ctx, m1) < 0)
@@ -31788,6 +31823,11 @@ static int js_check_require_graph(JSContext *ctx, JSModuleDef *m,
         JSModuleDef *m1 = m->req_module_entries[i].module;
         if (!m1)
             goto fail;
+        if (is_new && m1->status == JS_MODULE_STATUS_EVALUATING) {
+            js_throw_import_cycle(ctx, m->req_module_entries[i].module_name,
+                                  m->module_name);
+            return -1;
+        }
         if (js_check_require_graph(ctx, m1, visit, is_new))
             return -1;
     }
@@ -40603,7 +40643,7 @@ static JSValue JS_ReadModule(BCReaderState *s)
             *pm = js_host_resolve_imported_module_atom(s->ctx, m->module_name,
                                                        rme->module_name,
                                                        rme->attributes);
-            if (!*pm || js_check_import_running(ctx, *pm) < 0)
+            if (!*pm || js_check_import_running(ctx, m, i) < 0)
                 goto fail;
             /* a module that failed to load before loads its requests again */
             if (js_resolve_module(ctx, *pm) < 0)
