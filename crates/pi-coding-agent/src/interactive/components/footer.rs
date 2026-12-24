@@ -181,7 +181,7 @@ impl FooterComponent {
                         let usage = &assistant.usage;
                         totals.add(usage);
                         let prompt = usage.input + usage.cache_read + usage.cache_write;
-                        latest_cache_hit_rate = (prompt > 0).then(|| usage.cache_read as f64 / prompt as f64 * 100.0);
+                        latest_cache_hit_rate = (prompt > 0).then_some(usage.cache_read as f64 / prompt as f64 * 100.0);
                     }
                     EntryData::Message(Message::ToolResult(result)) => {
                         if let Some(usage) = &result.usage {
