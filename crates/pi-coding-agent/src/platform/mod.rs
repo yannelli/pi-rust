@@ -17,3 +17,8 @@ pub use system::{
     PlatformEnv, app_key_defaults, is_termux, is_wsl, termux_package_for_tool, termux_tool_warnings,
     use_windows_keybindings,
 };
+
+/// Version advertised to CLI and ACP clients. Updates always use the installed pi-rust version.
+pub fn reported_version() -> &'static str {
+    if crate::config::env_flag("PI_REPORT_UPSTREAM_VERSION") { pi_ai::UPSTREAM_PI_VERSION } else { VERSION }
+}

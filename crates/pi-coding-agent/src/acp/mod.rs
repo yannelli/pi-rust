@@ -86,7 +86,7 @@ impl AcpModeOptions {
             session_map_path: store::session_map_path(std::env::var(store::SESSION_MAP_ENV).ok().as_deref()),
             embedded_context: embedded_context_enabled(std::env::var("PI_ACP_ENABLE_EMBEDDED_CONTEXT").ok().as_deref()),
             terminal_launch: auth::default_launch(),
-            version: env!("CARGO_PKG_VERSION").to_string(),
+            version: crate::platform::reported_version().to_string(),
         };
         Self { app, session_dir, agent, handle_signals: false, version_check: false, extension_host: None }
     }
