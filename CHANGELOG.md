@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.12] - 2026-12-24
+
+### Fixed
+
+- **coding-agent:** satisfy Clippy 1.101 in the footer ([aca0b7a](https://github.com/yannelli/pi-rust/commit/aca0b7a26d5a9eff7bc97ff629fd073e2f8d55fa))
+
 ## [0.13.11] - 2026-12-24
 
 ### Fixed
