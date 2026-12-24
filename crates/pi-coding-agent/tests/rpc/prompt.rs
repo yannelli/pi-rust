@@ -136,7 +136,8 @@ async fn queues_steering_and_follow_ups_then_clears_them() {
 
 #[tokio::test]
 async fn follow_ups_run_after_the_current_turn() {
-    let responses = vec![FauxResponse::text("first"), FauxResponse::text("second")];
+    // 30 chunks of 30 ms keep the first turn streaming until the follow-up arrives on slow runners.
+    let responses = vec![FauxResponse::text("first ".repeat(40)), FauxResponse::text("second")];
     let mut rpc = start(Options { responses, delay: Some(Duration::from_millis(30)), ..Options::default() }).await;
     rpc.send(json!({"id": "p", "type": "prompt", "message": "One"})).await;
     rpc.response("p").await;
