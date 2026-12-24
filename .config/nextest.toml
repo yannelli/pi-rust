@@ -4,7 +4,7 @@
 default-filter = """
 not (binary(=node_fork) | binary(=node_cluster) | binary(=node_ipc_missing_handle)
   | binary(=node_ipc_recovery) | binary(=node_ipc_windows_diag) | binary(=node_ipc_cloexec)
-  | binary(=chord2_manager_child))
+  | binary(=chord2_manager_child) | binary(=node_http_options))
 """
 
 [profile.ci]
