@@ -356,12 +356,12 @@ async fn says_when_the_scripts_own_declaration_hides_a_global() {
     assert_eq!(
         attempt(&sandbox, "const text = text(\"a\"); return text;").await,
         json!(
-            "text is not initialized: the script declares its own text, which hides the global text; name the variable differently"
+            "Cannot access 'text' before initialization: the script declares its own text, which hides the global text; name the variable differently"
         )
     );
     assert_eq!(
         attempt(&sandbox, "const value = later; const later = 1; return value;").await,
-        json!("later is not initialized")
+        json!("Cannot access 'later' before initialization")
     );
 }
 
