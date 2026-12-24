@@ -1,10 +1,9 @@
-// Shared parts of node:http: constants, header validation, IncomingMessage, and the HTTP/1 parser.
-const { Readable } = require("stream");
-const { Buffer } = require("buffer");
+// Shared parts of node:http, as Node's lib/_http_common.js: constants, header validation, and the
+// pool of llhttp parsers with their callbacks.
 const { codeError } = require("internal/errors");
-const nativeHttp = native.http;
+const { HTTPParser, methods, allMethods } = require("internal/http_parser");
+const { IncomingMessage, readStart, readStop } = require("internal/http_incoming");
 
-const METHODS = ["ACL", "BIND", "CHECKOUT", "CONNECT", "COPY", "DELETE", "GET", "HEAD", "LINK", "LOCK", "M-SEARCH", "MERGE", "MKACTIVITY", "MKCALENDAR", "MKCOL", "MOVE", "NOTIFY", "OPTIONS", "PATCH", "POST", "PROPFIND", "PROPPATCH", "PURGE", "PUT", "QUERY", "REBIND", "REPORT", "SEARCH", "SOURCE", "SUBSCRIBE", "TRACE", "UNBIND", "UNLINK", "UNLOCK", "UNSUBSCRIBE"];
 const STATUS_CODES = {
   100: "Continue", 101: "Switching Protocols", 102: "Processing", 103: "Early Hints",
   200: "OK", 201: "Created", 202: "Accepted", 203: "Non-Authoritative Information", 204: "No Content", 205: "Reset Content", 206: "Partial Content", 207: "Multi-Status", 208: "Already Reported", 226: "IM Used",
@@ -12,11 +11,18 @@ const STATUS_CODES = {
   400: "Bad Request", 401: "Unauthorized", 402: "Payment Required", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed", 406: "Not Acceptable", 407: "Proxy Authentication Required", 408: "Request Timeout", 409: "Conflict", 410: "Gone", 411: "Length Required", 412: "Precondition Failed", 413: "Payload Too Large", 414: "URI Too Long", 415: "Unsupported Media Type", 416: "Range Not Satisfiable", 417: "Expectation Failed", 418: "I'm a Teapot", 421: "Misdirected Request", 422: "Unprocessable Entity", 423: "Locked", 424: "Failed Dependency", 425: "Too Early", 426: "Upgrade Required", 428: "Precondition Required", 429: "Too Many Requests", 431: "Request Header Fields Too Large", 451: "Unavailable For Legal Reasons",
   500: "Internal Server Error", 501: "Not Implemented", 502: "Bad Gateway", 503: "Service Unavailable", 504: "Gateway Timeout", 505: "HTTP Version Not Supported", 506: "Variant Also Negotiates", 507: "Insufficient Storage", 508: "Loop Detected", 509: "Bandwidth Limit Exceeded", 510: "Not Extended", 511: "Network Authentication Required",
 };
-const settings = { maxHeaderSize: 16384 };
 
 const tokenPattern = /^[\^_`a-zA-Z\-0-9!#$%&'*+.|~]+$/;
+const tokenChars = new Uint8Array(128);
+for (const char of "!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") tokenChars[char.charCodeAt(0)] = 1;
 const invalidHeaderChar = /[^\t\x20-\x7e\x80-\xff]/;
-const checkIsHttpToken = (value) => typeof value === "string" && tokenPattern.test(value);
+
+function checkIsHttpToken(value) {
+  if (value.length >= 10) return tokenPattern.test(value);
+  if (value.length === 0) return false;
+  for (let index = 0; index < value.length; index++) if (!tokenChars[value.charCodeAt(index)]) return false;
+  return true;
+}
 const checkInvalidHeaderChar = (value) => invalidHeaderChar.test(value);
 
 function validateHeaderName(name, label = "Header name") {
@@ -30,228 +36,163 @@ function validateHeaderValue(name, value) {
   if (checkInvalidHeaderChar(String(value))) throw codeError(TypeError, "ERR_INVALID_CHAR", `Invalid character in header content ["${name}"]`);
 }
 
-// Headers whose duplicates Node drops instead of joining.
-const SINGLE = new Set(["content-type", "content-length", "user-agent", "referer", "host", "authorization", "proxy-authorization", "if-modified-since", "if-unmodified-since", "from", "location", "max-forwards", "retry-after", "etag", "last-modified", "server", "age", "expires"]);
-
-function headerObjects(raw, joinDuplicates) {
-  const headers = {};
-  const distinct = {};
-  for (let index = 0; index < raw.length; index += 2) {
-    const name = raw[index].toLowerCase();
-    const value = raw[index + 1];
-    (distinct[name] || (distinct[name] = [])).push(value);
-    if (!(name in headers)) headers[name] = name === "set-cookie" ? [value] : value;
-    else if (name === "set-cookie") headers[name].push(value);
-    else if (joinDuplicates) headers[name] += `, ${value}`;
-    else if (name === "cookie") headers[name] += `; ${value}`;
-    else if (!SINGLE.has(name)) headers[name] += `, ${value}`;
+// Node's options for this process, from NODE_OPTIONS and then the command line (process.execArgv).
+function nodeOption(name, takesValue) {
+  const args = [...String(process.env.NODE_OPTIONS ?? "").split(/\s+/).filter(Boolean), ...(process.execArgv || [])];
+  let value;
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    if (takesValue && arg.startsWith(`${name}=`)) value = arg.slice(name.length + 1);
+    else if (takesValue && arg === name) value = args[++index];
+    else if (!takesValue && arg === name) value = true;
+    else if (!takesValue && arg === `--no-${name.slice(2)}`) value = false;
   }
-  return { headers, distinct };
+  return value;
+}
+const headerSizeOption = Number(nodeOption("--max-http-header-size", true));
+const settings = { maxHeaderSize: Number.isInteger(headerSizeOption) && headerSizeOption >= 0 ? headerSizeOption : 16384 };
+const insecureHTTPParser = nodeOption("--insecure-http-parser", false) === true;
+
+const kIncomingMessage = Symbol("IncomingMessage");
+const kSkipPendingData = Symbol("SkipPendingData");
+const kOnMessageBegin = HTTPParser.kOnMessageBegin | 0;
+const kOnHeaders = HTTPParser.kOnHeaders | 0;
+const kOnHeadersComplete = HTTPParser.kOnHeadersComplete | 0;
+const kOnBody = HTTPParser.kOnBody | 0;
+const kOnMessageComplete = HTTPParser.kOnMessageComplete | 0;
+const kOnExecute = HTTPParser.kOnExecute | 0;
+const kOnTimeout = HTTPParser.kOnTimeout | 0;
+const MAX_HEADER_PAIRS = 2000;
+
+// Header lines that did not fit one batch, and trailers.
+function parserOnHeaders(headers, url) {
+  const capacity = this.maxHeaderPairs - this._headers.length;
+  if (this.maxHeaderPairs <= 0 || capacity >= headers.length) this._headers.push(...headers);
+  else if (capacity > 0) this._headers.push(...headers.slice(0, capacity));
+  this._url += url;
 }
 
-function IncomingMessage(socket) {
-  if (!(this instanceof IncomingMessage)) return new IncomingMessage(socket);
-  Readable.call(this, { autoDestroy: false });
-  Object.assign(this, { socket, httpVersionMajor: null, httpVersionMinor: null, httpVersion: null, complete: false, rawHeaders: [], rawTrailers: [] });
-  Object.assign(this, { joinDuplicateHeaders: false, aborted: false, upgrade: null, url: "", method: null, statusCode: null, statusMessage: null });
-  Object.assign(this, { _headers: null, _trailers: null, _paused: false, _dumped: false });
-}
-Object.setPrototypeOf(IncomingMessage.prototype, Readable.prototype);
-Object.setPrototypeOf(IncomingMessage, Readable);
-
-for (const [name, raw, part] of [["headers", "rawHeaders", "headers"], ["headersDistinct", "rawHeaders", "distinct"], ["trailers", "rawTrailers", "headers"], ["trailersDistinct", "rawTrailers", "distinct"]]) {
-  const cache = `_${name}Cache`;
-  Object.defineProperty(IncomingMessage.prototype, name, {
-    configurable: true,
-    enumerable: true,
-    get() {
-      if (!this[cache] || this[cache][0] !== this[raw].length) this[cache] = [this[raw].length, headerObjects(this[raw], this.joinDuplicateHeaders)[part]];
-      return this[cache][1];
-    },
-    set(value) { this[cache] = [this[raw].length, value]; },
-  });
-}
-Object.defineProperty(IncomingMessage.prototype, "connection", { configurable: true, get() { return this.socket; }, set(value) { this.socket = value; } });
-
-IncomingMessage.prototype._read = function () {
-  if (this._paused && this.socket && !this.socket.destroyed) {
-    this._paused = false;
-    this.socket.resume();
+function parserOnHeadersComplete(versionMajor, versionMinor, headers, method, url, statusCode, statusMessage, upgrade, shouldKeepAlive) {
+  const parser = this;
+  const { socket } = parser;
+  if (headers === undefined) {
+    headers = parser._headers;
+    parser._headers = [];
   }
-};
-
-IncomingMessage.prototype._pushBody = function (chunk) {
-  if (this._dumped) return;
-  if (!this.push(chunk) && this.socket && !this._paused) {
-    this._paused = true;
-    this.socket.pause();
+  if (url === undefined) {
+    url = parser._url;
+    parser._url = "";
   }
-};
-
-IncomingMessage.prototype._destroy = function (error, callback) {
-  if (!this.readableEnded || !this.complete) {
-    this.aborted = true;
-    this.emit("aborted");
+  const ParserIncomingMessage = socket?.server?.[kIncomingMessage] || IncomingMessage;
+  const incoming = (parser.incoming = new ParserIncomingMessage(socket));
+  incoming.httpVersionMajor = versionMajor;
+  incoming.httpVersionMinor = versionMinor;
+  incoming.httpVersion = versionMajor === 1 && versionMinor === 1 ? "1.1" : `${versionMajor}.${versionMinor}`;
+  incoming.joinDuplicateHeaders = socket?.server?.joinDuplicateHeaders || parser.joinDuplicateHeaders;
+  incoming.url = url;
+  incoming.upgrade = upgrade;
+  let count = headers.length;
+  if (parser.maxHeaderPairs > 0) count = Math.min(count, parser.maxHeaderPairs);
+  incoming._addHeaderLines(headers, count);
+  if (typeof method === "number") incoming.method = allMethods[method];
+  else {
+    incoming.statusCode = statusCode;
+    incoming.statusMessage = statusMessage;
   }
-  if (this.socket && !this.socket.destroyed && !this.complete) this.socket.destroy(error);
-  callback(error);
-};
-
-IncomingMessage.prototype.setTimeout = function (msecs, callback) {
-  if (callback) this.on("timeout", callback);
-  if (this.socket) this.socket.setTimeout(msecs);
-  return this;
-};
-
-IncomingMessage.prototype._dump = function () {
-  if (this._dumped) return;
-  this._dumped = true;
-  this.removeAllListeners("data");
-  this.resume();
-  if (this._paused) this._read();
-};
-
-function parseError(error, consumed, raw) {
-  return Object.assign(error, { bytesParsed: consumed, rawPacket: raw });
+  return parser.onIncoming(incoming, shouldKeepAlive);
 }
 
-// An incremental HTTP/1 parser. `onHead(head)` returns 0, SKIP_BODY, or UPGRADE.
-const SKIP_BODY = 1;
-const UPGRADE = 2;
-class Parser {
-  constructor(isRequest, handlers) {
-    Object.assign(this, handlers, { isRequest, buffer: Buffer.alloc(0), state: "head", remaining: 0, maxHeaderSize: settings.maxHeaderSize, upgraded: false });
-  }
+function parserOnBody(chunk) {
+  const stream = this.incoming;
+  if (stream === null || stream[kSkipPendingData]) return;
+  if (!stream._dumped && !stream.push(chunk)) readStop(this.socket);
+}
 
-  execute(chunk) {
-    this.buffer = this.buffer.length ? Buffer.concat([this.buffer, chunk]) : chunk;
-    try {
-      while (this.buffer.length && !this.upgraded && this.step());
-    } catch (error) {
-      this.state = "error";
-      throw parseError(error, 0, chunk);
+function parserOnMessageComplete() {
+  const parser = this;
+  const stream = parser.incoming;
+  if (stream !== null && !stream[kSkipPendingData]) {
+    stream.complete = true;
+    const headers = parser._headers;
+    if (headers.length) {
+      stream._addHeaderLines(headers, headers.length);
+      parser._headers = [];
+      parser._url = "";
     }
-    if (!this.upgraded) return null;
-    const rest = this.buffer;
-    this.buffer = Buffer.alloc(0);
-    return rest;
+    stream.push(null);
+  }
+  readStart(parser.socket);
+}
+
+class FreeList {
+  constructor(name, max, ctor) {
+    Object.assign(this, { name, ctor, max, list: [] });
   }
 
-  take(length) {
-    const part = this.buffer.subarray(0, length);
-    this.buffer = this.buffer.subarray(length);
-    return part;
+  alloc(...args) {
+    return this.list.length > 0 ? this.list.pop() : Reflect.apply(this.ctor, this, args);
   }
 
-  step() {
-    const state = this.state;
-    if (state === "head") return this.readHead();
-    if (state === "length") {
-      const part = this.take(Math.min(this.remaining, this.buffer.length));
-      this.remaining -= part.length;
-      this.onBody(part);
-      if (this.remaining === 0) this.complete([]);
+  free(object) {
+    if (this.list.length < this.max) {
+      this.list.push(object);
       return true;
     }
-    if (state === "close") {
-      this.onBody(this.take(this.buffer.length));
-      return false;
-    }
-    if (state === "chunk-size") {
-      const parsed = nativeHttp.chunkSize(this.buffer);
-      if (!parsed) return false;
-      this.take(parsed[0]);
-      this.remaining = parsed[1];
-      this.state = parsed[1] === 0 ? "trailers" : "chunk-data";
-      return true;
-    }
-    if (state === "chunk-data") {
-      const part = this.take(Math.min(this.remaining, this.buffer.length));
-      this.remaining -= part.length;
-      if (part.length) this.onBody(part);
-      if (this.remaining === 0) this.state = "chunk-end";
-      return true;
-    }
-    if (state === "chunk-end") {
-      if (this.buffer.length < 2) return false;
-      if (this.buffer[0] !== 13 || this.buffer[1] !== 10) throw codeError(Error, "HPE_STRICT", "Parse Error: Expected LF after chunk data");
-      this.take(2);
-      this.state = "chunk-size";
-      return true;
-    }
-    if (state === "trailers") {
-      if (this.buffer.length >= 2 && this.buffer[0] === 13 && this.buffer[1] === 10) {
-        this.take(2);
-        this.complete([]);
-        return true;
-      }
-      const head = nativeHttp.parseHead(Buffer.concat([Buffer.from("HTTP/1.1 200 T\r\n"), this.buffer]), false);
-      if (!head) return false;
-      this.take(head.length - 16);
-      this.complete(head.headers);
-      return true;
-    }
-    throw codeError(Error, "HPE_CLOSED_CONNECTION", "Parse Error: Data after `Connection: close`");
-  }
-
-  readHead() {
-    if (!this.isRequest || this.buffer[0] !== 13) {
-      const head = nativeHttp.parseHead(this.buffer, this.isRequest);
-      if (!head) {
-        if (this.buffer.length > this.maxHeaderSize) throw codeError(Error, "HPE_HEADER_OVERFLOW", "Parse Error: Header overflow");
-        return false;
-      }
-      if (head.length > this.maxHeaderSize) throw codeError(Error, "HPE_HEADER_OVERFLOW", "Parse Error: Header overflow");
-      this.take(head.length);
-      return this.startBody(head);
-    }
-    this.take(this.buffer[1] === 10 ? 2 : 1);
-    return true;
-  }
-
-  startBody(head) {
-    let chunked = false;
-    let length = null;
-    let connection = "";
-    for (let index = 0; index < head.headers.length; index += 2) {
-      const name = head.headers[index].toLowerCase();
-      const value = head.headers[index + 1];
-      if (name === "transfer-encoding") chunked = /(^|,)\s*chunked\s*$/i.test(value);
-      else if (name === "content-length") {
-        if (!/^\s*\d+\s*$/.test(value) || (length !== null && length !== Number(value))) throw codeError(Error, "HPE_UNEXPECTED_CONTENT_LENGTH", "Parse Error: Invalid character in Content-Length");
-        length = Number(value);
-      } else if (name === "connection") connection += `${value.toLowerCase()},`;
-    }
-    if (chunked && length !== null && this.isRequest) throw codeError(Error, "HPE_INVALID_TRANSFER_ENCODING", "Parse Error: Transfer-Encoding can't be present with Content-Length");
-    const tokens = connection.split(",").map((part) => part.trim());
-    head.keepAlive = head.minor >= 1 ? !tokens.includes("close") : tokens.includes("keep-alive");
-    head.connectionUpgrade = tokens.includes("upgrade");
-    const mode = this.onHead(head);
-    if (mode === UPGRADE) {
-      this.upgraded = true;
-      return false;
-    }
-    if (!this.isRequest && head.statusCode >= 100 && head.statusCode < 200) return true;
-    if (mode === SKIP_BODY || (!chunked && length === 0) || (this.isRequest && !chunked && length === null)) this.complete([]);
-    else if (chunked) this.state = "chunk-size";
-    else if (length !== null) Object.assign(this, { state: "length", remaining: length });
-    else this.state = "close";
-    return true;
-  }
-
-  complete(trailers) {
-    this.state = "head";
-    this.onComplete(trailers);
-  }
-
-  // The peer closed; a body read until close ends here. Returns false if a message was cut short.
-  finish() {
-    if (this.state === "close") {
-      this.complete([]);
-      return true;
-    }
-    return this.state === "head" && this.buffer.length === 0;
+    return false;
   }
 }
 
-module.exports = { METHODS, STATUS_CODES, settings, validateHeaderName, validateHeaderValue, checkIsHttpToken, checkInvalidHeaderChar, headerObjects, IncomingMessage, Parser, SKIP_BODY, UPGRADE };
+const parsers = new FreeList("parsers", 1000, function parsersCb() {
+  const parser = new HTTPParser();
+  cleanParser(parser);
+  parser[kOnHeaders] = parserOnHeaders;
+  parser[kOnHeadersComplete] = parserOnHeadersComplete;
+  parser[kOnBody] = parserOnBody;
+  parser[kOnMessageComplete] = parserOnMessageComplete;
+  return parser;
+});
+
+function closeParserInstance(parser) {
+  parser.close();
+}
+
+function freeParser(parser, req, socket) {
+  if (parser) {
+    if (parser._consumed) parser.unconsume();
+    cleanParser(parser);
+    parser.remove();
+    // A parser the pool does not keep closes once its stack has unwound.
+    if (parsers.free(parser) === false) setImmediate(closeParserInstance, parser);
+    else parser.free();
+  }
+  if (req) req.parser = null;
+  if (socket) socket.parser = null;
+}
+
+function cleanParser(parser) {
+  Object.assign(parser, { _headers: [], _url: "", socket: null, incoming: null, outgoing: null, maxHeaderPairs: MAX_HEADER_PAIRS });
+  parser[kOnMessageBegin] = null;
+  parser[kOnExecute] = null;
+  parser[kOnTimeout] = null;
+  Object.assign(parser, { _consumed: false, onIncoming: null, joinDuplicateHeaders: null });
+}
+
+function prepareError(error, parser, rawPacket) {
+  error.rawPacket = rawPacket || parser.getCurrentBuffer();
+  if (typeof error.reason === "string") error.message = `Parse Error: ${error.reason}`;
+}
+
+let warnedLenient = false;
+function isLenient() {
+  if (insecureHTTPParser && !warnedLenient) {
+    warnedLenient = true;
+    process.emitWarning("Using insecure HTTP parsing");
+  }
+  return insecureHTTPParser;
+}
+
+module.exports = {
+  METHODS: methods.toSorted(), STATUS_CODES, settings, validateHeaderName, validateHeaderValue, checkIsHttpToken, checkInvalidHeaderChar,
+  IncomingMessage, HTTPParser, methods, allMethods, parsers, freeParser, prepareError, isLenient, kIncomingMessage, kSkipPendingData,
+  chunkExpression: /(?:^|\W)chunked(?:$|\W)/i, continueExpression: /(?:^|\W)100-continue(?:$|\W)/i,
+};

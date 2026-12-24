@@ -1,11 +1,13 @@
 // http.ClientRequest: an outgoing request over an Agent's socket, and its response parser.
 const net = require("net");
 const { Buffer } = require("buffer");
-const { codeError, invalidArgType } = require("internal/errors");
-const { IncomingMessage, Parser, SKIP_BODY, UPGRADE, checkIsHttpToken } = require("internal/http_common");
+const { codeError, invalidArgType, validate } = require("internal/errors");
+const { HTTPParser, checkIsHttpToken, freeParser, isLenient, kSkipPendingData, parsers, prepareError } = require("internal/http_common");
 const { OutgoingMessage, kHeaders } = require("internal/http_outgoing");
 
 const kOptions = Symbol("kRequestOptions");
+const kLenientAll = HTTPParser.kLenientAll | 0;
+const kLenientNone = HTTPParser.kLenientNone | 0;
 const NO_BODY = new Set(["GET", "HEAD", "DELETE", "OPTIONS", "TRACE", "CONNECT"]);
 const hangUp = (message = "socket hang up") => Object.assign(new Error(message), { code: "ECONNRESET" });
 
@@ -57,7 +59,11 @@ function ClientRequest(input, options, callback) {
     if (!checkIsHttpToken(method)) throw codeError(TypeError, "ERR_INVALID_HTTP_TOKEN", `Method must be a valid HTTP token ["${method}"]`);
     method = method.toUpperCase();
   } else method = "GET";
-  Object.assign(this, { method, path: options.path || "/", host, protocol, maxHeaderSize: options.maxHeaderSize, joinDuplicateHeaders: options.joinDuplicateHeaders });
+  const { maxHeaderSize, insecureHTTPParser, joinDuplicateHeaders } = options;
+  if (maxHeaderSize !== undefined) validate.integer(maxHeaderSize, "maxHeaderSize", 0);
+  if (insecureHTTPParser !== undefined) validate.boolean(insecureHTTPParser, "options.insecureHTTPParser");
+  if (joinDuplicateHeaders !== undefined) validate.boolean(joinDuplicateHeaders, "options.joinDuplicateHeaders");
+  Object.assign(this, { method, path: options.path || "/", host, protocol, maxHeaderSize, insecureHTTPParser, joinDuplicateHeaders });
   Object.assign(this, { _ended: false, res: null, aborted: false, upgradeOrConnect: false, parser: null, maxHeadersCount: null, reusedSocket: false, _closed: false });
   if (callback) this.once("response", callback);
   this.useChunkedEncodingByDefault = !NO_BODY.has(method);
@@ -170,125 +176,150 @@ ClientRequest.prototype.clearTimeout = function (callback) {
   this.setTimeout(0, callback);
 };
 
+const statusIsInformational = (status) => status < 200 && status >= 100 && status !== 101;
+
 function tickOnSocket(req, socket) {
-  let res = null;
-  const parser = new Parser(false, {
-    onHead(head) {
-      if (req.res) {
-        socket.destroy();
-        return 0;
-      }
-      const message = new IncomingMessage(socket);
-      Object.assign(message, { statusCode: head.statusCode, statusMessage: head.statusMessage, httpVersionMajor: 1, httpVersionMinor: head.minor, httpVersion: `1.${head.minor}` });
-      message.joinDuplicateHeaders = !!req.joinDuplicateHeaders;
-      message.rawHeaders = req.maxHeadersCount ? head.headers.slice(0, req.maxHeadersCount * 2) : head.headers;
-      message.req = req;
-      if ((req.method === "CONNECT" && head.statusCode >= 200 && head.statusCode < 300) || head.statusCode === 101) {
-        message.upgrade = true;
-        res = message;
-        return UPGRADE;
-      }
-      if (head.statusCode >= 100 && head.statusCode < 200) {
-        if (head.statusCode === 100) req.emit("continue");
-        const { statusCode, statusMessage, httpVersion, httpVersionMajor, httpVersionMinor, headers, rawHeaders } = message;
-        req.emit("information", { statusCode, statusMessage, httpVersion, httpVersionMajor, httpVersionMinor, headers, rawHeaders });
-        return 0;
-      }
-      if (req.shouldKeepAlive && !head.keepAlive) req.shouldKeepAlive = false;
-      res = req.res = message;
-      if (req.aborted || !req.emit("response", res)) res._dump();
-      return req.method === "HEAD" ? SKIP_BODY : 0;
-    },
-    onBody(chunk) {
-      if (res) res._pushBody(chunk);
-    },
-    onComplete(trailers) {
-      if (!res) return;
-      const done = res;
-      res = null;
-      done.rawTrailers = trailers;
-      done.complete = true;
-      done.once("end", () => {
-        req._ended = true;
-        if (!req.shouldKeepAlive) {
-          if (socket.writable) socket.destroySoon();
-        } else if (!req.aborted && (req.writableFinished || (req.finished && req._pending.length === 0))) {
-          // Node's socket writes finish before the response can arrive, but ours finish on another
-          // thread; the socket keeps the request's last bytes in order ahead of the next request's.
-          keepAlive();
-        }
-        process.nextTick(() => done.destroy());
-      });
-      done.push(null);
-    },
-  });
-  if (req.maxHeaderSize) parser.maxHeaderSize = req.maxHeaderSize;
-  req.parser = parser;
+  const parser = parsers.alloc();
   req.socket = socket;
-  socket._httpMessage = req;
+  const lenient = req.insecureHTTPParser === undefined ? isLenient() : req.insecureHTTPParser;
+  parser.initialize(HTTPParser.RESPONSE, { type: "HTTPINCOMINGMESSAGE", req }, req.maxHeaderSize || 0, lenient ? kLenientAll : kLenientNone);
+  parser.socket = socket;
+  parser.outgoing = req;
+  req.parser = parser;
   socket.parser = parser;
+  socket._httpMessage = req;
+  if (typeof req.maxHeadersCount === "number") parser.maxHeaderPairs = req.maxHeadersCount << 1;
+  parser.joinDuplicateHeaders = req.joinDuplicateHeaders;
+  parser.onIncoming = (res, shouldKeepAlive) => onIncoming(res, shouldKeepAlive);
   if (req.timeout !== undefined) socket.setTimeout(req.timeout);
 
+  function onIncoming(res, shouldKeepAlive) {
+    if (req.res) {
+      // A second response: drop it, and whatever is still pending for the first.
+      socket.destroy();
+      if (socket.parser) {
+        socket.parser.incoming = req.res;
+        socket.parser.incoming[kSkipPendingData] = true;
+      }
+      return 0;
+    }
+    req.res = res;
+    if (res.upgrade) return 2;
+    if (req.method === "CONNECT") {
+      res.upgrade = true;
+      return 2;
+    }
+    if (statusIsInformational(res.statusCode)) {
+      req.res = null;
+      if (res.statusCode === 100) req.emit("continue");
+      const { statusCode, statusMessage, httpVersion, httpVersionMajor, httpVersionMinor, headers, rawHeaders } = res;
+      req.emit("information", { statusCode, statusMessage, httpVersion, httpVersionMajor, httpVersionMinor, headers, rawHeaders });
+      return 1;
+    }
+    if (req.shouldKeepAlive && !shouldKeepAlive && !req.upgradeOrConnect) req.shouldKeepAlive = false;
+    res.req = req;
+    res.on("end", onResponseEnd);
+    req.on("finish", onFinish);
+    socket.on("timeout", onResponseTimeout);
+    if (req.aborted || !req.emit("response", res)) res._dump();
+    if (req.method === "HEAD") return 1;
+    if (res.statusCode === 304) {
+      res.complete = true;
+      return 1;
+    }
+    return 0;
+  }
   const onData = (chunk) => {
-    let rest;
-    try {
-      rest = parser.execute(chunk);
-    } catch (error) {
-      detach();
+    const ret = parser.execute(chunk);
+    if (ret instanceof Error) {
+      prepareError(ret, parser, chunk);
+      freeParser(parser, req, socket);
+      socket.removeListener("data", onData);
+      socket.removeListener("end", onEnd);
       socket.destroy();
       req._hadError = true;
-      return req.emit("error", error);
+      req.emit("error", ret);
+    } else if (parser.incoming?.upgrade) {
+      const res = parser.incoming;
+      req.res = res;
+      socket.removeListener("data", onData);
+      socket.removeListener("end", onEnd);
+      socket.removeListener("drain", onDrain);
+      socket.removeListener("timeout", onTimeout);
+      socket.removeListener("timeout", onResponseTimeout);
+      parser.finish();
+      freeParser(parser, req, socket);
+      const bodyHead = chunk.slice(ret, chunk.length);
+      const event = req.method === "CONNECT" ? "connect" : "upgrade";
+      if (req.listenerCount(event) > 0) {
+        req.upgradeOrConnect = true;
+        socket.emit("agentRemove");
+        socket.removeListener("close", onClose);
+        socket.removeListener("error", onError);
+        socket._httpMessage = null;
+        socket.readableFlowing = null;
+        req.emit(event, res, socket, bodyHead);
+        req.destroyed = true;
+        req._closed = true;
+        req.emit("close");
+      } else socket.destroy();
+    } else if (parser.incoming?.complete && !statusIsInformational(parser.incoming.statusCode)) {
+      // A 1xx is followed by the final response, so the parser stays.
+      socket.removeListener("data", onData);
+      socket.removeListener("end", onEnd);
+      socket.removeListener("drain", onDrain);
+      freeParser(parser, req, socket);
     }
-    if (rest === null || !res || !res.upgrade) return;
-    const upgraded = res;
-    res = null;
-    const event = req.method === "CONNECT" ? "connect" : "upgrade";
-    if (req.listenerCount(event) > 0) {
-      req.upgradeOrConnect = true;
-      detach();
-      socket.emit("agentRemove");
-      socket._httpMessage = null;
-      req.res = upgraded;
-      req.emit(event, upgraded, socket, rest);
-      req.destroyed = true;
-      req._closed = true;
-      req.emit("close");
-    } else socket.destroy();
+  };
+  const finishParser = () => {
+    const current = socket.parser;
+    if (current) {
+      current.finish();
+      freeParser(current, req, socket);
+    }
   };
   const onEnd = () => {
-    if (!parser.finish() && !req.res) {
+    if (!req.res && !req._hadError) {
       req._hadError = true;
       req.emit("error", hangUp());
     }
-    if (!socket.allowHalfOpen) socket.end();
+    finishParser();
+    socket.destroy();
   };
   const onError = (error) => {
     if (!req._hadError) {
       req._hadError = true;
       req.emit("error", error);
     }
+    finishParser();
+    socket.removeListener("data", onData);
+    socket.removeListener("end", onEnd);
+    socket.destroy();
   };
   const onClose = () => {
-    detach();
+    const current = socket.parser;
+    const res = req.res;
     req.destroyed = true;
-    const current = req.res;
-    if (current) {
-      if (!current.complete) {
-        current.aborted = true;
-        current.emit("aborted");
-        if (current.listenerCount("error")) current.destroy(hangUp("aborted"));
-        else current.destroy();
+    if (res) {
+      if (!res.complete) res.destroy(hangUp("aborted"));
+      req._closed = true;
+      req.emit("close");
+      if (!res.aborted && res.readable) res.push(null);
+    } else {
+      if (!req._hadError) {
+        req._hadError = true;
+        req.emit("error", req._destroyError || hangUp());
       }
-    } else if (!req._hadError && !req.upgradeOrConnect) {
-      req._hadError = true;
-      req.emit("error", req._destroyError || hangUp());
-    }
-    if (!req._closed) {
       req._closed = true;
       req.emit("close");
     }
+    if (current) {
+      current.finish();
+      freeParser(current, req, socket);
+    }
   };
   const onTimeout = () => req.emit("timeout");
+  const onResponseTimeout = () => req.res?.emit("timeout");
   const onDrain = () => {
     if (req._needDrain) {
       req._needDrain = false;
@@ -298,24 +329,37 @@ function tickOnSocket(req, socket) {
   const onFinish = () => {
     if (req._ended && req.shouldKeepAlive) keepAlive();
   };
+  function onResponseEnd() {
+    socket.removeListener("timeout", onResponseTimeout);
+    req._ended = true;
+    if (!req.shouldKeepAlive) {
+      if (socket.writable) socket.destroySoon();
+    } else if (!this.aborted && (req.writableFinished || (req.finished && req._pending.length === 0))) {
+      // Node's socket writes finish before the response can arrive, but ours finish on another
+      // thread; the socket keeps the request's last bytes in order ahead of the next request's.
+      keepAlive();
+    }
+  }
   function detach() {
     socket.removeListener("data", onData);
     socket.removeListener("end", onEnd);
     socket.removeListener("error", onError);
     socket.removeListener("close", onClose);
     socket.removeListener("timeout", onTimeout);
+    socket.removeListener("timeout", onResponseTimeout);
     socket.removeListener("drain", onDrain);
     req.removeListener("finish", onFinish);
   }
   function keepAlive() {
     detach();
-    socket.parser = null;
     if (req.timeout !== undefined) socket.setTimeout(0);
+    req.destroyed = true;
+    // The response must not destroy the socket once another request owns it.
+    if (req.res) req.res.socket = null;
     if (req.agent && socket.listenerCount("free")) socket.emit("free");
     else if (req.agent) req.agent.emit("free", socket, req[kOptions]);
     else socket.destroy();
     const close = () => {
-      req.destroyed = true;
       process.nextTick(() => {
         req._closed = true;
         req.emit("close");
@@ -325,13 +369,12 @@ function tickOnSocket(req, socket) {
     if (req.writableFinished) close();
     else req.once("finish", close);
   }
+  socket.on("error", onError);
   socket.on("data", onData);
   socket.on("end", onEnd);
-  socket.on("error", onError);
   socket.on("close", onClose);
-  socket.on("timeout", onTimeout);
   socket.on("drain", onDrain);
-  req.on("finish", onFinish);
+  socket.on("timeout", onTimeout);
   req.emit("socket", socket);
   req._flushOutput(socket);
 }
