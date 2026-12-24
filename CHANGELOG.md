@@ -2,6 +2,23 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.14] - 2026-12-24
+
+### Added
+
+- **pi-js:** print callees like V8's CallPrinter ([f24425f](https://github.com/yannelli/pi-rust/commit/f24425f8a5d2cd1106c186a508bde0d8c1000703))
+- **acp:** Add session auto-approval ([0d07b9d](https://github.com/yannelli/pi-rust/commit/0d07b9d15a2b5e3f3ca44969a99edbb88112d264))
+
+### Changed
+
+- **pi-js:** format error messages without vsnprintf ([8ac1991](https://github.com/yannelli/pi-rust/commit/8ac199101c66e728205717fe5f25d60f15a5f637))
+
+### Fixed
+
+- **quickjs:** bound call-site names ([0e940d2](https://github.com/yannelli/pi-rust/commit/0e940d25f50db713c7c0587384369501ce14b8ba))
+- **pi-js:** name array pattern values like V8 ([abaf8e8](https://github.com/yannelli/pi-rust/commit/abaf8e81dde5f083ba922a1e8e976b05d69acda1))
+- **quickjs:** accept let of and delete through a comma ([3ee8069](https://github.com/yannelli/pi-rust/commit/3ee8069110b49d3360720d7ef4b9e323c14db806))
+
 ## [0.13.13] - 2026-12-24
 
 ### Added
