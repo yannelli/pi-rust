@@ -79,6 +79,11 @@ pub const DIFFERENCES: &[&str] = &[
      suspend, and display widths come from Node's fallback width tables rather than ICU",
     "module.register hooks run on the importing thread: a hook's promise must settle from microtasks alone, \
      and hooks apply to import, not require",
+    "import of a CommonJS file, as with jiti: a name Node's export scan misses still imports when the file \
+     sets it, a namespace gains such names once the file ran, and the default export is exports.default \
+     when __esModule is set (Node's is module.exports); an import of a name the file lacks fails after the \
+     file ran, not before; a re-exported file that does not parse adds no names, where Node's lexer reads \
+     through the syntax error",
     "async_hooks: createHook sees AsyncResource objects only, not timers, promises, or I/O; async context \
      follows awaits through a source rewrite, and an await with a store set takes one extra microtask",
     "v8: heap statistics come from QuickJS memory use, heap snapshots have no nodes, setFlagsFromString \

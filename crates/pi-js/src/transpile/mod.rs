@@ -4,6 +4,7 @@
 
 mod await_context;
 mod cache;
+mod cjs_exports;
 mod requests;
 mod sourcemap;
 
@@ -19,6 +20,7 @@ use oxc_transformer::{DecoratorOptions, HelperLoaderMode, JsxRuntime, TransformO
 use serde::{Deserialize, Serialize};
 
 pub use cache::TranspileCache;
+pub use cjs_exports::CjsExports;
 pub use requests::ModuleRequests;
 pub use sourcemap::{PositionMap, SourcePosition};
 pub(crate) use sourcemap::{register_source_map, registered_tokens, remap_stack};
@@ -54,6 +56,9 @@ pub struct Transpiled {
     /// The modules the file requests.
     #[serde(default)]
     pub requests: ModuleRequests,
+    /// For CommonJS, the names the file exports as Node's lexer finds them.
+    #[serde(default)]
+    pub cjs_exports: CjsExports,
 }
 
 /// Options that change transpiled output; they are part of the cache key.
@@ -140,7 +145,8 @@ pub fn transpile(path: &Path, source: &str, options: &TranspileOptions) -> Resul
             FreeGlobals::default()
         };
         let requests = requests::collect(&program, source);
-        return Ok(Transpiled { code: source.to_string(), format, free_globals, map: None, requests });
+        let cjs_exports = cjs_exports_of(format, &program, source);
+        return Ok(Transpiled { code: source.to_string(), format, free_globals, map: None, requests, cjs_exports });
     }
 
     let semantic = SemanticBuilder::new().with_excess_capacity(2.0).with_enum_eval(true).build(&program);
@@ -152,10 +158,15 @@ pub fn transpile(path: &Path, source: &str, options: &TranspileOptions) -> Resul
     }
     let free_globals = free_globals(&transformed.scoping);
     let requests = requests::collect(&program, source);
+    let cjs_exports = cjs_exports_of(format, &program, source);
     let codegen_options = CodegenOptions { source_map_path: Some(path.to_path_buf()), ..CodegenOptions::default() };
     let generated = Codegen::new().with_options(codegen_options).build(&program);
     let map = generated.map.as_ref().map(PositionMap::from_source_map);
-    Ok(Transpiled { code: generated.code, format, free_globals, map, requests })
+    Ok(Transpiled { code: generated.code, format, free_globals, map, requests, cjs_exports })
+}
+
+fn cjs_exports_of(format: ModuleFormat, program: &oxc_ast::ast::Program<'_>, source: &str) -> CjsExports {
+    if format == ModuleFormat::CommonJs { cjs_exports::collect(program, source) } else { CjsExports::default() }
 }
 
 fn transform_options(options: &TranspileOptions) -> TransformOptions {

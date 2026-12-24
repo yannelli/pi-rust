@@ -9,6 +9,8 @@ mod fetch;
 mod fetch_body;
 mod host_bridge;
 mod modules;
+mod modules_cjs;
+mod modules_cjs_errors;
 mod node_apis;
 mod node_apis_sys;
 mod node_async_hooks;
