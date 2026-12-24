@@ -195,6 +195,7 @@ pub struct AgentSession {
     /// The SDK `agent.beforeToolCall` of a child session, before the extension `tool_call` handlers.
     pub(crate) sdk_before_tool_call: Mutex<Option<pi_agent::BeforeToolCallFn>>,
     pub(crate) builtins: Mutex<builtins::BuiltinState>,
+    pub(crate) acp_permissions: crate::acp_client::permissions::SessionPermissions,
     /// The auth-wrapped stream function, shared by session and summarization requests.
     stream_fn: StreamFn,
     model_selected: AtomicBool,

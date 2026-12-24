@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::workspace::{self, Snapshot};
 use crate::agent_session::{AgentSession, ModelRuntime, Written};
-use crate::extension_ui::{DialogOptions, ExtensionMode, ExtensionUi};
+use crate::extension_ui::{ExtensionMode, ExtensionUi};
 use crate::tools::PriorContent;
 
 const PLAN_WIDGET: &str = "acp-plan";
@@ -148,17 +148,6 @@ fn session_key(provider: &str, pi_session: &str) -> String {
     format!("{provider} {pi_session}")
 }
 
-/// Unique labels for the permission options, in their order.
-fn labels(request: &PermissionRequest) -> Vec<String> {
-    let mut labels: Vec<String> = Vec::new();
-    for (_, name, kind) in &request.options {
-        let base = if name.is_empty() { kind.replace('_', " ") } else { name.clone() };
-        let label = if labels.contains(&base) { format!("{base} ({kind})") } else { base };
-        labels.push(label);
-    }
-    labels
-}
-
 impl PiAcpHost {
     fn ui(&self) -> Option<Arc<dyn ExtensionUi>> {
         let ui = self.ui.read().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -182,11 +171,9 @@ impl AcpHost for PiAcpHost {
             let reject = request.options.iter().find(|(_, _, kind)| kind == "reject_once");
             return reject.map(|(id, _, _)| id.clone());
         };
-        let labels = labels(&request);
-        let title = format!("{} asks to run: {}", request.agent_name, request.title);
-        let chosen = ui.select(&title, &labels, DialogOptions::default()).await?;
-        let index = labels.iter().position(|label| *label == chosen)?;
-        request.options.get(index).map(|(id, _, _)| id.clone())
+        let session = session(&request.pi_session);
+        let permissions = session.as_ref().map(|session| &session.acp_permissions);
+        super::permissions::select(ui.as_ref(), &request, permissions).await
     }
 
     fn session_changed(&self, info: &SessionInfo) {

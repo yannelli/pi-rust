@@ -1,4 +1,4 @@
-//! `/acp`: the ACP agent browser, and `/acp mode`.
+//! `/acp`: the ACP agent browser and session controls.
 
 #[path = "acp_view_component/mod.rs"]
 mod component;
@@ -20,8 +20,11 @@ use crate::settings::SettingsManager;
 
 impl InteractiveMode {
     pub(super) fn handle_acp_command(&self, args: Option<String>) {
-        match args.as_deref() {
-            Some("mode") => self.acp_mode(),
+        let args = args.as_deref().unwrap_or_default();
+        let (action, value) = args.split_once(char::is_whitespace).unwrap_or((args, ""));
+        match action {
+            "mode" if value.is_empty() => self.acp_mode(),
+            "auto-approve" => self.acp_auto_approve(value.trim()),
             _ => self.show_acp_browser(),
         }
     }

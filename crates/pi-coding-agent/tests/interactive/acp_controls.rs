@@ -71,6 +71,68 @@ async fn acp_mode_sets_the_exact_permission_before_a_prompt_that_reuses_the_sess
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_permission_dialog_can_approve_this_and_later_requests_until_turned_off() {
+    local(async {
+        let _serial = serialize().await;
+        let ui = start_acp(None).await;
+        wait_discovered(&ui).await;
+        let file = ui.cwd().join("a.txt");
+        std::fs::write(&file, "old").unwrap();
+        ui.submit("tools").await;
+        let choice = "Auto-approve for this session";
+        ui.wait_for(choice).await;
+        eprintln!("ACP permission dialog:\n{}", ui.screen());
+        ui.terminal.borrow_mut().resize(40, 26);
+        ui.wait_until("the narrow permission dialog", |ui| ui.screen().contains(choice)).await;
+        eprintln!("Narrow ACP permission dialog:\n{}", ui.screen());
+        choose(&ui, choice).await;
+        ui.terminal.borrow_mut().resize(100, 30);
+        ui.wait_for("Auto-approve on for controls-acp").await;
+        ui.wait_until("the first edit", |ui| !ui.session().is_streaming()).await;
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new\n");
+
+        std::fs::write(&file, "second").unwrap();
+        ui.submit("tools").await;
+        ui.wait_for("turn=2").await;
+        ui.wait_until("the automatic edit", |ui| !ui.session().is_streaming()).await;
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new\n");
+
+        ui.submit("/acp auto-approve off").await;
+        ui.wait_for("Auto-approve off for controls-acp").await;
+        std::fs::write(&file, "third").unwrap();
+        ui.submit("tools").await;
+        ui.wait_until("the next permission dialog", |ui| ui.screen().contains(choice)).await;
+        choose(&ui, "Reject").await;
+        ui.wait_until("the rejected edit", |ui| !ui.session().is_streaming()).await;
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "third");
+        shut_down(&ui).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn acp_auto_approve_works_before_the_first_turn_without_changing_agent_mode() {
+    local(async {
+        let _serial = serialize().await;
+        let ui = start_acp(None).await;
+        wait_discovered(&ui).await;
+        let mode = remote_value(&ui, "permission");
+        ui.submit("/acp auto-approve status").await;
+        ui.wait_for("Auto-approve off for controls-acp").await;
+        ui.submit("/acp auto-approve on").await;
+        ui.wait_for("Auto-approve on for controls-acp").await;
+        assert!(!has_reply(&ui));
+        assert_eq!(remote_value(&ui, "permission"), mode);
+        ui.submit("tools").await;
+        ui.wait_for("outside-rejected=true").await;
+        ui.wait_until("the automatic edit", |ui| !ui.session().is_streaming()).await;
+        assert_eq!(std::fs::read_to_string(ui.cwd().join("a.txt")).unwrap(), "new\n");
+        shut_down(&ui).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn thinking_high_sets_effort_three_before_a_prompt_and_the_selector_keeps_it() {
     local(async {
         let _serial = serialize().await;

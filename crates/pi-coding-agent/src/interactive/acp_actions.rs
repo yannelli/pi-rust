@@ -1,4 +1,4 @@
-//! `/acp` actions that need the session or the terminal: log in, set as default, and `/acp mode`.
+//! `/acp` actions that need the session or the terminal.
 
 use std::rc::Rc;
 
@@ -136,6 +136,21 @@ impl InteractiveMode {
                 Err(error) => mode.show_error(&format!("{error:#}")),
             }
         });
+    }
+
+    pub(super) fn acp_auto_approve(&self, choice: &str) {
+        let session = self.session();
+        let Some(model) = session.model().filter(super::acp_session::is_registered_acp) else {
+            return self.show_warning("Select an installed ACP agent with /model first.");
+        };
+        let provider = &model.provider;
+        let permissions = &session.acp_permissions;
+        match choice {
+            "on" | "off" => permissions.set_auto_approve(provider, choice == "on"),
+            "" | "status" => {}
+            _ => return self.show_error("Usage: /acp auto-approve on|off|status"),
+        }
+        permissions.notify_status(self.extension_ui().as_ref(), provider);
     }
 
     /// `/acp mode`: the modes, permissions, and other settings the ACP agent of the current model
