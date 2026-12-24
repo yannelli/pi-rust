@@ -2,6 +2,13 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.9] - 2026-12-24
+
+### Added
+
+- **coding-agent:** expose live footer data ([6540ba1](https://github.com/yannelli/pi-rust/commit/6540ba1629a7ac8ffaff21a7931bbe476c8181e6))
+- **cli:** Support upstream version reporting ([c487be9](https://github.com/yannelli/pi-rust/commit/c487be949299add3c0750f7c3ef8cbcc259ac8eb))
+
 ## [0.13.8] - 2026-12-23
 
 ### Added
