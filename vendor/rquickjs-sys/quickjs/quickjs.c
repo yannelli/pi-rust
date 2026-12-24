@@ -30248,6 +30248,8 @@ static __exception int js_parse_expr2(JSParseState *s, int parse_flags)
                call inside `with` statement.
              */
             s->cur_func->last_opcode_pos = -1;
+            /* `delete (0, a?.#b)` is valid: the operand is not the chain */
+            s->cur_func->private_opt_chain_end = -1;
         }
         if (s->token.val != ',')
             break;
@@ -31285,7 +31287,10 @@ static __exception int js_parse_statement_or_decl(JSParseState *s,
         }
         if (tok == TOK_LET && s->cur_func->is_strict_mode) {
             int next = peek_token(s, false);
-            if (next != TOK_IDENT && next != '[' && next != '{' &&
+            /* peek_token() gives TOK_OF for `of`, '\\' for an escaped name and the lead
+               byte (>= 0x80) for a non-ASCII name: all can start a binding. */
+            if (next != TOK_IDENT && next != TOK_OF && next != '\\' && next < 0x80 &&
+                next != '[' && next != '{' &&
                 !(next >= TOK_FIRST_KEYWORD && next <= TOK_LAST_KEYWORD)) {
                 js_parse_error(s, "Unexpected strict mode reserved word");
                 goto fail;

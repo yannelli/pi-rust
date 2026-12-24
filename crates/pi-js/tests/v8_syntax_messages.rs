@@ -199,3 +199,19 @@ export const result = out;
     .unwrap();
     assert_same_keys(&result, &expected);
 }
+
+/// `let` before a name `peek_token` reports as `of`, an escape or a non-ASCII byte, and a
+/// private optional chain behind a comma, stay valid: V8 and QuickJS before #471 accept them.
+#[tokio::test]
+async fn strict_let_names_and_deleting_through_a_comma_parse() {
+    let result = result_of(
+        r#"let of = 1;
+const strict = ["let of = 2; return of", "let \\u0078 = 3; return x", "let א = 4; return א"];
+const values = strict.map((src) => new Function(`'use strict'; ${src}`)());
+class C { #p = 1; static drop(o) { return delete (0, o?.#p); } }
+export const result = { of, values, deleted: C.drop(new C()) };
+"#,
+    )
+    .await;
+    assert_eq!(result, serde_json::json!({ "of": 1, "values": [2, 3, 4], "deleted": true }));
+}
