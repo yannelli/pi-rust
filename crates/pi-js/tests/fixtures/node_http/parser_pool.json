@@ -1,0 +1,1 @@
+{"log":[["max",1],["/a",0,0,2000],["closed /a",null,1],["/b",0,0,2000],["closed /b",null,1],["/c",0,0,2000],["/d",1,0,2000],["closed /c",null,1],["closed /d",null,1],["max",4],["/e",0,0,2000],["/f",2,0,2000],["/g",3,0,2000],["closed /e",null,1],["closed /f",null,2],["closed /g",null,3],["/h",3,2,2000],["closed /h",null,3]],"distinct":4}

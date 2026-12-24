@@ -141,3 +141,7 @@ harness = false
 [[test]]
 name = "node_ipc_cloexec"
 harness = false
+
+[[test]]
+name = "node_http_options"
+harness = false

@@ -30,6 +30,7 @@ mod node_dgram_dns;
 mod node_dns_owned;
 mod node_fs;
 mod node_http;
+mod node_http_parser;
 mod node_inspector;
 mod node_ipc_sender_cleanup;
 mod node_ipc_sender_unit;
