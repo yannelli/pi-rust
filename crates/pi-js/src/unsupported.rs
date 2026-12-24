@@ -110,7 +110,9 @@ pub const DIFFERENCES: &[&str] = &[
      this process, as rustls cannot serialize sessions; SNICallback gets the server as `this` and also \
      runs for handshakes that resume a session",
     "http: a server that answers a client error itself (no clientError listener) ends the socket and \
-     destroys it once the 400, 408, 413, or 431 response is written, where Node destroys it at once",
+     destroys it once the 400, 408, 413, or 431 response is written, where Node destroys it at once; \
+     --insecure-http-parser and --max-http-header-size in NODE_OPTIONS are read when node:http first \
+     loads, so a change to process.env.NODE_OPTIONS before then still applies",
     "http2: sessions run on the h2 crate: ping sends an opaque payload and reports the caller's payload back, \
      settings after connect send only initialWindowSize and customSettings, the custom ones in a \
      SETTINGS frame of their own, a client's goaway sends no GOAWAY frame, received \
