@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 
 use oxc_ast::ast::{
     Argument, ArrowFunctionExpression, AssignmentExpression, AssignmentOperator, AssignmentTarget, BinaryExpression,
-    BinaryOperator, BindingPattern, CallExpression, Expression, Function, ObjectExpression, ObjectPropertyKind, Program,
-    PropertyKey, PropertyKind, Statement,
+    BinaryOperator, BindingPattern, CallExpression, Expression, Function, ObjectExpression, ObjectPropertyKind,
+    Program, PropertyKey, PropertyKind, Statement,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_semantic::ScopeFlags;

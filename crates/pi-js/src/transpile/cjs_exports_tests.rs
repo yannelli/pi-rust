@@ -92,7 +92,8 @@ fn scans_commonjs_only() {
     let transpiled =
         transpile(Path::new("/x/a.mjs"), "export const a = 1; exports.b = 2;", &TranspileOptions::default()).unwrap();
     assert_eq!(transpiled.cjs_exports, CjsExports::default());
-    let transpiled = transpile(Path::new("/x/a.cts"), "const a: number = 1;\nexport = { a };", &TranspileOptions::default())
-        .unwrap();
+    let transpiled =
+        transpile(Path::new("/x/a.cts"), "const a: number = 1;\nexport = { a };", &TranspileOptions::default())
+            .unwrap();
     assert_eq!(transpiled.cjs_exports.exports, ["a"]);
 }
