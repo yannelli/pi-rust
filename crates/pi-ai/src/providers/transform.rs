@@ -1,12 +1,11 @@
 //! History normalization before conversion, ported from upstream `api/transform-messages.ts`:
 //! downgrade unsupported images, drop foreign thinking, normalize foreign tool call
-//! ids, drop failed turns, and close tool calls that never got a result.
+//! ids, drop failed turns and unmatched results, and close calls missing a result.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
 
 use crate::types::{
-    AssistantMessage, ContentBlock, Message, Model, StopReason, ToolResultMessage, UserContent, now_ms,
+    AssistantMessage, ContentBlock, Message, Model, StopReason, ToolCall, ToolResultMessage, UserContent, now_ms,
 };
 
 const USER_IMAGE_PLACEHOLDER: &str = "(image omitted: model does not support images)";
@@ -86,11 +85,8 @@ fn already_transformed(messages: &[Message], model: &Model) -> bool {
                     return false;
                 }
             }
-            Message::ToolResult(result) => {
-                if needs_images(&result.content) {
-                    return false;
-                }
-            }
+            // Matching results were already consumed with their assistant turn.
+            Message::ToolResult(_) => return false,
             Message::Assistant(assistant) => {
                 if assistant.provider != model.provider
                     || assistant.api != model.api
@@ -125,13 +121,16 @@ pub(crate) fn transform_messages(
     normalize_id: &dyn Fn(&str, &AssistantMessage) -> String,
 ) -> Vec<Message> {
     let images = model.supports_images();
-    let mut id_map: HashMap<String, String> = HashMap::new();
+    let mut pending: Vec<(&ToolCall, String)> = Vec::new();
+    let mut held = Vec::new();
     let mut transformed = Vec::with_capacity(messages.len());
     for message in messages {
         match message {
             Message::Custom(_) => {}
+            Message::System(_) if !pending.is_empty() => held.push(message.clone()),
             Message::System(_) => transformed.push(message.clone()),
             Message::User(user) => {
+                flush_pending(&mut pending, &mut held, &mut transformed);
                 let mut user = user.clone();
                 if let (false, UserContent::Blocks(blocks)) = (images, &user.content) {
                     user.content = UserContent::Blocks(replace_images(blocks, USER_IMAGE_PLACEHOLDER));
@@ -139,37 +138,50 @@ pub(crate) fn transform_messages(
                 transformed.push(Message::User(user));
             }
             Message::ToolResult(result) => {
+                // Normalization can turn distinct source IDs into the same wire ID.
+                let Some(index) = pending.iter().position(|(call, _)| call.id == result.tool_call_id) else {
+                    continue;
+                };
+                let (_, id) = pending.remove(index);
                 let mut result = result.clone();
+                result.tool_call_id = id;
                 if !images {
                     result.content = replace_images(&result.content, TOOL_IMAGE_PLACEHOLDER);
-                }
-                if let Some(id) = id_map.get(&result.tool_call_id) {
-                    result.tool_call_id = id.clone();
                 }
                 transformed.push(Message::ToolResult(result));
             }
             Message::Assistant(assistant) => {
+                flush_pending(&mut pending, &mut held, &mut transformed);
+                if matches!(assistant.stop_reason, StopReason::Error | StopReason::Aborted) {
+                    continue;
+                }
                 let same_model =
                     assistant.provider == model.provider && assistant.api == model.api && assistant.model == model.id;
                 let mut converted = assistant.clone();
                 converted.content = assistant
                     .content
                     .iter()
-                    .filter_map(|block| transform_block(block, assistant, same_model, normalize_id, &mut id_map))
+                    .filter_map(|block| transform_block(block, assistant, same_model, normalize_id, &mut pending))
                     .collect();
                 transformed.push(Message::Assistant(converted));
             }
         }
     }
-    close_orphaned_tool_calls(transformed)
+    flush_pending(&mut pending, &mut held, &mut transformed);
+    transformed
 }
 
-fn transform_block(
-    block: &ContentBlock,
+fn flush_pending(pending: &mut Vec<(&ToolCall, String)>, held: &mut Vec<Message>, messages: &mut Vec<Message>) {
+    messages.extend(pending.drain(..).map(|(call, id)| missing_result(id, call.name.clone())));
+    messages.append(held);
+}
+
+fn transform_block<'a>(
+    block: &'a ContentBlock,
     source: &AssistantMessage,
     same_model: bool,
     normalize_id: &dyn Fn(&str, &AssistantMessage) -> String,
-    id_map: &mut HashMap<String, String>,
+    pending: &mut Vec<(&'a ToolCall, String)>,
 ) -> Option<ContentBlock> {
     match block {
         ContentBlock::Thinking { thinking, thinking_signature, redacted } => {
@@ -184,15 +196,14 @@ fn transform_block(
             (!thinking.trim().is_empty()).then(|| block.clone())
         }
         ContentBlock::Text { text, .. } if !same_model => Some(ContentBlock::text(text.clone())),
-        ContentBlock::ToolCall(call) if !same_model => {
-            let mut call = call.clone();
-            call.thought_signature = None;
-            let id = normalize_id(&call.id, source);
-            if id != call.id {
-                id_map.insert(call.id.clone(), id.clone());
-                call.id = id;
+        ContentBlock::ToolCall(call) => {
+            let mut converted = call.clone();
+            if !same_model {
+                converted.thought_signature = None;
+                converted.id = normalize_id(&call.id, source);
             }
-            Some(ContentBlock::ToolCall(call))
+            pending.push((call, converted.id.clone()));
+            Some(ContentBlock::ToolCall(converted))
         }
         _ => Some(block.clone()),
     }
@@ -210,37 +221,6 @@ fn missing_result(id: String, name: String) -> Message {
         timestamp: now_ms(),
         duration_ms: None,
     })
-}
-
-fn close_orphaned_tool_calls(messages: Vec<Message>) -> Vec<Message> {
-    let mut result = Vec::with_capacity(messages.len());
-    let mut pending: Vec<(String, String)> = Vec::new();
-    let mut held: Vec<Message> = Vec::new();
-    let flush = |pending: &mut Vec<(String, String)>, held: &mut Vec<Message>, result: &mut Vec<Message>| {
-        result.extend(pending.drain(..).map(|(id, name)| missing_result(id, name)));
-        result.append(held);
-    };
-    for message in messages {
-        match &message {
-            Message::Assistant(assistant) => {
-                flush(&mut pending, &mut held, &mut result);
-                if matches!(assistant.stop_reason, StopReason::Error | StopReason::Aborted) {
-                    continue;
-                }
-                pending = assistant.tool_calls().map(|call| (call.id.clone(), call.name.clone())).collect();
-            }
-            Message::ToolResult(tool_result) => pending.retain(|(id, _)| *id != tool_result.tool_call_id),
-            Message::System(_) if !pending.is_empty() => {
-                held.push(message);
-                continue;
-            }
-            Message::System(_) => {}
-            Message::User(_) | Message::Custom(_) => flush(&mut pending, &mut held, &mut result),
-        }
-        result.push(message);
-    }
-    flush(&mut pending, &mut held, &mut result);
-    result
 }
 
 #[cfg(test)]
@@ -365,7 +345,7 @@ mod tests {
             Message::Custom(crate::types::CustomMessage::new("bashExecution", Default::default())),
         ];
         let normalize = |id: &str, _: &AssistantMessage| id.replace('|', "_");
-        for input in [vec![], vec!["text".to_string(), "image".to_string()]] {
+        for (input, expected_borrowed) in [(vec![], 200), (vec!["text".to_string(), "image".to_string()], 603)] {
             let model =
                 Model { provider: "provider".into(), api: "api".into(), id: "m".into(), input, ..Default::default() };
             let (mut borrowed, mut owned) = (0, 0);
@@ -396,8 +376,9 @@ mod tests {
                     break;
                 }
             }
-            // Both paths ran on a real share of the inputs.
-            assert!(borrowed > 1_000 && owned > 1_000, "borrowed {borrowed}, owned {owned}");
+            // Count only standalone messages and complete call/result groups of up to four messages.
+            assert_eq!(borrowed, expected_borrowed);
+            assert_eq!(borrowed + owned, 111_151);
         }
     }
 
@@ -431,3 +412,6 @@ mod tests {
         assert_eq!(roles, ["system", "assistant", "toolResult", "system", "user"]);
     }
 }
+
+#[cfg(test)]
+mod replay_tests;
