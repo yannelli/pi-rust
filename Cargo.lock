@@ -2920,6 +2920,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pi-llhttp"
+version = "0.13.11"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "pi-mcp"
 version = "0.13.11"
 dependencies = [

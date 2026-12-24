@@ -13,6 +13,7 @@ members = [
     "crates/pi-env-daemon",
     "crates/pi-evals",
     "crates/pi-js",
+    "crates/pi-llhttp",
     "crates/pi-mcp",
     "crates/pi-protocol",
     "crates/pi-schema",
