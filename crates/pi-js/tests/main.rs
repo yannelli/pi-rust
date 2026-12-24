@@ -54,3 +54,4 @@ mod node_webcrypto_errors;
 mod node_worker;
 mod node_zlib;
 mod v8_messages;
+mod v8_syntax_messages;
