@@ -496,7 +496,7 @@
     },
     {
       "item": "acp",
-      "reason": "pi-rust extension: browser that installs ACP agents from the ACP registry and logs in, enables, disables, removes, and sets the default; /acp mode selects agent session modes."
+      "reason": "pi-rust extension: browser that installs ACP agents from the ACP registry and logs in, enables, disables, removes, and sets the default; /acp mode selects agent session modes and /acp auto-approve controls one-time approvals for the current session."
     },
     {
       "item": "usage",

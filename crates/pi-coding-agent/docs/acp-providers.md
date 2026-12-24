@@ -17,7 +17,7 @@ pi can run an external [Agent Client Protocol](https://agentclientprotocol.com) 
    - `usage_update` as context use.
 
    Every stream ends with `Done` or `Error` through `MessageBuilder`. A compacted transcript keeps the ACP session: pi finds the last reply of the session by its timestamp and sends only what comes after it.
-5. `session/request_permission` shows a dialog with the options of the agent (allow once, allow always, reject once, reject always). Without a UI, pi rejects. A cancel answers open requests with `cancelled`.
+5. By default, `session/request_permission` shows a dialog with the options of the agent. Session auto-approval selects the unique `allow_once` option when available. Without a UI, pi rejects. A cancel answers open requests with `cancelled`.
 6. `fs/read_text_file`, `fs/write_text_file`, and `terminal/create`, `terminal/output`, `terminal/wait_for_exit`, `terminal/kill`, `terminal/release` work for paths inside the session working directory. Paths outside it fail.
 7. Escape sends `session/cancel`. The stream ends with stop reason `aborted`.
 8. Modes (`modes` or a `configOptions` selector of category `mode`) are selectable with `/acp mode` before a prompt. Models (`configOptions` category `model`, or `models.availableModels` of older agents) are selectable in `/model`. `/thinking` uses the agent's advertised effort choices: pi level names match option IDs or labels without regard to case, and pi sends the exact advertised option ID. Unsupported levels are omitted. Options without categories use known model, permission, and effort IDs, including Kiro's `effortLevel`.
@@ -111,7 +111,15 @@ Sources: [amp-acp](https://github.com/tao12345666333/amp-acp) `src/server.ts`, t
 4. Select the model `<provider>/default` with `/model`, or choose **Set as default**. pi opens that provider's session, and `/model` then lists its advertised models without a prompt. A selected ACP provider also opens at startup. Other providers are not started just to populate the list.
 5. Run `/acp mode` to change an advertised permission mode or another agent setting. Run `/thinking` to choose a supported thinking level. These controls open the session when needed. A failed change leaves the local selection unchanged.
 
-The agent edits files and runs commands with its own tools. pi shows its permission requests as dialogs. In print mode (`pi -p`), pi rejects the requests.
+### Auto-approve tool requests
+
+By default, pi asks before approving an agent's tool requests. Choose **Auto-approve for this session** in a permission dialog to approve that request and subsequent ones, including file edits and shell commands. In the terminal you can also run:
+
+- `/acp auto-approve on` before the first prompt
+- `/acp auto-approve status` to check the current agent
+- `/acp auto-approve off` to start asking again
+
+This applies only to the selected ACP provider in the current pi session. Starting or resuming a session resets it. pi selects the agent's one-time approval (`allow_once`), never `allow_always`. If there is no unambiguous one-time approval, pi still asks. This does not change the agent's own permissions or `/acp mode`. In print mode (`pi -p`), pi rejects permission requests.
 
 ## Add a custom agent
 
