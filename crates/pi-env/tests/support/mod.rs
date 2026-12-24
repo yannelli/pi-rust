@@ -1,4 +1,4 @@
-//! The daemon the tests run (upstream `test/daemon.ts`): `PI_ENV_DAEMON`, else `pi-env` built in this target dir.
+//! The daemon the tests run (upstream `test/daemon.ts`): `PI_ENV_DAEMON`, else `pi-env` as built by `cargo build`.
 #![allow(dead_code)]
 
 use std::path::PathBuf;
@@ -20,23 +20,30 @@ pub fn daemon() -> String {
             if let Ok(path) = std::env::var("PI_ENV_DAEMON") {
                 return path;
             }
-            // Test binaries live in `<target>/<profile>/deps`; the daemon in `<target>/<profile>`.
-            let exe = std::env::current_exe().expect("test executable");
-            let profile = exe.parent().and_then(|deps| deps.parent()).expect("profile directory").to_path_buf();
-            let target = profile.parent().expect("target directory").to_path_buf();
             let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-            let status = std::process::Command::new(cargo)
-                .args(["build", "-q", "-p", "pi-env-daemon", "--bin", "pi-env"])
-                .env("CARGO_TARGET_DIR", &target)
+            // Cargo's artifact message names the binary; its directory depends on the Cargo version.
+            let output = std::process::Command::new(cargo)
+                .args(["build", "-q", "-p", "pi-env-daemon", "--bin", "pi-env", "--message-format=json"])
                 .current_dir(env!("CARGO_MANIFEST_DIR"))
-                .status()
+                .stderr(std::process::Stdio::inherit())
+                .output()
                 .expect("run cargo build for the daemon");
-            assert!(status.success(), "Build the daemon first: cargo build -p pi-env-daemon");
-            let path: PathBuf = profile.join(format!("pi-env{}", std::env::consts::EXE_SUFFIX));
+            assert!(output.status.success(), "Build the daemon first: cargo build -p pi-env-daemon");
+            let path = daemon_executable(&String::from_utf8_lossy(&output.stdout))
+                .expect("cargo reported no pi-env executable");
             assert!(path.exists(), "missing daemon {}", path.display());
             path.to_string_lossy().into_owned()
         })
         .clone()
+}
+
+/// The `pi-env` executable in `cargo build --message-format=json` output.
+fn daemon_executable(messages: &str) -> Option<PathBuf> {
+    messages
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|message| message["reason"] == "compiler-artifact" && message["target"]["name"] == "pi-env")
+        .find_map(|message| message["executable"].as_str().map(PathBuf::from))
 }
 
 pub fn connection() -> Connection {
