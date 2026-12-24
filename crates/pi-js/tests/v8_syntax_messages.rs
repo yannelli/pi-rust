@@ -156,3 +156,46 @@ export const result = out;
     .unwrap();
     assert_same_keys(&result, &expected);
 }
+
+/// Scripts with 32 or more globals look names up through a hash; redeclaration rules must not change.
+#[tokio::test]
+async fn many_global_declarations_keep_redeclaration_rules() {
+    let result = result_of(
+        r#####"const pad = (p) => Array.from({ length: 40 }, (_, i) => `var ${p}${i} = ${i};`).join("\n");
+const cases = {
+  dupFn: (p) => `${pad(p)}\nfunction ${p}f() { return 1 }\nfunction ${p}f() { return 2 }\n${p}f()`,
+  dupVar: (p) => `${pad(p)}\nvar ${p}a = 1; var ${p}a = 2; for (var ${p}i = 0; ${p}i < 3; ${p}i++); ${p}a + ${p}i`,
+  letThenVar: (p) => `${pad(p)}\nlet ${p}q = 1;\nvar ${p}q = 2;`,
+  varThenLet: (p) => `${pad(p)}\nvar ${p}r = 1;\nlet ${p}r = 2;`,
+  letThenFn: (p) => `${pad(p)}\nlet ${p}s = 1;\nfunction ${p}s() {}`,
+  fnThenLet: (p) => `${pad(p)}\nfunction ${p}t() {}\nlet ${p}t = 1;`,
+  blockVar: (p) => `${pad(p)}\nlet ${p}u = 1; { var ${p}u = 2; }`,
+  shadowOk: (p) => `${pad(p)}\nvar ${p}z = 1; { let ${p}z = 2; } ${p}z`,
+  manyFns: (p) => Array.from({ length: 300 }, (_, i) => `function ${p}g${i}() { return ${i} }`).join("\n") + `\n${p}g0() + ${p}g299()`,
+  manyLets: (p) => Array.from({ length: 300 }, (_, i) => `let ${p}h${i} = ${i};`).join("\n") + `\nfunction ${p}h150() {}`,
+};
+const out = {};
+for (const [name, src] of Object.entries(cases)) {
+  try { out[name] = String((0, eval)(src(`${name}_`))); } catch (e) { out[name] = `${e.constructor.name}: ${e.message}`; }
+}
+export const result = out;
+"#####,
+    )
+    .await;
+    let expected: Value = serde_json::from_str(
+        r#####"{
+    "dupFn": "2",
+    "dupVar": "5",
+    "letThenVar": "SyntaxError: Identifier 'letThenVar_q' has already been declared",
+    "varThenLet": "SyntaxError: Identifier 'varThenLet_r' has already been declared",
+    "letThenFn": "SyntaxError: Identifier 'letThenFn_s' has already been declared",
+    "fnThenLet": "SyntaxError: Identifier 'fnThenLet_t' has already been declared",
+    "blockVar": "SyntaxError: Identifier 'blockVar_u' has already been declared",
+    "shadowOk": "1",
+    "manyFns": "299",
+    "manyLets": "SyntaxError: Identifier 'manyLets_h150' has already been declared"
+}"#####,
+    )
+    .unwrap();
+    assert_same_keys(&result, &expected);
+}

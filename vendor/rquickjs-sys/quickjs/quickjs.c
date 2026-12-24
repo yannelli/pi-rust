@@ -23028,6 +23028,11 @@ typedef struct JSFunctionDef {
     int global_var_count;
     int global_var_size;
     JSGlobalVar *global_vars;
+    /* first global_vars[] index of each name, once global_var_count
+       reaches GLOBAL_VAR_HTAB_MIN; open addressing, UINT32_MAX = empty */
+    uint32_t *global_var_htab;
+    uint32_t global_var_htab_size; /* power of two */
+    uint32_t global_var_htab_used; /* distinct names */
 
     DynBuf byte_code;
     int last_opcode_pos; /* -1 if no last opcode */
@@ -25510,9 +25515,61 @@ static int find_var_in_child_scope(JSContext *ctx, JSFunctionDef *fd,
 }
 
 
+/* scripts with thousands of top-level declarations look up every name */
+#define GLOBAL_VAR_HTAB_MIN 32
+
+static uint32_t *global_var_htab_slot(JSFunctionDef *fd, JSAtom name)
+{
+    uint32_t i, j, m, *p;
+
+    m = fd->global_var_htab_size - 1;
+    i = hash32(name);
+    j = 1;
+    for (;;) {
+        p = &fd->global_var_htab[i & m];
+        if (*p == UINT32_MAX || fd->global_vars[*p].var_name == name)
+            return p;
+        i += j;
+        j += 1; // quadratic probing
+    }
+}
+
+/* index global_vars[first..] keeping the first entry of each name */
+static int index_global_vars(JSContext *ctx, JSFunctionDef *fd, int first)
+{
+    uint32_t *p, size;
+    int k;
+
+    for (k = first; k < fd->global_var_count; k++) {
+        if (fd->global_var_htab_used * 2 >= fd->global_var_htab_size) {
+            size = fd->global_var_htab_size ? fd->global_var_htab_size * 2 : 64;
+            p = js_realloc(ctx, fd->global_var_htab, size * sizeof(*p));
+            if (!p)
+                return -1;
+            memset(p, 0xff, size * sizeof(*p));
+            fd->global_var_htab = p;
+            fd->global_var_htab_size = size;
+            fd->global_var_htab_used = 0;
+            k = 0;
+        }
+        p = global_var_htab_slot(fd, fd->global_vars[k].var_name);
+        if (*p == UINT32_MAX) {
+            *p = k;
+            fd->global_var_htab_used++;
+        }
+    }
+    return 0;
+}
+
 static JSGlobalVar *find_global_var(JSFunctionDef *fd, JSAtom name)
 {
+    uint32_t idx;
     int i;
+
+    if (fd->global_var_htab) {
+        idx = *global_var_htab_slot(fd, name);
+        return idx == UINT32_MAX ? NULL : &fd->global_vars[idx];
+    }
     for(i = 0; i < fd->global_var_count; i++) {
         JSGlobalVar *hf = &fd->global_vars[i];
         if (hf->var_name == name)
@@ -25742,6 +25799,9 @@ static JSGlobalVar *add_global_var(JSContext *ctx, JSFunctionDef *s,
     hf->is_const = false;
     hf->scope_level = s->scope_level;
     hf->var_name = JS_DupAtom(ctx, name);
+    if (s->global_var_count >= GLOBAL_VAR_HTAB_MIN &&
+        index_global_vars(ctx, s, s->global_var_htab ? s->global_var_count - 1 : 0))
+        return NULL;
     return hf;
 }
 
@@ -35499,6 +35559,7 @@ static void js_free_function_def(JSContext *ctx, JSFunctionDef *fd)
         JS_FreeAtom(ctx, fd->global_vars[i].var_name);
     }
     js_free(ctx, fd->global_vars);
+    js_free(ctx, fd->global_var_htab);
 
     for(i = 0; i < fd->closure_var_count; i++) {
         JSClosureVar *cv = &fd->closure_var[i];
@@ -37460,6 +37521,10 @@ static void instantiate_hoisted_definitions(JSContext *ctx, JSFunctionDef *s, Dy
     s->global_vars = NULL;
     s->global_var_count = 0;
     s->global_var_size = 0;
+    js_free(ctx, s->global_var_htab);
+    s->global_var_htab = NULL;
+    s->global_var_htab_size = 0;
+    s->global_var_htab_used = 0;
 }
 
 static int skip_dead_code(JSFunctionDef *s, const uint8_t *bc_buf, int bc_len,
