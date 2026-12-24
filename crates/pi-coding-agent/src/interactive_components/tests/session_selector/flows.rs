@@ -300,7 +300,8 @@ async fn rename_writes_the_name_and_reloads() {
         let (agent, cwd) = (root.path().join("agent"), root.path().join("project"));
         write_session(&session_dir(&agent, &cwd), "s1", &cwd, "original question", 1);
         let harness = file_harness(root.path(), true);
-        wait_for(&harness, |screen| screen.contains("original question")).await;
+        // Rows show while the load runs, and rename waits for it to finish.
+        wait_for(&harness, |screen| screen.contains("original question") && screen.contains("◉ Current Folder")).await;
         harness.send(&keys::ctrl('r'));
         assert!(harness.screen().contains("Rename Session"));
         harness.type_text("Renamed");
