@@ -43189,9 +43189,11 @@ static JSValue js_object_getPrototypeOf(JSContext *ctx, JSValueConst this_val,
     if (JS_VALUE_GET_TAG(val) != JS_TAG_OBJECT) {
         /* ES6 feature non compatible with ES5.1: primitive types are
            accepted */
-        if (magic || JS_VALUE_GET_TAG(val) == JS_TAG_NULL ||
+        if (magic)
+            return JS_ThrowTypeError(ctx, "Reflect.getPrototypeOf called on non-object");
+        if (JS_VALUE_GET_TAG(val) == JS_TAG_NULL ||
             JS_VALUE_GET_TAG(val) == JS_TAG_UNDEFINED)
-            return JS_ThrowTypeErrorNotAnObject(ctx);
+            return JS_ThrowTypeError(ctx, "Cannot convert undefined or null to object");
     }
     return JS_GetPrototype(ctx, val);
 }
@@ -43218,7 +43220,8 @@ static JSValue js_object_defineProperty(JSContext *ctx, JSValueConst this_val,
     desc = argv[2];
 
     if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
-        return JS_ThrowTypeErrorNotAnObject(ctx);
+        return JS_ThrowTypeError(ctx, "%s called on non-object",
+                                 magic ? "Reflect.defineProperty" : "Object.defineProperty");
     atom = JS_ValueToAtom(ctx, prop);
     if (unlikely(atom == JS_ATOM_NULL))
         return JS_EXCEPTION;
@@ -43305,7 +43308,7 @@ static JSValue js_object_getOwnPropertyDescriptor(JSContext *ctx, JSValueConst t
     if (magic) {
         /* Reflect.getOwnPropertyDescriptor case */
         if (JS_VALUE_GET_TAG(argv[0]) != JS_TAG_OBJECT)
-            return JS_ThrowTypeErrorNotAnObject(ctx);
+            return JS_ThrowTypeError(ctx, "Reflect.getOwnPropertyDescriptor called on non-object");
         obj = js_dup(argv[0]);
     } else {
         obj = JS_ToObject(ctx, argv[0]);
@@ -43608,7 +43611,7 @@ static JSValue js_object_isExtensible(JSContext *ctx, JSValueConst this_val,
     obj = argv[0];
     if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT) {
         if (reflect)
-            return JS_ThrowTypeErrorNotAnObject(ctx);
+            return JS_ThrowTypeError(ctx, "Reflect.isExtensible called on non-object");
         else
             return JS_FALSE;
     }
@@ -43628,7 +43631,7 @@ static JSValue js_object_preventExtensions(JSContext *ctx, JSValueConst this_val
     obj = argv[0];
     if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT) {
         if (reflect)
-            return JS_ThrowTypeErrorNotAnObject(ctx);
+            return JS_ThrowTypeError(ctx, "Reflect.preventExtensions called on non-object");
         else
             return js_dup(obj);
     }
@@ -53897,7 +53900,7 @@ static JSValue js_reflect_deleteProperty(JSContext *ctx, JSValueConst this_val,
 
     obj = argv[0];
     if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
-        return JS_ThrowTypeErrorNotAnObject(ctx);
+        return JS_ThrowTypeError(ctx, "Reflect.deleteProperty called on non-object");
     atom = JS_ValueToAtom(ctx, argv[1]);
     if (unlikely(atom == JS_ATOM_NULL))
         return JS_EXCEPTION;
@@ -53919,7 +53922,7 @@ static JSValue js_reflect_get(JSContext *ctx, JSValueConst this_val,
     obj = argv[0];
     prop = argv[1];
     if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
-        return JS_ThrowTypeErrorNotAnObject(ctx);
+        return JS_ThrowTypeError(ctx, "Reflect.get called on non-object");
     if (argc > 2)
         receiver = argv[2];
     else
@@ -53942,7 +53945,7 @@ static JSValue js_reflect_has(JSContext *ctx, JSValueConst this_val,
     obj = argv[0];
     prop = argv[1];
     if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
-        return JS_ThrowTypeErrorNotAnObject(ctx);
+        return JS_ThrowTypeError(ctx, "Reflect.has called on non-object");
     atom = JS_ValueToAtom(ctx, prop);
     if (unlikely(atom == JS_ATOM_NULL))
         return JS_EXCEPTION;
@@ -53969,7 +53972,7 @@ static JSValue js_reflect_set(JSContext *ctx, JSValueConst this_val,
     else
         receiver = obj;
     if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
-        return JS_ThrowTypeErrorNotAnObject(ctx);
+        return JS_ThrowTypeError(ctx, "Reflect.set called on non-object");
     atom = JS_ValueToAtom(ctx, prop);
     if (unlikely(atom == JS_ATOM_NULL))
         return JS_EXCEPTION;
@@ -53996,7 +53999,7 @@ static JSValue js_reflect_ownKeys(JSContext *ctx, JSValueConst this_val,
                                   int argc, JSValueConst *argv)
 {
     if (JS_VALUE_GET_TAG(argv[0]) != JS_TAG_OBJECT)
-        return JS_ThrowTypeErrorNotAnObject(ctx);
+        return JS_ThrowTypeError(ctx, "Reflect.ownKeys called on non-object");
     return JS_GetOwnPropertyNames2(ctx, argv[0],
                                    JS_GPN_STRING_MASK | JS_GPN_SYMBOL_MASK,
                                    JS_ITERATOR_KIND_KEY);
