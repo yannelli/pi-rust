@@ -17,6 +17,20 @@ Add this to the Zed `settings.json`:
 }
 ```
 
+## Version reporting
+
+Some clients check `pi --version` before launching the agent. Set `PI_REPORT_UPSTREAM_VERSION=1` in the client's launch environment to report the upstream pi version from [`syncedVersion`](../../../docs/parity/upstream.json) in both the probe and the ACP process. This affects `--version`, `-v`, the `initialize` response's `agentInfo.version`, and the session startup message.
+
+For Paseo's Pi provider, add this entry to `agents.providers.pi.env` in `~/.paseo/config.json`. For a custom ACP provider or Zed, add it to that provider's `env` instead:
+
+```json
+{
+  "PI_REPORT_UPSTREAM_VERSION": "1"
+}
+```
+
+Unset the variable or set it to `0` to report the installed pi-rust version again. `pi doctor` and pi-rust's own update checks always use the installed version. Model requests still follow [`providerIdentity`](settings.md#provider-identity).
+
 ## Sessions
 
 Each editor session runs a pi session in its project directory. pi saves it in `~/.pi/agent/sessions/`, as it does all sessions. Thus the editor can list, resume, and delete these sessions. `pi -r` can resume them too.

@@ -413,7 +413,7 @@ async fn start(raw: Vec<String>) -> anyhow::Result<i32> {
     }
     time("parseArgs");
     if args.version {
-        println!("{}", env!("CARGO_PKG_VERSION"));
+        println!("{}", pi_coding_agent::platform::reported_version());
         return Ok(0);
     }
     let startup_settings = SettingsManager::create(

@@ -36,7 +36,11 @@ fn pi(root: &Path, args: &[&str]) -> Command {
 }
 
 fn spawn(root: &Path, args: &[&str]) -> (Child, Client<ChildStdin>) {
-    let mut child = pi(root, args).spawn().unwrap();
+    spawn_command(&mut pi(root, args))
+}
+
+fn spawn_command(command: &mut Command) -> (Child, Client<ChildStdin>) {
+    let mut child = command.spawn().unwrap();
     let stdin = child.stdin.take().unwrap();
     let stdout = child.stdout.take().unwrap();
     let (sender, lines) = unbounded_channel();
@@ -53,6 +57,33 @@ async fn exit(mut child: Child, client: Client<ChildStdin>) -> Option<i32> {
     drop(client);
     let status = tokio::time::timeout(std::time::Duration::from_secs(20), child.wait()).await;
     status.expect("exits once stdin closes").unwrap().code()
+}
+
+#[tokio::test]
+async fn cli_and_acp_report_the_same_version() {
+    let root = tempfile::tempdir().unwrap();
+    setup(root.path(), "http://127.0.0.1:9/v1");
+    let installed = env!("CARGO_PKG_VERSION");
+    for (flag, value, expected) in [
+        ("--version", None, installed),
+        ("--version", Some("1"), pi_ai::UPSTREAM_PI_VERSION),
+        ("-v", Some("true"), pi_ai::UPSTREAM_PI_VERSION),
+        ("-v", Some("0"), installed),
+    ] {
+        let env = value.map(|value| ("PI_REPORT_UPSTREAM_VERSION", value));
+        let output = pi(root.path(), &[flag]).envs(env).output().await.unwrap();
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), format!("{expected}\n"));
+
+        let mut command = pi(root.path(), &["--mode", "acp", "--model", "mock-model"]);
+        let (child, mut client) = spawn_command(command.envs(env));
+        let init = client.request("initialize", json!({"protocolVersion": 1})).await;
+        assert_eq!(init["result"]["agentInfo"]["version"], expected);
+        let created = client.request("session/new", json!({"cwd": root.path().join("work"), "mcpServers": []})).await;
+        let info = created["result"]["_meta"]["piAcp"]["startupInfo"].as_str().unwrap();
+        assert!(info.starts_with(&format!("pi v{expected}\n")), "{info}");
+        assert_eq!(exit(child, client).await, Some(0));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

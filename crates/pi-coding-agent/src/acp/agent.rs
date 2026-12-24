@@ -216,7 +216,7 @@ impl AcpAgent {
             match tokio::time::timeout(UPDATE_CHECK_WAIT, handle).await {
                 Ok(result) => {
                     let release = result.ok().flatten();
-                    *check = VersionCheck::Done(update_notice(release.as_ref(), &self.options.version));
+                    *check = VersionCheck::Done(update_notice(release.as_ref(), crate::platform::VERSION));
                 }
                 Err(_) => return None,
             }
