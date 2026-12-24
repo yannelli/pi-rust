@@ -521,7 +521,7 @@
     },
     {
       "item": "getSessionStats",
-      "reason": "pi-rust extension: footer data `getSessionStats()` gives the token, cost, and context numbers of the built-in footer, for the status line as an extension."
+      "reason": "pi-rust extension: footer data `getSessionStats()` reports the built-in footer's token counts, cache hit rate, billing, context, routing, and effective Fast Mode."
     },
     {
       "item": "getRunState",

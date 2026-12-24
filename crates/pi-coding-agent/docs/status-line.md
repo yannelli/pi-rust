@@ -12,6 +12,12 @@ You can also install it from `/extensions`. The extension adds `/statusline` and
 
 Without the extension, pi shows the upstream footer: the current working directory, the token counts, the context use, and the model. Lines from extension `setStatus` calls show below it. An extension `setFooter` replaces the whole footer.
 
+## Live model settings
+
+In the status line editor, **Fast indicator** controls when the extension shows **⚡ FAST**. Use `/fast` to change the speed and `/fast status` to check it. The indicator needs both an extension that supports Fast Mode and a host that reports [footer data](../../../docs/extensions/native-protocol.md#footer-data). Pi v0.13.8 and earlier do not send Fast Mode to extensions.
+
+The `thinking` and `modelWithReasoning` modules follow `/thinking` and Shift+Tab without waiting for a turn.
+
 ## Move from the built-in status line
 
 When `statusLine` is set and the extension is not installed, interactive mode asks one time at startup:

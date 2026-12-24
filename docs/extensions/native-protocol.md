@@ -233,6 +233,21 @@ The ctx snapshot is `{ cwd, mode, hasUI, model, scopedModels, thinkingLevel, ses
 - `flags` maps each flag of this extension to its value.
 - `footer` is `{ gitBranch, sessionStats?, runState? }`, when the host supplies it.
 
+#### Footer data
+
+In the TUI, `footer.sessionStats` contains the same data as `getSessionStats()` in a JavaScript footer. Read it from the event snapshot and subscribe to `footer_changed` for updates between turns. Older hosts may omit fields.
+
+| Fields | Meaning |
+| --- | --- |
+| `input`, `output`, `cacheRead`, `cacheWrite`, `cost` | Session token counts and cost in USD. |
+| `contextTokens`, `contextWindow`, `contextPercent` | Current context size, capacity, and percentage. Unknown values are `null`. |
+| `fastModeAvailable`, `fastMode` | Whether the current model supports Fast Mode and whether it is active. Both are false on unsupported models, even if the saved preference is on. |
+| `routedModel` | The latest route of a virtual model as `{ id, thinkingLevel }`, or `null`. The level can be `null`. |
+| `subscription`, `autoCompact` | Whether the provider uses a subscription and whether automatic compaction is on. |
+| `cacheHitRate` | Percentage of prompt tokens read from cache for the latest assistant response, or `null`. |
+
+Subscribe to `thinking_level_select` and read `ctx.thinkingLevel` to follow thinking changes without waiting for a turn.
+
 #### Compaction
 
 After automatic or manual compaction, pi sends the summary, earlier user text, then the recent messages that start at `firstKeptEntryId`. This also applies when an extension supplies the summary. The optional `retainedUserMessages` string on the projected `compactionSummary` message holds the earlier text. A `context` handler that replaces messages should preserve this field unless it also intends to remove or redact that text.

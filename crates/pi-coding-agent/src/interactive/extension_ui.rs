@@ -97,7 +97,7 @@ fn run_state_name(state: ProgramState) -> &'static str {
 }
 
 impl InteractiveMode {
-    /// Copy the footer's token, cost, and context numbers and the program state into `mirror`.
+    /// Copy the built-in footer data and program state into `mirror`.
     pub(super) fn sync_run_footer(&self, mirror: &UiMirror) {
         let Ok(mut footer) = self.footer.try_borrow_mut() else { return };
         let snapshot = footer.snapshot();
@@ -112,6 +112,12 @@ impl InteractiveMode {
             "contextTokens": snapshot.context.as_ref().and_then(|usage| usage.tokens),
             "contextWindow": snapshot.context_window,
             "contextPercent": snapshot.context_percent(),
+            "autoCompact": snapshot.auto_compact,
+            "cacheHitRate": snapshot.cache_hit_rate,
+            "subscription": snapshot.subscription,
+            "fastMode": snapshot.fast,
+            "fastModeAvailable": snapshot.fast_available,
+            "routedModel": snapshot.routed.as_ref().map(|(id, level)| json!({"id": id, "thinkingLevel": level})),
         });
         let state = self.program_status.borrow().status(None).state;
         mirror.set_run_footer(stats, run_state_name(state));
