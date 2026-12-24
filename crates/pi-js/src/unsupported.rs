@@ -55,13 +55,15 @@ pub const UNSUPPORTED_APIS: &[&str] = &[
 
 /// Supported behavior that differs from Node.
 pub const DIFFERENCES: &[&str] = &[
-    "errors: runtime errors use V8's wording, but SyntaxErrors from the parser use QuickJS's (\"unexpected \
-     token in expression: ')'\" where V8 says \"Unexpected token ')'\"); an operator expression in \
+    "errors: runtime, parser, and RegExp errors use V8's wording; an operator expression in \
      parentheses that V8 prints, such as (a + b), prints as (intermediate value); a property name is cut \
      after 64 bytes and a value after 128, and a callee longer than 127 bytes is not named; some built-in \
      argument checks keep QuickJS's short messages, such as \"not an object\", where V8 names the \
      method; destructuring a pattern nested in another pattern, or a parameter with a default, can name \
-     the value differently",
+     the value differently; in strict code a call used as an assignment target, such as f() = 1, is an \
+     early SyntaxError where V8 throws a ReferenceError when the line runs",
+    "RegExp: modifier groups such as (?i:a) and a capture group name repeated in different alternatives \
+     are accepted (ES2025); Node 22 rejects both",
     "Intl.ListFormat: only English (en, en-US) list patterns and locale matching are supported",
     "child_process: when the embedder sets an output sink, stdio 'inherit' sends a child's stdout and \
      stderr to the sink instead of the real terminal and gives its stdin no input (with the default \
@@ -152,7 +154,7 @@ pub const DIFFERENCES: &[&str] = &[
     "repl: terminal mode edits lines through readline but has no completion, previews, or colors, and \
      there is no history file or .editor mode; top-level await keeps a single const, let, or var declaration per line visible afterwards; \
      lines that arrive during an asynchronous evaluation wait for it; the context is a vm context, so \
-     globalThis inside it is not the context object (see vm), and SyntaxError messages come from QuickJS",
+     globalThis inside it is not the context object (see vm)",
     "inspector: sessions run in this runtime and cover Runtime (evaluation, remote objects, properties, \
      calls, console notifications), HeapProfiler (an empty snapshot), Schema, and NodeRuntime; Debugger, \
      Profiler, and Network methods fail with error -32601 because QuickJS has no V8 inspector; console \
