@@ -139,6 +139,7 @@ mod tests {
             free_globals: Default::default(),
             map: Some(map),
             requests: Default::default(),
+            cjs_exports: Default::default(),
         };
         register_source_map("/x/a.ts", Some(Arc::new(transpiled)), 0);
         register_source_map("/x/b.js", None, 10);
