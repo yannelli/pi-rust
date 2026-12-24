@@ -1898,9 +1898,15 @@ static void js_arena_free(JSRuntime *rt, void *ptr)
                      &rt->arena_state.free_arena_list[block_size_idx]);
         ar->n_used_blocks--;
         if (unlikely(ar->n_used_blocks == 0)) {
-            list_del(&ar->link);
-            list_del(&ar->free_link);
-            rt->mf.js_free(rt->malloc_state.opaque, ar);
+            struct list_head *head =
+                &rt->arena_state.free_arena_list[block_size_idx];
+            /* keep a size class's last arena: freeing it makes the next
+               allocation in that class map and thread a new one */
+            if (head->next != &ar->free_link || ar->free_link.next != head) {
+                list_del(&ar->link);
+                list_del(&ar->free_link);
+                rt->mf.js_free(rt->malloc_state.opaque, ar);
+            }
         }
     }
 }
@@ -1991,8 +1997,8 @@ static void *js_arena_calloc(JSRuntime *rt, size_t count, size_t size)
     return arena_calloc_large(rt, n);
 }
 
-/* free any arenas still mapped at runtime teardown (normally none: empty
-   arenas are released eagerly as their last block is freed) */
+/* free the arenas still mapped at runtime teardown: at most one empty
+   arena per size class once every block is freed */
 static void js_arena_free_all(JSRuntime *rt)
 {
     JSArenaState *s = &rt->arena_state;
