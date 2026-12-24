@@ -12,7 +12,7 @@ use crate::resolve::ResolveKind;
 use crate::runtime::JsScope;
 use crate::runtime::convert::{from_json, throw};
 use crate::runtime::state::state;
-use crate::transpile::{ModuleFormat, register_source_map};
+use crate::transpile::{CjsExports, ModuleFormat, register_source_map};
 use crate::virtual_modules::VirtualModule;
 
 const WRAPPER: &str = "(function (exports, require, module, __filename, __dirname) { ";
@@ -35,6 +35,7 @@ pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
         )?,
     )?;
     object.set("compile", Function::new(ctx.clone(), compile)?)?;
+    object.set("cjsExports", Function::new(ctx.clone(), cjs_exports)?)?;
     object.set("importSync", Function::new(ctx.clone(), |ctx: Ctx<'js>, key: String| import_sync(&ctx, &key))?)?;
     object.set("requireSync", Function::new(ctx.clone(), |ctx: Ctx<'js>, key: String| require_sync(&ctx, &key))?)?;
     object.set("virtualValue", Function::new(ctx.clone(), virtual_value)?)?;
@@ -55,22 +56,32 @@ pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     Ok(object)
 }
 
+/// The text of a file: `source` when given, a registered source, or the file's contents.
+/// `None` for an inline ES module.
+fn file_source(ctx: &Ctx<'_>, filename: &str, source: Option<String>) -> rquickjs::Result<Option<String>> {
+    let state = state();
+    let registered = source.map(Into::into).or_else(|| super::registered_source(&state.shared, filename));
+    if registered.is_none() && super::has_inline_source(&state, filename) {
+        return Ok(None);
+    }
+    match registered {
+        Some(source) => Ok(Some(source.to_string())),
+        None => std::fs::read_to_string(filename)
+            .map(Some)
+            .map_err(|error| throw(ctx, &JsError::from_io(&error, "open", Some(filename)))),
+    }
+}
+
 /// `{ format: "cjs", fn }`, `{ format: "esm" }`, or `{ format: "json", text }` for a file.
 /// `source`, when given, replaces the file's text (`module._compile`, `load` hooks).
 fn compile<'js>(ctx: Ctx<'js>, filename: String, source: Opt<String>) -> rquickjs::Result<Object<'js>> {
     let result = Object::new(ctx.clone())?;
     let state = state();
-    let registered = source.0.map(Into::into).or_else(|| super::registered_source(&state.shared, &filename));
-    if registered.is_none() && super::has_inline_source(&state, &filename) {
+    let Some(source) = file_source(&ctx, &filename, source.0)? else {
         result.set("format", "esm")?;
         return Ok(result);
-    }
-    let path = Path::new(&filename);
-    let source = match registered {
-        Some(source) => source.to_string(),
-        None => std::fs::read_to_string(path)
-            .map_err(|error| throw(&ctx, &JsError::from_io(&error, "open", Some(&filename))))?,
     };
+    let path = Path::new(&filename);
     if path.extension().is_some_and(|ext| ext == "json") {
         result.set("format", "json")?;
         result.set("text", source)?;
@@ -94,6 +105,31 @@ fn compile<'js>(ctx: Ctx<'js>, filename: String, source: Opt<String>) -> rquickj
     result.set("format", "cjs")?;
     result.set("fn", wrapper)?;
     Ok(result)
+}
+
+/// What a CommonJS file exports, `{ exports, reexports }`, or `null` for another format.
+fn cjs_exports<'js>(
+    ctx: Ctx<'js>,
+    filename: String,
+    source: Opt<Option<String>>,
+) -> rquickjs::Result<Option<Object<'js>>> {
+    let Some(source) = file_source(&ctx, &filename, source.0.flatten())? else { return Ok(None) };
+    let path = Path::new(&filename);
+    if path.extension().is_some_and(|ext| ext == "json") {
+        return Ok(None);
+    }
+    let transpiled = state().shared.transpiler.get_or_transpile(path, &source).map_err(|error| throw(&ctx, &error))?;
+    if transpiled.format != ModuleFormat::CommonJs {
+        return Ok(None);
+    }
+    exports_object(&ctx, &transpiled.cjs_exports).map(Some)
+}
+
+pub(super) fn exports_object<'js>(ctx: &Ctx<'js>, scanned: &CjsExports) -> rquickjs::Result<Object<'js>> {
+    let object = Object::new(ctx.clone())?;
+    object.set("exports", scanned.exports.clone())?;
+    object.set("reexports", scanned.reexports.clone())?;
+    Ok(object)
 }
 
 /// `{ source: true }` for source-backed virtual modules, else `{ value }` built once by the caller.

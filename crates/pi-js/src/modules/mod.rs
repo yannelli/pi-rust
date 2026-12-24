@@ -1,7 +1,9 @@
-//! The QuickJS module resolver and loader. ES modules load natively; CommonJS, JSON, built-in,
-//! and value-backed virtual modules load through facades that re-export an object's keys.
+//! The QuickJS module resolver and loader. ES modules load natively, and CommonJS files as
+//! modules that run the file when they are evaluated; JSON, built-in, and value-backed virtual
+//! modules load through facades that re-export an object's keys.
 
 pub(crate) mod cjs;
+mod cjs_module;
 mod compile;
 pub(crate) mod prefetch;
 
@@ -12,13 +14,13 @@ use std::path::{Path, PathBuf};
 use rquickjs::function::This;
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
-use rquickjs::{Ctx, Function, Module, Runtime, Value, qjs};
+use rquickjs::{Ctx, Function, Module, Object, Runtime, Value, qjs};
 
 use crate::error::JsError;
 use crate::resolve::{ModuleResolver, ResolveKind, Resolved, normalize};
 use crate::runtime::convert::{caught, throw};
 use crate::runtime::state::{LoopState, Shared, state};
-use crate::transpile::{FreeGlobals, ModuleFormat, Transpiled, register_source_map};
+use crate::transpile::{CjsExports, FreeGlobals, ModuleFormat, Transpiled, register_source_map};
 use crate::virtual_modules::VirtualModule;
 
 pub(crate) fn install_loader(runtime: &Runtime) {
@@ -198,7 +200,7 @@ fn hooked_load<'js>(ctx: &Ctx<'js>, key: &str) -> Result<Option<Module<'js, Decl
     let source: Option<String> = result.get("source").map_err(|error| caught(ctx, error))?;
     let module = match (format.as_str(), source) {
         ("builtin", _) => facade(ctx, key, "builtinFacade", (key.strip_prefix("node:").unwrap_or(key).to_string(),))?,
-        ("commonjs", source) => facade(ctx, key, "cjsFacade", (key.to_string(), source))?,
+        ("commonjs", source) => cjs_module(ctx, key, source, None)?,
         ("json", Some(source)) => {
             let value = ctx.json_parse(source).map_err(|error| caught(ctx, error))?;
             facade(ctx, key, "valueFacade", (key.to_string(), value))?
@@ -225,8 +227,26 @@ fn load_source<'js>(ctx: &Ctx<'js>, key: &str, path: &Path, source: &str) -> Res
             }
             .map_err(|error| caught(ctx, error))
         }
-        ModuleFormat::CommonJs => facade(ctx, key, "cjsFacade", (key.to_string(),)),
+        ModuleFormat::CommonJs => cjs_module(ctx, key, None, Some(&transpiled.cjs_exports)),
     }
+}
+
+/// A CommonJS file as a module that runs the file when it is evaluated. `source`, from a load
+/// hook, replaces the file's text; `scanned` is what the file exports, when the loader has it.
+fn cjs_module<'js>(
+    ctx: &Ctx<'js>,
+    key: &str,
+    source: Option<String>,
+    scanned: Option<&CjsExports>,
+) -> Result<Module<'js, Declared>, JsError> {
+    let module = (|| {
+        let internal = state().internal(ctx)?;
+        let prepare: Function = internal.get("cjsModule")?;
+        let scanned = scanned.map(|scanned| cjs::exports_object(ctx, scanned)).transpose()?;
+        let prepared: Object = prepare.call((key, source, scanned))?;
+        cjs_module::declare(ctx, key, prepared.get("names")?, &prepared.get("evaluate")?)
+    })();
+    module.map_err(|error| caught(ctx, error))
 }
 
 fn load_virtual<'js>(ctx: &Ctx<'js>, key: &str, module: VirtualModule) -> Result<Module<'js, Declared>, JsError> {

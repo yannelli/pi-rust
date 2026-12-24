@@ -211,7 +211,7 @@
     const handler = Module._extensions[findExtension(filename)];
     if (typeof handler === "function" && !handler[kBuiltinHandler]) return requireWith(handler, filename, parent);
     const compiled = native.modules.compile(filename);
-    if (compiled.format === "esm") return esmForRequire(native.modules.requireSync(filename));
+    if (compiled.format === "esm") return requireEsm(filename);
     const module = new Module(filename, parent);
     module.filename = filename;
     if (!mainModule && !parent) mainModule = module;
@@ -256,7 +256,7 @@
   const kBuiltinHandler = Symbol("builtinHandler");
   function builtinHandler(module, filename) {
     const compiled = native.modules.compile(filename);
-    if (compiled.format === "esm") module.exports = esmForRequire(native.modules.requireSync(filename));
+    if (compiled.format === "esm") module.exports = requireEsm(filename);
     else if (compiled.format === "json") module.exports = JSON.parse(compiled.text.charCodeAt(0) === 0xfeff ? compiled.text.slice(1) : compiled.text);
     else compiled.fn.call(module.exports, module.exports, makeRequire(module), module, filename, module.path);
   }
@@ -268,6 +268,18 @@
     }
     return compiled.fn.call(this.exports, this.exports, makeRequire(this), this, filename, path.dirname(filename));
   };
+
+  // How many require() calls of ES modules are loading or running theirs, during which an
+  // import of a CommonJS file that is still running fails, as in Node.
+  let requiringEsm = 0;
+  function requireEsm(key) {
+    requiringEsm++;
+    try {
+      return esmForRequire(native.modules.requireSync(key));
+    } finally {
+      requiringEsm--;
+    }
+  }
 
   // What require() of an ES module returns, as Node's populateCJSExportsFromESM: the export
   // named "module.exports", the namespace, or for a default export a facade that adds
@@ -295,7 +307,7 @@
   function virtualValue(key) {
     if (virtualValues.has(key)) return virtualValues.get(key);
     const result = native.modules.virtualValue(key);
-    const value = result.source ? esmForRequire(native.modules.requireSync(key)) : result.value;
+    const value = result.source ? requireEsm(key) : result.value;
     virtualValues.set(key, value);
     return value;
   }
@@ -356,32 +368,85 @@
     return resolved.kind === "file" ? loadBuiltin("url").pathToFileURL(resolved.key).href : resolved.key;
   };
 
-  // Facades re-export an object's keys so ES modules can import CommonJS, JSON, and values.
+  // Facades re-export an object's keys so ES modules can import built-ins, JSON, and values.
   const facades = new Map();
   internal.facade = (key) => facades.get(key);
   const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
   const RESERVED = new Set(("break case catch class const continue debugger default delete do else enum export extends " +
     "false finally for function if import in instanceof new null return super switch this throw true try typeof var " +
     "void while with yield let static implements interface package private protected public await arguments eval __m").split(" "));
-  function facadeSource(key, value, interop) {
+  function facadeSource(key, value) {
     facades.set(key, value);
-    let source = "const __m = globalThis.__pi_internal.facade(" + JSON.stringify(key) + ");\n";
-    const isObject = value !== null && (typeof value === "object" || typeof value === "function");
-    source += "export default " + (interop && isObject && value.__esModule ? "__m.default" : "__m") + ";\n";
-    if (isObject) {
+    let source = "const __m = globalThis.__pi_internal.facade(" + JSON.stringify(key) + ");\nexport default __m;\n";
+    if (value !== null && (typeof value === "object" || typeof value === "function")) {
       const names = Object.keys(value).filter((name) => IDENTIFIER.test(name) && !RESERVED.has(name) && name !== "__esModule");
       if (names.length) source += "export const { " + names.join(", ") + " } = __m;\n";
     }
     return source;
   }
-  internal.cjsFacade = (filename, source) => {
+  internal.builtinFacade = (name) => facadeSource(name.includes(":") ? name : "node:" + name, loadBuiltin(name));
+  internal.virtualFacade = (key) => facadeSource(key, virtualValue(key));
+  internal.valueFacade = (key, value) => facadeSource(key, value);
+
+  // A CommonJS file imported as an ES module, as Node's createCJSModuleWrap: the exports are the
+  // names a scan of the file and of the CommonJS files it re-exports finds, and the file runs when
+  // the module is evaluated. `scanned` is the file's own scan when the loader has it.
+  const cjsNames = new Map();
+  function cjsExportNames(filename, source, scanned) {
+    let names = cjsNames.get(filename);
+    if (names) return names;
+    const scan = scanned ?? native.modules.cjsExports(filename, source);
+    names = new Set(scan ? scan.exports : []);
+    // Set before the re-exports, which may lead back here.
+    cjsNames.set(filename, names);
+    for (const specifier of scan ? scan.reexports : []) {
+      let resolved;
+      try {
+        resolved = native.modules.resolve(specifier, filename, "require");
+      } catch {
+        continue; // as Node: a re-export that does not resolve adds no names
+      }
+      if (resolved.kind !== "file") continue;
+      for (const name of cjsExportNames(resolved.key)) names.add(name);
+    }
+    return names;
+  }
+  // The value of each export; also of each own enumerable name the scan missed, which Node
+  // leaves out, so that these import as they do with jiti and as require() sees them.
+  function cjsBindings(exports, names) {
+    const bindings = Object.create(null);
+    // As Node: an export whose getter throws is undefined.
+    const read = (name) => {
+      try {
+        return exports[name];
+      } catch {
+        return undefined;
+      }
+    };
+    if (exports !== null && (typeof exports === "object" || typeof exports === "function")) {
+      for (const name of Object.keys(exports)) bindings[name] = read(name);
+      for (const name of names) if (!(name in bindings) && Object.hasOwn(exports, name)) bindings[name] = read(name);
+    }
+    bindings.default = exports?.__esModule ? exports.default : exports;
+    bindings["module.exports"] = exports;
+    return bindings;
+  }
+  internal.cjsModule = (filename, source, scanned) => {
+    const running = moduleCache[filename];
+    if (requiringEsm && running && !running.loaded) {
+      const message = `Cannot import CommonJS Module ${filename} in a cycle.`;
+      throw Object.assign(new Error(message), { code: "ERR_REQUIRE_CYCLE_MODULE" });
+    }
+    const names = new Set(cjsExportNames(filename, source, scanned));
+    names.add("default");
+    names.add("module.exports");
     const compileSource = (module, file) => module._compile(source, file);
-    const exports = source === undefined || moduleCache[filename] ? requireFile(filename, null) : requireWith(compileSource, filename, null);
-    return facadeSource(filename, exports, true);
+    const evaluate = () => {
+      const exports = source === undefined || moduleCache[filename] ? requireFile(filename, null) : requireWith(compileSource, filename, null);
+      return cjsBindings(exports, names);
+    };
+    return { names: [...names], evaluate };
   };
-  internal.builtinFacade = (name) => facadeSource(name.includes(":") ? name : "node:" + name, loadBuiltin(name), false);
-  internal.virtualFacade = (key) => facadeSource(key, virtualValue(key), false);
-  internal.valueFacade = (key, value) => facadeSource(key, value, false);
 
   // Uncaught errors go to process listeners when there are any.
   internal.handleUncaught = function handleUncaught(kind, error) {

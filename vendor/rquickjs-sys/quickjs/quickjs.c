@@ -997,6 +997,9 @@ typedef struct JSExportEntry {
     JSAtom local_name; /* '*' if export ns from. not used for local
                           export after compilation */
     JSAtom export_name; /* exported variable name */
+    /* CommonJS module only: the specifier of the import that asked for this
+       name before the module ran, JS_ATOM_NULL for a name the module has */
+    JSAtom requested_from;
 } JSExportEntry;
 
 typedef struct JSStarExportEntry {
@@ -1046,6 +1049,7 @@ struct JSModuleDef {
     JSValue module_ns;
     JSValue func_obj; /* only used for JS modules */
     JSModuleInitFunc *init_func; /* only used for C modules */
+    bool is_cjs; /* made by JS_NewCommonJSModule() */
     bool has_tla; /* true if func_obj contains await */
     bool resolved;
     bool resolving; /* the requested modules are being loaded */
@@ -30355,6 +30359,7 @@ static void js_free_module_def(JSContext *ctx, JSModuleDef *m)
             free_var_ref(ctx->rt, me->u.local.var_ref);
         JS_FreeAtom(ctx, me->export_name);
         JS_FreeAtom(ctx, me->local_name);
+        JS_FreeAtom(ctx, me->requested_from);
     }
     js_free(ctx, m->export_entries);
 
@@ -30538,6 +30543,156 @@ int JS_SetModuleExport(JSContext *ctx, JSModuleDef *m, const char *export_name,
  fail:
     JS_FreeValue(ctx, val);
     return -1;
+}
+
+/* A CommonJS module as an ES module, as Node makes one: the exports are
+   the names a scan of the file found, and the file runs when the module is
+   evaluated. Unlike Node, an import of a name the scan missed links to a
+   new export, which fails at evaluation if the file does not set it, and
+   the names the file sets are added to the namespace after it runs. */
+
+static JSVarRef *js_create_module_var(JSContext *ctx, bool is_lexical);
+
+static void js_throw_cjs_export_missing(JSContext *ctx, JSAtom export_name,
+                                        JSAtom specifier)
+{
+    static const char fmt[] =
+        "Named export '%s' not found. The requested module '%s' is a "
+        "CommonJS module, which may not support all module.exports as named "
+        "exports.\nCommonJS modules can always be imported via the default "
+        "export, for example using:\n\nimport pkg from '%s';\n"
+        "const { %s } = pkg;\n";
+    const char *name, *spec;
+    char *message;
+    size_t size;
+    JSValue error;
+
+    name = JS_AtomToCString(ctx, export_name);
+    spec = JS_AtomToCString(ctx, specifier);
+    if (!name || !spec)
+        goto done;
+    size = sizeof(fmt) + 2 * strlen(name) + 2 * strlen(spec);
+    message = js_malloc(ctx, size);
+    if (!message)
+        goto done;
+    snprintf(message, size, fmt, name, spec, spec, name);
+    error = JS_MakeError2(ctx, JS_SYNTAX_ERROR, true, message);
+    js_free(ctx, message);
+    JS_Throw(ctx, JS_IsException(error) ? JS_NULL : error);
+ done:
+    JS_FreeCString(ctx, name);
+    JS_FreeCString(ctx, spec);
+}
+
+/* Add a local export with its variable to a linked CommonJS module */
+static JSExportEntry *js_add_cjs_export(JSContext *ctx, JSModuleDef *m,
+                                        JSAtom export_name)
+{
+    JSExportEntry *me;
+    JSVarRef *var_ref;
+
+    me = add_export_entry2(ctx, NULL, m, JS_ATOM_NULL, export_name,
+                           JS_EXPORT_TYPE_LOCAL);
+    if (!me || !m->func_created)
+        return me;
+    var_ref = js_create_module_var(ctx, false);
+    if (!var_ref) {
+        JS_FreeAtom(ctx, me->local_name);
+        JS_FreeAtom(ctx, me->export_name);
+        m->export_entries_count--;
+        return NULL;
+    }
+    me->u.local.var_ref = var_ref;
+    return me;
+}
+
+/* Run the file: `private_value` returns an object with a property for each
+   export, whose own enumerable names become exports too */
+static int js_cjs_module_init(JSContext *ctx, JSModuleDef *m)
+{
+    JSValue bindings;
+    JSPropertyEnum *tab;
+    JSPropertyDescriptor desc;
+    JSObject *ns;
+    JSProperty *pr;
+    uint32_t len, i;
+    int j, has, ret = -1;
+
+    bindings = JS_Call(ctx, m->private_value, JS_UNDEFINED, 0, NULL);
+    if (JS_IsException(bindings))
+        return -1;
+    if (!JS_IsObject(bindings)) {
+        JS_ThrowTypeError(ctx, "CommonJS module bindings must be an object");
+        goto done;
+    }
+    if (JS_GetOwnPropertyNames(ctx, &tab, &len, bindings,
+                               JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY))
+        goto done;
+    for(i = 0; i < len; i++) {
+        if (!find_export_entry(ctx, m, tab[i].atom) &&
+            !js_add_cjs_export(ctx, m, tab[i].atom)) {
+            JS_FreePropertyEnum(ctx, tab, len);
+            goto done;
+        }
+    }
+    JS_FreePropertyEnum(ctx, tab, len);
+    ns = JS_IsUndefined(m->module_ns) ? NULL : JS_VALUE_GET_OBJ(m->module_ns);
+    for(j = 0; j < m->export_entries_count; j++) {
+        JSExportEntry *me = &m->export_entries[j];
+        has = JS_GetOwnProperty(ctx, &desc, bindings, me->export_name);
+        if (has < 0)
+            goto done;
+        if (!has) {
+            if (me->requested_from != JS_ATOM_NULL) {
+                js_throw_cjs_export_missing(ctx, me->export_name,
+                                            me->requested_from);
+                goto done;
+            }
+            continue;
+        }
+        JS_FreeValue(ctx, desc.getter);
+        JS_FreeValue(ctx, desc.setter);
+        set_value(ctx, me->u.local.var_ref->pvalue, desc.value);
+        JS_FreeAtom(ctx, me->requested_from);
+        me->requested_from = JS_ATOM_NULL;
+        /* a namespace built before the file ran lacks the names added since */
+        if (ns && !find_own_property1(ns, me->export_name)) {
+            pr = add_property(ctx, ns, me->export_name,
+                              JS_PROP_ENUMERABLE | JS_PROP_WRITABLE |
+                              JS_PROP_VARREF);
+            if (!pr)
+                goto done;
+            JS_REF_COUNT(me->u.local.var_ref)++;
+            pr->u.var_ref = me->u.local.var_ref;
+        }
+    }
+    ret = 0;
+ done:
+    JS_FreeValue(ctx, bindings);
+    return ret;
+}
+
+/* `evaluate` runs the file and returns the bindings object; `export_names`
+   are the names the module exports before it runs */
+JSModuleDef *JS_NewCommonJSModule(JSContext *ctx, const char *name_str,
+                                  JSValueConst evaluate,
+                                  const char *const *export_names, int count)
+{
+    JSModuleDef *m;
+    int i;
+
+    m = JS_NewCModule(ctx, name_str, js_cjs_module_init);
+    if (!m)
+        return NULL;
+    m->is_cjs = true;
+    m->private_value = js_dup(evaluate);
+    for(i = 0; i < count; i++) {
+        if (JS_AddModuleExport(ctx, m, export_names[i]) < 0) {
+            js_free_module_def(ctx, m);
+            return NULL;
+        }
+    }
+    return m;
 }
 
 void JS_SetModuleLoaderFunc(JSRuntime *rt,
@@ -30848,6 +31003,11 @@ typedef struct JSResolveState {
     JSResolveEntry *array;
     int size;
     int count;
+    /* resolving an import: a CommonJS module adds a name it lacks, except
+       through `export *` */
+    bool is_import;
+    int star_depth;
+    JSAtom specifier; /* the import's specifier of the module being searched */
 } JSResolveState;
 
 static int find_resolve_entry(JSResolveState *s,
@@ -30917,11 +31077,28 @@ static JSResolveResultEnum js_resolve_export1(JSContext *ctx,
                 *pme = me;
                 return JS_RESOLVE_RES_FOUND;
             } else {
+                s->specifier = m->req_module_entries[me->u.req_module_idx].module_name;
                 return js_resolve_export1(ctx, pmodule, pme, m1,
                                           me->local_name, s);
             }
         }
     } else {
+        if (m->is_cjs && s->is_import && s->star_depth == 0 &&
+            export_name != JS_ATOM__star_) {
+            JSAtom specifier = s->specifier ? s->specifier : m->module_name;
+            if (m->status == JS_MODULE_STATUS_EVALUATED) {
+                /* it ran and listed all its names */
+                js_throw_cjs_export_missing(ctx, export_name, specifier);
+                return JS_RESOLVE_RES_EXCEPTION;
+            }
+            me = js_add_cjs_export(ctx, m, export_name);
+            if (!me)
+                return JS_RESOLVE_RES_EXCEPTION;
+            me->requested_from = JS_DupAtom(ctx, specifier);
+            *pmodule = m;
+            *pme = me;
+            return JS_RESOLVE_RES_FOUND;
+        }
         if (export_name != JS_ATOM_default) {
             /* not found in direct or indirect exports: try star exports */
             int i;
@@ -30933,8 +31110,10 @@ static JSResolveResultEnum js_resolve_export1(JSContext *ctx,
                 JSResolveResultEnum ret;
 
                 m1 = m->req_module_entries[se->req_module_idx].module;
+                s->star_depth++;
                 ret = js_resolve_export1(ctx, &res_m, &res_me, m1,
                                          export_name, s);
+                s->star_depth--;
                 if (ret == JS_RESOLVE_RES_AMBIGUOUS ||
                     ret == JS_RESOLVE_RES_EXCEPTION) {
                     return ret;
@@ -30962,11 +31141,13 @@ static JSResolveResultEnum js_resolve_export1(JSContext *ctx,
 /* If the return value is JS_RESOLVE_RES_FOUND, return the module
   (*pmodule) and the corresponding local export entry
   (*pme). Otherwise return (NULL, NULL) */
-static JSResolveResultEnum js_resolve_export(JSContext *ctx,
-                                             JSModuleDef **pmodule,
-                                             JSExportEntry **pme,
-                                             JSModuleDef *m,
-                                             JSAtom export_name)
+static JSResolveResultEnum js_resolve_export2(JSContext *ctx,
+                                              JSModuleDef **pmodule,
+                                              JSExportEntry **pme,
+                                              JSModuleDef *m,
+                                              JSAtom export_name,
+                                              bool is_import,
+                                              JSAtom specifier)
 {
     JSResolveState ss, *s = &ss;
     int i;
@@ -30975,6 +31156,9 @@ static JSResolveResultEnum js_resolve_export(JSContext *ctx,
     s->array = NULL;
     s->size = 0;
     s->count = 0;
+    s->is_import = is_import;
+    s->star_depth = 0;
+    s->specifier = specifier;
 
     ret = js_resolve_export1(ctx, pmodule, pme, m, export_name, s);
 
@@ -30983,6 +31167,28 @@ static JSResolveResultEnum js_resolve_export(JSContext *ctx,
     js_free(ctx, s->array);
 
     return ret;
+}
+
+static JSResolveResultEnum js_resolve_export(JSContext *ctx,
+                                             JSModuleDef **pmodule,
+                                             JSExportEntry **pme,
+                                             JSModuleDef *m,
+                                             JSAtom export_name)
+{
+    return js_resolve_export2(ctx, pmodule, pme, m, export_name, false,
+                              JS_ATOM_NULL);
+}
+
+/* Resolve a name `importer` imports or re-exports from its request `idx` */
+static JSResolveResultEnum js_resolve_import(JSContext *ctx,
+                                             JSModuleDef **pmodule,
+                                             JSExportEntry **pme,
+                                             JSModuleDef *importer, int idx,
+                                             JSAtom export_name)
+{
+    JSReqModuleEntry *rme = &importer->req_module_entries[idx];
+    return js_resolve_export2(ctx, pmodule, pme, rme->module, export_name,
+                              true, rme->module_name);
 }
 
 static JSVarRef *js_get_local_export_var_ref1(JSContext *ctx, JSModuleDef *m,
@@ -31126,6 +31332,9 @@ static __exception int get_exported_names(JSContext *ctx,
     for(i = 0; i < m->export_entries_count; i++) {
         JSExportEntry *me = &m->export_entries[i];
         if (from_star && me->export_name == JS_ATOM_default)
+            continue;
+        /* not an export until the CommonJS module sets it */
+        if (me->requested_from != JS_ATOM_NULL)
             continue;
         j = find_exported_name(s, me->export_name);
         if (j < 0) {
@@ -31724,7 +31933,8 @@ static int js_inner_module_linking(JSContext *ctx, JSModuleDef *m,
             JSExportEntry *res_me;
             JSModuleDef *res_m, *m1;
             m1 = m->req_module_entries[me->u.req_module_idx].module;
-            ret = js_resolve_export(ctx, &res_m, &res_me, m1, me->local_name);
+            ret = js_resolve_import(ctx, &res_m, &res_me, m,
+                                    me->u.req_module_idx, me->local_name);
             if (ret != JS_RESOLVE_RES_FOUND) {
                 /* the binding is missing from the re-exported module m1, not
                    from the re-exporting module m; report m1 and the name being
@@ -31778,8 +31988,8 @@ static int js_inner_module_linking(JSContext *ctx, JSModuleDef *m,
                 JSExportEntry *res_me;
                 JSModuleDef *res_m;
 
-                ret = js_resolve_export(ctx, &res_m,
-                                        &res_me, m1, mi->import_name);
+                ret = js_resolve_import(ctx, &res_m, &res_me, m,
+                                        mi->req_module_idx, mi->import_name);
                 if (ret != JS_RESOLVE_RES_FOUND) {
                     js_resolve_export_throw_error(ctx, ret, m1, mi->import_name);
                     goto fail;

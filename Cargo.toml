@@ -64,6 +64,9 @@ icu_segmenter = { version = "2.1", default-features = false, features = ["compil
 #   JS_LoadModule settles at once when the module ran, so `module.register` runs no other jobs.
 # - JS_RequireModule, new, runs `require` of an ES module as Node does: at once, and only for a
 #   module graph without top-level await.
+# - JS_NewCommonJSModule, new, makes a CommonJS file an ES module that runs the file when it is
+#   evaluated, as Node does. An import of a name the module lacks adds the export, which fails at
+#   evaluation if the file does not set it.
 # - A module read from bytecode loads its imports as one compiled from source does, and its
 #   template objects are frozen. Bytecode keeps the local names of exports, which tell whether
 #   two `export *` name one binding. Writing bytecode fails when memory runs out.
