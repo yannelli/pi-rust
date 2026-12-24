@@ -33,7 +33,6 @@ pub const UNSUPPORTED_APIS: &[&str] = &[
     "net: sockets and servers from a file descriptor or an existing handle, and reusePort outside Linux \
      (ENOTSUP, as in libuv)",
     "tls: pfx (no PKCS#12 parser is bundled) and TLS before 1.2",
-    "http: the insecureHTTPParser option (accepted and ignored)",
     "http2: performServerHandshake, altsvc and origin frames (ignored), and stream priority (h2 sends no \
      PRIORITY frames)",
     "dgram: IPv6 source-specific membership on Windows, and bind with a file descriptor",
@@ -110,9 +109,10 @@ pub const DIFFERENCES: &[&str] = &[
      and other OpenSSL tuning options are ignored; a session Buffer is an opaque handle that works only in \
      this process, as rustls cannot serialize sessions; SNICallback gets the server as `this` and also \
      runs for handshakes that resume a session",
-    "http: the parser is httparse, so malformed messages can fail with a different HPE_* code than llhttp; \
-     server headersTimeout and requestTimeout use per-connection timers instead of a periodic check, and \
-     setMaxIdleHTTPParsers only validates its argument",
+    "http: a server that answers a client error itself (no clientError listener) ends the socket and \
+     destroys it once the 400, 408, 413, or 431 response is written, where Node destroys it at once; \
+     --insecure-http-parser and --max-http-header-size in NODE_OPTIONS are read when node:http first \
+     loads, so a change to process.env.NODE_OPTIONS before then still applies",
     "http2: sessions run on the h2 crate: ping sends an opaque payload and reports the caller's payload back, \
      settings after connect send only initialWindowSize and customSettings, the custom ones in a \
      SETTINGS frame of their own, a client's goaway sends no GOAWAY frame, received \

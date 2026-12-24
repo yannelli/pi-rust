@@ -1,103 +1,195 @@
-//! Natives for `node:http`: the HTTP/1.x message head parser on httparse.
+//! Natives for `node:http`: `internalBinding('http_parser')` on llhttp, the parser Node uses.
+//! `src/js/http_parser.js` wraps them in the `HTTPParser` and `ConnectionsList` classes.
 
-use rquickjs::{Ctx, Object, TypedArray, Value};
-use serde_json::json;
+use std::rc::Rc;
 
+use rquickjs::{Constructor, Ctx, Object, TypedArray, Value};
+
+use super::http_connections::{Connections, hrtime};
+use super::http_parser::{Executor, HttpParser};
 use super::set_fn;
 use crate::error::JsError;
-use crate::runtime::convert::{bytes_of, from_json, throw};
+use crate::runtime::convert::{bytes_of, bytes_to_js, throw};
+use crate::runtime::state::state;
 
-fn latin1(bytes: &[u8]) -> String {
-    bytes.iter().map(|&byte| byte as char).collect()
+/// llhttp's `HTTP_METHOD_MAP`: every method of `allMethods` but PRI and the RTSP ones.
+const HTTP_METHODS: std::ops::RangeInclusive<u8> = 0..=33;
+const QUERY: u8 = 46;
+
+fn resource<T: Clone + 'static>(id: u64) -> Option<T> {
+    state().resources.borrow().get(&id).and_then(|resource| resource.downcast_ref::<T>()).cloned()
 }
 
-/// llhttp's code and reason for an httparse error, as Node reports them.
-fn parse_error(error: httparse::Error, request: bool) -> JsError {
-    let (code, reason) = match error {
-        httparse::Error::HeaderName => ("HPE_INVALID_HEADER_TOKEN", "Invalid header token"),
-        httparse::Error::HeaderValue => ("HPE_INVALID_HEADER_TOKEN", "Invalid header value char"),
-        httparse::Error::NewLine => ("HPE_LF_EXPECTED", "Missing expected LF after header value"),
-        httparse::Error::Status => ("HPE_INVALID_STATUS", "Invalid status code"),
-        httparse::Error::Token if request => ("HPE_INVALID_METHOD", "Invalid method encountered"),
-        httparse::Error::Token => ("HPE_INVALID_CONSTANT", "Expected HTTP/"),
-        httparse::Error::TooManyHeaders => ("HPE_HEADER_OVERFLOW", "Header overflow"),
-        httparse::Error::Version => ("HPE_INVALID_VERSION", "Invalid HTTP version"),
+fn parser(id: u64) -> Option<Rc<HttpParser>> {
+    resource::<Rc<HttpParser>>(id)
+}
+
+fn busy(ctx: &Ctx<'_>) -> rquickjs::Error {
+    throw(ctx, &JsError::new("HTTPParser is already running a callback").with_code("ERR_INVALID_STATE"))
+}
+
+/// The error object of Node's `Parser::Execute` for llhttp error `errno`.
+fn parse_error<'js>(
+    ctx: &Ctx<'js>,
+    parser: &HttpParser,
+    errno: i32,
+    bytes_parsed: usize,
+) -> rquickjs::Result<Value<'js>> {
+    let reason = parser.llhttp.error_reason();
+    let (code, reason) = match reason.split_once(':') {
+        Some((code, reason)) if errno == pi_llhttp::errno::USER => (code, reason),
+        _ => (pi_llhttp::errno_name(errno).unwrap_or("HPE_INTERNAL"), reason),
     };
-    JsError::new(format!("Parse Error: {reason}")).with_code(code).with_data("reason", reason)
+    let constructor: Constructor = ctx.globals().get("Error")?;
+    let error: Object = constructor.construct(("Parse Error",))?;
+    error.set("bytesParsed", bytes_parsed as i32)?;
+    error.set("code", code)?;
+    error.set("reason", reason)?;
+    Ok(error.into_value())
 }
 
-fn complete(status: httparse::Status<usize>) -> Option<usize> {
-    match status {
-        httparse::Status::Complete(length) => Some(length),
-        httparse::Status::Partial => None,
-    }
-}
-
-fn header_list(headers: &[httparse::Header<'_>]) -> Vec<String> {
-    headers.iter().flat_map(|header| [header.name.to_string(), latin1(header.value)]).collect()
-}
-
-/// Parse a request or response head. Returns undefined while the head is incomplete.
-fn parse_head<'js>(ctx: Ctx<'js>, data: TypedArray<'js, u8>, request: bool) -> rquickjs::Result<Value<'js>> {
-    let bytes = bytes_of(&data);
-    let mut size = 128;
-    loop {
-        let mut headers = vec![httparse::EMPTY_HEADER; size];
-        let result = if request {
-            let mut parsed = httparse::Request::new(&mut headers);
-            parsed.parse(&bytes).map(|status| {
-                complete(status).map(|length| {
-                    json!({
-                        "length": length,
-                        "method": parsed.method.unwrap_or_default(),
-                        "url": parsed.path.unwrap_or_default(),
-                        "minor": parsed.version.unwrap_or(1),
-                        "headers": header_list(parsed.headers),
-                    })
-                })
-            })
-        } else {
-            let mut parsed = httparse::Response::new(&mut headers);
-            parsed.parse(&bytes).map(|status| {
-                complete(status).map(|length| {
-                    json!({
-                        "length": length,
-                        "statusCode": parsed.code.unwrap_or_default(),
-                        "statusMessage": parsed.reason.unwrap_or_default(),
-                        "minor": parsed.version.unwrap_or(1),
-                        "headers": header_list(parsed.headers),
-                    })
-                })
-            })
-        };
-        return match result {
-            Ok(Some(head)) => from_json(&ctx, &head),
-            Ok(None) => Ok(Value::new_undefined(ctx.clone())),
-            Err(httparse::Error::TooManyHeaders) if size < 8192 => {
-                size *= 4;
-                continue;
-            }
-            Err(error) => Err(throw(&ctx, &parse_error(error, request))),
-        };
-    }
-}
-
-/// Parse a chunk size line: `[consumed, size]`, or undefined while incomplete.
-fn chunk_size<'js>(ctx: Ctx<'js>, data: TypedArray<'js, u8>) -> rquickjs::Result<Value<'js>> {
-    match httparse::parse_chunk_size(&bytes_of(&data)) {
-        Ok(httparse::Status::Complete((consumed, size))) => from_json(&ctx, &json!([consumed, size])),
-        Ok(httparse::Status::Partial) => Ok(Value::new_undefined(ctx.clone())),
-        Err(_) => {
-            let error =
-                JsError::new("Parse Error: Invalid character in chunk size").with_code("HPE_INVALID_CHUNK_SIZE");
-            Err(throw(&ctx, &error.with_data("reason", "Invalid character in chunk size")))
+/// Run `execute` (with input) or `finish` (without), as Node's `Parser::Execute`.
+fn run<'js>(
+    ctx: Ctx<'js>,
+    id: u64,
+    this: Object<'js>,
+    input: Option<TypedArray<'js, u8>>,
+    buffer_prototype: Object<'js>,
+) -> rquickjs::Result<Value<'js>> {
+    let undefined = Value::new_undefined(ctx.clone());
+    let Some(parser) = parser(id) else { return Ok(undefined) };
+    let data = input.as_ref().map(|array| Rc::new(bytes_of(array)));
+    *parser.current.borrow_mut() = data.clone();
+    let mut executor =
+        Executor { ctx: &ctx, this: &this, parser: &parser, buffer_prototype: &buffer_prototype, exception: None };
+    let outcome = match &data {
+        Some(bytes) => parser.llhttp.execute(&mut executor, bytes).map(|done| (done.errno, done.error_offset)),
+        None => parser.llhttp.finish(&mut executor).map(|errno| (errno, None)),
+    };
+    *parser.current.borrow_mut() = None;
+    let exception = executor.exception.take();
+    let Ok((mut errno, offset)) = outcome else { return Err(busy(&ctx)) };
+    let mut read = data.as_ref().map_or(0, |bytes| bytes.len());
+    if errno != pi_llhttp::errno::OK {
+        read = offset.unwrap_or(0);
+        if errno == pi_llhttp::errno::PAUSED_UPGRADE {
+            errno = pi_llhttp::errno::OK;
+            parser.llhttp.resume_after_upgrade();
         }
     }
+    if let Some(exception) = exception {
+        return Err(ctx.throw(exception));
+    }
+    if !parser.llhttp.upgrade() && errno != pi_llhttp::errno::OK {
+        return parse_error(&ctx, &parser, errno, read);
+    }
+    if data.is_none() {
+        return Ok(undefined);
+    }
+    Ok(Value::new_number(ctx, read as f64))
+}
+
+fn initialize<'js>(
+    ctx: Ctx<'js>,
+    id: u64,
+    this: Object<'js>,
+    kind: i32,
+    options: (f64, u32, Option<u64>),
+) -> rquickjs::Result<()> {
+    let (max_header_size, lenient, list) = options;
+    let Some(parser) = parser(id) else { return Ok(()) };
+    let kind = match kind {
+        1 => pi_llhttp::Kind::Request,
+        2 => pi_llhttp::Kind::Response,
+        _ => return Err(throw(&ctx, &JsError::new("Invalid parser type").with_code("ERR_INVALID_ARG_VALUE"))),
+    };
+    parser.llhttp.init(kind).map_err(|_| busy(&ctx))?;
+    parser.llhttp.set_lenient(lenient);
+    parser.reset(max_header_size as u64);
+    let list = list.and_then(resource::<Rc<Connections>>);
+    *parser.connections.borrow_mut() = list.clone();
+    if let Some(list) = list {
+        // As in Node: a connection that sends nothing still counts against the headers timeout.
+        parser.last_message_start.set(hrtime());
+        list.add(&ctx, &this, &parser, true);
+    }
+    Ok(())
+}
+
+fn methods(all: bool) -> Vec<&'static str> {
+    (0..=QUERY)
+        .filter(|method| all || HTTP_METHODS.contains(method) || *method == QUERY)
+        .filter_map(pi_llhttp::method_name)
+        .collect()
+}
+
+fn list_call<'js>(
+    ctx: Ctx<'js>,
+    id: u64,
+    pick: impl FnOnce(&Connections, &Ctx<'js>) -> Vec<Object<'js>>,
+) -> Vec<Object<'js>> {
+    resource::<Rc<Connections>>(id).map(|list| pick(&list, &ctx)).unwrap_or_default()
 }
 
 pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     let object = Object::new(ctx.clone())?;
-    set_fn(&object, "parseHead", parse_head)?;
-    set_fn(&object, "chunkSize", chunk_size)?;
+    object.set("version", pi_llhttp::VERSION)?;
+    object.set("methods", methods(false))?;
+    object.set("allMethods", methods(true))?;
+    set_fn(&object, "create", || {
+        let state = state();
+        let id = state.next_id();
+        state.resources.borrow_mut().insert(id, Box::new(Rc::new(HttpParser::new(id))));
+        id
+    })?;
+    set_fn(
+        &object,
+        "initialize",
+        |ctx: Ctx<'js>, id: u64, this: Object<'js>, kind: i32, max: f64, lenient: u32, list: Option<u64>| {
+            initialize(ctx, id, this, kind, (max, lenient, list))
+        },
+    )?;
+    set_fn(
+        &object,
+        "execute",
+        |ctx: Ctx<'js>, id: u64, this: Object<'js>, input: TypedArray<'js, u8>, prototype: Object<'js>| {
+            run(ctx, id, this, Some(input), prototype)
+        },
+    )?;
+    set_fn(&object, "finish", |ctx: Ctx<'js>, id: u64, this: Object<'js>, prototype: Object<'js>| {
+        run(ctx, id, this, None, prototype)
+    })?;
+    set_fn(&object, "pause", |id: u64| {
+        if let Some(parser) = parser(id) {
+            parser.llhttp.pause();
+        }
+    })?;
+    set_fn(&object, "resume", |id: u64| {
+        if let Some(parser) = parser(id) {
+            parser.llhttp.resume();
+        }
+    })?;
+    set_fn(&object, "currentBuffer", |ctx: Ctx<'js>, id: u64| {
+        let current = parser(id).and_then(|parser| parser.current.borrow().clone());
+        bytes_to_js(&ctx, current.map(|bytes| bytes.to_vec()).unwrap_or_default())
+    })?;
+    set_fn(&object, "remove", |id: u64| {
+        if let Some(parser) = parser(id)
+            && let Some(list) = parser.connections.borrow().as_ref()
+        {
+            list.remove(&parser);
+        }
+    })?;
+    set_fn(&object, "close", |id: u64| {
+        let removed = state().resources.borrow_mut().remove(&id);
+        drop(removed);
+    })?;
+    set_fn(&object, "listCreate", || state().insert_resource(Box::new(Rc::new(Connections::default()))))?;
+    set_fn(&object, "listAll", |ctx: Ctx<'js>, id: u64| list_call(ctx, id, Connections::all))?;
+    set_fn(&object, "listIdle", |ctx: Ctx<'js>, id: u64| list_call(ctx, id, Connections::idle))?;
+    set_fn(&object, "listActive", |ctx: Ctx<'js>, id: u64| list_call(ctx, id, Connections::active))?;
+    set_fn(&object, "listExpired", |ctx: Ctx<'js>, id: u64, headers: f64, request: f64| {
+        list_call(ctx, id, |list, ctx| list.expired(ctx, headers as u32, request as u32))
+    })?;
     Ok(object)
 }

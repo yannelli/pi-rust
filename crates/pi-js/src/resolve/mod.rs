@@ -14,6 +14,7 @@ use crate::error::JsError;
 
 /// Every Node built-in module name, without the `node:` prefix.
 pub const NODE_BUILTINS: &[&str] = &[
+    "_http_common",
     "assert",
     "assert/strict",
     "async_hooks",

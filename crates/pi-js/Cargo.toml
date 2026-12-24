@@ -70,7 +70,7 @@ x448 = { version = "=0.14.0-pre.12", default-features = false }
 idna = "1.1"
 h2 = "0.4"
 http = "1"
-httparse = "1.10.1"
+pi-llhttp = { path = "../pi-llhttp" }
 bytes = "1"
 rusqlite = { version = "0.44", features = ["bundled", "backup", "column_decltype", "column_metadata", "functions", "window"] }
 wasmi = { version = "0.47.1", default-features = false, features = ["std", "simd"] }
@@ -140,4 +140,8 @@ harness = false
 
 [[test]]
 name = "node_ipc_cloexec"
+harness = false
+
+[[test]]
+name = "node_http_options"
 harness = false

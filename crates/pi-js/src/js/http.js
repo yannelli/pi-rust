@@ -32,6 +32,7 @@ const http = {
   request,
   setMaxIdleHTTPParsers(max) {
     validate.integer(max, "max", 1);
+    common.parsers.max = max;
   },
   _connectionListener: require("internal/http_server").connectionListener,
 };

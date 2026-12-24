@@ -131,7 +131,7 @@ jobs:
         run: >-
           cargo test --workspace --locked --no-fail-fast --test chord2_manager_child --test node_fork
           --test node_cluster --test node_ipc_missing_handle --test node_ipc_recovery
-          --test node_ipc_windows_diag --test node_ipc_cloexec
+          --test node_ipc_windows_diag --test node_ipc_cloexec --test node_http_options
       - if: matrix.shard == 1 && matrix.kind != 'unit'
         run: cargo test --workspace --doc --locked --no-fail-fast
       # The same target selection as the nextest step above, so nothing is rebuilt. On macOS the
