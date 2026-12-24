@@ -2,6 +2,17 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.11] - 2026-12-24
+
+### Fixed
+
+- **quickjs:** word nullish iterator reads like V8 ([6b91745](https://github.com/yannelli/pi-rust/commit/6b91745c341c7c0e7a0b958e0645a1cae53c19df))
+- **quickjs:** name Reflect methods in errors ([81774e2](https://github.com/yannelli/pi-rust/commit/81774e21a54b5a6b232ded9aea5a7d2f93fc2b9b))
+- **codemode:** match V8 TDZ message ([77fe5d9](https://github.com/yannelli/pi-rust/commit/77fe5d9bb2b1456fcefe863a1f82cd2147f34c6e))
+- **quickjs:** name callees in V8 errors ([c922925](https://github.com/yannelli/pi-rust/commit/c9229257faf6889d4850b09e7eccfc7f10dfc7a6))
+- **quickjs:** match V8 builtin errors ([fd406da](https://github.com/yannelli/pi-rust/commit/fd406da67ba55f3e2fad8cdd05d2bb6459f692eb))
+- **quickjs:** match V8 property and class errors ([ab55cea](https://github.com/yannelli/pi-rust/commit/ab55cea78ae3dae558a7d4290dfaee1863cebbec))
+
 ## [0.13.10] - 2026-12-24
 
 ### Added
