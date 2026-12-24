@@ -80,6 +80,7 @@ Run `pi --help` to see all options. In interactive mode, type `/` to see the com
 | [Terminal](crates/pi-coding-agent/docs/terminal.md) | Themes, notifications, and the `marketplace:iterm2` extension |
 | [ACP mode](crates/pi-coding-agent/docs/acp.md) | `pi --mode acp` for Zed and other editors |
 | [ACP agents](crates/pi-coding-agent/docs/acp-providers.md) | Kiro CLI, Amp, and ACP registry agents as providers, `/acp`, and the `acpAgents` setting |
+| [Benchmarks](docs/benchmarks/README.md) | Turn times with no extensions up to all marketplace extensions (pi-agent-bench), and concurrent-session memory |
 | [Docs index](docs/INDEX.md) | Agent playbooks, parity, and the protocol notes of the subscription providers |
 
 ## Configuration

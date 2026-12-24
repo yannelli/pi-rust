@@ -1,6 +1,6 @@
 # Native extension protocol
 
-Created 2026-10-29. Last updated 2026-11-02.
+Created 2026-10-29. Last updated 2026-12-24.
 
 A native extension is a program that pi starts as a child process. pi and the child exchange JSON-RPC 2.0 messages. The built-in bridge (`crates/pi-coding-agent/src/extensions/js/native*.js`) runs in the extension runtime and maps each message onto the `pi` and `ctx` objects of the JavaScript extension API. The Rust SDK is `crates/pi-ext-sdk` in `yannelli/pi-rust-extensions`.
 
@@ -177,6 +177,8 @@ Notifications:
 ### Events
 
 pi sends `event` only for the names the extension subscribed to. `footer_changed` and `theme_changed` are not events: they subscribe to the `footer.changed` and `theme.changed` notifications. The `event` param is the event object of the JavaScript API, without functions and without `signal`. When the event signal aborts, pi sends `$/cancelRequest`.
+
+pi sends each subscribed event with a ctx snapshot and waits for the reply, so every subscription adds work to each turn that emits the event. List in `initialize` only the events the extension always handles, and subscribe to the others with `register.events` once a config or the mode needs them. [pi-agent-bench](https://github.com/yannelli/pi-agent-bench) measures what each extension adds to a turn.
 
 The `context` of `turn_end` and `agent_before_settle` is a preview of the whole model context, so it is as large as the context. It has `contextEntries`, `contextMessages`, `llmMessages`, `pendingMessages`, and `canContinue`.
 
