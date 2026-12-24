@@ -61,6 +61,7 @@ pub struct FooterSnapshot {
     pub thinking: ThinkingLevel,
     /// Fast mode is on and the model supports it.
     pub fast: bool,
+    pub fast_available: bool,
     pub routed: Option<(String, Option<ThinkingLevel>)>,
     pub subscription: bool,
 }
@@ -213,6 +214,7 @@ impl FooterComponent {
         };
         let session = self.session.clone();
         let model = session.model();
+        let fast_available = model.as_ref().is_some_and(pi_ai::simple_options::supports_fast);
         let limits = session.limits_model().or_else(|| model.clone());
         let context_window =
             context.as_ref().map(|usage| usage.context_window).or(limits.as_ref().map(|m| m.context_window));
@@ -236,7 +238,8 @@ impl FooterComponent {
                 reasoning: model.reasoning,
             }),
             thinking: session.thinking_level(),
-            fast: session.fast_mode() && session.fast_mode_available(),
+            fast: session.fast_mode() && fast_available,
+            fast_available,
             routed: routed_model(&session),
             subscription,
         }

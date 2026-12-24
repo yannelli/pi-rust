@@ -29,6 +29,7 @@ export default function (pi) {
 						return [
 							`FOOTER branch=${data.getGitBranch()} changes=${changes} state=${data.getRunState()}`,
 							`STATS in=${stats?.input} out=${stats?.output} window=${stats?.contextWindow}`,
+							`FAST active=${stats?.fastMode} available=${stats?.fastModeAvailable}`,
 						];
 					},
 					invalidate: () => {},
@@ -51,6 +52,26 @@ async fn write_terminal_reaches_the_terminal() {
             None => wrapped_raw.to_string(),
         };
         ui.wait_until("raw writes", |ui| ui.writes().contains(plain) && ui.writes().contains(&wrapped)).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn footer_reports_effective_fast_mode_without_a_turn() {
+    local(async {
+        let ui = start(Options { files: vec![(".pi/extensions/footer.ts", EXTENSION)], ..Options::default() }).await;
+        let session = ui.session();
+        let mut model = session.model().unwrap();
+        model.compat = Some(serde_json::json!({"fastMode": true}));
+        session.set_model(model, false).await.unwrap();
+        ui.submit("/stats-footer").await;
+        ui.wait_for("FAST active=false available=true").await;
+        ui.submit("/fast").await;
+        ui.wait_for("FAST active=true available=true").await;
+        ui.submit("/model local/other").await;
+        ui.send("\r").await;
+        ui.wait_for("FAST active=false available=false").await;
+        assert!(session.fast_mode());
     })
     .await;
 }
