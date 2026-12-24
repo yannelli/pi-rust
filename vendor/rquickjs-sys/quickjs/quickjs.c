@@ -8494,8 +8494,55 @@ JSValue JS_NewError(JSContext *ctx)
     return obj;
 }
 
-static JSValue JS_MakeError2(JSContext *ctx, JSErrorEnum error_num,
-                             bool add_backtrace, const char *message)
+/* call site names keep a NUL character as the bytes C0 80, which do not
+   occur in UTF-8, so that a name stays one C string */
+#define JS_NAME_NUL_BYTE 0xc0
+#define JS_NAME_NUL_NEXT 0x80
+
+static const char *js_find_name_nul(const char *p, const char *end)
+{
+    const char *q;
+
+    while ((q = memchr(p, JS_NAME_NUL_BYTE, end - p)) != NULL) {
+        if (q + 1 < end && (uint8_t)q[1] == JS_NAME_NUL_NEXT)
+            return q;
+        p = q + 1;
+    }
+    return NULL;
+}
+
+/* the message string, with the NUL characters of call site names */
+static JSValue js_new_message_string(JSContext *ctx, const char *message,
+                                     size_t len)
+{
+    StringBuffer b_s, *b = &b_s;
+    const char *p = message, *end = message + len, *q;
+
+    q = js_find_name_nul(p, end);
+    if (!q)
+        return JS_NewStringLen(ctx, message, len);
+    if (string_buffer_init(ctx, b, len))
+        return JS_EXCEPTION;
+    for (;;) {
+        if (string_buffer_concat_value_free(b, JS_NewStringLen(ctx, p, (q ? q : end) - p)))
+            goto fail;
+        if (!q)
+            break;
+        if (string_buffer_putc16(b, 0))
+            goto fail;
+        p = q + 2;
+        q = js_find_name_nul(p, end);
+    }
+    return string_buffer_end(b);
+ fail:
+    string_buffer_free(b);
+    return JS_EXCEPTION;
+}
+
+/* 'names' is true if the message may contain call site names */
+static JSValue js_make_error_len(JSContext *ctx, JSErrorEnum error_num,
+                                 bool add_backtrace, const char *message,
+                                 size_t len, bool names)
 {
     JSValue obj, msg;
 
@@ -8507,7 +8554,10 @@ static JSValue JS_MakeError2(JSContext *ctx, JSErrorEnum error_num,
     }
     if (JS_IsException(obj))
         return JS_EXCEPTION;
-    msg = JS_NewString(ctx, message);
+    if (names)
+        msg = js_new_message_string(ctx, message, len);
+    else
+        msg = JS_NewStringLen(ctx, message, len);
     if (JS_IsException(msg))
         msg = JS_NewString(ctx, "Invalid error message");
     if (!JS_IsException(msg)) {
@@ -8519,24 +8569,170 @@ static JSValue JS_MakeError2(JSContext *ctx, JSErrorEnum error_num,
     return obj;
 }
 
+static JSValue JS_MakeError2(JSContext *ctx, JSErrorEnum error_num,
+                             bool add_backtrace, const char *message)
+{
+    return js_make_error_len(ctx, error_num, add_backtrace, message,
+                             strlen(message), false);
+}
+
+static void js_message_put(char *buf, size_t size, size_t *plen,
+                           const char *str, size_t n)
+{
+    size_t len = *plen;
+
+    if (len + 1 < size)
+        memcpy(buf + len, str, n < size - 1 - len ? n : size - 1 - len);
+    *plen = len + n;
+}
+
+/* vsnprintf() for the conversions of error messages, which is faster than
+   the C library's: %s, %.*s, %c, %d, %i, %u and %% with an optional l, ll
+   or z length. Returns -2 for any other conversion. */
+static int js_format_message(char *buf, size_t size, const char *fmt,
+                             va_list ap)
+{
+    const char *p = fmt, *q, *str;
+    char num[24];
+    size_t len = 0, n;
+    int lmod, prec;
+    uint64_t u;
+    bool neg;
+
+    for (;;) {
+        for (q = p; *q != '\0' && *q != '%'; q++)
+            continue;
+        js_message_put(buf, size, &len, p, q - p);
+        if (*q == '\0')
+            break;
+        q++;
+        prec = -1;
+        if (q[0] == '.' && q[1] == '*') {
+            prec = va_arg(ap, int);
+            q += 2;
+            if (*q != 's')
+                return -2;
+        }
+        lmod = 0;
+        if (*q == 'l') {
+            lmod = 'l';
+            if (*++q == 'l') {
+                lmod = 'L';
+                q++;
+            }
+        } else if (*q == 'z') {
+            lmod = 'z';
+            q++;
+        }
+        switch (*q) {
+        case '%':
+            if (lmod)
+                return -2;
+            js_message_put(buf, size, &len, "%", 1);
+            break;
+        case 's':
+            if (lmod)
+                return -2;
+            str = va_arg(ap, const char *);
+            if (!str)
+                str = "(null)";
+            n = prec >= 0 ? strnlen(str, prec) : strlen(str);
+            js_message_put(buf, size, &len, str, n);
+            break;
+        case 'c':
+            if (lmod)
+                return -2;
+            num[0] = (char)va_arg(ap, int);
+            js_message_put(buf, size, &len, num, 1);
+            break;
+        case 'd':
+        case 'i':
+        case 'u':
+            if (*q == 'u') {
+                neg = false;
+                switch (lmod) {
+                case 'l': u = va_arg(ap, unsigned long); break;
+                case 'L': u = va_arg(ap, unsigned long long); break;
+                case 'z': u = va_arg(ap, size_t); break;
+                default: u = va_arg(ap, unsigned int); break;
+                }
+            } else {
+                int64_t v;
+                switch (lmod) {
+                case 'l': v = va_arg(ap, long); break;
+                case 'L': v = va_arg(ap, long long); break;
+                case 'z': v = va_arg(ap, ptrdiff_t); break;
+                default: v = va_arg(ap, int); break;
+                }
+                neg = v < 0;
+                u = neg ? -(uint64_t)v : (uint64_t)v;
+            }
+            n = sizeof(num);
+            do {
+                num[--n] = '0' + u % 10;
+                u /= 10;
+            } while (u != 0);
+            if (neg)
+                num[--n] = '-';
+            js_message_put(buf, size, &len, num + n, sizeof(num) - n);
+            break;
+        default:
+            return -2;
+        }
+        p = q + 1;
+    }
+    if (len > INT_MAX)
+        return -1;
+    buf[len < size ? len : size - 1] = '\0';
+    return len;
+}
+
+static JSValue JS_PRINTF_FORMAT_ATTR(5, 0)
+js_make_error_fmt(JSContext *ctx, JSErrorEnum error_num, bool add_backtrace,
+                  bool names, JS_PRINTF_FORMAT const char *fmt, va_list ap)
+{
+    char buf[256], *p;
+    va_list ap1;
+    int len;
+    JSValue obj;
+
+    va_copy(ap1, ap);
+    len = js_format_message(buf, sizeof(buf), fmt, ap1);
+    va_end(ap1);
+    if (len == -2) {
+        va_copy(ap1, ap);
+        len = vsnprintf(buf, sizeof(buf), fmt, ap1);
+        va_end(ap1);
+    }
+    if (len < 0)
+        return JS_MakeError2(ctx, error_num, add_backtrace, buf);
+    if (len < (int)sizeof(buf))
+        return js_make_error_len(ctx, error_num, add_backtrace, buf, len,
+                                 names);
+    /* V8 does not cut messages */
+    p = js_malloc_rt(ctx->rt, len + 1);
+    if (!p)
+        return JS_EXCEPTION;
+    vsnprintf(p, len + 1, fmt, ap);
+    obj = js_make_error_len(ctx, error_num, add_backtrace, p, len, names);
+    js_free_rt(ctx->rt, p);
+    return obj;
+}
+
 static JSValue JS_PRINTF_FORMAT_ATTR(4, 0)
 JS_MakeError(JSContext *ctx, JSErrorEnum error_num, bool add_backtrace,
              JS_PRINTF_FORMAT const char *fmt, va_list ap)
 {
-    char buf[256];
-
-    vsnprintf(buf, sizeof(buf), fmt, ap);
-    return JS_MakeError2(ctx, error_num, add_backtrace, buf);
+    return js_make_error_fmt(ctx, error_num, add_backtrace, false, fmt, ap);
 }
 
-/* fmt and arguments may be pure ASCII or UTF-8 encoded contents */
-static JSValue JS_PRINTF_FORMAT_ATTR(4, 0)
-JS_ThrowError2(JSContext *ctx, JSErrorEnum error_num, bool add_backtrace,
-               JS_PRINTF_FORMAT const char *fmt, va_list ap)
+static JSValue JS_PRINTF_FORMAT_ATTR(5, 0)
+js_throw_error_fmt(JSContext *ctx, JSErrorEnum error_num, bool add_backtrace,
+                   bool names, JS_PRINTF_FORMAT const char *fmt, va_list ap)
 {
     JSValue obj;
 
-    obj = JS_MakeError(ctx, error_num, add_backtrace, fmt, ap);
+    obj = js_make_error_fmt(ctx, error_num, add_backtrace, names, fmt, ap);
     if (unlikely(JS_IsException(obj))) {
         /* out of memory: throw JS_NULL to avoid recursing */
         obj = JS_NULL;
@@ -8544,19 +8740,44 @@ JS_ThrowError2(JSContext *ctx, JSErrorEnum error_num, bool add_backtrace,
     return JS_Throw(ctx, obj);
 }
 
+/* fmt and arguments may be pure ASCII or UTF-8 encoded contents */
+static JSValue JS_PRINTF_FORMAT_ATTR(4, 0)
+JS_ThrowError2(JSContext *ctx, JSErrorEnum error_num, bool add_backtrace,
+               JS_PRINTF_FORMAT const char *fmt, va_list ap)
+{
+    return js_throw_error_fmt(ctx, error_num, add_backtrace, false, fmt, ap);
+}
+
+/* the backtrace is added later if called from a bytecode function */
+static bool js_error_needs_backtrace(JSContext *ctx)
+{
+    JSRuntime *rt = ctx->rt;
+    JSStackFrame *sf = rt->current_stack_frame;
+
+    return !rt->in_out_of_memory &&
+        (!sf || (JS_GetFunctionBytecode(sf->cur_func) == NULL));
+}
+
 static JSValue JS_PRINTF_FORMAT_ATTR(3, 0)
 JS_ThrowError(JSContext *ctx, JSErrorEnum error_num,
               JS_PRINTF_FORMAT const char *fmt, va_list ap)
 {
-    JSRuntime *rt = ctx->rt;
-    JSStackFrame *sf;
-    bool add_backtrace;
+    return JS_ThrowError2(ctx, error_num, js_error_needs_backtrace(ctx),
+                          fmt, ap);
+}
 
-    /* the backtrace is added later if called from a bytecode function */
-    sf = rt->current_stack_frame;
-    add_backtrace = !rt->in_out_of_memory &&
-        (!sf || (JS_GetFunctionBytecode(sf->cur_func) == NULL));
-    return JS_ThrowError2(ctx, error_num, add_backtrace, fmt, ap);
+/* JS_ThrowTypeError() for a message with call site names in it */
+static JSValue JS_PRINTF_FORMAT_ATTR(2, 3)
+js_throw_type_error_named(JSContext *ctx, JS_PRINTF_FORMAT const char *fmt, ...)
+{
+    va_list ap;
+    JSValue val;
+
+    va_start(ap, fmt);
+    val = js_throw_error_fmt(ctx, JS_TYPE_ERROR, js_error_needs_backtrace(ctx),
+                             true, fmt, ap);
+    va_end(ap);
+    return val;
 }
 
 #define JS_ERROR_MAP(X)     \
@@ -9026,7 +9247,7 @@ static JSValue JS_ThrowTypeErrorNotAConstructor(JSContext *ctx,
     const char *name = js_call_site_name(ctx, JS_CALL_SITE_CALL);
 
     if (name)
-        return JS_ThrowTypeError(ctx, "%s is not a constructor", name);
+        return js_throw_type_error_named(ctx, "%s is not a constructor", name);
     return JS_ThrowTypeError(ctx, "%s is not a constructor",
                              js_value_str(ctx, buf, sizeof(buf), func_obj));
 }
@@ -9037,7 +9258,7 @@ static JSValue JS_ThrowTypeErrorNotAFunction(JSContext *ctx, JSValueConst val)
     const char *name = js_call_site_name(ctx, JS_CALL_SITE_CALL);
 
     if (name)
-        return JS_ThrowTypeError(ctx, "%s is not a function", name);
+        return js_throw_type_error_named(ctx, "%s is not a function", name);
     return JS_ThrowTypeError(ctx, "%s is not a function",
                              js_typed_value_str(ctx, buf, sizeof(buf), val));
 }
@@ -9063,13 +9284,13 @@ static JSValue JS_ThrowTypeErrorDestructure(JSContext *ctx, JSValueConst val)
         subject = JS_IsNull(val) ? "object null" : "undefined";
     switch(name[0]) {
     case 'p':
-        return JS_ThrowTypeError(ctx, "Cannot destructure property '%.*s' of '%s' as it is %s.",
+        return js_throw_type_error_named(ctx, "Cannot destructure property '%.*s' of '%s' as it is %s.",
                                  (int)prop_len, prop, subject, is);
     case 'r':
-        return JS_ThrowTypeError(ctx, "Cannot read properties of %s (reading '%.*s')",
+        return js_throw_type_error_named(ctx, "Cannot read properties of %s (reading '%.*s')",
                                  is, (int)prop_len, prop);
     default:
-        return JS_ThrowTypeError(ctx, "Cannot destructure '%s' as it is %s.",
+        return js_throw_type_error_named(ctx, "Cannot destructure '%s' as it is %s.",
                                  subject, is);
     }
 }
@@ -9088,18 +9309,23 @@ static JSValue JS_ThrowTypeErrorNotIterable(JSContext *ctx, JSValueConst obj,
                                  what,
                                  is_async ? "Symbol(Symbol.asyncIterator)" :
                                  "Symbol(Symbol.iterator)");
+    if (name[0] == '\x01') /* see js_v8_array_pattern_subject() */
+        return js_throw_type_error_named(ctx, "%s is not %s (cannot read property %s)",
+                                         name + 1, what,
+                                         is_async ? "Symbol(Symbol.asyncIterator)" :
+                                         "Symbol(Symbol.iterator)");
     len = strlen(name);
     if (!strncmp(name, "...", 3)) {
         /* spread argument of a call */
         if (JS_IsNull(obj) || JS_IsUndefined(obj))
-            return JS_ThrowTypeError(ctx, "%s is not iterable (cannot read property %s)",
+            return js_throw_type_error_named(ctx, "%s is not iterable (cannot read property %s)",
                                      name + 3, JS_IsNull(obj) ? "null" : "undefined");
         return JS_ThrowTypeError(ctx, "Spread syntax requires ...iterable[Symbol.iterator] to be a function");
     }
     if (len > 5 && !strcmp(name + len - 5, "(...)"))
-        return JS_ThrowTypeError(ctx, "%.*s is not a function or its return value is not %s",
+        return js_throw_type_error_named(ctx, "%.*s is not a function or its return value is not %s",
                                  (int)(len - 5), name, what);
-    return JS_ThrowTypeError(ctx, "%s is not %s", name, what);
+    return js_throw_type_error_named(ctx, "%s is not %s", name, what);
 }
 
 static JSValue JS_ThrowTypeErrorNotAnObject(JSContext *ctx)
@@ -23127,6 +23353,15 @@ typedef struct JSExprText {
     char buf[JS_EXPR_TEXT_SIZE];
 } JSExprText;
 
+/* the call or new expression that starts the value of an array pattern:
+   V8 names it when the value itself is not positioned at its start */
+typedef struct JSV8LeadCall {
+    const uint8_t *start; /* the start of the value */
+    bool found;
+    bool is_new;
+    JSExprText text; /* the callee */
+} JSV8LeadCall;
+
 typedef struct JSParseState {
     JSContext *ctx;
     int last_line_num;  /* line number of last token */
@@ -23155,7 +23390,26 @@ typedef struct JSParseState {
     const uint8_t *expr_text_end;
     /* '{' or '[' while parsing the elements of a destructuring pattern */
     int destructuring_parent; /* '[', '{', or 's' in a shorthand default */
+    /* V8's FunctionState flags: the next function literal follows '(',
+       '!' or a comma after such a function, so V8 parses it eagerly */
+    bool function_likely_called;
+    bool prev_function_likely_called;
+    /* function and class literals sorted by start, so that
+       js_print_source_range() skips them without parsing them again */
+    struct JSV8Literal *v8_literals;
+    int v8_literal_count;
+    int v8_literal_size;
+    /* V8's source position of the last expression is its first token */
+    bool v8_at_start;
+    JSV8LeadCall *v8_lead; /* not NULL while parsing an array pattern's value */
 } JSParseState;
+
+typedef struct JSV8Literal {
+    uint32_t start; /* offset of the first token */
+    uint32_t end; /* offset after the last token */
+    uint32_t placeholders; /* what V8 prints for it when parsed eagerly */
+    bool likely_called;
+} JSV8Literal;
 
 typedef struct JSOpCode {
 #ifdef ENABLE_DUMPS // JS_DUMP_BYTECODE_*
@@ -25101,6 +25355,34 @@ static void expr_text_value(JSParseState *s, JSExprText *t, JSValueConst val)
     JS_FreeCString(s->ctx, str);
 }
 
+/* a source range in an expression text, printed by js_print_source_range()
+   when the text is used: 0xff, the flags, and the start and end offsets in
+   7-bit groups. Every byte is >= 0x80, so no check of the text sees ASCII
+   in it, and 0xff starts no UTF-8 sequence. */
+#define EXPR_RANGE_MARK 0xff
+#define EXPR_RANGE_SIZE 12
+#define EXPR_RANGE_PAREN  (1 << 0) /* the inside of parentheses */
+#define EXPR_RANGE_CALLEE (1 << 1) /* the callee of the named call */
+#define EXPR_RANGE_NAME   (1 << 2) /* a string literal printed as a name */
+#define EXPR_RANGE_ITERATOR (1 << 3) /* a value V8 found not iterable */
+
+static void expr_text_range(JSParseState *s, JSExprText *t,
+                            const uint8_t *start, const uint8_t *end,
+                            int flags)
+{
+    uint8_t buf[EXPR_RANGE_SIZE];
+    uint64_t a = start - s->buf_start, b = end - s->buf_start;
+    int i;
+
+    buf[0] = EXPR_RANGE_MARK;
+    buf[1] = 0x80 | flags;
+    for (i = 0; i < 5; i++) {
+        buf[2 + i] = 0x80 | ((a >> (7 * i)) & 0x7f);
+        buf[7 + i] = 0x80 | ((b >> (7 * i)) & 0x7f);
+    }
+    expr_text_cat(t, (const char *)buf, sizeof(buf));
+}
+
 /* record 't' as the text of the expression from 'start' to the last token */
 static void js_set_expr_text(JSParseState *s, const JSExprText *t,
                              const uint8_t *start)
@@ -25116,13 +25398,21 @@ static void js_set_expr_text(JSParseState *s, const JSExprText *t,
 
 /* append the text of the expression from 'start' to the last token, or
    V8's placeholder if that expression has none */
+static void js_cat_expr_text2(JSParseState *s, JSExprText *t,
+                              const uint8_t *start, int flags)
+{
+    if (s->expr_text_start == start && s->expr_text_end == s->last_ptr &&
+        s->expr_text.len >= 0 && t->len >= 0 &&
+        t->len + s->expr_text.len < JS_EXPR_TEXT_SIZE)
+        expr_text_append(t, &s->expr_text);
+    else
+        expr_text_range(s, t, start, s->last_ptr, flags);
+}
+
 static void js_cat_expr_text(JSParseState *s, JSExprText *t,
                              const uint8_t *start)
 {
-    if (s->expr_text_start == start && s->expr_text_end == s->last_ptr)
-        expr_text_append(t, &s->expr_text);
-    else
-        expr_text_puts(t, "(intermediate value)");
+    js_cat_expr_text2(s, t, start, 0);
 }
 
 /* emit an unnamed call site for the op emitted next and return the
@@ -25138,6 +25428,53 @@ static int emit_call_site_slot(JSParseState *s)
     return bc->size - 4;
 }
 
+static int js_print_source_range(JSParseState *s, DynBuf *out,
+                                 const uint8_t *start, const uint8_t *end,
+                                 int flags);
+
+/* append 't' to 'out' with its source ranges printed */
+static void dbuf_put_name(DynBuf *out, const uint8_t *p, size_t len)
+{
+    const uint8_t *q, *end = p + len;
+
+    while ((q = memchr(p, '\0', end - p)) != NULL) {
+        dbuf_put(out, p, q - p);
+        dbuf_putc(out, JS_NAME_NUL_BYTE);
+        dbuf_putc(out, JS_NAME_NUL_NEXT);
+        p = q + 1;
+    }
+    dbuf_put(out, p, end - p);
+}
+
+static int expr_text_put(JSParseState *s, DynBuf *out, const JSExprText *t)
+{
+    const uint8_t *p = (const uint8_t *)(t->ptr ? t->ptr : t->buf);
+    const uint8_t *end = p + t->len, *q;
+    uint64_t a, b;
+    int i;
+
+    if (t->requote) {
+        dbuf_putc(out, '"');
+        dbuf_put_name(out, p + 1, t->len - 2);
+        dbuf_putc(out, '"');
+        return 0;
+    }
+    while ((q = memchr(p, EXPR_RANGE_MARK, end - p)) != NULL) {
+        dbuf_put_name(out, p, q - p);
+        a = b = 0;
+        for (i = 0; i < 5; i++) {
+            a |= (uint64_t)(q[2 + i] & 0x7f) << (7 * i);
+            b |= (uint64_t)(q[7 + i] & 0x7f) << (7 * i);
+        }
+        if (js_print_source_range(s, out, s->buf_start + a, s->buf_start + b,
+                                  q[1] & 0x7f))
+            return -1;
+        p = q + EXPR_RANGE_SIZE;
+    }
+    dbuf_put_name(out, p, end - p);
+    return 0;
+}
+
 /* name the call site whose operand is at 'pos' */
 static int set_call_site_name(JSParseState *s, int pos, const JSExprText *t)
 {
@@ -25147,13 +25484,8 @@ static int set_call_site_name(JSParseState *s, int pos, const JSExprText *t)
 
     if (t->len < 0 || dbuf_error(&fd->byte_code))
         return 0;
-    if (t->requote) {
-        dbuf_putc(names, '"');
-        dbuf_put(names, (const uint8_t *)t->ptr + 1, t->len - 2);
-        dbuf_putc(names, '"');
-    } else {
-        dbuf_put(names, (const uint8_t *)(t->ptr ? t->ptr : t->buf), t->len);
-    }
+    if (expr_text_put(s, names, t))
+        return -1;
     dbuf_putc(names, '\0');
     if (dbuf_error(names)) {
         JS_ThrowOutOfMemory(s->ctx);
@@ -25175,6 +25507,19 @@ static int emit_call_site(JSParseState *s, const JSExprText *t)
     return set_call_site_name(s, idx, t);
 }
 
+/* name a call by its callee text, or by its source if the text overflowed */
+static int emit_callee_site(JSParseState *s, const JSExprText *t,
+                            const uint8_t *start, const uint8_t *end)
+{
+    JSExprText range;
+
+    if (t->len >= 0)
+        return emit_call_site(s, t);
+    expr_text_init(&range);
+    expr_text_range(s, &range, start, end, EXPR_RANGE_CALLEE);
+    return emit_call_site(s, &range);
+}
+
 /* pi's transpiler wraps user expressions in one-argument calls to __pi_
    helpers, such as __pi_au(await __pi_aw(x)); such a call prints as its
    argument so that error messages show the user's code */
@@ -25193,26 +25538,42 @@ static bool expr_text_is_pi_helper(const JSExprText *t)
     return true;
 }
 
-/* V8 does not name the source of an array pattern if it is a member
-   expression or a method call */
-static bool expr_text_is_member(const JSExprText *t)
+/* record the callee of a call or new expression at 'start' if it starts
+   the value of the array pattern being parsed */
+static void js_v8_lead_call(JSParseState *s, const JSExprText *callee,
+                            const uint8_t *start, bool is_new)
 {
-    const char *p = t->ptr ? t->ptr : t->buf;
-    int len = t->len, i;
+    JSV8LeadCall *lead = s->v8_lead;
 
-    if (t->requote)
-        return false;
-    if (len >= 5 && !memcmp(p + len - 5, "(...)", 5))
-        len -= 5;
-    if (len > 0 && p[len - 1] == ']')
-        return true;
-    for (i = len; i > 0; i--) {
-        uint8_t c = p[i - 1];
-        if (!(c == '_' || c == '$' || c >= 0x80 || is_digit(c) ||
-              (c | 0x20) - 'a' < 26u))
-            break;
+    if (lead->found || lead->start != start)
+        return;
+    lead->found = true;
+    lead->is_new = is_new;
+    expr_text_init(&lead->text);
+    expr_text_append(&lead->text, callee);
+}
+
+/* name the value of an array pattern in a declaration as V8 does: by its
+   text if V8 positions it at its first token, else by the call or new
+   expression that starts it, which JS_ThrowTypeErrorNotIterable() words
+   as if the value had no name ("\x01" prefix), else not at all */
+static void js_v8_array_pattern_subject(JSParseState *s, JSExprText *subject,
+                                        const JSV8LeadCall *lead)
+{
+    expr_text_init(subject);
+    if (s->v8_at_start) {
+        if (lead->found && lead->is_new) {
+            expr_text_append(subject, &lead->text);
+            expr_text_puts(subject, "(...)");
+        } else {
+            js_cat_expr_text2(s, subject, lead->start, EXPR_RANGE_ITERATOR);
+        }
+    } else if (lead->found) {
+        expr_text_puts(subject, "\x01");
+        expr_text_append(subject, &lead->text);
+    } else {
+        subject->len = -1;
     }
-    return i > 0 && i < len && p[i - 1] == '.' && !is_digit(p[i]);
 }
 
 /* name the to_object or for_of_start site of a destructuring pattern as
@@ -25221,22 +25582,40 @@ static int set_destructuring_site_name(JSParseState *s, int idx, int pattern,
                                        int mode, const JSExprText *prop,
                                        const JSExprText *subject)
 {
-    JSExprText t;
+    JSFunctionDef *fd = s->cur_func;
+    DynBuf *names = fd->call_site_text;
+    uint32_t name = names->size;
+    DynBuf prop_text;
     char num[16];
+    int ret;
 
     if (pattern == '[')
         return subject->len > 0 ? set_call_site_name(s, idx, subject) : 0;
-    if (mode != 'e' && prop->len < 0)
+    if ((mode != 'e' && prop->len < 0) || dbuf_error(&fd->byte_code))
         return 0;
     /* "<mode><prop length>:<prop><subject>", no subject for the value */
-    expr_text_init(&t);
-    snprintf(num, sizeof(num), "%c%d:", mode, mode == 'e' ? 0 : prop->len);
-    expr_text_cat(&t, num, strlen(num));
-    if (mode != 'e')
-        expr_text_append(&t, prop);
-    if (subject->len > 0)
-        expr_text_append(&t, subject);
-    return set_call_site_name(s, idx, &t);
+    js_dbuf_init(s->ctx, &prop_text);
+    ret = mode != 'e' ? expr_text_put(s, &prop_text, prop) : 0;
+    if (!ret) {
+        snprintf(num, sizeof(num), "%c%zu:", mode, prop_text.size);
+        dbuf_putstr(names, num);
+        dbuf_put(names, prop_text.buf, prop_text.size);
+        if (subject->len > 0)
+            ret = expr_text_put(s, names, subject);
+    }
+    if (dbuf_error(&prop_text))
+        names->error = true;
+    dbuf_free(&prop_text);
+    if (ret)
+        return -1;
+    dbuf_putc(names, '\0');
+    if (dbuf_error(names)) {
+        JS_ThrowOutOfMemory(s->ctx);
+        return -1;
+    }
+    fd->call_site_text_len += names->size - name;
+    put_u32(fd->byte_code.buf + idx, name);
+    return 0;
 }
 
 static void emit_op(JSParseState *s, uint8_t val)
@@ -26002,6 +26381,81 @@ static JSExportEntry *add_export_entry(JSParseState *s, JSModuleDef *m,
                                        JSAtom local_name, JSAtom export_name,
                                        JSExportTypeEnum export_type);
 
+/* index of the first literal that starts at or after 'pos' */
+static int js_v8_literal_index(const JSParseState *s, uint32_t pos)
+{
+    int lo = 0, hi = s->v8_literal_count, mid;
+
+    while (lo < hi) {
+        mid = (lo + hi) / 2;
+        if (s->v8_literals[mid].start < pos)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return lo;
+}
+
+static const JSV8Literal *js_v8_literal_find(const JSParseState *s,
+                                             const uint8_t *ptr)
+{
+    uint32_t pos = ptr - s->buf_start;
+    int i = js_v8_literal_index(s, pos);
+
+    if (i < s->v8_literal_count && s->v8_literals[i].start == pos)
+        return &s->v8_literals[i];
+    return NULL;
+}
+
+/* start the record of the literal at 'ptr' and return its index, or -1
+   on error; literals start in source order, so this appends unless a
+   region is parsed again */
+static no_inline int js_v8_literal_open(JSParseState *s, const uint8_t *ptr,
+                                        bool likely_called)
+{
+    uint32_t pos = ptr - s->buf_start;
+    int i = s->v8_literal_count;
+    JSV8Literal *l;
+
+    if (i > 0 && s->v8_literals[i - 1].start >= pos) {
+        i = js_v8_literal_index(s, pos);
+        if (i < s->v8_literal_count && s->v8_literals[i].start == pos) {
+            s->v8_literals[i].likely_called = likely_called;
+            return i;
+        }
+    }
+    if (js_resize_array(s->ctx, (void **)&s->v8_literals,
+                        sizeof(s->v8_literals[0]), &s->v8_literal_size,
+                        s->v8_literal_count + 1))
+        return -1;
+    memmove(s->v8_literals + i + 1, s->v8_literals + i,
+            (s->v8_literal_count - i) * sizeof(s->v8_literals[0]));
+    s->v8_literal_count++;
+    l = &s->v8_literals[i];
+    l->start = pos;
+    l->end = pos;
+    l->placeholders = 1;
+    l->likely_called = likely_called;
+    return i;
+}
+
+/* 'idx' is from js_v8_literal_open(); later inserts may have moved it */
+static no_inline void js_v8_literal_close(JSParseState *s, int idx,
+                                          const uint8_t *ptr,
+                                          uint32_t placeholders)
+{
+    JSV8Literal *l;
+
+    if (idx < s->v8_literal_count &&
+        s->v8_literals[idx].start == ptr - s->buf_start)
+        l = &s->v8_literals[idx];
+    else
+        l = (JSV8Literal *)js_v8_literal_find(s, ptr);
+    l->end = s->last_ptr - s->buf_start;
+    l->placeholders = placeholders;
+}
+
+
 /* Note: all the fields are already sealed except length */
 static int seal_template_obj(JSContext *ctx, JSValue obj)
 {
@@ -26019,7 +26473,10 @@ static int seal_template_obj(JSContext *ctx, JSValue obj)
     return 0;
 }
 
-static __exception int js_parse_template(JSParseState *s, int call, int *argc)
+/* 'cooked_text', if not NULL, receives the quoted value of an untagged
+   template without substitutions, as V8 prints it */
+static __exception int js_parse_template(JSParseState *s, int call, int *argc,
+                                         JSExprText *cooked_text)
 {
     JSContext *ctx = s->ctx;
     JSValue raw_array, template_object;
@@ -26079,6 +26536,11 @@ static __exception int js_parse_template(JSParseState *s, int call, int *argc)
             if (js_parse_string(s, '`', true, p, &cooked, &p))
                 return -1;
             str = JS_VALUE_GET_STRING(cooked.u.str.str);
+            if (cooked_text) {
+                expr_text_puts(cooked_text, "\"");
+                expr_text_value(s, cooked_text, cooked.u.str.str);
+                expr_text_puts(cooked_text, "\"");
+            }
             if (str->len != 0 || depth == 0) {
                 ret = emit_push_const(s, cooked.u.str.str, 1);
                 JS_FreeValue(s->ctx, cooked.u.str.str);
@@ -26343,7 +26805,37 @@ static bool is_regexp_allowed(int tok)
 #define SKIP_HAS_ELLIPSIS   (1 << 1)
 #define SKIP_HAS_ASSIGNMENT (1 << 2)
 
-/* XXX: improve speed with early bailout */
+/* false if the token after the current '(' cannot start arrow function
+   parameters, so that the '(' needs no scan to its ')': a parenthesized
+   IIFE is then lexed once instead of twice */
+static bool js_parens_may_be_arrow_params(JSParseState *s)
+{
+    int tok = peek_token(s, false);
+
+    switch (tok) {
+    case TOK_FUNCTION:
+    case '(':
+    case '"':
+    case '\'':
+    case '`':
+    case '-':
+    case '+':
+    case '!':
+    case '~':
+    case '/':
+        return false;
+    default:
+        return !(tok >= '0' && tok <= '9');
+    }
+}
+
+/* true if arrow function parameters can start with the token 'tok' */
+static bool js_token_may_start_params(int tok)
+{
+    return tok == ')' || tok == TOK_IDENT || tok == '[' || tok == '{' ||
+        tok == TOK_ELLIPSIS || tok == TOK_YIELD || tok == TOK_AWAIT;
+}
+
 /* XXX: no longer works if regexps are present. Could use previous
    regexp parsing heuristics to handle most cases */
 static int js_parse_skip_parens_token(JSParseState *s, int *pbits, bool no_line_terminator)
@@ -26878,9 +27370,16 @@ static __exception int js_parse_class(JSParseState *s, bool is_class_expr,
     int class_flags = 0, i, define_class_offset;
     bool is_static, is_private, is_strict_mode;
     const uint8_t *class_start_ptr = s->token.ptr;
+    /* V8 prints a placeholder per method, accessor and private field */
+    int v8_members = 0, v8_literal = -1;
     const uint8_t *start_ptr;
     ClassFieldsDef class_fields[2];
 
+    if (is_class_expr) {
+        v8_literal = js_v8_literal_open(s, class_start_ptr, false);
+        if (v8_literal < 0)
+            return -1;
+    }
     /* classes are parsed and executed in strict mode */
     is_strict_mode = fd->is_strict_mode;
     fd->is_strict_mode = true;
@@ -26914,6 +27413,7 @@ static __exception int js_parse_class(JSParseState *s, bool is_class_expr,
     push_scope(s);
 
     if (s->token.val == TOK_EXTENDS) {
+        v8_members++;
         class_flags = JS_DEFINE_CLASS_HAS_HERITAGE;
         if (next_token(s))
             goto fail;
@@ -27062,6 +27562,7 @@ static __exception int js_parse_class(JSParseState *s, bool is_class_expr,
             bool is_set = prop_type - PROP_TYPE_GET;
             JSFunctionDef *method_fd;
 
+            v8_members++;
             if (is_private) {
                 int idx, var_kind, is_static1;
                 idx = find_private_class_field(ctx, fd, name, fd->scope_level);
@@ -27128,6 +27629,8 @@ static __exception int js_parse_class(JSParseState *s, bool is_class_expr,
             JSAtom field_var_name = JS_ATOM_NULL;
 
             /* class field */
+            if (is_private && !is_static)
+                v8_members++;
 
             if (name == JS_ATOM_constructor) {
                 js_parse_error(s, "Classes may not have a field named 'constructor'");
@@ -27221,6 +27724,9 @@ static __exception int js_parse_class(JSParseState *s, bool is_class_expr,
 
             func_type = JS_PARSE_FUNC_METHOD;
             func_kind = JS_FUNC_NORMAL;
+            if (!(prop_type == PROP_TYPE_IDENT && name == JS_ATOM_constructor &&
+                  !is_static))
+                v8_members++;
             if (prop_type == PROP_TYPE_STAR) {
                 func_kind = JS_FUNC_GENERATOR;
             } else if (prop_type == PROP_TYPE_ASYNC) {
@@ -27412,6 +27918,10 @@ static __exception int js_parse_class(JSParseState *s, bool is_class_expr,
     JS_FreeAtom(ctx, class_name);
     JS_FreeAtom(ctx, class_var_name);
     fd->is_strict_mode = is_strict_mode;
+    if (is_class_expr)
+        js_v8_literal_close(s, v8_literal, class_start_ptr, v8_members);
+    s->function_likely_called = false;
+    s->prev_function_likely_called = false;
     return 0;
  fail:
     JS_FreeAtom(ctx, name);
@@ -28020,6 +28530,8 @@ static int js_parse_destructuring_element(JSParseState *s, int tok,
     bool in_first;
     JSExprText site_prop, subject;
     const uint8_t *rhs_start;
+    JSV8LeadCall lead, *saved_lead;
+    int ret;
 
     label_lvalue = -1;
     site_idx = -1;
@@ -28500,17 +29012,26 @@ static int js_parse_destructuring_element(JSParseState *s, int tok,
         if (hasval)
             emit_op(s, OP_drop);
         rhs_start = s->token.ptr;
-        if (js_parse_assign_expr(s))
+        lead.start = rhs_start;
+        lead.found = false;
+        saved_lead = s->v8_lead;
+        s->v8_lead = pattern == '[' && tok && !parent && !is_arg ? &lead : NULL;
+        ret = js_parse_assign_expr(s);
+        s->v8_lead = saved_lead;
+        if (ret)
             return -1;
         emit_goto(s, OP_goto, label_assign);
         emit_label(s, label_done);
         has_initializer = true;
         if (!parent && !is_arg) {
-            /* a declaration or an assignment: V8 prints the source */
-            expr_text_init(&subject);
-            js_cat_expr_text(s, &subject, rhs_start);
-            if (pattern == '[' && (!tok || expr_text_is_member(&subject)))
-                subject.len = -1;
+            if (pattern != '[') {
+                /* a declaration or an assignment: V8 prints the source */
+                expr_text_init(&subject);
+                js_cat_expr_text(s, &subject, rhs_start);
+            } else if (tok) {
+                /* an assignment is not named: V8 positions its error at '=' */
+                js_v8_array_pattern_subject(s, &subject, &lead);
+            }
         }
     } else {
         /* normally hasval is true except if
@@ -28589,6 +29110,1177 @@ static void optional_chain_test(JSParseState *s, int *poptional_chaining_label,
 }
 
 /* allowed parse_flags: PF_POSTFIX_CALL */
+/* V8's CallPrinter (src/ast/prettyprinter.cc) for an expression the parser
+   recorded only as a source range. The range is parsed again when its text
+   is needed, as V8 parses a function again to name a call site. Function
+   and class literals go through the real parser in a throwaway function,
+   which counts the statements and members V8 prints one placeholder for. */
+
+typedef struct JSCallPrinter {
+    JSParseState ps;
+    DynBuf *out;
+    const uint8_t *end; /* the range ends before this */
+    int mute; /* > 0 while V8 prints nothing */
+    int paren_level; /* V8 parses arrow functions in parentheses eagerly */
+    bool eager_arrows; /* the range is in a function, not at the top level */
+    bool callee; /* the range is the callee of the named call */
+    bool unquoted; /* the range is a string literal printed as a name */
+    bool iterator; /* the range is a value V8 found not iterable */
+    bool new_callee; /* the next left-hand side is the callee of 'new' */
+} JSCallPrinter;
+
+typedef enum {
+    CP_OTHER,
+    CP_NUMBER, /* number literal 'num' */
+    CP_STRING, /* string literal, printed in double quotes */
+    CP_LITERAL, /* other literal */
+    CP_IDENT,
+    CP_BINARY, /* binary operation 'op' */
+    CP_NARY, /* n-ary operation 'op' */
+} JSCallPrinterKind;
+
+typedef struct JSCallPrinterNode {
+    JSCallPrinterKind kind;
+    int op;
+    bool falsy; /* ToBoolean() of a literal is false */
+    double num;
+    size_t start; /* offset of the text in the output */
+} JSCallPrinterNode;
+
+static int cp_expr(JSCallPrinter *cp, JSCallPrinterNode *n);
+static int cp_assign(JSCallPrinter *cp, JSCallPrinterNode *n);
+static int cp_unary(JSCallPrinter *cp, JSCallPrinterNode *n);
+static int cp_lhs(JSCallPrinter *cp, JSCallPrinterNode *n);
+static int cp_primary(JSCallPrinter *cp, JSCallPrinterNode *n);
+static int cp_template(JSCallPrinter *cp, JSCallPrinterNode *n);
+
+static void cp_put(JSCallPrinter *cp, const char *str, size_t len)
+{
+    if (!cp->mute)
+        dbuf_put_name(cp->out, (const uint8_t *)str, len);
+}
+
+#define cp_puts(cp, str) cp_put(cp, "" str, sizeof(str) - 1)
+
+static void cp_putstr(JSCallPrinter *cp, const char *str)
+{
+    cp_put(cp, str, strlen(str));
+}
+
+static void cp_insert(JSCallPrinter *cp, size_t pos, const char *str,
+                      size_t len)
+{
+    DynBuf *out = cp->out;
+
+    if (cp->mute || dbuf_claim(out, len))
+        return;
+    memmove(out->buf + pos + len, out->buf + pos, out->size - pos);
+    memcpy(out->buf + pos, str, len);
+    out->size += len;
+}
+
+static void cp_truncate(JSCallPrinter *cp, size_t pos)
+{
+    if (!cp->mute)
+        cp->out->size = pos;
+}
+
+/* as V8's Find(node, true): a node that printed nothing prints this */
+static void cp_ensure(JSCallPrinter *cp, size_t start)
+{
+    if (!cp->mute && cp->out->size == start)
+        cp_puts(cp, "(intermediate value)");
+}
+
+static void cp_put_value(JSCallPrinter *cp, JSValueConst val)
+{
+    const char *str;
+    size_t len;
+
+    if (cp->mute)
+        return;
+    str = JS_ToCStringLen(cp->ps.ctx, &len, val);
+    if (!str) {
+        cp->out->error = true;
+        return;
+    }
+    dbuf_put_name(cp->out, (const uint8_t *)str, len);
+    JS_FreeCString(cp->ps.ctx, str);
+}
+
+/* print a string literal's value in double quotes, or bare as a name */
+static void cp_put_string(JSCallPrinter *cp, JSValueConst val)
+{
+    bool quoted = !cp->unquoted;
+
+    cp->unquoted = false;
+    if (quoted)
+        cp_puts(cp, "\"");
+    cp_put_value(cp, val);
+    if (quoted)
+        cp_puts(cp, "\"");
+}
+
+static void cp_put_number(JSCallPrinter *cp, double d)
+{
+    cp_put_value(cp, js_float64(d));
+}
+
+static void cp_put_atom(JSCallPrinter *cp, JSAtom atom)
+{
+    JSValue val;
+
+    if (cp->mute)
+        return;
+    val = JS_AtomToString(cp->ps.ctx, atom);
+    if (JS_IsException(val)) {
+        cp->out->error = true;
+        return;
+    }
+    cp_put_value(cp, val);
+    JS_FreeValue(cp->ps.ctx, val);
+}
+
+static bool cp_at_end(JSCallPrinter *cp)
+{
+    return cp->ps.token.val == TOK_EOF || cp->ps.token.ptr >= cp->end;
+}
+
+static int cp_next(JSCallPrinter *cp)
+{
+    return next_token(&cp->ps);
+}
+
+static int cp_expect(JSCallPrinter *cp, int tok)
+{
+    return js_parse_expect(&cp->ps, tok);
+}
+
+/* V8's DoubleToInt32() */
+static int32_t cp_to_int32(double d)
+{
+    if (!isfinite(d))
+        return 0;
+    d = fmod(trunc(d), 4294967296.0);
+    if (d < 0)
+        d += 4294967296.0;
+    return (int32_t)(uint32_t)d;
+}
+
+static const char *cp_op_str(int op)
+{
+    switch (op) {
+    case ',': return ",";
+    case TOK_DOUBLE_QUESTION_MARK: return "??";
+    case TOK_LOR: return "||";
+    case TOK_LAND: return "&&";
+    case '|': return "|";
+    case '^': return "^";
+    case '&': return "&";
+    case TOK_EQ: case TOK_NEQ: return "==";
+    case TOK_STRICT_EQ: case TOK_STRICT_NEQ: return "===";
+    case '<': return "<";
+    case '>': return ">";
+    case TOK_LTE: return "<=";
+    case TOK_GTE: return ">=";
+    case TOK_INSTANCEOF: return "instanceof";
+    case TOK_IN: return "in";
+    case TOK_SHL: return "<<";
+    case TOK_SAR: return ">>";
+    case TOK_SHR: return ">>>";
+    case '+': return "+";
+    case '-': return "-";
+    case '*': return "*";
+    case '/': return "/";
+    case '%': return "%";
+    case TOK_POW: return "**";
+    case '!': return "!";
+    case '~': return "~";
+    case TOK_TYPEOF: return "typeof";
+    case TOK_VOID: return "void";
+    case TOK_DELETE: return "delete";
+    case TOK_INC: return "++";
+    case TOK_DEC: return "--";
+    default: return "";
+    }
+}
+
+static int cp_binary_prec(int op)
+{
+    switch (op) {
+    case TOK_DOUBLE_QUESTION_MARK: return 3;
+    case TOK_LOR: return 4;
+    case TOK_LAND: return 5;
+    case '|': return 6;
+    case '^': return 7;
+    case '&': return 8;
+    case TOK_EQ: case TOK_NEQ: case TOK_STRICT_EQ: case TOK_STRICT_NEQ:
+        return 9;
+    case '<': case '>': case TOK_LTE: case TOK_GTE:
+    case TOK_INSTANCEOF: case TOK_IN:
+        return 10;
+    case TOK_SHL: case TOK_SAR: case TOK_SHR: return 11;
+    case '+': case '-': return 12;
+    case '*': case '/': case '%': return 13;
+    case TOK_POW: return 14;
+    default: return 0;
+    }
+}
+
+static bool cp_is_compare(int op)
+{
+    return cp_binary_prec(op) == 9 || cp_binary_prec(op) == 10;
+}
+
+/* V8's ShortcutNumericLiteralBinaryExpression() */
+static bool cp_fold(int op, double x, double y, double *r)
+{
+    switch (op) {
+    case '+': *r = x + y; break;
+    case '-': *r = x - y; break;
+    case '*': *r = x * y; break;
+    case '/': *r = x / y; break;
+    case '%': *r = fmod(x, y); break;
+    case '|': *r = cp_to_int32(x) | cp_to_int32(y); break;
+    case '&': *r = cp_to_int32(x) & cp_to_int32(y); break;
+    case '^': *r = cp_to_int32(x) ^ cp_to_int32(y); break;
+    case TOK_SHL:
+        *r = (int32_t)((uint32_t)cp_to_int32(x) << (cp_to_int32(y) & 31));
+        break;
+    case TOK_SHR:
+        *r = (uint32_t)cp_to_int32(x) >> (cp_to_int32(y) & 31);
+        break;
+    case TOK_SAR: *r = cp_to_int32(x) >> (cp_to_int32(y) & 31); break;
+    case TOK_POW: *r = js_math_pow(x, y); break;
+    default: return false;
+    }
+    return true;
+}
+
+static void cp_placeholders(JSCallPrinter *cp, int count)
+{
+    do {
+        cp_puts(cp, "(intermediate value)");
+    } while (--count > 0);
+}
+
+/* move past the function or class literal at the current token, which
+   the parser recorded, and return its record */
+static const JSV8Literal *cp_skip_literal(JSCallPrinter *cp)
+{
+    JSParseState *s = &cp->ps;
+    const JSV8Literal *l = js_v8_literal_find(s, s->token.ptr);
+
+    if (!l) {
+        js_parse_error(s, "call printer found no literal record");
+        return NULL;
+    }
+    s->buf_ptr = s->buf_start + l->end;
+    if (cp_next(cp))
+        return NULL;
+    return l;
+}
+
+/* V8 prints one placeholder per statement of a function it parses
+   eagerly, and one for any other function */
+static int cp_function(JSCallPrinter *cp, JSCallPrinterNode *n, bool eager)
+{
+    const JSV8Literal *l = cp_skip_literal(cp);
+
+    if (!l)
+        return -1;
+    n->kind = CP_OTHER;
+    cp_placeholders(cp, eager || l->likely_called ? l->placeholders : 1);
+    return 0;
+}
+
+/* skip a bracketed group from its opening token, counting the
+   comma-separated items at its top level */
+static int cp_skip_group(JSCallPrinter *cp, int *pitems)
+{
+    JSParseState *s = &cp->ps;
+    char state[256];
+    size_t level = 0;
+    int last_tok = 0, tok_len, items = 0;
+    bool item = false;
+    const JSV8Literal *l;
+
+    for (;;) {
+        if (level > 0 && (l = js_v8_literal_find(s, s->token.ptr)) != NULL) {
+            /* a function or class literal: jump past it */
+            if (level == 1)
+                item = true;
+            last_tok = ')';
+            s->buf_ptr = s->buf_start + l->end;
+            if (next_token(s))
+                return -1;
+            continue;
+        }
+        switch (s->token.val) {
+        case '(':
+        case '[':
+        case '{':
+            if (level == 1)
+                item = true;
+            if (level >= sizeof(state))
+                return js_parse_error(s, "too many nested groups");
+            state[level++] = s->token.val;
+            break;
+        case ')':
+        case ']':
+            level--;
+            break;
+        case '}':
+            if (state[--level] == '`') {
+                free_token(s, &s->token);
+                s->got_lf = false;
+                s->last_line_num = s->token.line_num;
+                s->last_col_num = s->token.col_num;
+                if (js_parse_template_part(s, s->buf_ptr))
+                    return -1;
+                goto handle_template;
+            }
+            break;
+        case TOK_TEMPLATE:
+        handle_template:
+            if (level == 1)
+                item = true;
+            if (s->token.u.str.sep != '`') {
+                if (level >= sizeof(state))
+                    return js_parse_error(s, "too many nested groups");
+                state[level++] = '`';
+            }
+            break;
+        case TOK_EOF:
+            return js_parse_error(s, "unexpected end of input");
+        case ',':
+            if (level == 1) {
+                items += item;
+                item = false;
+            }
+            break;
+        case TOK_DIV_ASSIGN:
+            tok_len = 2;
+            goto parse_regexp;
+        case '/':
+            tok_len = 1;
+        parse_regexp:
+            if (level == 1)
+                item = true;
+            if (is_regexp_allowed(last_tok)) {
+                s->buf_ptr -= tok_len;
+                if (js_parse_regexp(s))
+                    return -1;
+            }
+            break;
+        default:
+            if (level == 1)
+                item = true;
+            break;
+        }
+        if (s->token.val == TOK_IDENT &&
+            (token_is_pseudo_keyword(s, JS_ATOM_of) ||
+             token_is_pseudo_keyword(s, JS_ATOM_yield)))
+            last_tok = TOK_OF;
+        else
+            last_tok = s->token.val;
+        if (next_token(s))
+            return -1;
+        if (level == 0)
+            break;
+    }
+    if (pitems)
+        *pitems = items + item;
+    return 0;
+}
+
+static int cp_arguments(JSCallPrinter *cp, bool print_first, int *pcount,
+                        bool *pspread)
+{
+    JSCallPrinterNode a;
+    int count = 0;
+    bool spread = false;
+
+    if (cp_next(cp))
+        return -1;
+    while (cp->ps.token.val != ')') {
+        if (cp->ps.token.val == TOK_ELLIPSIS) {
+            spread = true;
+            if (cp_next(cp))
+                return -1;
+        }
+        if (print_first && count == 0 && !spread) {
+            if (cp_assign(cp, &a))
+                return -1;
+            cp_ensure(cp, a.start);
+        } else {
+            cp->mute++;
+            if (cp_assign(cp, &a))
+                return -1;
+            cp->mute--;
+        }
+        count++;
+        if (cp->ps.token.val != ')' && cp_expect(cp, ','))
+            return -1;
+    }
+    if (pcount)
+        *pcount = count;
+    if (pspread)
+        *pspread = spread;
+    return cp_next(cp);
+}
+
+static int cp_template(JSCallPrinter *cp, JSCallPrinterNode *n)
+{
+    JSParseState *s = &cp->ps;
+    JSCallPrinterNode e;
+
+    if (s->token.u.str.sep == '`') {
+        /* no substitution: V8 prints the cooked string */
+        const uint8_t *p = s->token.ptr + 1;
+        JSToken cooked;
+
+        if (js_parse_string(s, '`', true, p, &cooked, &p))
+            return -1;
+        n->kind = CP_STRING;
+        n->falsy = JS_VALUE_GET_STRING(cooked.u.str.str)->len == 0;
+        cp_put_string(cp, cooked.u.str.str);
+        JS_FreeValue(s->ctx, cooked.u.str.str);
+        return cp_next(cp);
+    }
+    /* V8 prints the substitutions one after the other */
+    n->kind = CP_OTHER;
+    while (s->token.val == TOK_TEMPLATE) {
+        if (s->token.u.str.sep == '`')
+            break;
+        if (cp_next(cp))
+            return -1;
+        if (cp_expr(cp, &e))
+            return -1;
+        cp_ensure(cp, e.start);
+        if (s->token.val != '}')
+            return js_parse_error(s, "Missing } in template expression");
+        free_token(s, &s->token);
+        s->got_lf = false;
+        s->last_line_num = s->token.line_num;
+        s->last_col_num = s->token.col_num;
+        if (js_parse_template_part(s, s->buf_ptr))
+            return -1;
+    }
+    return cp_expect(cp, TOK_TEMPLATE);
+}
+
+static int cp_regexp(JSCallPrinter *cp, JSCallPrinterNode *n)
+{
+    static const char order[] = "dgimsuvy";
+    JSParseState *s = &cp->ps;
+    const char *flags, *p;
+    size_t len;
+
+    if (js_parse_regexp(s))
+        return -1;
+    n->kind = CP_OTHER;
+    cp_puts(cp, "/");
+    cp_put_value(cp, s->token.u.regexp.body);
+    cp_puts(cp, "/");
+    if (!cp->mute) {
+        flags = JS_ToCStringLen(s->ctx, &len, s->token.u.regexp.flags);
+        if (!flags)
+            return -1;
+        for (p = order; *p; p++) {
+            if (memchr(flags, *p, len))
+                cp_put(cp, p, 1);
+        }
+        JS_FreeCString(s->ctx, flags);
+    }
+    return cp_next(cp);
+}
+
+/* 'new' MemberExpression Arguments?: V8 prints only a placeholder, or the
+   callee in a value it found not iterable */
+static int cp_new(JSCallPrinter *cp, JSCallPrinterNode *n)
+{
+    JSParseState *s = &cp->ps;
+    JSCallPrinterNode e;
+    size_t start = cp->out->size;
+    int ret;
+
+    if (cp_next(cp))
+        return -1;
+    if (s->token.val == '.') {
+        /* V8 names the new.target variable ".new.target" */
+        if (cp_next(cp) || cp_next(cp))
+            return -1;
+        n->kind = CP_OTHER;
+        cp_puts(cp, ".new.target");
+        return 0;
+    }
+    n->kind = CP_OTHER;
+    if (cp->iterator) {
+        cp->new_callee = true;
+        ret = s->token.val == TOK_NEW ? cp_new(cp, &e) : cp_lhs(cp, &e);
+        cp->new_callee = false;
+        if (ret)
+            return -1;
+        cp_ensure(cp, start);
+        if (!cp_at_end(cp) && s->token.val == '(') {
+            cp->mute++;
+            if (cp_arguments(cp, false, NULL, NULL))
+                return -1;
+            cp->mute--;
+        }
+        return 0;
+    }
+    cp->mute++;
+    if (s->token.val == TOK_NEW) {
+        if (cp_new(cp, &e))
+            return -1;
+    } else if (cp_primary(cp, &e)) {
+        return -1;
+    }
+    for (;;) {
+        if (cp_at_end(cp))
+            break;
+        if (s->token.val == '.') {
+            if (cp_next(cp) || cp_next(cp))
+                return -1;
+        } else if (s->token.val == '[') {
+            if (cp_next(cp) || cp_expr(cp, &e) || cp_expect(cp, ']'))
+                return -1;
+        } else if (s->token.val == TOK_TEMPLATE) {
+            if (cp_template(cp, &e))
+                return -1;
+        } else {
+            break;
+        }
+    }
+    if (!cp_at_end(cp) && s->token.val == '(' &&
+        cp_arguments(cp, false, NULL, NULL))
+        return -1;
+    cp->mute--;
+    n->kind = CP_OTHER;
+    cp_puts(cp, "(intermediate value)");
+    return 0;
+}
+
+static int cp_primary(JSCallPrinter *cp, JSCallPrinterNode *n)
+{
+    JSParseState *s = &cp->ps;
+    JSContext *ctx = s->ctx;
+    JSValue val;
+    int items = 0;
+
+    n->kind = CP_OTHER;
+    n->start = cp->out->size;
+    switch (s->token.val) {
+    case TOK_NUMBER:
+        val = s->token.u.num.val;
+        if (JS_IsNumber(val)) {
+            double d;
+            JS_ToFloat64(ctx, &d, val);
+            n->kind = CP_NUMBER;
+            n->num = d;
+            cp_put_number(cp, d);
+        } else {
+            /* V8 prints no BigInt literal */
+            n->kind = CP_LITERAL;
+            n->falsy = !JS_ToBool(ctx, val);
+        }
+        return cp_next(cp);
+    case TOK_STRING:
+        n->kind = CP_STRING;
+        n->falsy = JS_VALUE_GET_STRING(s->token.u.str.str)->len == 0;
+        cp_put_string(cp, s->token.u.str.str);
+        return cp_next(cp);
+    case TOK_TEMPLATE:
+        return cp_template(cp, n);
+    case TOK_NULL:
+    case TOK_FALSE:
+    case TOK_TRUE:
+        n->kind = CP_LITERAL;
+        n->falsy = s->token.val != TOK_TRUE;
+        cp_put(cp, (const char *)s->token.ptr, s->buf_ptr - s->token.ptr);
+        return cp_next(cp);
+    case TOK_THIS:
+        cp_puts(cp, "this");
+        return cp_next(cp);
+    case TOK_IDENT:
+        if (token_is_pseudo_keyword(s, JS_ATOM_async) &&
+            peek_token(s, true) == TOK_FUNCTION)
+            return cp_function(cp, n, false);
+        n->kind = CP_IDENT;
+        if (s->token.u.ident.has_escape)
+            cp_put_atom(cp, s->token.u.ident.atom);
+        else
+            cp_put(cp, (const char *)s->token.ptr, s->buf_ptr - s->token.ptr);
+        return cp_next(cp);
+    case TOK_PRIVATE_NAME:
+        cp_put_atom(cp, s->token.u.ident.atom);
+        return cp_next(cp);
+    case '(':
+        if (cp_next(cp))
+            return -1;
+        cp->paren_level++;
+        if (cp_expr(cp, n))
+            return -1;
+        cp->paren_level--;
+        return cp_expect(cp, ')');
+    case '[':
+        {
+            JSCallPrinterNode e;
+            bool first = true;
+
+            cp_puts(cp, "[");
+            if (cp_next(cp))
+                return -1;
+            while (s->token.val != ']') {
+                if (!first)
+                    cp_puts(cp, ",");
+                first = false;
+                if (s->token.val == ',') {
+                    /* a hole prints nothing */
+                    cp_puts(cp, "(intermediate value)");
+                    if (cp_next(cp))
+                        return -1;
+                    continue;
+                }
+                if (s->token.val == TOK_ELLIPSIS) {
+                    if (cp_next(cp))
+                        return -1;
+                    cp_puts(cp, "(...");
+                    if (cp_assign(cp, &e))
+                        return -1;
+                    cp_ensure(cp, e.start);
+                    cp_puts(cp, ")");
+                } else {
+                    if (cp_assign(cp, &e))
+                        return -1;
+                    cp_ensure(cp, e.start);
+                }
+                if (s->token.val != ']' && cp_expect(cp, ','))
+                    return -1;
+            }
+            cp_puts(cp, "]");
+            return cp_next(cp);
+        }
+    case '{':
+        if (cp_skip_group(cp, &items))
+            return -1;
+        cp_puts(cp, "{");
+        while (items-- > 0)
+            cp_puts(cp, "(intermediate value)");
+        cp_puts(cp, "}");
+        return 0;
+    case TOK_FUNCTION:
+        return cp_function(cp, n, false);
+    case TOK_CLASS:
+        {
+            const JSV8Literal *l = cp_skip_literal(cp);
+            if (!l)
+                return -1;
+            cp_placeholders(cp, l->placeholders);
+            return 0;
+        }
+    case TOK_DIV_ASSIGN:
+        s->buf_ptr -= 2;
+        return cp_regexp(cp, n);
+    case '/':
+        s->buf_ptr--;
+        return cp_regexp(cp, n);
+    case TOK_NEW:
+        return cp_new(cp, n);
+    case TOK_SUPER:
+        if (cp_next(cp))
+            return -1;
+        /* V8 prints super() as "super" and nothing for super.x */
+        if (s->token.val == '(')
+            cp_puts(cp, "super");
+        return 0;
+    case TOK_IMPORT:
+        if (cp_next(cp))
+            return -1;
+        if (s->token.val == '.') {
+            if (cp_next(cp) || cp_next(cp))
+                return -1;
+            return 0;
+        }
+        {
+            JSCallPrinterNode e;
+
+            cp_puts(cp, "ImportCall(");
+            if (cp_expect(cp, '('))
+                return -1;
+            while (s->token.val != ')') {
+                if (cp_assign(cp, &e))
+                    return -1;
+                cp_ensure(cp, e.start);
+                if (s->token.val != ')' && cp_expect(cp, ','))
+                    return -1;
+            }
+            cp_puts(cp, ")");
+            return cp_next(cp);
+        }
+    default:
+        return js_parse_unexpected(s);
+    }
+}
+
+/* pi's transpiler helpers print as their one argument */
+static bool cp_is_pi_helper(JSCallPrinter *cp, const JSCallPrinterNode *n)
+{
+    const uint8_t *p = cp->out->buf + n->start;
+    size_t len = cp->out->size - n->start, i;
+
+    if (cp->mute || n->kind != CP_IDENT || len <= 5 || memcmp(p, "__pi_", 5))
+        return false;
+    for (i = 5; i < len; i++) {
+        if (!(p[i] == '_' || is_digit(p[i]) || (p[i] | 0x20) - 'a' < 26u))
+            return false;
+    }
+    return true;
+}
+
+static int cp_lhs(JSCallPrinter *cp, JSCallPrinterNode *n)
+{
+    JSParseState *s = &cp->ps;
+    bool is_callee = cp->callee, optional = false, link;
+    bool new_callee = cp->new_callee;
+    size_t start = cp->out->size;
+
+    cp->callee = false;
+    cp->new_callee = false;
+    if (cp_primary(cp, n))
+        return -1;
+    n->start = start;
+    for (;;) {
+        if (cp_at_end(cp) || (new_callee && s->token.val == '('))
+            break;
+        link = false;
+        if (s->token.val == TOK_QUESTION_MARK_DOT) {
+            optional = link = true;
+            if (cp_next(cp))
+                return -1;
+            if (s->token.val != '(' && s->token.val != '[' &&
+                s->token.val != TOK_TEMPLATE)
+                goto member;
+        }
+        if (s->token.val == '.') {
+            if (cp_next(cp))
+                return -1;
+        member:
+            cp_ensure(cp, start);
+            if (s->token.val == TOK_PRIVATE_NAME) {
+                cp_putstr(cp, link ? "?.[" : "[");
+                cp_put_atom(cp, s->token.u.ident.atom);
+                cp_puts(cp, "]");
+            } else {
+                cp_putstr(cp, link ? "?." : ".");
+                if (s->token.u.ident.has_escape)
+                    cp_put_atom(cp, s->token.u.ident.atom);
+                else
+                    cp_put(cp, (const char *)s->token.ptr,
+                           s->buf_ptr - s->token.ptr);
+            }
+            if (cp_next(cp))
+                return -1;
+        } else if (s->token.val == '[') {
+            JSCallPrinterNode k;
+            size_t bracket;
+
+            cp_ensure(cp, start);
+            bracket = cp->out->size;
+            cp_putstr(cp, link ? "?.[" : "[");
+            if (cp_next(cp))
+                return -1;
+            if (cp_expr(cp, &k))
+                return -1;
+            cp_ensure(cp, k.start);
+            if (k.kind == CP_STRING && !cp->mute) {
+                /* V8 prints a string key as a name */
+                size_t vlen = cp->out->size - k.start - 2;
+                memmove(cp->out->buf + bracket + 1 + link,
+                        cp->out->buf + k.start + 1, vlen);
+                cp->out->buf[bracket + link] = '.';
+                cp->out->size = bracket + 1 + link + vlen;
+            } else {
+                cp_puts(cp, "]");
+            }
+            if (cp_expect(cp, ']'))
+                return -1;
+        } else if (s->token.val == '(') {
+            bool wrapper = !link && cp_is_pi_helper(cp, n);
+            char name[64];
+            size_t name_len = cp->out->size - start;
+            int count;
+            bool spread;
+
+            cp_ensure(cp, start);
+            if (wrapper && name_len < sizeof(name)) {
+                memcpy(name, cp->out->buf + start, name_len);
+                cp_truncate(cp, start);
+            } else {
+                wrapper = false;
+            }
+            if (cp_arguments(cp, wrapper, &count, &spread))
+                return -1;
+            if (wrapper && (count != 1 || spread)) {
+                cp_truncate(cp, start);
+                cp_put(cp, name, name_len);
+                wrapper = false;
+            }
+            /* V8 prints no "(...)" in a value it found not iterable */
+            if (!wrapper && !cp->iterator)
+                cp_puts(cp, "(...)");
+        } else if (s->token.val == TOK_TEMPLATE) {
+            JSCallPrinterNode t;
+
+            cp_ensure(cp, start);
+            cp->mute++;
+            if (cp_template(cp, &t))
+                return -1;
+            cp->mute--;
+            if (!cp->iterator)
+                cp_puts(cp, "(...)");
+        } else {
+            break;
+        }
+        n->kind = CP_OTHER;
+    }
+    /* V8 prints an optional chain inside an expression as a placeholder */
+    if (optional && !is_callee) {
+        cp_truncate(cp, start);
+        cp_puts(cp, "(intermediate value)");
+    }
+    return 0;
+}
+
+static int cp_unary(JSCallPrinter *cp, JSCallPrinterNode *n)
+{
+    JSParseState *s = &cp->ps;
+    JSCallPrinterNode e;
+    size_t start = cp->out->size;
+    int op = s->token.val;
+    const char *op_str;
+    char buf[16];
+    double d;
+
+    switch (op) {
+    case '!':
+    case '~':
+    case '+':
+    case '-':
+    case TOK_TYPEOF:
+    case TOK_VOID:
+    case TOK_DELETE:
+        if (cp_next(cp))
+            return -1;
+        if (cp_unary(cp, &e))
+            return -1;
+        cp_ensure(cp, e.start);
+        n->start = start;
+        /* V8's BuildUnaryExpression() folds literals */
+        if (op == '!' && (e.kind == CP_NUMBER || e.kind == CP_STRING ||
+                          e.kind == CP_LITERAL)) {
+            if (e.kind == CP_NUMBER)
+                e.falsy = e.num == 0 || isnan(e.num);
+            cp_truncate(cp, start);
+            if (e.falsy)
+                cp_puts(cp, "true");
+            else
+                cp_puts(cp, "false");
+            n->kind = CP_LITERAL;
+            n->falsy = !e.falsy;
+            return 0;
+        }
+        if (e.kind == CP_NUMBER && (op == '+' || op == '-' || op == '~')) {
+            d = op == '+' ? e.num : op == '-' ? -e.num : ~cp_to_int32(e.num);
+            cp_truncate(cp, start);
+            cp_put_number(cp, d);
+            n->kind = CP_NUMBER;
+            n->num = d;
+            return 0;
+        }
+        op_str = cp_op_str(op);
+        snprintf(buf, sizeof(buf), "(%s%s", op_str,
+                 op == TOK_TYPEOF || op == TOK_VOID || op == TOK_DELETE ? " " : "");
+        cp_insert(cp, start, buf, strlen(buf));
+        cp_puts(cp, ")");
+        n->kind = CP_OTHER;
+        return 0;
+    case TOK_INC:
+    case TOK_DEC:
+        if (cp_next(cp))
+            return -1;
+        if (cp_unary(cp, &e))
+            return -1;
+        cp_ensure(cp, e.start);
+        cp_insert(cp, start, op == TOK_INC ? "(++" : "(--", 3);
+        cp_puts(cp, ")");
+        n->kind = CP_OTHER;
+        n->start = start;
+        return 0;
+    case TOK_AWAIT:
+        if (cp_next(cp))
+            return -1;
+        cp->mute++;
+        if (cp_unary(cp, &e))
+            return -1;
+        cp->mute--;
+        cp_puts(cp, "(intermediate value)");
+        n->kind = CP_OTHER;
+        n->start = start;
+        return 0;
+    default:
+        if (cp_lhs(cp, n))
+            return -1;
+        op = s->token.val;
+        if ((op == TOK_INC || op == TOK_DEC) && !s->got_lf && !cp_at_end(cp)) {
+            cp_ensure(cp, n->start);
+            cp_insert(cp, n->start, "(", 1);
+            cp_putstr(cp, op == TOK_INC ? "++)" : "--)");
+            n->kind = CP_OTHER;
+            return cp_next(cp);
+        }
+        return 0;
+    }
+}
+
+/* combine 'n' with the operator 'op' and the operand that follows */
+static int cp_binary(JSCallPrinter *cp, JSCallPrinterNode *n, int prec);
+
+static int cp_operation(JSCallPrinter *cp, JSCallPrinterNode *n, int op,
+                        int right_prec)
+{
+    JSCallPrinterNode r;
+    bool nary, negate;
+    double d;
+
+    cp_ensure(cp, n->start);
+    negate = op == TOK_NEQ || op == TOK_STRICT_NEQ;
+    nary = !cp_is_compare(op) && op != TOK_POW &&
+        (n->kind == CP_BINARY || n->kind == CP_NARY) && n->op == op;
+    if (nary) {
+        /* V8's CollapseNaryExpression() */
+        cp_truncate(cp, cp->out->size - 1);
+    } else {
+        cp_insert(cp, n->start, negate ? "(!(" : "(", negate ? 3 : 1);
+    }
+    cp_puts(cp, " ");
+    cp_put(cp, cp_op_str(op), strlen(cp_op_str(op)));
+    cp_puts(cp, " ");
+    if (cp_next(cp))
+        return -1;
+    if (op == ',') {
+        if (cp_assign(cp, &r))
+            return -1;
+    } else if (cp_binary(cp, &r, right_prec)) {
+        return -1;
+    }
+    cp_ensure(cp, r.start);
+    cp_puts(cp, ")");
+    if (negate)
+        cp_puts(cp, ")");
+    if (op != ',' && n->kind == CP_NUMBER && r.kind == CP_NUMBER &&
+        cp_fold(op, n->num, r.num, &d)) {
+        cp_truncate(cp, n->start);
+        cp_put_number(cp, d);
+        n->kind = CP_NUMBER;
+        n->num = d;
+        return 0;
+    }
+    n->kind = cp_is_compare(op) ? CP_OTHER : nary ? CP_NARY : CP_BINARY;
+    n->op = op;
+    return 0;
+}
+
+static int cp_binary(JSCallPrinter *cp, JSCallPrinterNode *n, int prec)
+{
+    int op;
+
+    if (cp_unary(cp, n))
+        return -1;
+    for (;;) {
+        op = cp->ps.token.val;
+        if (cp_at_end(cp) || cp_binary_prec(op) < prec ||
+            cp_binary_prec(op) == 0)
+            break;
+        if (cp_operation(cp, n, op, op == TOK_POW ? cp_binary_prec(op) :
+                         cp_binary_prec(op) + 1))
+            return -1;
+    }
+    return 0;
+}
+
+static bool cp_assign_op(int op)
+{
+    return op == '=' || (op >= TOK_MUL_ASSIGN &&
+                         op <= TOK_DOUBLE_QUESTION_MARK_ASSIGN);
+}
+
+/* true if an arrow function starts at the current token: there, only
+   arrows have literal records */
+static bool cp_arrow_follows(JSCallPrinter *cp)
+{
+    JSParseState *s = &cp->ps;
+
+    if (s->token.val != '(' && s->token.val != TOK_IDENT)
+        return false;
+    if (!js_v8_literal_find(s, s->token.ptr))
+        return false;
+    return !(token_is_pseudo_keyword(s, JS_ATOM_async) &&
+             peek_token(s, true) == TOK_FUNCTION);
+}
+
+static int cp_cond(JSCallPrinter *cp, JSCallPrinterNode *n)
+{
+    JSParseState *s = &cp->ps;
+    JSCallPrinterNode e;
+    int count = 0;
+
+    if (cp_binary(cp, n, 1))
+        return -1;
+    if (cp_at_end(cp) || s->token.val != '?')
+        return 0;
+    /* V8 prints a placeholder for each part of a conditional chain */
+    cp_truncate(cp, n->start);
+    cp->mute++;
+    for (;;) {
+        if (cp_next(cp))
+            return -1;
+        if (cp_assign(cp, &e))
+            return -1;
+        count += 2;
+        if (cp_expect(cp, ':'))
+            return -1;
+        if (cp_arrow_follows(cp) || s->token.val == TOK_YIELD) {
+            if (cp_assign(cp, &e))
+                return -1;
+            break;
+        }
+        if (cp_binary(cp, &e, 1))
+            return -1;
+        if (cp_at_end(cp) || s->token.val != '?') {
+            if (!cp_at_end(cp) && cp_assign_op(s->token.val)) {
+                if (cp_next(cp) || cp_assign(cp, &e))
+                    return -1;
+            }
+            break;
+        }
+    }
+    cp->mute--;
+    cp_placeholders(cp, count + 1);
+    n->kind = CP_OTHER;
+    return 0;
+}
+
+static int cp_assign(JSCallPrinter *cp, JSCallPrinterNode *n)
+{
+    JSParseState *s = &cp->ps;
+    JSCallPrinterNode e;
+
+    n->start = cp->out->size;
+    n->kind = CP_OTHER;
+    if (s->token.val == TOK_YIELD) {
+        /* V8 prints a placeholder for the operand of yield */
+        if (cp_next(cp))
+            return -1;
+        if (!cp_at_end(cp) && s->token.val != ';' && s->token.val != ')' &&
+            s->token.val != ']' && s->token.val != '}' &&
+            s->token.val != ',' && s->token.val != ':' && !s->got_lf) {
+            if (s->token.val == '*' && cp_next(cp))
+                return -1;
+            cp->mute++;
+            if (cp_assign(cp, &e))
+                return -1;
+            cp->mute--;
+        }
+        cp_puts(cp, "(intermediate value)");
+        return 0;
+    }
+    if (cp_arrow_follows(cp))
+        return cp_function(cp, n, cp->paren_level > 0 || cp->eager_arrows);
+    if (cp_cond(cp, n))
+        return -1;
+    if (!cp_at_end(cp) && cp_assign_op(s->token.val)) {
+        /* V8 prints only the target of an assignment */
+        cp_ensure(cp, n->start);
+        if (cp_next(cp))
+            return -1;
+        cp->mute++;
+        if (cp_assign(cp, &e))
+            return -1;
+        cp->mute--;
+        n->kind = CP_OTHER;
+    }
+    return 0;
+}
+
+static int cp_expr(JSCallPrinter *cp, JSCallPrinterNode *n)
+{
+    if (cp_assign(cp, n))
+        return -1;
+    while (!cp_at_end(cp) && cp->ps.token.val == ',') {
+        if (cp_operation(cp, n, ',', 0))
+            return -1;
+    }
+    return 0;
+}
+
+/* print the source range [start, end) to 'out' as V8 prints it */
+static int js_print_source_range(JSParseState *s, DynBuf *out,
+                                 const uint8_t *start, const uint8_t *end,
+                                 int flags)
+{
+    JSContext *ctx = s->ctx;
+    JSCallPrinter cp1, *cp = &cp1;
+    JSCallPrinterNode n;
+    size_t out_start = out->size;
+    int ret;
+
+    /* the printer only lexes: it skips function and class literals with
+       their records, so it emits nothing into s->cur_func */
+    memset(cp, 0, sizeof(*cp));
+    cp->ps = *s;
+    cp->ps.token.val = ' ';
+    cp->ps.buf_ptr = start;
+    cp->ps.line_start = start;
+    cp->ps.eol = start;
+    cp->ps.mark = start + (start < s->buf_end);
+    cp->ps.got_lf = false;
+    cp->out = out;
+    cp->end = end;
+    cp->paren_level = (flags & EXPR_RANGE_PAREN) != 0;
+    cp->eager_arrows = s->cur_func->parent != NULL;
+    cp->callee = (flags & EXPR_RANGE_CALLEE) != 0;
+    cp->unquoted = (flags & EXPR_RANGE_NAME) != 0;
+    cp->iterator = (flags & EXPR_RANGE_ITERATOR) != 0;
+
+    ret = next_token(&cp->ps);
+    if (!ret)
+        ret = cp_expr(cp, &n);
+    if (!ret && cp->ps.last_ptr != end)
+        ret = js_parse_error(&cp->ps, "call printer stopped early");
+    free_token(&cp->ps, &cp->ps.token);
+    if (ret) {
+        /* the range parsed once, so only a printer bug gets here: the
+           message falls back to V8's placeholder instead of the script
+           failing to compile */
+        JSValue exc = JS_GetException(ctx);
+        bool is_syntax_error = JS_VALUE_GET_TAG(exc) == JS_TAG_OBJECT &&
+            JS_VALUE_GET_OBJ(exc)->shape->proto ==
+            JS_VALUE_GET_OBJ(ctx->native_error_proto[JS_SYNTAX_ERROR]);
+        if (!is_syntax_error) {
+            JS_Throw(ctx, exc);
+            return -1;
+        }
+        JS_FreeValue(ctx, exc);
+        out->size = out_start;
+    }
+    if (out->size == out_start)
+        dbuf_putstr(out, "(intermediate value)");
+    return 0;
+}
+
 static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
 {
     FuncCallType call_type;
@@ -28597,6 +30289,8 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
     const uint8_t *expr_start = s->token.ptr;
     JSExprText text, wrapped_text;
     bool is_wrapper = false;
+    /* V8 positions a call at its callee if that is an identifier */
+    bool at_start = true, ident_callee = false;
 
     expr_text_init(&text);
     call_type = FUNC_CALL_NORMAL;
@@ -28605,8 +30299,10 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
         {
             JSValue val;
             val = s->token.u.num.val;
-            if (js_number_text_is_canonical(s->token.ptr,
-                                            s->buf_ptr - s->token.ptr))
+            if (JS_IsBigInt(val))
+                expr_text_puts(&text, "(intermediate value)"); /* as V8 */
+            else if (js_number_text_is_canonical(s->token.ptr,
+                                                 s->buf_ptr - s->token.ptr))
                 expr_text_token(s, &text);
             else
                 expr_text_value(s, &text, val);
@@ -28633,9 +30329,24 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
             return -1;
         break;
     case TOK_TEMPLATE:
-        expr_text_puts(&text, "(intermediate value)");
-        if (js_parse_template(s, 0, NULL))
+        if (s->token.u.str.sep == '`') {
+            /* V8 parses a template without substitutions as a string */
+            size_t len = s->buf_ptr - s->token.ptr;
+            if (!memchr(s->token.ptr, '\\', len) &&
+                !memchr(s->token.ptr, '\r', len)) {
+                expr_text_token(s, &text);
+                if (text.len > 0)
+                    text.requote = true;
+                if (js_parse_template(s, 0, NULL, NULL))
+                    return -1;
+            } else if (js_parse_template(s, 0, NULL, &text)) {
+                return -1;
+            }
+            break;
+        }
+        if (js_parse_template(s, 0, NULL, NULL))
             return -1;
+        expr_text_range(s, &text, expr_start, s->last_ptr, 0);
         break;
     case TOK_STRING:
         if (!memchr(s->token.ptr, '\\', s->buf_ptr - s->token.ptr)) {
@@ -28697,36 +30408,50 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
             emit_op(s, OP_regexp);
             if (next_token(s))
                 return -1;
-            expr_text_puts(&text, "(intermediate value)");
+            expr_text_range(s, &text, expr_start, s->last_ptr, 0);
         }
         break;
     case '(':
         {
             const uint8_t *inner_start;
+            int first_tok;
             if (next_token(s))
                 return -1;
             inner_start = s->token.ptr;
+            first_tok = s->token.val;
+            if (s->token.val == TOK_FUNCTION ||
+                (token_is_pseudo_keyword(s, JS_ATOM_async) &&
+                 peek_token(s, true) == TOK_FUNCTION))
+                s->function_likely_called = true;
             if (js_parse_expr(s))
                 return -1;
             /* as V8, without the parentheses */
-            js_cat_expr_text(s, &text, inner_start);
+            js_cat_expr_text2(s, &text, inner_start, EXPR_RANGE_PAREN);
+            at_start = false;
             if (js_parse_expect(s, ')'))
                 return -1;
+            /* V8 reads parentheses before '=>' as arrow parameters */
+            if (s->token.val == TOK_ARROW && !js_token_may_start_params(first_tok))
+                return js_parse_error(s, "Invalid destructuring assignment target");
         }
         break;
     case TOK_FUNCTION:
-        expr_text_puts(&text, "(intermediate value)");
         if (js_parse_function_decl(s, JS_PARSE_FUNC_EXPR,
                                    JS_FUNC_NORMAL, JS_ATOM_NULL,
                                    s->token.ptr,
                                    s->token.line_num,
                                    s->token.col_num))
             return -1;
+        /* V8 prints a placeholder per statement of an eager function */
+        if (s->prev_function_likely_called)
+            expr_text_range(s, &text, expr_start, s->last_ptr, 0);
+        else
+            expr_text_puts(&text, "(intermediate value)");
         break;
     case TOK_CLASS:
-        expr_text_puts(&text, "(intermediate value)");
         if (js_parse_class(s, true, JS_PARSE_EXPORT_NONE))
             return -1;
+        expr_text_range(s, &text, expr_start, s->last_ptr, 0);
         break;
     case TOK_NULL:
         expr_text_token(s, &text);
@@ -28778,6 +30503,7 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
                 if (next_token(s))
                     return -1;
                 if (s->token.val == TOK_FUNCTION) {
+                    /* V8 runs an async body in one try statement */
                     expr_text_puts(&text, "(intermediate value)");
                     if (js_parse_function_decl(s, JS_PARSE_FUNC_EXPR,
                                                JS_FUNC_ASYNC, JS_ATOM_NULL,
@@ -28808,6 +30534,7 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
                     expr_text_atom(s, &text, name);
                 else
                     expr_text_ref(&text, (const char *)ident_ptr, ident_len);
+                ident_callee = true;
                 emit_source_loc_at(s, identifier_line_num, identifier_col_num);
                 emit_op(s, OP_scope_get_var);
                 emit_u32(s, name);
@@ -28836,7 +30563,7 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
                 (!memcmp(expr_start, "{}", 2) || !memcmp(expr_start, "[]", 2)))
                 expr_text_ref(&text, (const char *)expr_start, 2);
             else
-                expr_text_puts(&text, "(intermediate value)");
+                expr_text_range(s, &text, expr_start, s->last_ptr, 0);
         }
         break;
     case TOK_NEW:
@@ -28864,6 +30591,8 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
             if (js_parse_postfix_expr(s, 0))
                 return -1;
             js_cat_expr_text(s, &text, ctor_start);
+            if (unlikely(s->v8_lead))
+                js_v8_lead_call(s, &text, expr_start, true);
             accept_lparen = true;
             if (s->token.val != '(') {
                 /* new operator on an object */
@@ -28960,6 +30689,7 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
     for(;;) {
         JSFunctionDef *fd = s->cur_func;
         bool has_optional_chain = false;
+        const uint8_t *callee_end = s->last_ptr;
 
         if (s->token.val == TOK_QUESTION_MARK_DOT) {
             /* only the operand of 'new' is parsed without PF_POSTFIX_CALL */
@@ -28969,6 +30699,8 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
             if (next_token(s))
                 return -1;
             has_optional_chain = true;
+            /* V8 positions an optional call at '(' */
+            ident_callee = false;
             if (s->token.val == '(' && accept_lparen) {
                 goto parse_func_call;
             } else if (s->token.val == '[') {
@@ -29095,8 +30827,17 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
 
             if (call_type == FUNC_CALL_SUPER_CTOR)
                 text.len = -1; /* no name for super() */
+            if (call_type == FUNC_CALL_NORMAL) {
+                at_start = ident_callee;
+                if (unlikely(s->v8_lead) && ident_callee &&
+                    !expr_text_is_pi_helper(&text))
+                    js_v8_lead_call(s, &text, expr_start, false);
+            } else if (call_type == FUNC_CALL_TEMPLATE) {
+                at_start = false;
+            }
+            ident_callee = false;
             if (call_type == FUNC_CALL_TEMPLATE) {
-                if (js_parse_template(s, 1, &arg_count))
+                if (js_parse_template(s, 1, &arg_count, NULL))
                     return -1;
                 goto emit_func_call;
             } else if (call_type == FUNC_CALL_SUPER_CTOR) {
@@ -29193,7 +30934,7 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
                 case OP_scope_get_ref:
                     /* obj func array -> func obj array */
                     emit_op(s, OP_perm3);
-                    if (emit_call_site(s, &text))
+                    if (emit_callee_site(s, &text, expr_start, callee_end))
                         return -1;
                     emit_op(s, OP_apply);
                     emit_u16(s, call_type == FUNC_CALL_NEW);
@@ -29217,7 +30958,7 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
                     } else if (call_type == FUNC_CALL_NEW) {
                         /* obj func array -> func obj array */
                         emit_op(s, OP_perm3);
-                        if (emit_call_site(s, &text))
+                        if (emit_callee_site(s, &text, expr_start, callee_end))
                             return -1;
                         emit_op(s, OP_apply);
                         emit_u16(s, 1);
@@ -29225,7 +30966,7 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
                         /* func array -> func undef array */
                         emit_op(s, OP_undefined);
                         emit_op(s, OP_swap);
-                        if (emit_call_site(s, &text))
+                        if (emit_callee_site(s, &text, expr_start, callee_end))
                             return -1;
                         emit_op(s, OP_apply);
                         emit_u16(s, 0);
@@ -29241,7 +30982,7 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
                 case OP_scope_get_private_field:
                 case OP_get_array_el:
                 case OP_scope_get_ref:
-                    if (emit_call_site(s, &text))
+                    if (emit_callee_site(s, &text, expr_start, callee_end))
                         return -1;
                     emit_op(s, OP_call_method);
                     emit_u16(s, arg_count);
@@ -29265,12 +31006,12 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
 
                         emit_class_field_init(s);
                     } else if (call_type == FUNC_CALL_NEW) {
-                        if (emit_call_site(s, &text))
+                        if (emit_callee_site(s, &text, expr_start, callee_end))
                             return -1;
                         emit_op(s, OP_call_constructor);
                         emit_u16(s, arg_count);
                     } else {
-                        if (emit_call_site(s, &text))
+                        if (emit_callee_site(s, &text, expr_start, callee_end))
                             return -1;
                         emit_op(s, OP_call);
                         emit_u16(s, arg_count);
@@ -29289,11 +31030,15 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
                 expr_text_init(&text);
                 expr_text_puts(&text, "(intermediate value)");
             }
+            /* in new new F()(), the second arguments belong to the outer new */
+            if (call_type == FUNC_CALL_NEW)
+                accept_lparen = (parse_flags & PF_POSTFIX_CALL) != 0;
             call_type = FUNC_CALL_NORMAL;
         } else if (s->token.val == '.') {
             if (next_token(s))
                 return -1;
         parse_property:
+            at_start = ident_callee = false;
             if (s->token.val == TOK_PRIVATE_NAME) {
                 /* private class field */
                 if (get_prev_opcode(fd) == OP_get_super) {
@@ -29339,6 +31084,7 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
             int prev_op;
 
         parse_array_access:
+            at_start = ident_callee = false;
             prev_op = get_prev_opcode(fd);
             if (has_optional_chain) {
                 optional_chain_test(s, &optional_chaining_label, 1);
@@ -29347,13 +31093,31 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
                 return -1;
             {
                 const uint8_t *key_start = s->token.ptr;
+                const uint8_t *literal_end = NULL;
                 JSExprText key;
+                if (s->token.val == TOK_STRING ||
+                    (s->token.val == TOK_TEMPLATE && s->token.u.str.sep == '`'))
+                    literal_end = s->buf_ptr;
                 if (js_parse_expr(s))
                     return -1;
+                if (s->last_ptr != literal_end)
+                    literal_end = NULL;
                 expr_text_init(&key);
                 js_cat_expr_text(s, &key, key_start);
                 const char *key_str = key.ptr ? key.ptr : key.buf;
-                if (key.len >= 2 &&
+                if (literal_end && key.len >= 0 &&
+                    (uint8_t)key_str[0] == EXPR_RANGE_MARK) {
+                    /* the key is too long for the text: print it from
+                       the source */
+                    if (has_optional_chain)
+                        expr_text_puts(&text, "?.");
+                    else
+                        expr_text_puts(&text, ".");
+                    expr_text_init(&key);
+                    expr_text_range(s, &key, key_start, literal_end,
+                                    EXPR_RANGE_NAME);
+                    expr_text_append(&text, &key);
+                } else if (key.len >= 2 &&
                     (key.requote ||
                      (key_str[0] == '"' && key_str[key.len - 1] == '"'))) {
                     /* V8 prints a string key as a name */
@@ -29403,8 +31167,16 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
                 fd->private_opt_chain_end = fd->byte_code.size;
             fd->last_opcode_pos = -1;
         }
+        /* V8 prints an optional chain inside an expression as this */
+        expr_text_init(&text);
+        expr_text_puts(&text, "(intermediate value)");
+        at_start = false; /* V8 gives an optional chain no position */
+    } else if (text.len < 0) {
+        expr_text_init(&text);
+        expr_text_range(s, &text, expr_start, s->last_ptr, 0);
     }
     js_set_expr_text(s, &text, expr_start);
+    s->v8_at_start = at_start;
     return 0;
 }
 
@@ -29519,6 +31291,8 @@ static __exception int js_parse_unary(JSParseState *s, int parse_flags)
         op = s->token.val;
         if (next_token(s))
             return -1;
+        if (op == '!' && s->token.val == TOK_FUNCTION)
+            s->function_likely_called = true;
         if (js_parse_unary(s, PF_POW_FORBIDDEN))
             return -1;
         switch(op) {
@@ -29541,6 +31315,7 @@ static __exception int js_parse_unary(JSParseState *s, int parse_flags)
         default:
             abort();
         }
+        s->v8_at_start = true;
         parse_flags = 0;
         break;
     case TOK_DEC:
@@ -29558,6 +31333,7 @@ static __exception int js_parse_unary(JSParseState *s, int parse_flags)
             emit_op(s, OP_dec + op - TOK_DEC);
             put_lvalue(s, opcode, scope, name, label, PUT_LVALUE_KEEP_TOP,
                        false);
+            s->v8_at_start = false; /* V8 positions it at the operand */
         }
         break;
     case TOK_TYPEOF:
@@ -29574,12 +31350,14 @@ static __exception int js_parse_unary(JSParseState *s, int parse_flags)
                 fd->byte_code.buf[fd->last_opcode_pos] = OP_scope_get_var_undef;
             }
             emit_op(s, OP_typeof);
+            s->v8_at_start = true;
             parse_flags = 0;
         }
         break;
     case TOK_DELETE:
         if (js_parse_delete(s))
             return -1;
+        s->v8_at_start = true;
         parse_flags = 0;
         break;
     case TOK_AWAIT:
@@ -29593,6 +31371,7 @@ static __exception int js_parse_unary(JSParseState *s, int parse_flags)
             return -1;
         emit_op(s, OP_await);
         s->cur_func->has_await = true;
+        s->v8_at_start = true;
         parse_flags = 0;
         break;
     default:
@@ -29610,6 +31389,7 @@ static __exception int js_parse_unary(JSParseState *s, int parse_flags)
                        false);
             if (next_token(s))
                 return -1;
+            s->v8_at_start = false;
         }
         break;
     }
@@ -29627,6 +31407,7 @@ static __exception int js_parse_unary(JSParseState *s, int parse_flags)
             if (js_parse_unary(s, PF_POW_ALLOWED))
                 return -1;
             emit_op(s, OP_pow);
+            s->v8_at_start = false;
         }
     }
     return 0;
@@ -29660,6 +31441,7 @@ static __exception int js_parse_expr_binary(JSParseState *s, int level,
         emit_atom(s, atom);
         emit_u16(s, s->cur_func->scope_level);
         JS_FreeAtom(s->ctx, atom);
+        s->v8_at_start = false;
         return 0;
     } else {
         if (js_parse_expr_binary(s, level - 1, parse_flags))
@@ -29792,6 +31574,7 @@ static __exception int js_parse_expr_binary(JSParseState *s, int level,
         if (js_parse_expr_binary(s, level - 1, parse_flags))
             return -1;
         emit_op(s, opcode);
+        s->v8_at_start = false;
     }
     return 0;
 }
@@ -29834,6 +31617,7 @@ static __exception int js_parse_logical_and_or(JSParseState *s, int op,
         }
 
         emit_label(s, label1);
+        s->v8_at_start = false;
     }
     return 0;
 }
@@ -29861,6 +31645,7 @@ static __exception int js_parse_coalesce_expr(JSParseState *s, int parse_flags)
                 break;
         }
         emit_label(s, label1);
+        s->v8_at_start = false;
     }
     return 0;
 }
@@ -29890,6 +31675,7 @@ static __exception int js_parse_cond_expr(JSParseState *s, int parse_flags)
             return -1;
 
         emit_label(s, label2);
+        s->v8_at_start = true;
     }
     return 0;
 }
@@ -30041,8 +31827,9 @@ static __exception int js_parse_assign_expr2(JSParseState *s, int parse_flags)
             emit_return(s, true);
             emit_label(s, label_next);
         }
+        s->v8_at_start = true;
         return 0;
-    } else if (s->token.val == '(' &&
+    } else if (s->token.val == '(' && js_parens_may_be_arrow_params(s) &&
                js_parse_skip_parens_token(s, NULL, true) == TOK_ARROW) {
         return js_parse_function_decl(s, JS_PARSE_FUNC_ARROW,
                                       JS_FUNC_NORMAL, JS_ATOM_NULL,
@@ -30155,6 +31942,7 @@ static __exception int js_parse_assign_expr2(JSParseState *s, int parse_flags)
             emit_op(s, op - TOK_MUL_ASSIGN + OP_mul);
         }
         put_lvalue(s, opcode, scope, name, label, PUT_LVALUE_KEEP_TOP, false);
+        s->v8_at_start = false;
     } else if (op >= TOK_LAND_ASSIGN && op <= TOK_DOUBLE_QUESTION_MARK_ASSIGN) {
         int label, label1, depth_lvalue, label2;
 
@@ -30212,6 +32000,7 @@ static __exception int js_parse_assign_expr2(JSParseState *s, int parse_flags)
         }
 
         emit_label(s, label2);
+        s->v8_at_start = false;
     }
     return 0;
 }
@@ -30256,11 +32045,14 @@ static __exception int js_parse_expr2(JSParseState *s, int parse_flags)
         comma = true;
         if (next_token(s))
             return -1;
+        if (s->token.val == TOK_FUNCTION && s->prev_function_likely_called)
+            s->function_likely_called = true;
         emit_op(s, OP_drop);
     }
     if (comma) {
         expr_text_puts(&text, ")");
         js_set_expr_text(s, &text, start);
+        s->v8_at_start = false;
     }
     return 0;
 }
@@ -39863,6 +41655,29 @@ static bool js_invalid_strict_name(JSAtom name) {
     }
 }
 
+/* parse a source element and add to '*pcount' the statements V8's call
+   printer sees in it: none for an empty statement or a function
+   declaration, nor for a var statement without an initializer */
+static __exception no_inline
+int js_parse_counted_source_element(JSParseState *s, int *pcount)
+{
+    const uint8_t *start = s->token.ptr;
+    int kind;
+
+    if (s->token.val == ';' || s->token.val == TOK_FUNCTION ||
+        (token_is_pseudo_keyword(s, JS_ATOM_async) &&
+         peek_token(s, true) == TOK_FUNCTION))
+        kind = 0;
+    else
+        kind = s->token.val == TOK_VAR ? 2 : 1;
+    if (js_parse_source_element(s))
+        return -1;
+    if (kind == 2)
+        kind = memchr(start, '=', s->last_ptr - start) != NULL;
+    *pcount += kind;
+    return 0;
+}
+
 static int js_parse_function_check_names(JSParseState *s, JSFunctionDef *fd,
                                          JSAtom func_name)
 {
@@ -39956,9 +41771,23 @@ static __exception int js_parse_function_decl2(JSParseState *s,
     int func_idx, lexical_func_idx = -1;
     bool has_opt_arg;
     bool create_func_var = false;
+    int v8_body = 0, v8_literal = -1;
+    bool likely_called = s->function_likely_called;
+    /* js_print_source_range() meets only these in expressions, and prints
+       statements only for eager ones */
+    bool v8_record = func_type == JS_PARSE_FUNC_EXPR ||
+        func_type == JS_PARSE_FUNC_ARROW;
+    bool v8_count = likely_called || func_type == JS_PARSE_FUNC_ARROW;
 
     is_expr = (func_type != JS_PARSE_FUNC_STATEMENT &&
                func_type != JS_PARSE_FUNC_VAR);
+    s->function_likely_called = false;
+    s->prev_function_likely_called = false;
+    if (v8_record) {
+        v8_literal = js_v8_literal_open(s, ptr, likely_called);
+        if (v8_literal < 0)
+            return -1;
+    }
 
     if (func_type == JS_PARSE_FUNC_STATEMENT ||
         func_type == JS_PARSE_FUNC_VAR ||
@@ -40375,6 +42204,7 @@ static __exception int js_parse_function_decl2(JSParseState *s,
 
             if (js_parse_assign_expr(s))
                 goto fail;
+            v8_body = 1;
 
             if (func_kind != JS_FUNC_NORMAL)
                 emit_op(s, OP_return_async);
@@ -40410,8 +42240,12 @@ static __exception int js_parse_function_decl2(JSParseState *s,
         int has_using_be = 0;
 
         while (s->token.val != '}') {
-            if (js_parse_source_element(s))
+            if (unlikely(v8_count)) {
+                if (js_parse_counted_source_element(s, &v8_body))
+                    goto fail;
+            } else if (js_parse_source_element(s)) {
                 goto fail;
+            }
             /* Check if a 'using' was encountered in the body scope */
             if (!has_using_be && fd->scopes[fd->body_scope].has_using) {
                 has_using_be = 1;
@@ -40460,6 +42294,16 @@ static __exception int js_parse_function_decl2(JSParseState *s,
         }
     }
 done:
+    s->function_likely_called = false;
+    s->prev_function_likely_called = likely_called;
+    s->v8_at_start = true;
+    /* V8 prints a placeholder per statement of an eager function: it wraps
+       an async body in a try statement, starts a generator with a yield,
+       and initializes non-simple parameters in a block */
+    if (v8_record)
+        js_v8_literal_close(s, v8_literal, ptr, (func_kind & JS_FUNC_ASYNC) ? 1 :
+                            v8_body + (func_kind == JS_FUNC_GENERATOR) +
+                            !fd->has_simple_parameter_list);
     s->cur_func = fd->parent;
 
     /* Reparse identifiers after the function is terminated so that
@@ -40832,6 +42676,8 @@ static JSValue __JS_EvalInternal(JSContext *ctx, JSValueConst this_obj,
     fd->body_scope = fd->scope_level;
 
     err = js_parse_program(s);
+    js_free(ctx, s->v8_literals);
+    s->v8_literals = NULL;
     if (err) {
     fail:
         free_token(s, &s->token);
