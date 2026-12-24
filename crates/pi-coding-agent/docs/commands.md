@@ -35,7 +35,7 @@ pi-rust adds these commands:
 | `/retry` | Runs the last prompt of the current branch again. |
 | `/extensions` | Opens a browser for the installed extensions and the marketplace. |
 | `/widgets` | Shows all widgets in full, or changes how they collapse. |
-| `/fast` | Turns fast mode on or off. See [Fast mode](providers.md#fast-mode-pi-rust-extension). |
+| `/fast [on\|off\|status]` | Toggles fast mode, sets it, or checks it for the current provider and model. See [Fast mode](providers.md#fast-mode-pi-rust-extension). |
 
 pi-rust also adds the prompt history and the Markdown output of `/export`. The `/export` command itself is in upstream pi.
 

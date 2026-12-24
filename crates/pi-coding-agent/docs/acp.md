@@ -42,7 +42,7 @@ Each editor session runs a pi session in its project directory. pi saves it in `
 These features of the editor work:
 
 - The model and thinking selectors.
-- The **Fast mode** selector (pi-rust extension, choices **Fast off** and **Fast on**). It shows only for models that have a fast mode. See [Fast mode](providers.md#fast-mode-pi-rust-extension).
+- The **Fast mode** selector (`id: fast_mode`, [category `speed`](https://agentclientprotocol.com/protocol/v1/session-config-options#option-categories)). It appears only for supported models. `currentValue` is `standard` (**Fast off**) or `fast` (**Fast on**). See [Fast mode](providers.md#fast-mode-pi-rust-extension).
 - Tool call diffs and terminals. See [Bash calls](#bash-calls).
 - Context usage.
 - Slash commands:
@@ -60,7 +60,11 @@ The text and thought chunks of each assistant message share one `messageId`. The
 
 When the model, the thinking level, or fast mode changes inside the session, for example through `/fast` or an extension, pi sends `config_option_update` with the new options.
 
-Each model in `models.availableModels` and in the choices of the Model option has `_meta` with its own thinking levels:
+Each model in `models.availableModels` and in the choices of the Model option reports `_meta.supportsFastMode`. Clients can check support before switching models. The description of a supported model also lists `/fast`.
+
+If your client does not show the speed selector, use `/fast status`, `/fast on`, or `/fast off`. These commands work with both the generic ACP and native Pi providers in Paseo 0.21.6.
+
+The same `_meta` object describes each model's thinking levels:
 
 - `supportsReasoningEffort`.
 - `reasoningEfforts`: each level has `id` and `label`. The level that pi would use with that model also has `default`.

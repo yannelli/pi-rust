@@ -1,4 +1,4 @@
-//! ACP model, thinking, and permission selectors. Legacy modes represent permissions only.
+//! ACP model, thinking, speed, and permission selectors. Legacy modes represent permissions only.
 
 use super::schema::{
     ConfigOptionUpdate, CurrentModeUpdate, Error, Meta, SessionConfigOption, SessionConfigOptionCategory,
@@ -25,7 +25,7 @@ pub struct AdvertisedModel {
     pub model_id: String,
     pub name: String,
     pub description: Option<String>,
-    /// The model's own thinking levels, see [`reasoning_meta`].
+    /// Per-model capabilities, independent of the current selection.
     #[serde(rename = "_meta", skip_serializing_if = "Option::is_none")]
     pub meta: Option<Meta>,
 }
@@ -112,7 +112,7 @@ fn fast_mode_option(state: &Value) -> Option<SessionConfigOption> {
         SessionConfigSelectOption::new(FAST_MODE_FAST, "Fast on"),
     ];
     let option = SessionConfigOption::select(FAST_MODE_CONFIG_ID, "Fast mode", current, choices)
-        .category(SessionConfigOptionCategory::Other("_speed".into()))
+        .category(SessionConfigOptionCategory::Speed)
         .description("Run the model in its fast mode");
     Some(option)
 }
@@ -164,11 +164,16 @@ fn model_state(models: Option<&Value>, state: Option<&Value>) -> Option<ModelSta
                 .unwrap_or_else(|| provider_name(&provider));
             // ACP has no standard icon field; label existing fast variants without inventing support.
             let fast = id.split('-').any(|part| part == "fast");
+            let mut meta = reasoning_meta(model);
+            let available = model["fastModeAvailable"].as_bool();
+            if let Some(supported) = available {
+                meta.get_or_insert_with(Meta::new).insert("supportsFastMode".into(), json!(supported));
+            }
             Some(AdvertisedModel {
                 model_id: format!("{provider}/{id}"),
                 name: format!("{display_provider}: {name}{}", if fast { " ⚡" } else { "" }),
-                description: None,
-                meta: reasoning_meta(model),
+                description: (available == Some(true)).then(|| "Fast mode available (/fast)".into()),
+                meta,
             })
         })
         .collect();
@@ -210,7 +215,9 @@ fn build_config_options(
             .available_models
             .iter()
             .map(|model| {
-                SessionConfigSelectOption::new(model.model_id.clone(), model.name.clone()).meta(model.meta.clone())
+                SessionConfigSelectOption::new(model.model_id.clone(), model.name.clone())
+                    .description(model.description.clone())
+                    .meta(model.meta.clone())
             })
             .collect();
         let option = SessionConfigOption::select(MODEL_CONFIG_ID, "Model", models.current_model_id.clone(), choices)

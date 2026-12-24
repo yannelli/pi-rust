@@ -13,6 +13,7 @@ A `prompt` whose message is one of these commands runs in pi without a model cal
 | `/extensions [list]` | The configured packages and extensions with their enabled state, as `pi extensions list` shows them. `-l` and `--approve` work as in the CLI. |
 | `/extensions status` | The extensions this session loaded, their load errors, and the built-in extensions on or off. |
 | `/extensions enable <name-or-path>`, `/extensions disable <name-or-path>` | Saves the change as `pi extensions enable` and `disable` do, then reloads the session's extensions and reports the result. |
+| `/fast status` | Reports whether fast mode is on, off, or unavailable for the current provider and model. It does not change the setting. |
 | `/fast [on\|off]` | Sets fast mode or toggles it, and saves the choice as `fastMode`. The output says when the current model has no fast mode. |
 | `/reload` | Reloads extensions, skills, prompts, and context files. It refuses while a response or a compaction runs. |
 | `/session` | Session ID, file, message count, cost, and tokens. |
@@ -86,5 +87,5 @@ A `prompt` that arrives while an aborted run ends waits for the run to end and t
 
 ## Other additions
 
-- `set_fast_mode` and the `fastMode` and `fastModeAvailable` fields of `get_state`. See [Fast mode](providers.md#fast-mode-pi-rust-extension).
+- `get_available_models` reports `fastModeAvailable` for each provider and model. `get_state` reports the current model's `fastModeAvailable` and the session's `fastMode` preference. Both must be true for fast mode to be active. `set_fast_mode` changes the preference for this session. See [Fast mode](providers.md#fast-mode-pi-rust-extension).
 - The `run_limit` event. See [Run limits](cli.md#run-limits).

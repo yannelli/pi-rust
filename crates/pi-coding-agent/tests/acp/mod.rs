@@ -231,10 +231,21 @@ async fn speed_option_follows_the_models_fast_mode() {
     let mut client = start(&setup);
     let created = client.request("session/new", json!({"cwd": work, "mcpServers": []})).await;
     let id = created["result"]["sessionId"].clone();
-    let speed = config_option(&created["result"]["configOptions"], "fast_mode").expect("speed option");
+    let options = &created["result"]["configOptions"];
+    let choices = &config_option(options, "model").unwrap()["options"];
+    let models = &created["result"]["models"]["availableModels"];
+    for (id, supported) in [("local/tiny", true), ("local/plain", false)] {
+        let model = models.as_array().unwrap().iter().find(|model| model["modelId"] == id).unwrap();
+        let choice = choices.as_array().unwrap().iter().find(|choice| choice["value"] == id).unwrap();
+        assert_eq!(model["_meta"]["supportsFastMode"], supported);
+        assert_eq!(choice["_meta"], model["_meta"]);
+        assert_eq!(model["description"].is_string(), supported);
+        assert_eq!(choice["description"], model["description"]);
+    }
+    let speed = config_option(options, "fast_mode").expect("speed option");
     assert_eq!(
         *speed,
-        json!({"type": "select", "id": "fast_mode", "category": "_speed", "name": "Fast mode",
+        json!({"type": "select", "id": "fast_mode", "category": "speed", "name": "Fast mode",
             "description": "Run the model in its fast mode", "currentValue": "standard",
             "options": [{"value": "standard", "name": "Fast off"}, {"value": "fast", "name": "Fast on"}]})
     );

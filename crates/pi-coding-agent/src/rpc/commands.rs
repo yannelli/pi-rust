@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use pi_ai::ContentBlock;
 use pi_ai::models::supported_thinking_levels;
+use pi_ai::simple_options::supports_fast;
 use serde_json::{Value, json};
 
 use super::server::{Reply, RpcServer, run_eagerly};
@@ -157,6 +158,7 @@ impl RpcServer {
                     .map(|model| {
                         let mut value = json!(model);
                         value["thinkingLevels"] = json!(supported_thinking_levels(model));
+                        value["fastModeAvailable"] = json!(supports_fast(model));
                         value
                     })
                     .collect();

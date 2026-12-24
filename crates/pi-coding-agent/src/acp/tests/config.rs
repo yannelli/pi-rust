@@ -342,7 +342,7 @@ async fn advertises_the_headless_commands_with_hints_and_mcp_while_it_runs() {
         command["input"]["hint"].clone()
     };
     assert_eq!(hint("usage"), "[provider]");
-    assert_eq!(hint("fast"), "[on|off]");
+    assert_eq!(hint("fast"), "[on|off|status]");
     assert_eq!(hint("extensions"), "list | status | enable <name-or-path> | disable <name-or-path>");
     assert_eq!((hint("context"), hint("reload")), (Value::Null, Value::Null));
     assert_eq!(hint("mcp"), "[login|logout|reconnect] [server]");

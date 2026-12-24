@@ -59,16 +59,18 @@ Some models have a fast mode. The provider runs the model faster and charges mor
 
 The `anthropic`, `openai`, and `xai` rows also apply to other provider IDs that use the same API host, for example a second Claude account named `anthropic-2`. When a request already sets a service tier, pi keeps that tier.
 
+Use `/fast status` in the terminal, ACP, or RPC to check the current provider and model without changing the setting. The model picker marks supported models with **Fast available**. The terminal footer shows **⚡ FAST** only while fast mode is active.
+
 To turn fast mode on or off:
 
-- In the TUI, type `/fast` to toggle fast mode. Type `/fast on` or `/fast off` to set it. When fast mode is on and the model supports it, the footer shows `⚡ fast` next to the thinking level.
+- In the TUI, type `/fast` to toggle fast mode. Type `/fast on` or `/fast off` to set it.
 - To turn on fast mode for one run, start pi with `--fast`. pi does not save this choice.
 - In ACP mode, use the **Fast mode** option or `/fast`. The editor shows the option only for models that have a fast mode.
 - In RPC mode, send `{"type": "set_fast_mode", "enabled": true}`, or a `prompt` with `/fast`. `get_state` returns `fastMode` and `fastModeAvailable`.
 
-`/fast` in each mode and the ACP **Fast mode** option save the choice as `fastMode` in the global `settings.json`. New sessions read this setting. RPC `set_fast_mode` does not save it.
+`/fast`, `/fast on`, `/fast off`, and the ACP **Fast mode** option save the choice as `fastMode` in the global `settings.json`. New sessions read this setting. RPC `set_fast_mode` does not save it.
 
-Fast mode stays on when you select a model that has no fast mode. pi sends standard requests for that model.
+When you select a model without fast mode, pi sends standard requests and keeps your preference for the next supported model.
 
 To mark a model in `models.json`, set `compat.fastMode`. `true` gives the model a fast mode, and `false` removes it. pi sends the fast request only for the `anthropic-messages`, `openai-responses`, `openai-codex-responses`, and `cursor-agent` APIs.
 

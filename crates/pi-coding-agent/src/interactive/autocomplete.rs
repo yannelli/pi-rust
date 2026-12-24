@@ -19,7 +19,7 @@ pub const BUILTIN_SLASH_COMMANDS: &[(&str, &str, Option<&str>)] = &[
     ("model", "Select model (opens selector UI)", Some("<provider/model>")),
     ("tree", "Navigate session tree (switch branches)", None),
     ("thinking", "Set thinking level", Some("<level>")),
-    ("fast", "Toggle fast mode for models that support it", Some("[on|off]")),
+    ("fast", "Toggle fast mode or check it with /fast status", Some("[on|off|status]")),
     ("scoped-models", "Enable/disable models for Ctrl+P cycling", None),
     ("export", "Export session (HTML default, or specify path: .html/.jsonl/.md)", None),
     ("import", "Import a JSONL session, preserving its ID and working directory", None),
@@ -111,7 +111,7 @@ fn model_completions(weak: &Weak<InteractiveMode>, prefix: &str) -> Option<Vec<A
 }
 
 fn fast_completions(prefix: &str) -> Option<Vec<AutocompleteItem>> {
-    let filtered = fuzzy_filter(vec!["on", "off"], prefix, |value: &&str| value);
+    let filtered = fuzzy_filter(vec!["on", "off", "status"], prefix, |value: &&str| value);
     (!filtered.is_empty()).then(|| filtered.into_iter().map(|value| AutocompleteItem::new(value, value)).collect())
 }
 

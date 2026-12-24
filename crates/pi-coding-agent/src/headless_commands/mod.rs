@@ -38,7 +38,7 @@ pub const HEADLESS_COMMANDS: [HeadlessCommand; 5] = [
         "List extensions, show what this session loaded, or enable and disable one",
         Some("list | status | enable <name-or-path> | disable <name-or-path>"),
     ),
-    command("fast", "Toggle fast mode for models that support it", Some("[on|off]")),
+    command("fast", "Toggle fast mode or check it with /fast status", Some("[on|off|status]")),
     command("reload", "Reload extensions, skills, prompts, and context files", None),
 ];
 
@@ -85,7 +85,10 @@ pub async fn run_headless_command(session: &Arc<AgentSession>, name: &str, args:
         }
         "context" => HeadlessOutput::plain(fenced(&ContextReport::of_session(session).text(&|_, text| text.into()))),
         "extensions" => extensions::run(session, args).await,
-        "fast" => HeadlessOutput::plain(fast(session, args)),
+        "fast" => {
+            let choice = Some(args).filter(|args| !args.is_empty());
+            HeadlessOutput::plain(run_fast_command(session, choice).unwrap_or_else(|error| error))
+        }
         "reload" => reload(session).await,
         _ => return None,
     })
@@ -97,7 +100,7 @@ pub fn requested_fast_mode(choice: Option<&str>, current: bool) -> Result<bool, 
         None => Ok(!current),
         Some("on") => Ok(true),
         Some("off") => Ok(false),
-        Some(other) => Err(format!("Unknown fast mode \"{other}\". Use on or off.")),
+        Some(other) => Err(format!("Unknown fast mode \"{other}\". Use on, off, or status.")),
     }
 }
 
@@ -105,19 +108,26 @@ pub fn fast_mode_status(enabled: bool, available: bool) -> &'static str {
     match (enabled, available) {
         (false, _) => "Fast mode off",
         (true, true) => "Fast mode on",
-        (true, false) => "Fast mode on (the current model has no fast mode)",
+        (true, false) => "Fast mode unavailable on this model. Enabled for supported models.",
     }
 }
 
-fn fast(session: &AgentSession, args: &str) -> String {
-    let choice = Some(args).filter(|args| !args.is_empty());
-    match requested_fast_mode(choice, session.fast_mode()) {
-        Ok(enabled) => {
-            session.set_fast_mode(enabled, true);
-            fast_mode_status(enabled, session.fast_mode_available()).to_string()
-        }
-        Err(error) => error,
+pub(crate) fn run_fast_command(session: &AgentSession, choice: Option<&str>) -> Result<String, String> {
+    if choice.is_some_and(|arg| arg.eq_ignore_ascii_case("status")) {
+        let setting = if session.fast_mode() { "on" } else { "off" };
+        let Some(model) = session.model() else {
+            return Ok(format!("No model selected. Fast mode is {setting} for supported models."));
+        };
+        let id = format!("{}/{}", model.provider, model.id);
+        return Ok(if session.fast_mode_available() {
+            format!("Fast mode {setting} for {id}")
+        } else {
+            format!("Fast mode unavailable for {id}. Fast mode is {setting} for supported models.")
+        });
     }
+    let enabled = requested_fast_mode(choice, session.fast_mode())?;
+    session.set_fast_mode(enabled, true);
+    Ok(fast_mode_status(enabled, session.fast_mode_available()).into())
 }
 
 /// Reload the session's extensions, skills, prompts, and context files, as the TUI `/reload`

@@ -59,7 +59,10 @@ async fn fast_command_toggles_and_saves_fast_mode() {
     local(async {
         let ui = start(Options::default()).await;
         ui.submit("/fast").await;
-        ui.wait_for("Fast mode on (the current model has no fast mode)").await;
+        ui.wait_for("Fast mode unavailable on this model. Enabled for supported models.").await;
+        ui.submit("/fast status").await;
+        ui.send("\r").await;
+        ui.wait_for("Fast mode unavailable for local/tiny").await;
         assert!(ui.session().fast_mode() && ui.session().settings().fast_mode());
         ui.submit("/fast off").await;
         ui.send("\r").await;
