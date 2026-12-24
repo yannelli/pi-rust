@@ -8576,6 +8576,117 @@ static JSValue JS_MakeError2(JSContext *ctx, JSErrorEnum error_num,
                              strlen(message), false);
 }
 
+static void js_message_put(char *buf, size_t size, size_t *plen,
+                           const char *str, size_t n)
+{
+    size_t len = *plen;
+
+    if (len + 1 < size)
+        memcpy(buf + len, str, n < size - 1 - len ? n : size - 1 - len);
+    *plen = len + n;
+}
+
+/* vsnprintf() for the conversions of error messages, which is faster than
+   the C library's: %s, %.*s, %c, %d, %i, %u and %% with an optional l, ll
+   or z length. Returns -2 for any other conversion. */
+static int js_format_message(char *buf, size_t size, const char *fmt,
+                             va_list ap)
+{
+    const char *p = fmt, *q, *str;
+    char num[24];
+    size_t len = 0, n;
+    int lmod, prec;
+    uint64_t u;
+    bool neg;
+
+    for (;;) {
+        for (q = p; *q != '\0' && *q != '%'; q++)
+            continue;
+        js_message_put(buf, size, &len, p, q - p);
+        if (*q == '\0')
+            break;
+        q++;
+        prec = -1;
+        if (q[0] == '.' && q[1] == '*') {
+            prec = va_arg(ap, int);
+            q += 2;
+            if (*q != 's')
+                return -2;
+        }
+        lmod = 0;
+        if (*q == 'l') {
+            lmod = 'l';
+            if (*++q == 'l') {
+                lmod = 'L';
+                q++;
+            }
+        } else if (*q == 'z') {
+            lmod = 'z';
+            q++;
+        }
+        switch (*q) {
+        case '%':
+            if (lmod)
+                return -2;
+            js_message_put(buf, size, &len, "%", 1);
+            break;
+        case 's':
+            if (lmod)
+                return -2;
+            str = va_arg(ap, const char *);
+            if (!str)
+                str = "(null)";
+            n = prec >= 0 ? strnlen(str, prec) : strlen(str);
+            js_message_put(buf, size, &len, str, n);
+            break;
+        case 'c':
+            if (lmod)
+                return -2;
+            num[0] = (char)va_arg(ap, int);
+            js_message_put(buf, size, &len, num, 1);
+            break;
+        case 'd':
+        case 'i':
+        case 'u':
+            if (*q == 'u') {
+                neg = false;
+                switch (lmod) {
+                case 'l': u = va_arg(ap, unsigned long); break;
+                case 'L': u = va_arg(ap, unsigned long long); break;
+                case 'z': u = va_arg(ap, size_t); break;
+                default: u = va_arg(ap, unsigned int); break;
+                }
+            } else {
+                int64_t v;
+                switch (lmod) {
+                case 'l': v = va_arg(ap, long); break;
+                case 'L': v = va_arg(ap, long long); break;
+                case 'z': v = va_arg(ap, ptrdiff_t); break;
+                default: v = va_arg(ap, int); break;
+                }
+                neg = v < 0;
+                u = neg ? -(uint64_t)v : (uint64_t)v;
+            }
+            n = sizeof(num);
+            do {
+                num[--n] = '0' + u % 10;
+                u /= 10;
+            } while (u != 0);
+            if (neg)
+                num[--n] = '-';
+            js_message_put(buf, size, &len, num + n, sizeof(num) - n);
+            break;
+        default:
+            return -2;
+        }
+        p = q + 1;
+    }
+    if (len > INT_MAX)
+        return -1;
+    buf[len < size ? len : size - 1] = '\0';
+    return len;
+}
+
 static JSValue JS_PRINTF_FORMAT_ATTR(5, 0)
 js_make_error_fmt(JSContext *ctx, JSErrorEnum error_num, bool add_backtrace,
                   bool names, JS_PRINTF_FORMAT const char *fmt, va_list ap)
@@ -8586,8 +8697,13 @@ js_make_error_fmt(JSContext *ctx, JSErrorEnum error_num, bool add_backtrace,
     JSValue obj;
 
     va_copy(ap1, ap);
-    len = vsnprintf(buf, sizeof(buf), fmt, ap1);
+    len = js_format_message(buf, sizeof(buf), fmt, ap1);
     va_end(ap1);
+    if (len == -2) {
+        va_copy(ap1, ap);
+        len = vsnprintf(buf, sizeof(buf), fmt, ap1);
+        va_end(ap1);
+    }
     if (len < 0)
         return JS_MakeError2(ctx, error_num, add_backtrace, buf);
     if (len < (int)sizeof(buf))
