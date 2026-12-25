@@ -56,12 +56,12 @@ pub const UNSUPPORTED_APIS: &[&str] = &[
 /// Supported behavior that differs from Node.
 pub const DIFFERENCES: &[&str] = &[
     "errors: runtime, parser, and RegExp errors use V8's wording; a property name is cut after 64 \
-     bytes and a value after 128; some built-in argument checks keep QuickJS's short messages, such as \
-     \"not an object\", where V8 names the method; destructuring a pattern nested in another pattern, \
-     or a parameter with a default, can name the value differently; for-of, spread, and yield* can name \
-     a value that is not iterable differently, such as for (x of a && b), and such a message shows a \
-     BigInt's value; in strict code a call used as an assignment target, such as f() = 1, is an early \
-     SyntaxError where V8 throws a ReferenceError when the line runs",
+     bytes and a value after 128; an expression over 1 KB prints as (intermediate value), and a yield* \
+     in a statement over 1 KB names no value; some built-in argument checks keep QuickJS's short \
+     messages, such as \"not an object\", where V8 names the method; destructuring a pattern nested in \
+     another pattern, or a parameter with a default, can name the value differently; in strict code a \
+     call used as an assignment target, such as f() = 1, is an early SyntaxError where V8 throws a \
+     ReferenceError when the line runs",
     "RegExp: modifier groups such as (?i:a) and a capture group name repeated in different alternatives \
      are accepted (ES2025); Node 22 rejects both",
     "Intl.ListFormat: only English (en, en-US) list patterns and locale matching are supported",
