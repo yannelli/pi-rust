@@ -14,7 +14,7 @@ async fn run(body: &str) -> serde_json::Value {
 #[tokio::test]
 async fn builtin_functions_print_their_source() {
     let actual = run(r#"
-const path = require("path");
+const path = require("path").posix;
 const { EventEmitter } = require("events");
 const { inspect } = require("util");
 let frame;

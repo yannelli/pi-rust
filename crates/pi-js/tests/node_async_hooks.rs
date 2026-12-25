@@ -122,11 +122,15 @@ require("fs").writeFileSync(tsFile, "export async function f(s: any): Promise<st
 const ts = await als.run("ts", () => require(tsFile).f(als));
 // assert.rejects calls the validator after an await inside node:assert.
 const validated = [];
-const rejects = (tag, ms) => als.run(tag, () => require("assert").rejects(
-  new Promise((_, reject) => setTimeout(() => reject(new Error(tag)), ms)),
+const rejects = (tag, promise) => als.run(tag, () => require("assert").rejects(
+  promise,
   (error) => { validated.push(`${error.message} ${als.getStore()}`); return true; },
 ));
-await Promise.all([rejects("A", 5), rejects("B", 1)]);
+const a = Promise.withResolvers(), b = Promise.withResolvers();
+const checks = Promise.all([rejects("A", a.promise), rejects("B", b.promise)]);
+b.reject(new Error("B"));
+a.reject(new Error("A"));
+await checks;
 return { ts, validated, seen, stored, caught, emitted, intercepted, active, after: process.domain === undefined && domain.active === undefined };
 "#)
     .await;
