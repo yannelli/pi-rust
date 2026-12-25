@@ -7593,9 +7593,10 @@ static void compute_bytecode_size(JSFunctionBytecode *b, JSMemoryUsage_helper *h
     if (b->byte_code_buf) {
         hp->js_func_code_size += b->byte_code_len;
     }
-    memory_used_count++;
-    if (!b->source_static)
+    if (!b->source_static) {
+        memory_used_count++;
         js_func_size += b->source_len + 1;
+    }
     if (b->pc2line_len) {
         memory_used_count++;
         hp->js_func_pc2line_count += 1;
@@ -39718,7 +39719,12 @@ static __maybe_unused void dump_single_byte_code(JSContext *ctx,
 
 static __maybe_unused void print_func_name(JSFunctionBytecode *b)
 {
-    print_lines(b->source, 0, 1);
+    /* Shared function sources are slices, not NUL-terminated strings. */
+    if (b->source_len) {
+        const char *nl = memchr(b->source, '\n', b->source_len);
+        int len = nl ? (int)(nl - b->source) : b->source_len;
+        printf(";; %.*s\n", len, b->source);
+    }
 }
 
 static __maybe_unused void dump_pc2line(JSContext *ctx,
