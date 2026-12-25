@@ -319,6 +319,7 @@ impl UsageService {
     /// Usage of `provider`, from the cache when it is fresh and `refresh` is false, or while a
     /// failure holds it (see [`ProviderUsage::hold`]).
     pub async fn get(&self, provider: &str, refresh: bool) -> ProviderUsage {
+        let asked = Instant::now();
         let slot = {
             let mut slots = self.slots.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             slots.entry(provider.to_string()).or_default().clone()
@@ -327,7 +328,8 @@ impl UsageService {
         let ttl = if self.kind_of(provider).as_deref() == Some("google-antigravity") { ANTIGRAVITY_TTL } else { TTL };
         if let Some((at, usage)) = cached.as_ref() {
             let age = at.elapsed();
-            if age < usage.hold() || (!refresh && age < ttl) {
+            // A read that finished while this one waited for the slot is as fresh as a refresh.
+            if *at >= asked || age < usage.hold() || (!refresh && age < ttl) {
                 return usage.clone();
             }
         }
