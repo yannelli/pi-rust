@@ -48,14 +48,11 @@ mod worker;
 mod x509;
 mod zlib;
 
-use rquickjs::context::EvalOptions;
 use rquickjs::{Ctx, Function, Object, Persistent};
 
 use crate::runtime::state::state;
 
 pub(crate) use dns::prime_system_dns;
-
-const BOOTSTRAP: &str = include_str!("../js/bootstrap.js");
 
 /// Install natives, run the bootstrap, and keep its internal API object.
 pub(crate) fn install(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
@@ -85,10 +82,7 @@ pub(crate) fn install(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
     native.set("asyncContext", context::natives(ctx)?)?;
     core::install(ctx, &native)?;
     let config = core::config(ctx)?;
-    let mut options = EvalOptions::default();
-    options.strict = false;
-    options.filename = Some("node:internal/bootstrap".into());
-    let bootstrap: Function = ctx.eval_with_options(BOOTSTRAP, options)?;
+    let bootstrap = builtins::bootstrap(ctx)?;
     let internal: Object = bootstrap.call((native, config))?;
     *state().internal.borrow_mut() = Some(Persistent::save(ctx, internal));
     Ok(())

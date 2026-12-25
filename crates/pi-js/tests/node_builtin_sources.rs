@@ -20,6 +20,7 @@ const { inspect } = require("util");
 let frame;
 try { path.join(1); } catch (error) { frame = error.stack.split("\n").find((line) => line.includes("at join ")); }
 return {
+  bootstrap: queueMicrotask.toString(),
   join: path.join.toString(),
   once: EventEmitter.prototype.once.toString(),
   inspect: inspect.toString(),
@@ -28,6 +29,7 @@ return {
 "#)
     .await;
     for (key, file) in [
+        ("bootstrap", include_str!("../src/js/bootstrap.js")),
         ("join", include_str!("../src/js/path.js")),
         ("once", include_str!("../src/js/events.js")),
         ("inspect", include_str!("../src/js/inspect.js")),

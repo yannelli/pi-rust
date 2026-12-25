@@ -22,6 +22,12 @@ struct Builtin {
 const BUILTINS: &[Builtin] = include!(concat!(env!("OUT_DIR"), "/builtins_index.rs"));
 
 static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/builtins.bin"));
+static BOOTSTRAP: &[u8] = include_bytes!("../js/bootstrap.js");
+static BOOTSTRAP_BYTECODE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/bootstrap.bin"));
+
+pub(super) fn bootstrap<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Function<'js>> {
+    read_function(ctx, BOOTSTRAP, BOOTSTRAP_BYTECODE)
+}
 
 /// Every module name `require` accepts, for `module.builtinModules`.
 pub(crate) fn supported() -> impl Iterator<Item = &'static str> {
@@ -47,8 +53,14 @@ fn compile<'js>(ctx: Ctx<'js>, name: String) -> rquickjs::Result<Function<'js>> 
     };
     // The script is `(function (module, exports, require, native, internal) { "use strict"; <file>
     // })` with awaits instrumented for async context, compiled as sloppy script `node:<name>`.
-    let source = &BLOB[builtin.source.clone()];
-    let bytecode = &BLOB[builtin.bytecode.clone()];
+    read_function(&ctx, &BLOB[builtin.source.clone()], &BLOB[builtin.bytecode.clone()])
+}
+
+fn read_function<'js>(
+    ctx: &Ctx<'js>,
+    source: &'static [u8],
+    bytecode: &'static [u8],
+) -> rquickjs::Result<Function<'js>> {
     let raw = ctx.as_raw().as_ptr();
     // SAFETY: build/main.rs wrote `bytecode` from `source` with the QuickJS linked here, and both
     // are static, so the function sources that point into `source` outlive the functions.
@@ -71,7 +83,7 @@ fn compile<'js>(ctx: Ctx<'js>, name: String) -> rquickjs::Result<Function<'js>> 
         }
         Value::from_raw(ctx.clone(), function)
     };
-    Function::from_js(&ctx, function)
+    Function::from_js(ctx, function)
 }
 
 #[cfg(test)]
@@ -101,22 +113,19 @@ mod tests {
         let context = rquickjs::Context::full(&runtime).expect("context");
         context.with(|ctx| {
             let raw = ctx.as_raw().as_ptr();
-            for builtin in BUILTINS {
-                let source = &BLOB[builtin.source.clone()];
-                let bytecode = &BLOB[builtin.bytecode.clone()];
-                let name = if builtin.name.contains(':') {
-                    builtin.name.to_string()
-                } else {
-                    format!("node:{}", builtin.name)
-                };
-                let filename = CString::new(name).expect("file name");
+            let modules =
+                BUILTINS.iter().map(|entry| (entry.name, &BLOB[entry.source.clone()], &BLOB[entry.bytecode.clone()]));
+            let bootstrap = ("internal/bootstrap", BOOTSTRAP, BOOTSTRAP_BYTECODE);
+            for (name, source, bytecode) in modules.chain([bootstrap]) {
+                let path = if name.contains(':') { name.to_string() } else { format!("node:{name}") };
+                let filename = CString::new(path).expect("file name");
                 let text = CString::new(source).expect("source without NUL");
                 let flags = (qjs::JS_EVAL_TYPE_GLOBAL | qjs::JS_EVAL_FLAG_COMPILE_ONLY) as i32;
                 // SAFETY: `text` is NUL-terminated, `source` and `bytecode` are static, and both
                 // values are freed once.
                 unsafe {
                     let compiled = qjs::JS_Eval(raw, text.as_ptr(), source.len() as _, filename.as_ptr(), flags);
-                    assert!(!qjs::JS_IsException(compiled), "{} does not compile", builtin.name);
+                    assert!(!qjs::JS_IsException(compiled), "{name} does not compile");
                     let read = qjs::JS_ReadObjectWithSource(
                         raw,
                         bytecode.as_ptr(),
@@ -125,8 +134,8 @@ mod tests {
                         source.as_ptr().cast(),
                         source.len() as _,
                     );
-                    assert!(!qjs::JS_IsException(read), "{} bytecode does not read", builtin.name);
-                    assert!(written(raw, compiled) == written(raw, read), "{} bytecode differs", builtin.name);
+                    assert!(!qjs::JS_IsException(read), "{name} bytecode does not read");
+                    assert!(written(raw, compiled) == written(raw, read), "{name} bytecode differs");
                     qjs::JS_FreeValue(raw, compiled);
                     qjs::JS_FreeValue(raw, read);
                 }
