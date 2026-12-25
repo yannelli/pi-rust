@@ -8,6 +8,7 @@ use pi_js::{HostValue, JsError, JsRef};
 use pi_tui::{Component, ComponentRef};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 
 use super::runner::ExtensionRunner;
 
@@ -114,6 +115,9 @@ pub struct CustomRequest {
     /// Report pi as blocked on user input: an inline component while it is visible, an overlay
     /// until `done`.
     pub blocked: Option<(pi_tui::program_status::BlockedKind, String)>,
+    /// pi-rust `signal`: when cancelled, nothing mounts, or the shown component closes, and the
+    /// call resolves without a value.
+    pub cancel: CancellationToken,
 }
 
 /// A JavaScript component (`render`, optional `handleInput`, `invalidate`, `dispose`). Calls
