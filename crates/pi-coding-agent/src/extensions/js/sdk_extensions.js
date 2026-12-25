@@ -58,15 +58,16 @@ function publish(group) {
 
 function createGroup(id, loader) {
 	const group = { id, loaderId: loader._sdkId, loader, ids: new WeakMap(), nextId: 1 };
-	group.runtime = createRuntime((immediate) => {
-		if (!group.published) return;
-		if (immediate) {
-			if (group.scheduled) publish(group);
-		} else if (!group.scheduled) {
+	group.runtime = createRuntime(
+		() => {
+			if (!group.published || group.scheduled) return;
 			group.scheduled = true;
 			queueMicrotask(() => group.scheduled && publish(group));
-		}
-	});
+		},
+		() => {
+			if (group.published && group.scheduled) publish(group);
+		},
+	);
 	group.runtime.modelCall = (op, ...args) => call("resources.models", id, op, ...args);
 	group.runner = new Runner(group.runtime, sessionStream);
 	group.extensions = group.runner.extensions;

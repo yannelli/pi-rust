@@ -117,8 +117,11 @@ export function execCommand(command, args, cwd, options) {
 	});
 }
 
-/** Shared state of all extensions of one session. */
-export function createRuntime(onChange) {
+/**
+ * Shared state of all extensions of one session. `onChange(immediate)` records a registration change;
+ * `flushChanges()` sends changes still pending to Rust and nothing when there are none.
+ */
+export function createRuntime(onChange, flushChanges) {
 	const notBound = () => {
 		throw new Error("Extension runtime not initialized. Action methods cannot be called during extension loading.");
 	};
@@ -139,6 +142,7 @@ export function createRuntime(onChange) {
 		modelCall: call,
 		action: notBound,
 		markChanged: onChange,
+		flushChanges,
 		assertActive() {
 			if (runtime.staleMessage) throw new Error(runtime.staleMessage);
 		},
@@ -261,7 +265,8 @@ export function createRuntime(onChange) {
 			runtime.bound = true;
 			runtime.action = (op, ...args) => {
 				runtime.assertActive();
-				runtime.markChanged(true);
+				// Rust sees registrations made earlier in this tick; a read alone publishes nothing.
+				runtime.flushChanges();
 				return call(op, runtime.target, ...args);
 			};
 		},
@@ -510,7 +515,7 @@ export function createExtensionAPI(extension, runtime, cwd, eventBus) {
 		setModel(model) {
 			assertActive();
 			if (!runtime.bound) return Promise.reject(new Error("Extension runtime not initialized"));
-			runtime.markChanged(true);
+			runtime.flushChanges();
 			return callAsync("action.setModel", runtime.target, model).then((selected) => {
 				if (selected) sessionModel(runtime.target, model);
 				return selected;

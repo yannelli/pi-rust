@@ -29,6 +29,8 @@ mod pending_namespaces;
 mod provider;
 mod provider_hooks;
 pub mod registry;
+#[cfg(test)]
+mod registry_flush_tests;
 mod replace;
 pub mod rpc;
 pub mod runner;
