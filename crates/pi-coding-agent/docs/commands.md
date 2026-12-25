@@ -82,7 +82,7 @@ The count of tokens in use is the usage that the last response reported, plus es
 - `xai` (SuperGrok, which includes Grok Build)
 - `google-antigravity`
 
-For each window, it shows a bar, the used percentage, and the time to the reset. `/usage <provider>` shows one provider. Each `/usage` fetches the limits again, except while a rate-limited request waits for its `retry-after` time. A provider whose request fails shows the error.
+For each window, it shows a bar, the used percentage, and the time to the reset. `/usage <provider>` shows one provider. Each `/usage` fetches the limits again, except while a failed request waits for its `retry-after` time (5 minutes for an HTTP 429 without one) and the login is the same. A provider whose request fails shows the error.
 
 The status line extension (`marketplace:statusline`) shows the limits of the current provider with its `usage` and `usageReset` segments. [Subscription usage limits](../../../docs/providers/usage.md) lists the endpoints.
 

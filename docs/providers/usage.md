@@ -66,7 +66,7 @@ oh-my-pi reads Cursor usage from `https://cursor.com/api/usage-summary` with a s
 - `plan` is the Codex `plan_type` (or `tier`) and the Anthropic `plan_type`.
 - An extension provider that logs in with `oauth: { builtin: "anthropic" | "openai-codex" | "cursor" | "xai" }` reads its usage with that provider's endpoint and its own login. For example, `usage.get { provider: "anthropic-2" }` sends the token of `anthropic-2`. pi caches the result under the id of the extension provider, and unregistering the provider removes it. A `google-antigravity` slot has no usage: its fetcher starts the one ACP session of pi, which cannot use a second login.
 - pi keeps each result for 60 seconds. For `google-antigravity` it keeps a result for 5 minutes, because each fetch starts the ACP server. `/usage` and `pi usage` fetch again. `usage.get` fetches again with `refresh: true`. Reads of one provider at the same time share one request.
-- A failed request with `retry-after` answers every read until that time, at most one hour. An HTTP 429 without `retry-after` answers for 5 minutes. In that time `/usage` and `refresh: true` do not fetch again, because usage endpoints such as Anthropic's limit each account and every early request extends the limit.
+- A failed request with `retry-after` answers every read until that time, at most one hour. An HTTP 429 without `retry-after` answers for 5 minutes. In that time `/usage` and `refresh: true` do not fetch again, because usage endpoints such as Anthropic's limit each account and every early request extends the limit. A new login of the provider, for example after `/login`, ends the wait.
 - These cases give an entry with `error` and no windows:
   - a provider without a login
   - a rejected token (HTTP 401 or 403)

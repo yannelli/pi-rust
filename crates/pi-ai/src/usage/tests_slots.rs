@@ -167,6 +167,24 @@ async fn a_rate_limit_holds_until_its_retry_after_even_on_refresh() {
     assert_eq!(server.requests().len(), 4);
 }
 
+#[tokio::test]
+async fn a_new_login_ends_the_hold_of_the_old_one() {
+    let ok = json!({"five_hour": {"utilization": 10, "resets_at": null}});
+    let replies = vec![Reply::json(429, &json!({})).header("retry-after", "600"), Reply::json(200, &ok)];
+    let server = MockHttp::start(replies).await;
+    let usage = service(&server.base_url, vec![("anthropic", oauth("tok", json!({})))]);
+    assert_eq!(usage.get("anthropic", true).await.error_kind, Some(UsageErrorKind::RateLimited));
+    assert_eq!(usage.get("anthropic", true).await.error_kind, Some(UsageErrorKind::RateLimited));
+    assert_eq!(server.requests().len(), 1);
+    let other =
+        OAuthCredential { refresh: "r2".into(), access: "tok2".into(), expires: i64::MAX / 2, extra: Map::new() };
+    let stored = Credential::OAuth(other);
+    let store = usage.resolver.store();
+    store.update("anthropic", Box::new(move |_| Box::pin(async move { Ok(Some(stored)) }))).await.unwrap();
+    assert_eq!(usage.get("anthropic", true).await.windows[0].used_percent, 10.0);
+    assert_eq!(server.request(1).headers["authorization"], "Bearer tok2");
+}
+
 #[test]
 fn holds_follow_retry_after_with_a_default_and_a_ceiling() {
     let failure = |kind, retry_after_ms| ProviderUsage {

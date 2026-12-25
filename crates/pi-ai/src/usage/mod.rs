@@ -243,7 +243,8 @@ impl Default for UsageEndpoints {
     }
 }
 
-type Slot = Arc<tokio::sync::Mutex<Option<(Instant, ProviderUsage)>>>;
+/// A cached result, when it was read, and the [`UsageService::login_key`] of that read.
+type Slot = Arc<tokio::sync::Mutex<Option<(Instant, ProviderUsage, Option<u64>)>>>;
 
 /// Fetches and caches usage with the credentials of an [`AuthResolver`].
 pub struct UsageService {
@@ -326,16 +327,31 @@ impl UsageService {
         };
         let mut cached = slot.lock().await;
         let ttl = if self.kind_of(provider).as_deref() == Some("google-antigravity") { ANTIGRAVITY_TTL } else { TTL };
-        if let Some((at, usage)) = cached.as_ref() {
+        if let Some((at, usage, login)) = cached.as_ref() {
             let age = at.elapsed();
             // A read that finished while this one waited for the slot is as fresh as a refresh.
-            if *at >= asked || age < usage.hold() || (!refresh && age < ttl) {
+            if *at >= asked || (!refresh && age < ttl) {
+                return usage.clone();
+            }
+            // A new login, such as after `/login`, has a limit of its own.
+            if age < usage.hold() && self.login_key(provider).await == *login {
                 return usage.clone();
             }
         }
         let usage = self.fetch(provider).await;
-        *cached = Some((Instant::now(), usage.clone()));
+        let login = self.login_key(provider).await;
+        *cached = Some((Instant::now(), usage.clone(), login));
         usage
+    }
+
+    /// Tells one stored login of `provider` from another without keeping its secret.
+    async fn login_key(&self, provider: &str) -> Option<u64> {
+        let Ok(Some(Credential::OAuth(credential))) = self.resolver.store().read(provider).await else {
+            return None;
+        };
+        let mut hasher = std::hash::DefaultHasher::new();
+        std::hash::Hash::hash(&credential.refresh, &mut hasher);
+        Some(std::hash::Hasher::finish(&hasher))
     }
 
     async fn fetch(&self, provider: &str) -> ProviderUsage {
