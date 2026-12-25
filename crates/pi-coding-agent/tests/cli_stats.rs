@@ -17,7 +17,7 @@ fn names(rows: &Value) -> Vec<&str> {
     rows.as_array().unwrap().iter().map(|row| row["name"].as_str().unwrap()).collect()
 }
 
-/// Three sessions here (2, 10, and 20 days old) and one in another project.
+/// Three sessions here (2, 10, and 20 days old) and one in another project (an hour old).
 fn fixture() -> Root {
     let root = Root::new();
     let (work, other) = (root.work(), root.other());
@@ -31,7 +31,7 @@ fn fixture() -> Root {
     let mut old = Spec::new("33330000-0000-7000-8000-000000000003", &work, noon_days_ago(20));
     old.turns = vec![turn("openai", "gpt-y", 400, 40, 0.40)];
     root.write(&old);
-    let mut elsewhere = Spec::new("44440000-0000-7000-8000-000000000004", &other, noon_days_ago(1));
+    let mut elsewhere = Spec::new("44440000-0000-7000-8000-000000000004", &other, now() - HOUR);
     elsewhere.turns = vec![turn("anthropic", "claude-x", 1000, 100, 1.0)];
     root.write(&elsewhere);
     root
@@ -88,7 +88,8 @@ fn since_and_all_change_what_is_counted() {
     assert_cost(&everywhere, 2.0);
     assert_eq!(names(&everywhere["byModel"]), ["anthropic/claude-x", "openai/gpt-y"]);
     assert_eq!(everywhere["byModel"][0]["sessions"], json!(3));
-    let recent_everywhere = json(&ok(root.pi(&["stats", "--all", "--since", "36h", "--json"])));
+    // The 2-day-old session is 36 to 60 hours old, depending on the time of day.
+    let recent_everywhere = json(&ok(root.pi(&["stats", "--all", "--since", "24h", "--json"])));
     assert_eq!(recent_everywhere["sessions"], json!(1));
     assert_cost(&recent_everywhere, 1.0);
 
