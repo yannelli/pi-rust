@@ -23542,6 +23542,8 @@ typedef struct JSV8FuncState {
     DynBuf ystar; /* JSV8YieldStar of the current expression */
     DynBuf ystar_open; /* JSV8YieldStarOpen until the function end */
     DynBuf ystar_text; /* their names */
+    DynBuf ystar_groups; /* JSV8YieldStarGroup of ystar_open */
+    int ystar_tail; /* the diff of the next entry of ystar_open */
     DynBuf calls; /* JSV8RootCallSite, until the next statement */
 } JSV8FuncState;
 
@@ -25758,6 +25760,7 @@ static no_inline JSV8FuncState *js_v8_state(JSParseState *s)
     js_dbuf_init(s->ctx, &v8->ystar);
     js_dbuf_init(s->ctx, &v8->ystar_open);
     js_dbuf_init(s->ctx, &v8->ystar_text);
+    js_dbuf_init(s->ctx, &v8->ystar_groups);
     js_dbuf_init(s->ctx, &v8->calls);
     fd->v8 = v8;
     return v8;
@@ -25772,6 +25775,7 @@ static void js_v8_state_free(JSContext *ctx, JSFunctionDef *fd)
     dbuf_free(&v8->ystar);
     dbuf_free(&v8->ystar_open);
     dbuf_free(&v8->ystar_text);
+    dbuf_free(&v8->ystar_groups);
     dbuf_free(&v8->calls);
     js_free(ctx, v8);
     fd->v8 = NULL;
@@ -31764,9 +31768,71 @@ typedef struct JSV8YieldStarOpen {
     bool call; /* the slot is a call V8 finds as the yield* */
     bool is_new; /* the call is a new expression */
     int count; /* the placeholders V8 prints after the name */
-    int depth; /* the statement visitor whose children V8 prints */
+    /* added to the count of this entry and the later ones, see
+       JSV8YieldStarGroup */
+    int diff;
     uint32_t text, text_len; /* the name in v8->ystar_text */
 } JSV8YieldStarOpen;
+
+/* The entries of v8->ystar_open from 'start' found in the children of the
+   statement visitor at 'depth'. Leaving a statement moves the entries
+   below it to its parent's depth, so the depths never decrease along the
+   array and only the last group can be at fd->v8_depth. Its children are
+   counted in 'pending', which moves to the diffs when an entry is added
+   or the groups merge, so a child costs O(1) rather than O(entries). */
+typedef struct JSV8YieldStarGroup {
+    int depth;
+    int pending;
+    size_t start;
+} JSV8YieldStarGroup;
+
+static JSV8YieldStarGroup *js_v8_last_group(JSV8FuncState *v8)
+{
+    if (!v8->ystar_groups.size)
+        return NULL;
+    return (JSV8YieldStarGroup *)(v8->ystar_groups.buf +
+                                  v8->ystar_groups.size) - 1;
+}
+
+/* add the pending count of the last group to its entries so far */
+static void js_v8_flush_group(JSV8FuncState *v8)
+{
+    JSV8YieldStarGroup *g = js_v8_last_group(v8);
+    JSV8YieldStarOpen *o = (JSV8YieldStarOpen *)v8->ystar_open.buf;
+
+    if (g && g->pending) {
+        o[g->start].diff += g->pending;
+        v8->ystar_tail -= g->pending;
+        g->pending = 0;
+    }
+}
+
+static int js_v8_put_open(JSParseState *s, JSFunctionDef *fd,
+                          JSV8YieldStarOpen *o)
+{
+    JSV8FuncState *v8 = fd->v8;
+    JSV8YieldStarGroup *g, group;
+
+    js_v8_flush_group(v8);
+    g = js_v8_last_group(v8);
+    if (!g || g->depth < fd->v8_depth) {
+        group.depth = fd->v8_depth;
+        group.pending = 0;
+        group.start = v8->ystar_open.size / sizeof(*o);
+        if (dbuf_put(&v8->ystar_groups, (const uint8_t *)&group,
+                     sizeof(group)))
+            goto fail;
+    }
+    o->diff = v8->ystar_tail;
+    if (dbuf_put(&v8->ystar_open, (const uint8_t *)o, sizeof(*o)))
+        goto fail;
+    v8->ystar_tail = 0;
+    fd->v8_ystar_open_count++;
+    return 0;
+ fail:
+    JS_ThrowOutOfMemory(s->ctx);
+    return -1;
+}
 
 /* name the call site at 'pos' with 'len' bytes of printed text */
 static int js_set_call_site_text(JSParseState *s, JSFunctionDef *fd, int pos,
@@ -31880,7 +31946,6 @@ static no_inline int js_v8_name_yield_stars(JSParseState *s,
             break;
         }
         o.count = 0;
-        o.depth = fd->v8_depth;
         o.text = v8->ystar_text.size;
         o.text_len = text.size;
         if (dbuf_put(&v8->ystar_text, text.buf, text.size)) {
@@ -31892,25 +31957,17 @@ static no_inline int js_v8_name_yield_stars(JSParseState *s,
             o.slot = e[i].slot;
             o.call = false;
             o.is_new = false;
-            if (dbuf_put(&v8->ystar_open, (const uint8_t *)&o,
-                         sizeof(o))) {
-                ret = -1;
-                JS_ThrowOutOfMemory(s->ctx);
+            ret = js_v8_put_open(s, fd, &o);
+            if (ret)
                 break;
-            }
-            fd->v8_ystar_open_count++;
         }
         if (call_slot >= 0) {
             o.slot = call_slot;
             o.call = true;
             o.is_new = call.is_new;
-            if (dbuf_put(&v8->ystar_open, (const uint8_t *)&o,
-                         sizeof(o))) {
-                ret = -1;
-                JS_ThrowOutOfMemory(s->ctx);
+            ret = js_v8_put_open(s, fd, &o);
+            if (ret)
                 break;
-            }
-            fd->v8_ystar_open_count++;
         }
     }
     v8->ystar.size = 0;
@@ -31928,13 +31985,10 @@ static int js_v8_top_end(JSParseState *s, const JSV8Top *top)
 
 static no_inline void js_v8_count_child(JSFunctionDef *fd)
 {
-    JSV8YieldStarOpen *o = (JSV8YieldStarOpen *)fd->v8->ystar_open.buf;
-    size_t i, n = fd->v8->ystar_open.size / sizeof(*o);
+    JSV8YieldStarGroup *g = js_v8_last_group(fd->v8);
 
-    for (i = 0; i < n; i++) {
-        if (o[i].depth == fd->v8_depth)
-            o[i].count++;
-    }
+    if (g && g->depth == fd->v8_depth)
+        g->pending++;
 }
 
 /* V8's CallPrinter visits a child of a statement: after a yield* it found
@@ -32002,13 +32056,26 @@ static inline void js_v8_enter(JSParseState *s)
 
 static no_inline void js_v8_lower_depth(JSFunctionDef *fd)
 {
-    JSV8YieldStarOpen *o = (JSV8YieldStarOpen *)fd->v8->ystar_open.buf;
-    size_t i, n = fd->v8->ystar_open.size / sizeof(*o);
+    JSV8FuncState *v8 = fd->v8;
+    JSV8YieldStarGroup *g = js_v8_last_group(v8);
+    size_t start;
 
-    for (i = 0; i < n; i++) {
-        if (o[i].depth > fd->v8_depth)
-            o[i].depth = fd->v8_depth;
-    }
+    if (!g || g->depth <= fd->v8_depth)
+        return;
+    js_v8_flush_group(v8);
+    do {
+        start = g->start;
+        v8->ystar_groups.size -= sizeof(*g);
+        g = js_v8_last_group(v8);
+    } while (g && g->depth > fd->v8_depth);
+    if (g && g->depth == fd->v8_depth)
+        return;
+    /* in the space of a removed group */
+    g = (JSV8YieldStarGroup *)(v8->ystar_groups.buf + v8->ystar_groups.size);
+    v8->ystar_groups.size += sizeof(*g);
+    g->depth = fd->v8_depth;
+    g->pending = 0;
+    g->start = start;
 }
 
 /* the statement ended: V8 prints the later children of its parent */
@@ -32034,8 +32101,11 @@ static int js_v8_close_yield_stars(JSParseState *s, JSFunctionDef *fd)
     /* V8 wraps an async generator's body in a try block, with a return
        after the body, a catch block and a finally block */
     int tail = is_async ? 3 : 0;
+    int counted = 0;
 
+    js_v8_flush_group(fd->v8);
     for (i = 0; i < n; i++) {
+        counted += o[i].diff;
         if (dbuf_error(&fd->byte_code) || names->size >= CALL_SITE_TEXT_MAX)
             break;
         /* the prefix can't be cut: a long name leaves the site as it was */
@@ -32047,7 +32117,7 @@ static int js_v8_close_yield_stars(JSParseState *s, JSFunctionDef *fd)
            JS_ThrowTypeErrorNotAConstructor() for a new expression */
         snprintf(num, sizeof(num), "%s\x02%d:",
                  !o[i].call || o[i].is_new ? "" : is_async ? "\x05" : "\x03",
-                 o[i].count + tail);
+                 o[i].count + counted + tail);
         dbuf_putstr(names, num);
         dbuf_put(names, fd->v8->ystar_text.buf + o[i].text, o[i].text_len);
         dbuf_putc(names, '\0');
@@ -32060,6 +32130,8 @@ static int js_v8_close_yield_stars(JSParseState *s, JSFunctionDef *fd)
     }
     fd->v8->ystar_open.size = 0;
     fd->v8->ystar_text.size = 0;
+    fd->v8->ystar_groups.size = 0;
+    fd->v8->ystar_tail = 0;
     fd->v8_ystar_open_count = 0;
     return 0;
 }
