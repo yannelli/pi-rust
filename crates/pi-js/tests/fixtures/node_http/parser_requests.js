@@ -86,7 +86,10 @@ function listen(options, withListener) {
   if (withListener) {
     server.on("clientError", (error, socket) => {
       const raw = error.rawPacket;
-      log.push(["clientError", Object.keys(error), error.message, error.code, error.reason, error.bytesParsed, Buffer.isBuffer(raw) ? raw.toString("latin1").slice(0, 80) : raw, raw?.length]);
+      // A request longer than a TCP segment can reach the parser in several reads, and bytesParsed
+      // and rawPacket cover the last one; what the parser left unread is the same however it splits.
+      const unread = Buffer.isBuffer(raw) ? [raw.length - error.bytesParsed, raw.toString("latin1").slice(error.bytesParsed).slice(0, 80)] : [error.bytesParsed, raw];
+      log.push(["clientError", Object.keys(error), error.message, error.code, error.reason, ...unread]);
       socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
     });
   }
