@@ -8687,9 +8687,10 @@ static int js_format_message(char *buf, size_t size, const char *fmt,
         }
         p = q + 1;
     }
+    /* terminated even on -1: the caller still uses buf */
+    buf[len < size ? len : size - 1] = '\0';
     if (len > INT_MAX)
         return -1;
-    buf[len < size ? len : size - 1] = '\0';
     return len;
 }
 
