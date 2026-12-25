@@ -1,6 +1,6 @@
 # Native extension protocol
 
-Created 2026-10-29. Last updated 2026-12-24.
+Created 2026-10-29. Last updated 2026-12-25.
 
 A native extension is a program that pi starts as a child process. pi and the child exchange JSON-RPC 2.0 messages. The built-in bridge (`crates/pi-coding-agent/src/extensions/js/native*.js`) runs in the extension runtime and maps each message onto the `pi` and `ctx` objects of the JavaScript extension API. The Rust SDK is `crates/pi-ext-sdk` in `yannelli/pi-rust-extensions`.
 
@@ -245,6 +245,7 @@ In the TUI, `footer.sessionStats` contains the same data as `getSessionStats()` 
 | `contextTokens`, `contextWindow`, `contextPercent` | Current context size, capacity, and percentage. Unknown values are `null`. |
 | `fastModeAvailable`, `fastMode` | Whether the current model supports Fast Mode and whether it is active. Both are false on unsupported models, even if the saved preference is on. |
 | `routedModel` | The latest route of a virtual model as `{ id, thinkingLevel }`, or `null`. The level can be `null`. |
+| `authProvider` | The login of pi's latest request for the provider of the current model, or of the routed model: the account a `before_provider_auth` handler named, such as `anthropic-2`, else that provider. `null` before the first request for that provider. Read `usage.get` for this id to show the limits of the account in use. |
 | `subscription`, `autoCompact` | Whether the provider uses a subscription and whether automatic compaction is on. |
 | `cacheHitRate` | Percentage of prompt tokens read from cache for the latest assistant response, or `null`. |
 

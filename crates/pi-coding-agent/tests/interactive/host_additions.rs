@@ -1,5 +1,5 @@
 //! pi-rust host additions for extensions: `ctx.ui.writeTerminal`, and the footer data
-//! `onBranchChange`, `getSessionStats`, and `getRunState`.
+//! `onBranchChange`, `getSessionStats` with the request login, and `getRunState`.
 
 use pi_ai::providers::faux::FauxResponse;
 
@@ -30,6 +30,7 @@ export default function (pi) {
 							`FOOTER branch=${data.getGitBranch()} changes=${changes} state=${data.getRunState()}`,
 							`STATS in=${stats?.input} out=${stats?.output} window=${stats?.contextWindow}`,
 							`FAST active=${stats?.fastMode} available=${stats?.fastModeAvailable}`,
+							`LOGIN ${stats?.authProvider}`,
 						];
 					},
 					invalidate: () => {},
@@ -88,6 +89,7 @@ async fn footer_data_reports_stats_run_state_and_branch_changes() {
         ui.submit("/stats-footer").await;
         ui.wait_for("FOOTER branch=main changes=0 state=idle").await;
         ui.wait_for("window=128000").await;
+        ui.wait_for("LOGIN null").await;
 
         ui.submit("hi").await;
         ui.wait_for("hello from faux").await;
@@ -96,6 +98,8 @@ async fn footer_data_reports_stats_run_state_and_branch_changes() {
             screen.contains("STATS in=") && !screen.contains("STATS in=0 ") && screen.contains("state=done")
         })
         .await;
+        let provider = ui.session().model().unwrap().provider;
+        ui.wait_for(&format!("LOGIN {provider}")).await;
 
         std::fs::write(ui.cwd().join(".git/HEAD"), "ref: refs/heads/a-much-longer-branch\n").unwrap();
         ui.wait_for("FOOTER branch=a-much-longer-branch changes=1").await;

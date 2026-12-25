@@ -118,6 +118,7 @@ impl InteractiveMode {
             "fastMode": snapshot.fast,
             "fastModeAvailable": snapshot.fast_available,
             "routedModel": snapshot.routed.as_ref().map(|(id, level)| json!({"id": id, "thinkingLevel": level})),
+            "authProvider": snapshot.auth_provider,
         });
         let state = self.program_status.borrow().status(None).state;
         mirror.set_run_footer(stats, run_state_name(state));

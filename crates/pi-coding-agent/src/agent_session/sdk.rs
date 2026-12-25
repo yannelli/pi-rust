@@ -218,8 +218,14 @@ pub async fn create_agent_session(options: CreateAgentSessionOptions) -> anyhow:
     });
     agent.set_queue_modes(settings.steering_mode(), settings.follow_up_mode());
     let request_hooks = super::RequestHooksSlot::default();
-    let stream_fn =
-        auth_stream_fn(services.model_runtime.clone(), settings.clone(), options.stream_fn, request_hooks.clone());
+    let request_logins = super::auth::RequestLogins::default();
+    let stream_fn = auth_stream_fn(
+        services.model_runtime.clone(),
+        settings.clone(),
+        options.stream_fn,
+        request_hooks.clone(),
+        request_logins.clone(),
+    );
     let resources = services.resources().resources().clone();
     let base_prompt = prompt_options(&services.cwd, &resources);
     let mut mcp_options = options.mcp;
@@ -257,6 +263,7 @@ pub async fn create_agent_session(options: CreateAgentSessionOptions) -> anyhow:
             extensions: Default::default(),
             run_limits: super::run_limits::RunLimitState::new(options.run_limits),
             request_hooks,
+            request_logins,
             file_checkpoints: Default::default(),
             context_usage_cache: Default::default(),
             weak: weak.clone(),

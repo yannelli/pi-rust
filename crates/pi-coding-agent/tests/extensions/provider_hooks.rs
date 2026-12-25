@@ -103,12 +103,17 @@ async fn before_provider_auth_sends_a_request_with_another_login_of_the_provider
         .map(|model| format!("{}/{}", model.provider, model.id))
         .collect();
     assert_eq!(listed, vec!["mock/m1"], "an account adds no models");
+    assert_eq!(h.session.request_login("mock"), None, "no request yet");
 
     h.session.prompt("hi", Vec::new()).await.unwrap();
+    assert_eq!(h.session.request_login("mock").as_deref(), Some("mock"));
     h.session.prompt("/account mock-2", Vec::new()).await.unwrap();
     h.session.prompt("again", Vec::new()).await.unwrap();
+    assert_eq!(h.session.request_login("mock").as_deref(), Some("mock-2"));
     h.session.prompt("/account elsewhere", Vec::new()).await.unwrap();
     h.session.prompt("refused", Vec::new()).await.unwrap();
+    assert_eq!(h.session.request_login("mock").as_deref(), Some("mock-2"), "a refused login is not recorded");
+    assert_eq!(h.session.request_login("mock-2"), None);
 
     let requests = server.requests();
     let keys: Vec<Option<&str>> = requests.iter().map(|request| request.header("authorization")).collect();

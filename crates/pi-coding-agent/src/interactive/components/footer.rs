@@ -63,6 +63,8 @@ pub struct FooterSnapshot {
     pub fast: bool,
     pub fast_available: bool,
     pub routed: Option<(String, Option<ThinkingLevel>)>,
+    /// The login of the latest request for the provider of the limits model, such as `anthropic-2`.
+    pub auth_provider: Option<String>,
     pub subscription: bool,
 }
 
@@ -218,6 +220,7 @@ impl FooterComponent {
         let limits = session.limits_model().or_else(|| model.clone());
         let context_window =
             context.as_ref().map(|usage| usage.context_window).or(limits.as_ref().map(|m| m.context_window));
+        let auth_provider = limits.as_ref().and_then(|limits| session.request_login(&limits.provider));
         let mut data = self.data.borrow_mut();
         let subscription = model
             .as_ref()
@@ -241,6 +244,7 @@ impl FooterComponent {
             fast: session.fast_mode() && fast_available,
             fast_available,
             routed: routed_model(&session),
+            auth_provider,
             subscription,
         }
     }
