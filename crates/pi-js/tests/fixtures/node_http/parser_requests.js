@@ -68,6 +68,7 @@ const cases = {
 };
 
 let log = [];
+let overflow = false;
 function handler(req, res) {
   log.push(["request", req.method, req.url, req.httpVersion, req.rawHeaders, req.upgrade]);
   let body = "";
@@ -86,7 +87,10 @@ function listen(options, withListener) {
   if (withListener) {
     server.on("clientError", (error, socket) => {
       const raw = error.rawPacket;
-      log.push(["clientError", Object.keys(error), error.message, error.code, error.reason, error.bytesParsed, Buffer.isBuffer(raw) ? raw.toString("latin1").slice(0, 80) : raw, raw?.length]);
+      const entry = ["clientError", Object.keys(error), error.message, error.code, error.reason];
+      // Past 16 KiB the request can arrive in several reads; bytesParsed and rawPacket are the last one's.
+      if (!overflow) entry.push(error.bytesParsed, Buffer.isBuffer(raw) ? raw.toString("latin1").slice(0, 80) : raw, raw?.length);
+      log.push(entry);
       socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
     });
   }
@@ -116,6 +120,7 @@ for (const lenient of [false, true]) {
   for (const [name, value] of Object.entries(cases)) {
     stage(`${lenient} ${name}`);
     const [text, end] = Array.isArray(value) ? value : [value, false];
+    overflow = text.length > 16384;
     log = [];
     await exchange(listening, text, end);
     const events = log;
