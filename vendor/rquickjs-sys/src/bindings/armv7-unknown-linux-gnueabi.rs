@@ -1400,6 +1400,7 @@ unsafe extern "C" {
 }
 unsafe extern "C" {
     pub fn JS_GetTypedArrayType(obj: JSValue) -> ::core::ffi::c_int;
+    pub fn JS_GetArrayBufferViewFlags(obj: JSValue) -> ::core::ffi::c_int;
 }
 unsafe extern "C" {
     pub fn JS_NewUint8ArrayCopy(ctx: *mut JSContext, buf: *const u8, len: size_t) -> JSValue;
