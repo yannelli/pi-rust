@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.16] - 2026-12-25
+
+### Changed
+
+- **quickjs:** count yield* placeholders per statement depth ([92acc5c](https://github.com/yannelli/pi-rust/commit/92acc5c4ebda5b56907d2fb8373f4e5c157d2932))
+
 ## [0.13.15] - 2026-12-24
 
 ### Added
