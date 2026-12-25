@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.17] - 2026-12-25
+
+### Fixed
+
+- **quickjs:** terminate error messages over 2 GiB ([2a522d2](https://github.com/yannelli/pi-rust/commit/2a522d2d3b7453c8f73e67729edf6df34a379dd3))
+
 ## [0.13.16] - 2026-12-25
 
 ### Changed
