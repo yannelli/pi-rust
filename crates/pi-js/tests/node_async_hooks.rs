@@ -120,10 +120,18 @@ const active = d3.run(() => [process.domain === d3, domain.active === d3]);
 const tsFile = require("path").join(__dirname, "context.ts");
 require("fs").writeFileSync(tsFile, "export async function f(s: any): Promise<string> { await new Promise((r) => setTimeout(r, 1)); return s.getStore() as string; }");
 const ts = await als.run("ts", () => require(tsFile).f(als));
-return { ts, seen, stored, caught, emitted, intercepted, active, after: process.domain === undefined && domain.active === undefined };
+// assert.rejects calls the validator after an await inside node:assert.
+const validated = [];
+const rejects = (tag, ms) => als.run(tag, () => require("assert").rejects(
+  new Promise((_, reject) => setTimeout(() => reject(new Error(tag)), ms)),
+  (error) => { validated.push(`${error.message} ${als.getStore()}`); return true; },
+));
+await Promise.all([rejects("A", 5), rejects("B", 1)]);
+return { ts, validated, seen, stored, caught, emitted, intercepted, active, after: process.domain === undefined && domain.active === undefined };
 "#)
     .await;
     assert_eq!(actual["ts"], "ts");
+    assert_eq!(actual["validated"], json!(["B B", "A A"]));
     assert_eq!(actual["seen"], 42);
     assert_eq!(actual["stored"], 7);
     assert_eq!(actual["caught"], json!(["boom", true, true]));

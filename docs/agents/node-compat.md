@@ -9,7 +9,7 @@ Extensions run on pi-js, an embedded QuickJS runtime with Node 22 built-in modul
 | Native code for a module | `crates/pi-js/src/node/`. Usually `<module>.rs`. Large modules add files such as `net_server.rs` or `tls_wrap.rs`. `crypto/` is a directory, and `worker_threads` is in `worker.rs`. |
 | JavaScript for a module | `crates/pi-js/src/js/<module>.js` |
 | Modules `require` can load | `NODE_BUILTINS` in `crates/pi-js/src/resolve/mod.rs` |
-| Supported module list | `crates/pi-js/src/node/builtins.rs` |
+| Supported module list | `crates/pi-js/build/sources.rs` |
 | APIs that throw `ERR_PI_UNSUPPORTED` | `UNSUPPORTED_APIS` in `crates/pi-js/src/unsupported.rs` |
 | APIs that work but are different from Node | `DIFFERENCES` in the same file |
 | Tests | `crates/pi-js/tests/node_*.rs` |

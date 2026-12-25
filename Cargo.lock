@@ -2897,6 +2897,7 @@ dependencies = [
  "reqwest",
  "ring",
  "rquickjs",
+ "rquickjs-sys",
  "rsa",
  "rusqlite",
  "rustls",
