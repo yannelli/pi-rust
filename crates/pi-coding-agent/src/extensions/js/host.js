@@ -117,17 +117,20 @@ function modelCallbacks(runtime, createContext) {
 export function createHost(config) {
 	let dirty = false;
 	let scheduled = false;
-	const runtime = createRuntime((immediate) => {
-		dirty = true;
-		if (immediate) host.flush();
-		else if (!scheduled) {
-			scheduled = true;
-			queueMicrotask(() => {
-				scheduled = false;
-				host.flush();
-			});
-		}
-	});
+	const runtime = createRuntime(
+		(immediate) => {
+			dirty = true;
+			if (immediate) host.flush();
+			else if (!scheduled) {
+				scheduled = true;
+				queueMicrotask(() => {
+					scheduled = false;
+					host.flush();
+				});
+			}
+		},
+		() => host.flush(),
+	);
 	setHostRuntime(runtime);
 	const runner = new Runner(runtime, sessionStream);
 	const eventBus = createEventBus();

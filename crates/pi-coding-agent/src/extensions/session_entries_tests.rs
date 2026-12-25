@@ -61,11 +61,20 @@ fn copied(result: &HostValue) -> usize {
 
 /// A session in `root` with `EXTENSION` loaded and a faux model under `api`.
 async fn start(root: &std::path::Path, api: &str) -> (Arc<ExtensionRunner>, Arc<AgentSession>) {
+    start_with(root, api, EXTENSION).await
+}
+
+/// A session in `root` with the extension `source` loaded and a faux model under `api`.
+pub(super) async fn start_with(
+    root: &std::path::Path,
+    api: &str,
+    source: &str,
+) -> (Arc<ExtensionRunner>, Arc<AgentSession>) {
     let (cwd, agent_dir) = (root.join("work"), root.join("agent"));
     std::fs::create_dir_all(&cwd).unwrap();
     std::fs::create_dir_all(&agent_dir).unwrap();
     let extension = root.join("entries.ts");
-    std::fs::write(&extension, EXTENSION).unwrap();
+    std::fs::write(&extension, source).unwrap();
     let models = json!({"providers": {"local": {"baseUrl": "http://unused", "api": api, "apiKey": "test-key",
         "models": [{"id": "tiny", "contextWindow": 128000, "maxTokens": 4000}]}}});
     std::fs::write(agent_dir.join("models.json"), models.to_string()).unwrap();
@@ -93,7 +102,7 @@ async fn start(root: &std::path::Path, api: &str) -> (Arc<ExtensionRunner>, Arc<
 }
 
 /// The data of the last custom entry of `custom_type`.
-fn last_custom(session: &AgentSession, custom_type: &str) -> Option<Value> {
+pub(super) fn last_custom(session: &AgentSession, custom_type: &str) -> Option<Value> {
     let manager = session.session_manager();
     let entry = manager.entries().iter().rev().find(|entry| entry.raw()["customType"] == custom_type).cloned();
     entry.map(|entry| entry.raw()["data"].clone())
