@@ -101,3 +101,21 @@ const NODE_22: &str = r##"{
   "yieldStarWalk": "TypeError: yield* (intermediate value)(intermediate value)(intermediate value) is not iterable"
 }
 "##;
+
+/// Every statement of a generator was counted into each earlier yield* site one by one, so
+/// 160,000 `yield*` statements took 11 s to compile.
+#[tokio::test]
+async fn many_yield_star_statements_compile_quickly() {
+    const MAIN: &str = r#"Object.assign(globalThis, { b: 1, f: () => [], g: () => undefined });
+const body = "yield* f();".repeat(160000) + "yield* g(); b; b";
+const start = Date.now();
+const gen = new Function(`return function* () { ${body} }`)();
+const fast = Date.now() - start < 5000;
+let message;
+try { gen().next(); } catch (err) { message = `${err.constructor.name}: ${err.message}`; }
+export const result = { fast, message };
+"#;
+    let result = import_result(&[("main.mjs", MAIN)]).await;
+    let walk = "TypeError: yield* (intermediate value)(intermediate value)(intermediate value) is not iterable";
+    assert_eq!(result, serde_json::json!({ "fast": true, "message": walk }));
+}
