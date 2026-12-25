@@ -879,7 +879,9 @@ typedef struct JSFunctionBytecode {
     uint8_t super_allowed : 1;
     uint8_t arguments_allowed : 1;
     uint8_t backtrace_barrier : 1; /* stop backtrace on this function */
-    /* XXX: 5 bits available */
+    /* source points into the JS_ReadObjectWithSource() text and is not owned */
+    uint8_t source_static : 1;
+    /* XXX: 4 bits available */
     uint8_t *byte_code_buf; /* (self pointer) */
     int byte_code_len;
     JSAtom func_name;
@@ -7592,7 +7594,8 @@ static void compute_bytecode_size(JSFunctionBytecode *b, JSMemoryUsage_helper *h
         hp->js_func_code_size += b->byte_code_len;
     }
     memory_used_count++;
-    js_func_size += b->source_len + 1;
+    if (!b->source_static)
+        js_func_size += b->source_len + 1;
     if (b->pc2line_len) {
         memory_used_count++;
         hp->js_func_pc2line_count += 1;
@@ -43545,7 +43548,8 @@ static void free_function_bytecode(JSRuntime *rt, JSFunctionBytecode *b)
     JS_FreeAtomRT(rt, b->func_name);
     JS_FreeAtomRT(rt, b->filename);
     js_free_rt(rt, b->pc2line_buf);
-    js_free_rt(rt, b->source);
+    if (!b->source_static)
+        js_free_rt(rt, b->source);
     js_free_rt(rt, b->call_sites);
 
     remove_gc_object(&b->header);
@@ -44983,7 +44987,13 @@ typedef struct BCWriterState {
     int sab_tab_size;
     /* list of referenced objects (used if allow_reference = true) */
     JSObjectList object_list;
+    /* JS_WriteObjectWithSource() text: sources are written as ranges of it */
+    const char *source_root;
+    size_t source_root_len;
 } BCWriterState;
+
+/* the version byte of JS_WriteObjectWithSource() output */
+#define BC_VERSION_SOURCE_REF (BC_VERSION | 0x80)
 
 #ifdef ENABLE_DUMPS // JS_DUMP_READ_OBJECT
 static const char * const bc_tag_str[] = {
@@ -45244,6 +45254,22 @@ static int JS_WriteBigInt(BCWriterState *s, JSValueConst obj)
 
 static int JS_WriteObjectRec(BCWriterState *s, JSValueConst obj);
 
+/* the offset of the function's source in the source root, or -1; any copy of
+   the text serves, so the first is taken */
+static int bc_find_source(BCWriterState *s, JSFunctionBytecode *b)
+{
+    const char *root = s->source_root;
+    size_t len = b->source_len, i;
+
+    if (len > s->source_root_len || s->source_root_len > INT32_MAX)
+        return -1;
+    for (i = 0; i <= s->source_root_len - len; i++) {
+        if (root[i] == b->source[0] && !memcmp(root + i, b->source, len))
+            return i;
+    }
+    return -1;
+}
+
 static int JS_WriteFunctionTag(BCWriterState *s, JSValueConst obj)
 {
     JSFunctionBytecode *b = JS_VALUE_GET_PTR(obj);
@@ -45327,7 +45353,15 @@ static int JS_WriteFunctionTag(BCWriterState *s, JSValueConst obj)
         bc_put_leb128(s, b->col_num);
         bc_put_leb128(s, b->pc2line_len);
         dbuf_put(&s->dbuf, b->pc2line_buf, b->pc2line_len);
-        if (s->allow_source && b->source) {
+        if (s->allow_source && b->source_len && s->source_root) {
+            int offset = bc_find_source(s, b);
+            if (offset < 0) {
+                JS_ThrowInternalError(s->ctx, "function source is not in the written source");
+                goto fail;
+            }
+            bc_put_leb128(s, b->source_len);
+            bc_put_leb128(s, offset);
+        } else if (s->allow_source && b->source) {
             bc_put_leb128(s, b->source_len);
             dbuf_put(&s->dbuf, b->source, b->source_len);
         } else {
@@ -45716,7 +45750,7 @@ static int JS_WriteObjectAtoms(BCWriterState *s)
         return -1;
     dbuf1 = s->dbuf;
     js_dbuf_init(s->ctx, &s->dbuf);
-    bc_put_u8(s, BC_VERSION);
+    bc_put_u8(s, s->source_root ? BC_VERSION_SOURCE_REF : BC_VERSION);
     bc_put_u32(s, 0); // checksum, filled in after serialization
 
     bc_put_leb128(s, s->idx_to_atom_count);
@@ -45757,8 +45791,9 @@ static int JS_WriteObjectAtoms(BCWriterState *s)
     return -1;
 }
 
-uint8_t *JS_WriteObject2(JSContext *ctx, size_t *psize, JSValueConst obj,
-                         int flags, JSSABTab *psab_tab)
+static uint8_t *js_write_object(JSContext *ctx, size_t *psize, JSValueConst obj,
+                                int flags, JSSABTab *psab_tab,
+                                const char *source, size_t source_len)
 {
     BCWriterState ss, *s = &ss;
     uint32_t h;
@@ -45766,6 +45801,8 @@ uint8_t *JS_WriteObject2(JSContext *ctx, size_t *psize, JSValueConst obj,
 
     memset(s, 0, sizeof(*s));
     s->ctx = ctx;
+    s->source_root = source;
+    s->source_root_len = source_len;
     s->allow_bytecode = ((flags & JS_WRITE_OBJ_BYTECODE) != 0);
     s->allow_sab = ((flags & JS_WRITE_OBJ_SAB) != 0);
     s->allow_reference = ((flags & JS_WRITE_OBJ_REFERENCE) != 0);
@@ -45811,6 +45848,23 @@ uint8_t *JS_WriteObject2(JSContext *ctx, size_t *psize, JSValueConst obj,
     return NULL;
 }
 
+uint8_t *JS_WriteObject2(JSContext *ctx, size_t *psize, JSValueConst obj,
+                         int flags, JSSABTab *psab_tab)
+{
+    return js_write_object(ctx, psize, obj, flags, psab_tab, NULL, 0);
+}
+
+uint8_t *JS_WriteObjectWithSource(JSContext *ctx, size_t *psize, JSValueConst obj,
+                                  int flags, const char *source, size_t source_len)
+{
+    if (!source) {
+        JS_ThrowTypeError(ctx, "no source to write function sources against");
+        *psize = 0;
+        return NULL;
+    }
+    return js_write_object(ctx, psize, obj, flags, NULL, source, source_len);
+}
+
 uint8_t *JS_WriteObject(JSContext *ctx, size_t *psize, JSValueConst obj,
                         int flags)
 {
@@ -45838,6 +45892,9 @@ typedef struct BCReaderState {
     /* used for JS_DUMP_READ_OBJECT */
     const uint8_t *ptr_last;
     int level;
+    /* JS_ReadObjectWithSource() text: sources are ranges of it */
+    const char *source_root;
+    size_t source_root_len;
 } BCReaderState;
 
 #ifdef ENABLE_DUMPS // JS_DUMP_READ_OBJECT
@@ -46399,7 +46456,19 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
     }
     if (bc_get_leb128_int(s, &b->source_len))
         goto fail;
-    if (b->source_len) {
+    if (b->source_len && s->source_root) {
+        uint32_t offset;
+        if (bc_get_leb128(s, &offset))
+            goto fail;
+        if (offset > s->source_root_len ||
+            b->source_len > s->source_root_len - offset) {
+            JS_ThrowSyntaxError(ctx, "invalid source range");
+            goto fail;
+        }
+        bc_read_trace(s, "source: %d bytes at %u\n", b->source_len, offset);
+        b->source = (char *)s->source_root + offset;
+        b->source_static = 1;
+    } else if (b->source_len) {
         bc_read_trace(s, "source: %d bytes\n", b->source_len);
         if (s->ptr_last)
             s->ptr_last += b->source_len;  // omit source code hex dump
@@ -47039,9 +47108,9 @@ static int JS_ReadObjectAtoms(BCReaderState *s)
 
     if (bc_get_u8(s, &v8))
         return -1;
-    if (v8 != BC_VERSION) {
+    if (v8 != (s->source_root ? BC_VERSION_SOURCE_REF : BC_VERSION)) {
         JS_ThrowSyntaxError(s->ctx, "invalid version (%d expected=%d)",
-                            v8, BC_VERSION);
+                            v8, s->source_root ? BC_VERSION_SOURCE_REF : BC_VERSION);
         return -1;
     }
     if (bc_get_u32(s, &h))
@@ -47111,8 +47180,9 @@ static void bc_reader_free(BCReaderState *s)
     js_free(s->ctx, s->objects);
 }
 
-JSValue JS_ReadObject2(JSContext *ctx, const uint8_t *buf, size_t buf_len,
-                       int flags, JSSABTab *psab_tab)
+static JSValue js_read_object(JSContext *ctx, const uint8_t *buf, size_t buf_len,
+                              int flags, JSSABTab *psab_tab,
+                              const char *source, size_t source_len)
 {
     BCReaderState ss, *s = &ss;
     JSValue obj;
@@ -47122,6 +47192,8 @@ JSValue JS_ReadObject2(JSContext *ctx, const uint8_t *buf, size_t buf_len,
 
     memset(s, 0, sizeof(*s));
     s->ctx = ctx;
+    s->source_root = source;
+    s->source_root_len = source_len;
     s->buf_start = buf;
     s->buf_end = buf + buf_len;
     s->ptr = buf;
@@ -47145,6 +47217,20 @@ JSValue JS_ReadObject2(JSContext *ctx, const uint8_t *buf, size_t buf_len,
     }
     bc_reader_free(s);
     return obj;
+}
+
+JSValue JS_ReadObject2(JSContext *ctx, const uint8_t *buf, size_t buf_len,
+                       int flags, JSSABTab *psab_tab)
+{
+    return js_read_object(ctx, buf, buf_len, flags, psab_tab, NULL, 0);
+}
+
+JSValue JS_ReadObjectWithSource(JSContext *ctx, const uint8_t *buf, size_t buf_len,
+                                int flags, const char *source, size_t source_len)
+{
+    if (!source)
+        return JS_ThrowTypeError(ctx, "no source to read function sources from");
+    return js_read_object(ctx, buf, buf_len, flags, NULL, source, source_len);
 }
 
 JSValue JS_ReadObject(JSContext *ctx, const uint8_t *buf, size_t buf_len,

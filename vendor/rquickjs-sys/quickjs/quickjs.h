@@ -1259,6 +1259,10 @@ typedef struct JSSABTab {
 JS_EXTERN uint8_t *JS_WriteObject(JSContext *ctx, size_t *psize, JSValueConst obj, int flags);
 JS_EXTERN uint8_t *JS_WriteObject2(JSContext *ctx, size_t *psize, JSValueConst obj,
                                    int flags, JSSABTab *psab_tab);
+/* write function sources as ranges of 'source', the text 'obj' was compiled
+   from; only JS_ReadObjectWithSource() reads the result */
+JS_EXTERN uint8_t *JS_WriteObjectWithSource(JSContext *ctx, size_t *psize, JSValueConst obj,
+                                            int flags, const char *source, size_t source_len);
 
 /* WARNING: only enable JS_READ_OBJ_BYTECODE on input from a trusted
    writer. The bytecode format is not designed to resist a hostile
@@ -1273,6 +1277,10 @@ JS_EXTERN uint8_t *JS_WriteObject2(JSContext *ctx, size_t *psize, JSValueConst o
 JS_EXTERN JSValue JS_ReadObject(JSContext *ctx, const uint8_t *buf, size_t buf_len, int flags);
 JS_EXTERN JSValue JS_ReadObject2(JSContext *ctx, const uint8_t *buf, size_t buf_len,
                                  int flags, JSSABTab *psab_tab);
+/* read the output of JS_WriteObjectWithSource(); function sources point into
+   'source' without a copy, so it must outlive every function read */
+JS_EXTERN JSValue JS_ReadObjectWithSource(JSContext *ctx, const uint8_t *buf, size_t buf_len,
+                                          int flags, const char *source, size_t source_len);
 /* instantiate and evaluate a bytecode function. Only used when
    reading a script or module with JS_ReadObject() */
 JS_EXTERN JSValue JS_EvalFunction(JSContext *ctx, JSValue fun_obj);
