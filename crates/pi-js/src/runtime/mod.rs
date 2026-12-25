@@ -199,7 +199,9 @@ impl JsRuntime {
             files: Default::default(),
             http: Default::default(),
             source_files: Default::default(),
+            loop_times: Default::default(),
             interrupt: Arc::new(AtomicBool::new(false)),
+            terminating: AtomicBool::new(false),
             vm_deadline: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             alive: AtomicBool::new(false),
             config: RuntimeConfig {
@@ -223,7 +225,8 @@ impl JsRuntime {
         let thread_sender = sender.clone();
         let thread = std::thread::Builder::new()
             .name(options.name.clone())
-            .stack_size(THREAD_STACK_BYTES)
+            // Keep native headroom for Rust callbacks even above the default JS stack limit.
+            .stack_size(THREAD_STACK_BYTES.max(options.max_stack_size.saturating_add(4 * 1024 * 1024)))
             .spawn(move || thread_main(thread_shared, thread_sender, receiver, setup, ready_sender))?;
         crate::node::prime_system_dns();
         stdin_is_tty();

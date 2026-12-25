@@ -70,8 +70,11 @@ function lookupPromise(hostname, options) {
   }
   const literal = isIP(hostname);
   const pending = literal ? Promise.resolve([[hostname, literal]]) : nativeDns.lookup(hostname);
+  // perf_hooks 'dns' entries (internal/perf_net).
+  const perf = literal ? undefined : internal.perfNet?.dnsLookup(hostname, parsed);
   return pending.then((list) => {
     const found = pickAddresses(hostname, list, parsed);
+    if (perf) internal.perfNet.dnsStop(perf, { addresses: parsed.all ? found : found.map((entry) => entry.address) });
     return parsed.all ? found : found[0];
   });
 }
@@ -100,7 +103,11 @@ function lookupServicePromise(address, port) {
     const shown = typeof port === "string" ? `type string ('${port}')` : `type ${typeof port} (${String(port)})`;
     throw codeError(RangeError, "ERR_SOCKET_BAD_PORT", `Port should be >= 0 and < 65536. Received ${shown}.`);
   }
-  return nativeDns.lookupService(address, number).then(([hostname, service]) => ({ hostname, service }));
+  const perf = internal.perfNet?.dnsStart("lookupService", { host: address, port: number });
+  return nativeDns.lookupService(address, number).then(([hostname, service]) => {
+    if (perf) internal.perfNet.dnsStop(perf, { hostname, service });
+    return { hostname, service };
+  });
 }
 
 function lookupService(address, port, callback) {
@@ -182,6 +189,7 @@ class PromiseResolver {
     }
     if (Array.isArray(request)) return Promise.resolve(request);
     if (typeof request === "string") return Promise.reject(dnsError(request, syscall, name));
+    const perf = internal.perfNet?.dnsStart(syscall, { host: name, ttl });
     return new Promise((resolve, reject) => {
       const cancel = () => reject(dnsError("ECANCELLED", syscall, name));
       this._pending.add(cancel);
@@ -195,6 +203,7 @@ class PromiseResolver {
           }
         }
         resolve(value);
+        if (perf) internal.perfNet.dnsStop(perf, { result: value });
       }, (error) => {
         if (this._pending.delete(cancel)) reject(dnsError(error.code, syscall, name));
       });

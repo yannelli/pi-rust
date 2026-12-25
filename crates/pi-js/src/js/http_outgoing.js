@@ -254,8 +254,12 @@ OutgoingMessage.prototype.end = function (chunk, encoding, callback) {
   else this._pending.push(["", "latin1", finish]);
   this.finished = true;
   this.writable = false;
-  this.emit("prefinish");
+  this._finish();
   return this;
+};
+
+OutgoingMessage.prototype._finish = function _finish() {
+  this.emit("prefinish");
 };
 
 OutgoingMessage.prototype._onFinish = function () {

@@ -1,5 +1,6 @@
 // Web globals: DOMException, Event, EventTarget, AbortController, TextEncoder, structuredClone.
 const encoding = native.encoding;
+const { EventTarget, kStop } = require("internal/event_target");
 const LEGACY_CODES = {
   IndexSizeError: 1, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5, NoModificationAllowedError: 7,
   NotFoundError: 8, NotSupportedError: 9, InvalidStateError: 11, SyntaxError: 12, InvalidModificationError: 13,
@@ -29,7 +30,6 @@ for (const [name, code] of Object.entries(LEGACY_CODES)) {
   Object.defineProperty(DOMException, constant, { value: code, enumerable: true });
 }
 
-const kStop = Symbol("stop");
 class Event {
   #type;
   #options;
@@ -122,62 +122,6 @@ class CustomEvent extends Event {
   }
   get detail() {
     return this.#detail;
-  }
-}
-
-function reportListenerError(error) {
-  queueMicrotask(() => {
-    throw error;
-  });
-}
-
-class EventTarget {
-  #listeners = new Map();
-  addEventListener(type, listener, options = {}) {
-    if (listener === null || listener === undefined) return;
-    if (typeof options === "boolean") options = { capture: options };
-    const { once = false, capture = false, signal } = options;
-    if (signal && signal.aborted) return;
-    const list = this.#listeners.get(String(type)) || [];
-    if (list.some((entry) => entry.listener === listener && entry.capture === !!capture)) return;
-    const entry = { listener, capture: !!capture, once: !!once, removed: false };
-    list.push(entry);
-    this.#listeners.set(String(type), list);
-    if (signal) signal.addEventListener("abort", () => this.removeEventListener(type, listener, options), { once: true });
-  }
-  removeEventListener(type, listener, options = {}) {
-    const capture = typeof options === "boolean" ? options : !!options.capture;
-    const list = this.#listeners.get(String(type));
-    if (!list) return;
-    const index = list.findIndex((entry) => entry.listener === listener && entry.capture === capture);
-    if (index >= 0) {
-      list[index].removed = true;
-      list.splice(index, 1);
-    }
-  }
-  dispatchEvent(event) {
-    if (!(event instanceof Event)) throw new TypeError('The "event" argument must be an instance of Event');
-    Event.begin(event, this);
-    try {
-      const list = (this.#listeners.get(event.type) || []).slice();
-      for (const entry of list) {
-        if (entry.removed) continue;
-        if (entry.once) this.removeEventListener(event.type, entry.listener, { capture: entry.capture });
-        try {
-          const result = typeof entry.listener === "function" ? entry.listener.call(this, event) : entry.listener.handleEvent(event);
-          if (result && typeof result.then === "function") result.then(undefined, reportListenerError);
-        } catch (error) {
-          reportListenerError(error);
-        }
-        if (event[kStop] === 2) break;
-      }
-    } finally {
-      Event.end(event);
-    }
-    return !event.defaultPrevented;
-  }
-  get [Symbol.toStringTag]() {
-    return "EventTarget";
   }
 }
 

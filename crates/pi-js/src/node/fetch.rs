@@ -73,7 +73,8 @@ struct Head {
 enum Event {
     Head(Head),
     Chunk(Vec<u8>),
-    End,
+    /// The body ended; the number is its size before content decoding, for resource timing.
+    End(usize),
     Error(JsError),
     /// A body decoding failure, which undici reports as `TypeError: terminated`.
     Terminated(JsError),
@@ -198,7 +199,9 @@ async fn run(client: reqwest::Client, request: FetchRequest, body: Option<reqwes
         headers,
     }));
     let mut stream = response.bytes_stream();
+    let mut encoded = 0;
     while let Some(chunk) = stream.next().await {
+        encoded += chunk.as_ref().map_or(0, |bytes| bytes.len());
         match chunk.map(|bytes| decode(&mut stages, bytes.to_vec())) {
             Ok(Ok(bytes)) if bytes.is_empty() => {}
             Ok(Ok(bytes)) => emit(Event::Chunk(bytes)),
@@ -206,7 +209,7 @@ async fn run(client: reqwest::Client, request: FetchRequest, body: Option<reqwes
             Err(error) => return emit(Event::Error(network_error(&error))),
         }
     }
-    emit(Event::End);
+    emit(Event::End(encoded));
 }
 
 fn release(id: u64) {
@@ -223,7 +226,7 @@ fn deliver(ctx: &Ctx<'_>, id: u64, event: Event) {
     else {
         return;
     };
-    let finished = matches!(event, Event::End | Event::Error(_) | Event::Terminated(_));
+    let finished = matches!(event, Event::End(_) | Event::Error(_) | Event::Terminated(_));
     let result = (|| match event {
         Event::Head(head) => {
             let object = Object::new(ctx.clone())?;
@@ -238,7 +241,7 @@ fn deliver(ctx: &Ctx<'_>, id: u64, event: Event) {
             function.call::<_, ()>(("head", object))
         }
         Event::Chunk(bytes) => function.call::<_, ()>(("chunk", bytes_to_js(ctx, bytes)?)),
-        Event::End => function.call::<_, ()>(("end",)),
+        Event::End(encoded) => function.call::<_, ()>(("end", encoded)),
         Event::Error(error) => function.call::<_, ()>(("error", error_value(ctx, &error)?)),
         Event::Terminated(error) => function.call::<_, ()>(("terminated", error_value(ctx, &error)?)),
     })();

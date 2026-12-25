@@ -81,6 +81,7 @@ libc = "0.2.190"
 
 [target.'cfg(windows)'.dependencies]
 ipconfig = "0.3.4"
+winsafe = { version = "=0.0.24", features = ["kernel"] }
 windows-sys = { version = "0.61.2", features = [
     "Wdk_System_SystemInformation",
     "Win32_Foundation",
@@ -117,7 +118,8 @@ rquickjs-sys = { version = "0.14.0", features = ["bindgen"] }
 
 # Same lints as the workspace, except `unsafe_code` is `deny` instead of `forbid`: modules that
 # need FFI allow it locally: system calls (`node/sys.rs`, `node/os_cpus.rs`, `node/fs_meta.rs`,
-# `node/child_stdio.rs`, `node/dgram_ssm.rs`, `node/inherited.rs`), SharedArrayBuffer memory (`node/shared.rs`), SQLite
+# `node/child_stdio.rs`, `node/dgram_ssm.rs`, `node/inherited.rs`), SharedArrayBuffer memory and view flags (`node/shared.rs`),
+# runtime GC and memory-limit hooks (`node/heap_events.rs`), SQLite
 # functions and iterators (`node/sqlite_fn.rs`, `node/sqlite_iter.rs`), wasm memory (`node/wasm_objects.rs`),
 # module bytecode (`modules/compile.rs`), built-in module bytecode (`node/builtins.rs`,
 # `build/main.rs`), `require` of ES modules (`modules/mod.rs`), and CommonJS files imported as ES
