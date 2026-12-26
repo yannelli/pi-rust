@@ -29,20 +29,24 @@ pub(crate) fn instrument(source: &str, program: &Program<'_>) -> Option<String> 
     if !source.contains("await") {
         return None;
     }
-    let mut collector = Collector::default();
-    collector.visit_program(program);
-    if collector.edits.is_empty() {
+    let edits = edits(program);
+    if edits.len() == 0 {
         return None;
     }
-    collector.edits.sort_by_key(|(offset, kind, order, _)| (*offset, *kind, *order));
-    let mut out = String::with_capacity(source.len() + collector.edits.len() * 8);
+    let mut out = String::with_capacity(source.len() + edits.len() * 8);
     let mut last = 0usize;
-    for (offset, _, _, text) in collector.edits {
-        let offset = offset as usize;
+    for (offset, text) in edits {
         out.push_str(&source[last..offset]);
         out.push_str(text);
         last = offset;
     }
     out.push_str(&source[last..]);
     Some(out)
+}
+
+pub(super) fn edits(program: &Program<'_>) -> impl ExactSizeIterator<Item = (usize, &'static str)> {
+    let mut collector = Collector::default();
+    collector.visit_program(program);
+    collector.edits.sort_by_key(|(offset, kind, order, _)| (*offset, *kind, *order));
+    collector.edits.into_iter().map(|(offset, _, _, text)| (offset as usize, text))
 }

@@ -137,6 +137,19 @@ thread_local! {
     static LAST_IMPORT: RefCell<Option<(String, String, String)>> = const { RefCell::new(None) };
 }
 
+// Only resolver-created errors get Node's coded heading, not a user throw with the same code.
+fn throw_resolution(ctx: &Ctx<'_>, error: &JsError) -> rquickjs::Error {
+    if error.code.as_deref() != Some("ERR_MODULE_NOT_FOUND") {
+        return throw(ctx, error);
+    }
+    let url = error.data.as_ref().and_then(|data| data.get("url")).and_then(|value| value.as_str());
+    let make_error = state().internal(ctx).and_then(|internal| internal.get::<_, Function>("moduleNotFound"));
+    match make_error.and_then(|make| make.call((error.message.as_str(), url))) {
+        Ok(value) => ctx.throw(value),
+        Err(failure) => failure,
+    }
+}
+
 struct PiResolver;
 
 impl Resolver for PiResolver {
@@ -152,7 +165,7 @@ impl Resolver for PiResolver {
             let hook: Function = internal.get("hookResolve")?;
             hook.call((name, base))?
         } else {
-            resolve_key(name, Some(base)).map_err(|error| throw(ctx, &error))?
+            resolve_key(name, Some(base)).map_err(|error| throw_resolution(ctx, &error))?
         };
         LAST_IMPORT.set(Some((key.clone(), name.to_string(), base.to_string())));
         Ok(key)

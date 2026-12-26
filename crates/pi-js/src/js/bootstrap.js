@@ -453,6 +453,18 @@
 
   // For the `node` command line (runner.rs).
   internal.resolveMain = (request) => native.modules.resolve(request, null, "require").key;
+  internal.moduleNotFound = (message, url) => {
+    const error = loadBuiltin("internal/errors").codeError(Error, "ERR_MODULE_NOT_FOUND", message);
+    if (url != null) error.url = url;
+    return error;
+  };
+  internal.setupScript = (name) => {
+    const module = new Module(name);
+    module.filename = path.resolve(name);
+    Object.assign(globalThis, {
+      module, exports: module.exports, require: makeRequire(module), __filename: name, __dirname: module.path,
+    });
+  };
   internal.runScript = native.vm.run;
 
   // Uncaught errors go to process listeners when there are any.
