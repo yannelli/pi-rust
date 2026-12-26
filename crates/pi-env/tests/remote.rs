@@ -11,7 +11,7 @@ use pi_chord::{AbortController, with_abort_signal};
 use pi_durable::env::{FileSystem, Shell, ShellCommand, ShellExecOptions, ShellOutputWindow, ShellSpillOptions};
 use pi_env::{
     Connection, ConnectionOptions, Json, ListFilesOptions, NodePlatform, RemoteExecutionEnv, RemoteExecutionEnvOptions,
-    RequestOptions, node_platform,
+    RequestOptions, is_connection_lost, node_platform,
 };
 use support::{ctx, environment};
 
@@ -152,6 +152,24 @@ fn old_daemon(dir: &std::path::Path) -> Connection {
     let script = r#"printf 'PI-ENV %s\n' "$3"; head -c 1 >/dev/null; cat "$0"; cat >/dev/null"#;
     let command = vec!["sh".to_string(), "-c".into(), script.into(), file.to_string_lossy().into_owned()];
     Connection::new(ConnectionOptions::new(command))
+}
+
+/// A daemon that prints its greeting and never answers `hello`.
+#[cfg(unix)]
+fn silent_daemon() -> Connection {
+    let script = r#"printf 'PI-ENV %s\n' "$3"; cat >/dev/null"#;
+    Connection::new(ConnectionOptions::new(vec!["sh".into(), "-c".into(), script.into(), "sh".into()]))
+}
+
+// The start limit alone bounds a daemon that has not answered `hello`; pings and the silence limit do not cut it short.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn fails_the_start_after_60_s_without_hello() {
+    let connection = silent_daemon();
+    let error = connection.info().await.expect_err("no hello");
+    connection.close();
+    assert!(is_connection_lost(&error));
+    assert_eq!(error.message, "pi-env did not answer within 60 s");
 }
 
 #[cfg(unix)]
