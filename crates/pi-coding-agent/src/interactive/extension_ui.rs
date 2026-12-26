@@ -22,12 +22,19 @@ use crate::extension_ui::{
 use crate::extensions::{ComponentFactory, CustomRequest};
 use crate::interactive_components::{ExternalEditorResult, edit_in_external_editor};
 
+#[derive(Default)]
+struct CursorState {
+    enabled: bool,
+    pending: usize,
+}
+
 /// UI state extensions read without waiting for the UI thread.
 #[derive(Default)]
 pub(super) struct UiMirror {
     pub editor_text: Mutex<String>,
     pub tools_expanded: AtomicBool,
     pub fullscreen: AtomicBool,
+    cursor: Mutex<CursorState>,
     pub size: Mutex<(u16, u16)>,
     pub git_branch: Mutex<Option<String>>,
     pub statuses: Mutex<BTreeMap<String, String>>,
@@ -52,6 +59,13 @@ impl UiMirror {
 
     fn overlay(&self, id: u64) -> Option<super::extension_overlay::OverlayMirror> {
         lock(&self.overlays).get(&id).cloned()
+    }
+
+    pub fn sync_cursor(&self, enabled: bool) {
+        let mut cursor = lock(&self.cursor);
+        if cursor.pending == 0 {
+            cursor.enabled = enabled;
+        }
     }
 
     pub fn set_editor_text(&self, text: &str) {
@@ -396,6 +410,33 @@ impl ExtensionUi for TuiExtensionUi {
 
     fn set_terminal_input_listening(&self, listening: bool) {
         self.run(move |mode| mode.set_extension_terminal_input(listening));
+    }
+
+    fn flash(&self, message: &str, duration: Option<std::time::Duration>) {
+        let message = message.to_owned();
+        self.run(move |mode| mode.tui().flash(&message, duration));
+    }
+
+    fn show_hardware_cursor(&self) -> bool {
+        lock(&self.mirror.cursor).enabled
+    }
+
+    fn set_show_hardware_cursor(&self, enabled: bool) {
+        // A factory can read the value back before the UI thread drains the event.
+        let mirror = self.mirror.clone();
+        {
+            let mut cursor = lock(&mirror.cursor);
+            cursor.enabled = enabled;
+            cursor.pending += 1;
+        }
+        self.run(move |mode| {
+            mode.tui().set_show_hardware_cursor(enabled);
+            lock(&mirror.cursor).pending -= 1;
+        });
+    }
+
+    fn invalidate(&self) {
+        self.run(|mode| mode.tui().invalidate());
     }
 
     fn request_render(&self, force: bool) {

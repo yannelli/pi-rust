@@ -303,6 +303,19 @@ pub trait ExtensionUi: Send + Sync {
     /// [`crate::extensions::ExtensionRunner::terminal_input`] while enabled.
     fn set_terminal_input_listening(&self, _listening: bool) {}
 
+    /// Brief message over the fullscreen viewport.
+    fn flash(&self, _message: &str, _duration: Option<Duration>) {}
+
+    /// Live cursor visibility for component factories, independent of saved settings.
+    fn show_hardware_cursor(&self) -> bool {
+        false
+    }
+
+    fn set_show_hardware_cursor(&self, _enabled: bool) {}
+
+    /// Drop cached component renders without scheduling a frame.
+    fn invalidate(&self) {}
+
     /// Render extension components again (`tui.requestRender()`).
     fn request_render(&self, _force: bool) {}
 

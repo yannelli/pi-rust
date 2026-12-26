@@ -14,6 +14,7 @@ import { routeStderr } from "./stderr_route.js";
 import { sessionStream } from "./stream.js";
 import { currentTheme } from "./theme.js";
 import * as ui from "./ui.js";
+import { setTranscriptHost } from "./transcript.js";
 
 export function toolDescriptor(definition, sourceInfo, extensionPath) {
 	return {
@@ -391,7 +392,8 @@ export function createHost(config) {
 			const resolvers = runner.extensions.flatMap((ext) => ext.toolRenderers);
 			const base = () => {
 				const tool = findTool(toolName);
-				return tool ? { renderShell: tool.renderShell, renderCall: tool.renderCall, renderResult: tool.renderResult } : undefined;
+				if (tool) return { renderShell: tool.renderShell, renderCall: tool.renderCall, renderResult: tool.renderResult };
+				return resolvers.length ? builtinRenderer(toolName) : undefined;
 			};
 			const resolve = (index) => (index < resolvers.length ? resolvers[index](toolName, () => resolve(index + 1)) : base());
 			return resolve(0) ?? null;
@@ -399,7 +401,7 @@ export function createHost(config) {
 		/** Which renderers `toolName` has: `{ call, result, shell }`, or null. */
 		toolRendererInfo(toolName) {
 			const renderers = host.toolRenderers(toolName);
-			if (!renderers?.renderCall && !renderers?.renderResult) return null;
+			if (builtins.has(renderers) || (!renderers?.renderCall && !renderers?.renderResult)) return null;
 			return { call: Boolean(renderers.renderCall), result: Boolean(renderers.renderResult), shell: renderers.renderShell ?? "default" };
 		},
 		renderToolCall(toolName, args, context) {
@@ -452,7 +454,24 @@ export function createHost(config) {
 		},
 		theme: () => currentTheme(),
 	};
+	setTranscriptHost(host, toolRenderState);
 	return host;
+}
+
+// An unwrapped next() stays on the Rust side. A decorator may draw its component at any width.
+const builtins = new WeakSet();
+function builtinRenderer(name) {
+	if (!call("ui.builtinRenderer", name)) return undefined;
+	const component = (result, { state, lastComponent, invalidate, ...context }) => ({
+		render: (width) => call("ui.builtinRenderer", name, context, result, width),
+		invalidate() {},
+	});
+	const renderer = {
+		renderCall: (args, theme, context) => component(null, { ...context, args }),
+		renderResult: (result, options, theme, context) => component(result, { ...context, ...options }),
+	};
+	builtins.add(renderer);
+	return renderer;
 }
 
 /** Renderer state and the last component of each render slot, per tool call. */

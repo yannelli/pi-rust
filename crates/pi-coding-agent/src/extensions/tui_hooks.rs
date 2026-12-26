@@ -61,7 +61,8 @@ pub struct ToolRendererInfo {
 }
 
 /// The upstream `ToolRenderContext` fields a renderer receives, without its functions.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct ToolRenderRequest {
     pub tool_call_id: String,
     pub args: Value,

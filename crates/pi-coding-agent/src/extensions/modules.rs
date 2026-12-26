@@ -55,6 +55,7 @@ const HOST_FILES: &[(&str, &str)] = &[
     ("stderr_route.js", include_str!("js/stderr_route.js")),
     ("stream.js", include_str!("js/stream.js")),
     ("theme.js", include_str!("js/theme.js")),
+    ("transcript.js", include_str!("js/transcript.js")),
     ("tui.js", include_str!("js/tui.js")),
     ("ui.js", include_str!("js/ui.js")),
 ];

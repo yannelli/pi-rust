@@ -13,9 +13,7 @@ use serde_json::{Value, json};
 use super::AgentSession;
 use crate::export::AnsiToolRenderer;
 use crate::extensions::{ExtensionRunner, ToolRenderRequest};
-use crate::interactive::renderers::{
-    McpRenderer, RendererState, ToolRenderContext, ToolRenderer, ToolResultView, builtin_renderer,
-};
+use crate::interactive::renderers::{McpRenderer, RendererState, ToolRenderer, ToolResultView, builtin_renderer};
 
 /// Renders the session's tools: extension renderers first, then the tool's own renderer.
 pub(super) struct SessionToolRenderer {
@@ -87,27 +85,7 @@ impl SessionToolRenderer {
     ) -> Option<Vec<String>> {
         let mut states = self.states.borrow_mut();
         let state = states.entry(request.tool_call_id.clone()).or_default();
-        let mut context = ToolRenderContext {
-            args: &request.args,
-            tool_call_id: &request.tool_call_id,
-            invalidate: Rc::new(|| {}),
-            state,
-            cwd: &self.cwd,
-            execution_started: true,
-            args_complete: true,
-            is_partial: request.is_partial,
-            expanded: request.expanded,
-            show_images: false,
-            is_error: request.is_error,
-            duration_ms: None,
-            output_pad: 1,
-        };
-        let component = match result {
-            None => renderer.render_call(&mut context),
-            Some(result) => renderer.render_result(result, &mut context)?,
-        };
-        let lines = component.borrow_mut().render(width);
-        Some(lines)
+        request.render_lines(renderer, state, result, width)
     }
 }
 

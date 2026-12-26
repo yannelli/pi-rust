@@ -1,9 +1,10 @@
 // `ctx.ui` (upstream `ExtensionUIContext`). Dialogs and plain calls go to the Rust `ExtensionUi`
 // of the session `target`; component factories stay here and Rust creates their components by id
 // when the TUI shows them (`createComponent`).
-import { KeybindingsManager, setKeybindings, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
+import { KeybindingsManager, setKeybindings, truncateToWidth, TUI_KEYBINDINGS, TuiAltScreen, TuiMainScreen } from "@earendil-works/pi-tui";
 import { call, callAsync, invokeCallback, optional, registerCallback, releaseCallback, signalFor, signalId } from "./bridge.js";
 import { currentTheme, getEditorTheme, themeByName } from "./theme.js";
+import { transcriptFor } from "./transcript.js";
 
 /** Key of the hidden third `notify` argument: the extension path for `notification` events. */
 export const NOTIFY_SOURCE = Symbol("notifySource");
@@ -22,30 +23,61 @@ export function releaseFactory(id) {
 	factories.delete(id);
 }
 
-/** The `tui` argument of component factories: rendering requests go to the Rust TUI. */
+const tuiHandles = new Map();
+
+/** The same TUI reference follows the session through regular/fullscreen switches. */
 function tuiHandle(target) {
-	return {
-		requestRender: (force) => call("ui.requestRender", target, Boolean(force)),
-		stop: () => call("ui.stop", target),
-		start: () => call("ui.start", target),
-		get terminal() {
-			const [columns, rows] = call("ui.terminalSize", target);
-			return { columns, rows, get width() {
-				return columns;
-			}, get height() {
-				return rows;
-			} };
-		},
+	if (tuiHandles.has(target)) return tuiHandles.get(target);
+	const terminal = {
 		get columns() {
 			return call("ui.terminalSize", target)[0];
 		},
 		get rows() {
 			return call("ui.terminalSize", target)[1];
 		},
+		get width() {
+			return this.columns;
+		},
+		get height() {
+			return this.rows;
+		},
+		write(data) {
+			call("ui.writeTerminal", target, String(data), null);
+		},
+	};
+	const handle = {
+		terminal,
+		flash(message, durationMs) {
+			call("ui.flash", target, message, durationMs ?? null);
+		},
+		get children() {
+			return transcriptFor(target).children;
+		},
+		getShowHardwareCursor: () => call("ui.getShowHardwareCursor", target),
+		setShowHardwareCursor(enabled) {
+			call("ui.setShowHardwareCursor", target, Boolean(enabled));
+		},
+		invalidate() {
+			call("ui.invalidate", target);
+		},
+		requestRender: (force) => call("ui.requestRender", target, Boolean(force)),
+		stop: () => call("ui.stop", target),
+		start: () => call("ui.start", target),
+		get columns() {
+			return terminal.columns;
+		},
+		get rows() {
+			return terminal.rows;
+		},
 		get mode() {
 			return call("ui.tuiMode", target);
 		},
 	};
+	const proxy = new Proxy(handle, {
+		getPrototypeOf: () => (handle.mode === "fullscreen" ? TuiAltScreen : TuiMainScreen).prototype,
+	});
+	tuiHandles.set(target, proxy);
+	return proxy;
 }
 
 let keybindings;
@@ -86,10 +118,19 @@ export async function createComponent(id, target, extra) {
  * escape, Ctrl+D, paste, and app actions reach the Rust TUI. */
 function attachEditor(editor, target) {
 	if (!editor) return editor;
+	transcriptFor(target).mount(editor);
 	const send = (kind, value) => call("ui.editorEvent", target, kind, value ?? null);
 	editor.onSubmit = (text) => send("submit", text);
 	editor.onChange = (text) => send("change", text);
 	editor.setAutocompleteProvider?.(baseAutocomplete(target));
+	if (editor.embedWorkingStatus === true && typeof editor.setWorkingStatusIndicator === "function") {
+		editor.__piWorkingStatus = (frame) => {
+			editor.setWorkingStatusIndicator(frame ? {
+				renderInBorder: (width) => truncateToWidth(frame.line, width, ""),
+				renderSpinnerInBorder: (width) => truncateToWidth(frame.spinner, width, ""),
+			} : undefined);
+		};
+	}
 	if (editor.actionHandlers instanceof Map) {
 		editor.onEscape ??= () => send("escape");
 		editor.onCtrlD ??= () => send("ctrlD");
@@ -194,7 +235,10 @@ export function createUiContext(target, prompt) {
 		setWorkingMessage: (message) => call("ui.setWorkingMessage", target, message ?? null),
 		setWorkingVisible: (visible) => call("ui.setWorkingVisible", target, Boolean(visible)),
 		setWorkingIndicator: (options) => call("ui.setWorkingIndicator", target, options ?? null),
-		setHiddenThinkingLabel: (label) => call("ui.setHiddenThinkingLabel", target, label ?? null),
+		setHiddenThinkingLabel(label) {
+			transcriptFor(target).resetThinkingLabels();
+			call("ui.setHiddenThinkingLabel", target, label ?? null);
+		},
 		setChatStyle: (options) => call("ui.setChatStyle", target, options ?? null),
 		setWidget: (key, content, options) => {
 			const placement = options?.placement ?? null;
@@ -216,6 +260,7 @@ export function createUiContext(target, prompt) {
 		addAutocompleteProvider: (factory) => factoryCall("ui.addAutocompleteProvider", "autocomplete", factory),
 		setEditorComponent: (factory) => {
 			editorFactory = factory;
+			if (factory === undefined) transcriptFor(target).unmount();
 			return factoryCall("ui.setEditorComponent", "editor", factory);
 		},
 		getEditorComponent: () => editorFactory,

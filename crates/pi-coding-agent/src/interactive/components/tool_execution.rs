@@ -160,6 +160,17 @@ impl ToolExecutionComponent {
         component
     }
 
+    pub(in crate::interactive) fn extension_row(&self) -> Value {
+        serde_json::json!({
+            "kind": "tool", "toolName": self.tool_name, "toolCallId": self.tool_call_id,
+            "args": self.args, "argsComplete": self.args_complete, "cwd": self.cwd,
+            "executionStarted": self.execution_started, "isPartial": self.is_partial, "expanded": self.expanded,
+            "result": self.result.as_ref().map(|r| serde_json::json!({
+                "content": r.content, "details": r.details, "isError": r.is_error, "durationMs": r.duration_ms
+            }))
+        })
+    }
+
     pub fn tool_call_id(&self) -> &str {
         &self.tool_call_id
     }

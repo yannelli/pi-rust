@@ -124,33 +124,22 @@ impl InteractiveMode {
         if !dialog_open {
             self.selector.dispose_active();
         }
+        let custom = self.extensions_state().editor.clone();
+        self.ui.extension_transcript.mount(custom.as_ref());
+        let embeds = custom.is_some_and(|editor| {
+            editor.borrow().js().blocking_get("__piWorkingStatus").is_ok_and(|v| !v.is_undefined())
+        });
+        {
+            let mut state = self.extensions_state();
+            state.editor_embeds_status = embeds;
+            state.editor_status_frame = None;
+        }
         self.selector.set_editor(editor.clone());
         self.place_status_indicator();
         if !dialog_open {
             self.tui().set_focus(Some(editor));
         }
         self.request_render();
-    }
-
-    /// Whether the working status goes into the editor border: only the default editor draws it,
-    /// and a harbor box keeps its border free of labels.
-    pub(super) fn embeds_working_status(&self) -> bool {
-        let harbor = self.state.borrow().chat_style.prompt_layout == Some(PromptLayout::Harbor);
-        self.editor.embed_working_status() && !self.has_custom_editor() && !harbor
-    }
-
-    /// Put the active status indicator where the editor shown now wants it.
-    fn place_status_indicator(&self) {
-        let Some(active) = self.state.borrow().active_status.clone() else { return };
-        self.ui.status.borrow_mut().clear();
-        self.editor.set_working_status_indicator(None);
-        let embed = self.embeds_working_status();
-        if embed {
-            self.editor.set_working_status_indicator(Some(active));
-        } else {
-            self.ui.status.borrow_mut().add_child(active);
-        }
-        self.state.borrow_mut().active_status_embedded = embed;
     }
 
     /// An event of the custom editor, handled as the default editor would.
@@ -302,6 +291,7 @@ impl InteractiveMode {
         let expanded = self.state.borrow().tool_output_expanded;
         mirror.tools_expanded.store(expanded, std::sync::atomic::Ordering::SeqCst);
         mirror.fullscreen.store(self.tui().is_viewport(), std::sync::atomic::Ordering::SeqCst);
+        mirror.sync_cursor(self.tui().get_show_hardware_cursor());
         let (columns, rows) = {
             let terminal = self.terminal.borrow();
             (terminal.columns(), terminal.rows())
@@ -315,6 +305,7 @@ impl InteractiveMode {
         let branch = footer.git_branch();
         mirror.set_footer(branch, footer.extension_statuses(), footer.available_provider_count());
         drop(footer);
+        self.sync_editor_status(columns);
         self.sync_run_footer(&mirror);
         self.sync_extension_overlays();
     }

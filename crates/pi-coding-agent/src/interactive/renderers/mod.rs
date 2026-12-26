@@ -32,7 +32,8 @@ pub use shell::ShellRenderer;
 pub use write::WriteRenderer;
 
 /// A tool result as the renderers see it.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct ToolResultView {
     pub content: Vec<ContentBlock>,
     pub details: Option<Value>,
