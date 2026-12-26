@@ -32,6 +32,8 @@ mod os;
 mod os_cpus;
 mod pipe;
 pub(crate) mod ports;
+mod process_exit;
+mod process_fatal;
 mod shared;
 mod sqlite;
 mod sqlite_fn;

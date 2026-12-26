@@ -56,7 +56,7 @@ Object.assign(process, {
   env,
   pid: config.pid,
   ppid: config.ppid,
-  exitCode: undefined,
+  domain: null,
   features: { inspector: false, ipv6: true, tls: true, typescript: "transform" },
   config: { variables: {} },
   allowedNodeEnvironmentFlags: new Set(),
@@ -67,21 +67,44 @@ process.chdir = (directory) => nativeProcess.chdir(String(directory));
 process.uptime = () => nativeProcess.uptime();
 process.umask = () => 0o22;
 
+// As Node: exitCode accepts integers and integer strings and keeps them as int32.
+let exitCode;
+let exiting = false;
+Object.defineProperty(process, "exitCode", {
+  get: () => exitCode,
+  set(code) {
+    if (code === null || code === undefined) {
+      exitCode = undefined;
+      return;
+    }
+    let value = code;
+    if (typeof code === "string" && code !== "" && Number.isNaN((value = Number(code)))) value = code;
+    require("internal/errors").validate.integer(value, "code");
+    exitCode = value | 0;
+  },
+  enumerable: true,
+  configurable: false,
+});
+Object.defineProperty(process, "_exiting", {
+  get: () => exiting,
+  set(value) {
+    exiting = !!value;
+  },
+  enumerable: true,
+  configurable: true,
+});
 process.exit = function exit(code) {
-  if (code !== undefined) process.exitCode = code;
-  const exitCode = process.exitCode === undefined ? 0 : Number(process.exitCode) | 0;
+  if (arguments.length !== 0) process.exitCode = code;
   if (!process._exiting) {
     process._exiting = true;
-    process.emit("exit", exitCode);
+    process.emit("exit", process.exitCode || 0);
   }
   // Looked up on `process` each time, as Node's exit does, so a wrapper of reallyExit runs.
-  process.reallyExit(exitCode);
-  throw internal.unsupported("continuing after process.exit");
+  process.reallyExit(process.exitCode || 0);
 };
-// Ends the process without `exit` listeners, as Node's binding does.
+// Ends the process without `exit` listeners, as Node's binding does; never returns.
 process.reallyExit = function reallyExit(code) {
-  nativeProcess.exit(Number(code) | 0);
-  throw internal.unsupported("continuing after process.exit");
+  nativeProcess.exit(+code | 0);
 };
 process.abort = () => native.process.abort();
 process.kill = (pid, signal = "SIGTERM") => {
@@ -105,6 +128,9 @@ internal.runTicks = function runTicks() {
       throw error;
     }
   }
+};
+internal.beforeExit = () => {
+  if (process.listenerCount("beforeExit") > 0) process.emit("beforeExit", process.exitCode ?? 0);
 };
 // Callbacks for the next time the event loop has nothing to do (node:test uses this as Node
 // uses beforeExit); one that schedules work delays the rest of the idle wait.
@@ -167,40 +193,20 @@ process.resourceUsage = function resourceUsage() {
   const values = native.os.resourceUsage();
   return Object.fromEntries(RESOURCE_FIELDS.map((key, index) => [key, values[index]]));
 };
-for (const name of ["binding", "_linkedBinding", "dlopen", "setUncaughtExceptionCaptureCallback"]) {
+process.binding = function binding(module) {
+  return require("internal/process_binding").binding(String(module));
+};
+for (const name of ["_linkedBinding", "dlopen"]) {
   process[name] = () => {
     throw internal.unsupported(`process.${name}`);
   };
 }
-process.hasUncaughtExceptionCaptureCallback = () => false;
+require("internal/process_events")(process);
 if (config.platform !== "win32") {
   for (const name of ["uid", "gid", "euid", "egid"]) {
     process[`get${name}`] = () => nativeProcess.uid(name);
   }
 }
-
-process.emitWarning = function emitWarning(warning, type, code) {
-  if (type && typeof type === "object") {
-    code = type.code;
-    type = type.type;
-  }
-  if (typeof warning === "string") {
-    const error = new Error(warning);
-    error.name = type || "Warning";
-    if (code) error.code = code;
-    warning = error;
-  }
-  if (process.listenerCount("warning") > 0) {
-    process.emit("warning", warning);
-    return;
-  }
-  const prefix = warning.code ? `[${warning.code}] ` : "";
-  let text = `(node:${process.pid}) ${prefix}${warning.name}: ${warning.message}\n`;
-  if (!warnedOnce) text += "(Use `node --trace-warnings ...` to show where the warning was created)\n";
-  warnedOnce = true;
-  native.io.writeText("stderr", text);
-};
-let warnedOnce = false;
 
 // Standard streams are created on first use.
 let stdout;

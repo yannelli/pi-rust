@@ -2,7 +2,7 @@
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use rquickjs::{Ctx, Function, Object, Persistent, Value};
 
-use super::timers::Timers;
+use super::timers::{Immediates, Timers};
 use super::{OutputSink, RuntimeConfig};
 use crate::error::JsError;
 use crate::host::HostFunctions;
@@ -25,6 +25,8 @@ pub(crate) type Task = Box<dyn for<'js> FnOnce(&Ctx<'js>) + Send>;
 
 pub(crate) enum Message {
     Task(Task),
+    /// A referenced native operation completed during poll.
+    Completion(Task),
     Port(u64),
     /// A `JsRef` was dropped on some thread.
     Release(u64),
@@ -128,10 +130,10 @@ pub(crate) struct LoopState {
     /// Closes once the last spawned async operation was first polled.
     pub last_start: RefCell<Option<tokio::sync::oneshot::Receiver<()>>>,
     pub timers: RefCell<Timers>,
-    pub immediates: RefCell<VecDeque<(u64, Persistent<Function<'static>>)>>,
+    pub immediates: RefCell<Immediates>,
     pub closing: RefCell<Vec<Persistent<Function<'static>>>>,
-    pub worker_before_exit: Cell<bool>,
-    pub rejections: RefCell<Vec<(Persistent<Value<'static>>, Persistent<Value<'static>>)>>,
+    pub emit_before_exit: Cell<bool>,
+    pub(super) rejections: RefCell<super::rejections::Rejections>,
     /// The bootstrap's internal API object (`__pi_internal`).
     pub internal: RefCell<Option<Persistent<Object<'static>>>>,
     /// Source text for modules evaluated from strings, by module name.
@@ -145,8 +147,9 @@ pub(crate) struct LoopState {
     pub cwd: RefCell<PathBuf>,
     /// `module.register` added resolve or load hooks.
     pub module_hooks: Cell<bool>,
-    /// The current async context frame (AsyncLocalStorage values); `None` is the empty frame.
-    pub async_frame: RefCell<Option<Persistent<Value<'static>>>>,
+    pub rejection_slot: RefCell<Option<Persistent<Object<'static>>>>,
+    /// Only needed at host callback boundaries after async_hooks loads.
+    pub reset_async_frame: RefCell<Option<Persistent<Function<'static>>>>,
 }
 
 thread_local! {
@@ -169,7 +172,7 @@ impl LoopState {
             timers: RefCell::default(),
             immediates: RefCell::default(),
             closing: RefCell::default(),
-            worker_before_exit: Cell::new(false),
+            emit_before_exit: Cell::new(false),
             rejections: RefCell::default(),
             internal: RefCell::default(),
             inline_sources: RefCell::default(),
@@ -179,7 +182,8 @@ impl LoopState {
             idle_hooks: Cell::new(false),
             cwd: RefCell::new(cwd),
             module_hooks: Cell::new(false),
-            async_frame: RefCell::default(),
+            rejection_slot: RefCell::default(),
+            reset_async_frame: RefCell::default(),
         });
         STATE.with(|slot| *slot.borrow_mut() = Some(state.clone()));
         state
@@ -195,9 +199,10 @@ impl LoopState {
         self.timers.borrow_mut().clear();
         self.immediates.borrow_mut().clear();
         self.closing.borrow_mut().clear();
-        self.rejections.borrow_mut().clear();
+        self.rejections.take();
         self.internal.borrow_mut().take();
-        self.async_frame.borrow_mut().take();
+        self.rejection_slot.borrow_mut().take();
+        self.reset_async_frame.borrow_mut().take();
         STATE.with(|slot| slot.borrow_mut().take());
     }
 

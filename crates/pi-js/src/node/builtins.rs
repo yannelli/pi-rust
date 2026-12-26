@@ -2,6 +2,9 @@
 //! module needs FFI: rquickjs has no call that reads bytecode against a separate source.
 #![allow(unsafe_code)]
 
+#[path = "../../build/wrapper.rs"]
+mod wrapper;
+
 use std::ops::Range;
 
 use rquickjs::{Ctx, FromJs, Function, Object, Value, qjs};
@@ -37,9 +40,22 @@ pub(crate) fn supported() -> impl Iterator<Item = &'static str> {
 pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     let object = Object::new(ctx.clone())?;
     set_fn(&object, "compile", compile)?;
+    set_fn(&object, "source", source)?;
     set_fn(&object, "list", || supported().map(str::to_string).collect::<Vec<_>>())?;
     set_fn(&object, "prefixOnly", || PREFIX_ONLY.iter().map(|name| name.to_string()).collect::<Vec<_>>())?;
     Ok(object)
+}
+
+fn source(name: String, wrapped: bool) -> Option<&'static str> {
+    if name == "internal/bootstrap" {
+        return Some(std::str::from_utf8(BOOTSTRAP).expect("bootstrap is UTF-8"));
+    }
+    let builtin = BUILTINS.iter().find(|entry| entry.name == name)?;
+    let script = std::str::from_utf8(&BLOB[builtin.source.clone()]).expect("built-in source is UTF-8");
+    if wrapped {
+        return Some(script);
+    }
+    script.strip_prefix(wrapper::PREFIX)?.strip_suffix(wrapper::SUFFIX)
 }
 
 fn compile<'js>(ctx: Ctx<'js>, name: String) -> rquickjs::Result<Function<'js>> {

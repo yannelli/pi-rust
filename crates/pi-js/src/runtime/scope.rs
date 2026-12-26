@@ -166,7 +166,7 @@ where
             state().remove_busy();
             settle_promise(ctx, id, result.and_then(|value| convert(ctx, value)));
         });
-        let _ = sender.send(super::state::Message::Task(task));
+        let _ = sender.send(super::state::Message::Completion(task));
     });
     Ok(promise)
 }

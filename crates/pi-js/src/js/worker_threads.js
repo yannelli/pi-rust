@@ -117,11 +117,14 @@ class Worker extends EventEmitter {
     if (isEval && typeof filename !== "string") throw invalidArgType("filename", "of type string", filename);
     const file = isEval ? null : scriptFile(filename);
     const argv = options.argv === undefined ? [] : (validate.array(options.argv, "options.argv"), options.argv.map(String));
-    let execArgv = [];
+    let execArgv = process.execArgv;
     if (options.execArgv !== undefined) {
       validate.array(options.execArgv, "options.execArgv");
       execArgv = options.execArgv.map(String);
     }
+    const [error, dnsOrder, rejections] = nativeWorker.options(execArgv);
+    if (error) throw codeError(Error, "ERR_WORKER_INVALID_EXEC_ARGV",
+      "Initiated Worker with invalid execArgv flags: " + error);
     let env = { ...process.env };
     let envStore;
     if (options.env === SHARE_ENV) {
@@ -150,10 +153,10 @@ class Worker extends EventEmitter {
         transferList = [payload.mainThreadPort, ...require("internal/worker_clone").transferItems(transferList)];
       }
       const workerInfo = { threadId: this.threadId, portId: portChild, controlId: controlChild, eval: isEval,
-        code: isEval ? filename : null, filename: file, execArgv, stdin: hasStdin, envStore, name,
+        code: isEval ? filename : null, filename: file, execArgv, dnsOrder, rejections, stdin: hasStdin, envStore, name,
         resourceLimits: limits[1] };
       const init = `__pi_internal.workerInfo = ${JSON.stringify(workerInfo)}; __pi_internal.builtin("worker_threads");` +
-        " __pi_internal.workerStart(); void 0";
+        " __pi_internal.workerStart";
       stdio.stdin = stdin ? new (require("stream").Writable)({
         write(chunk, encoding, callback) {
           control.postMessage({ type: "stdin", chunk: Buffer.from(chunk, encoding) });
@@ -168,8 +171,10 @@ class Worker extends EventEmitter {
       port.on("messageerror", (error) => this.emit("messageerror", error));
       port.unref();
       control.on("message", (message) => {
-        if (message?.type === "error") this.emit("error", message.error);
-        else if (isMainThread) lazyMessaging().handleMessageFromThread(message);
+        if (message?.type === "error") {
+          if (message.fields) Object.defineProperties(message.error, message.fields);
+          this.emit("error", message.error);
+        } else if (isMainThread) lazyMessaging().handleMessageFromThread(message);
       });
       control.unref();
       control.postMessage(payload, transferList);
@@ -275,6 +280,15 @@ if (info) {
   parentPort = ports.createPort(info.portId);
   if (info.envStore !== undefined && info.envStore !== null) internal.envStore = info.envStore;
   process.execArgv = info.execArgv;
+  if (info.dnsOrder != null) {
+    try {
+      require("internal/dns_lookup").initialize(info.dnsOrder);
+    } catch (error) {
+      const site = native.process.throwSite(error);
+      require("internal/process_report")(process, new Map())(error, site);
+      native.process.exit(1);
+    }
+  }
   process.chdir = () => {
     throw codeError(TypeError, "ERR_WORKER_UNSUPPORTED_OPERATION", "process.chdir() is not supported in workers");
   };
@@ -315,24 +329,30 @@ if (info) {
     mainThreadPort.on("message", (message) => lazyMessaging().handleMessageFromMainThread(message));
     mainThreadPort.unref();
   }
-  // As Node's workerOnGlobalUncaughtException: 'exit' listeners run before the error is posted.
-  internal.workerUncaught = (error) => {
+  // Node skips 'exit' listeners if the uncaught exception handler itself threw.
+  internal.workerUncaught = (error, handlerThrew = false) => {
     if (process._exiting || nativeWorker.outOfMemory()) return true;
     try {
       process._exiting = true;
       process.exitCode = 1;
-      process.emit("exit", 1);
+      if (!handlerThrew) process.emit("exit", 1);
     } catch {}
     try {
-      control.postMessage({ type: "error", error });
+      // Structured cloning drops these own properties. Node preserves them on uncaught errors.
+      let fields;
+      if (Error.isError(error)) {
+        fields = {};
+        for (const key of ["name", "code"]) {
+          const descriptor = Object.getOwnPropertyDescriptor(error, key);
+          if (descriptor && "value" in descriptor) fields[key] = descriptor;
+        }
+      }
+      control.postMessage({ type: "error", error, fields });
     } catch {
       control.postMessage({ type: "error", error: new Error(String(error)) });
     }
     process.exit(1);
     return true;
-  };
-  internal.workerBeforeExit = () => {
-    if (process.listenerCount("beforeExit") > 0) process.emit("beforeExit", process.exitCode ?? 0);
   };
   internal.workerStart = () => {
     if (info.eval) {
@@ -342,11 +362,11 @@ if (info) {
         const run = new Function("exports", "require", "module", "__filename", "__dirname", info.code);
         run.call(module.exports, module.exports, internal.createRequire(filename), module, filename, process.cwd());
       } catch (error) {
-        internal.workerUncaught(error);
+        internal.handleUncaught("uncaughtException", error);
       }
       return;
     }
-    import(info.filename).catch((error) => internal.workerUncaught(error));
+    import(info.filename).catch((error) => internal.handleUncaught("uncaughtException", error));
   };
 }
 

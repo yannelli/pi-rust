@@ -23,7 +23,7 @@ pub use cache::TranspileCache;
 pub use cjs_exports::CjsExports;
 pub use requests::ModuleRequests;
 pub use sourcemap::{PositionMap, SourcePosition};
-pub(crate) use sourcemap::{register_source_map, registered_tokens, remap_stack};
+pub(crate) use sourcemap::{original_position, register_source_map, registered_tokens, remap_stack};
 
 use crate::error::JsError;
 

@@ -118,12 +118,15 @@ rquickjs-sys = { version = "0.14.0", features = ["bindgen"] }
 
 # Same lints as the workspace, except `unsafe_code` is `deny` instead of `forbid`: modules that
 # need FFI allow it locally: system calls (`node/sys.rs`, `node/os_cpus.rs`, `node/fs_meta.rs`,
-# `node/child_stdio.rs`, `node/dgram_ssm.rs`, `node/inherited.rs`), SharedArrayBuffer memory and view flags (`node/shared.rs`),
-# runtime GC and memory-limit hooks (`node/heap_events.rs`), SQLite
-# functions and iterators (`node/sqlite_fn.rs`, `node/sqlite_iter.rs`), wasm memory (`node/wasm_objects.rs`),
-# module bytecode (`modules/compile.rs`), built-in module bytecode (`node/builtins.rs`,
-# `build/main.rs`), `require` of ES modules (`modules/mod.rs`), and CommonJS files imported as ES
-# modules (`modules/cjs_module.rs`).
+# `node/child_stdio.rs`, `node/dgram_ssm.rs`, `node/inherited.rs`), sockets passed over IPC
+# (`node/handles.rs`), getaddrinfo (`node/dns/getaddrinfo.rs`), SharedArrayBuffer memory and view flags
+# (`node/shared.rs`), typed array bytes (`runtime/convert.rs`), SQLite functions and iterators
+# (`node/sqlite_fn.rs`, `node/sqlite_iter.rs`), wasm memory (`node/wasm_objects.rs`), vm contexts
+# (`node/vm.rs`), QuickJS memory usage (`node/context.rs`), `process.exit` (`node/process_exit.rs`),
+# the site of an uncaught error (`node/process_fatal.rs`), module bytecode (`modules/compile.rs`),
+# built-in bytecode (`node/builtins.rs`, `build/main.rs`), GC and memory-limit hooks (`node/heap_events.rs`),
+# `require` of ES modules (`modules/mod.rs`), and CommonJS files imported as ES modules
+# (`modules/cjs_module.rs`).
 [lints.rust]
 unsafe_code = "deny"
 
@@ -162,4 +165,8 @@ harness = false
 
 [[test]]
 name = "node_http_options"
+harness = false
+
+[[test]]
+name = "node_process_fatal"
 harness = false

@@ -11,12 +11,10 @@ function checkCallback(callback) {
 
 const MAX_DELAY = 2147483647;
 
-// Node turns oversized delays into 1ms. Below 1ms the timer runs on the next loop turn.
+// Node clamps out-of-range delays to one millisecond.
 function delayOf(value) {
   const delay = Number(value);
-  if (delay > MAX_DELAY) return 1;
-  if (delay >= 1) return delay;
-  return 0;
+  return delay >= 1 && delay <= MAX_DELAY ? delay : 1;
 }
 
 class Timeout {
@@ -93,13 +91,15 @@ class Immediate {
     this._id = timers.immediate(internal.bindContext(() => callback(...args)));
   }
   ref() {
+    timers.refImmediate(this._id, true);
     return this;
   }
   unref() {
+    timers.refImmediate(this._id, false);
     return this;
   }
   hasRef() {
-    return true;
+    return timers.hasRefImmediate(this._id);
   }
 }
 
@@ -190,6 +190,10 @@ const promises = {
     yield: () => scheduled((done) => setImmediate(done), clearImmediate, undefined),
   },
 };
+
+for (const [timer, name] of [[setTimeout, "setTimeout"], [setImmediate, "setImmediate"]]) {
+  Object.defineProperty(timer, Symbol.for("nodejs.util.promisify.custom"), { enumerable: true, get: () => promises[name] });
+}
 
 module.exports = {
   setTimeout,

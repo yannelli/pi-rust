@@ -72,7 +72,17 @@ pub(crate) fn error_from_value<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> JsErro
     );
     error.stack = string_property(object, "stack").map(|stack| remap_stack(&stack)).filter(|stack| !stack.is_empty());
     error.code = string_property(object, "code");
-    if let Ok(serde_json::Value::Object(mut data)) = to_json(ctx, value.clone()) {
+    // When JSON.stringify fails, its exception is dropped unread: reading it could fail the same
+    // way (as every call does after process.exit) and recurse.
+    let json = match ctx.json_stringify(value.clone()) {
+        Ok(Some(text)) => text.to_string().ok().and_then(|text| serde_json::from_str(&text).ok()),
+        Ok(None) => None,
+        Err(_) => {
+            ctx.catch();
+            None
+        }
+    };
+    if let Some(serde_json::Value::Object(mut data)) = json {
         for key in ["name", "message", "stack", "code"] {
             data.remove(key);
         }

@@ -36,9 +36,12 @@ pub const UNSUPPORTED_APIS: &[&str] = &[
     "http2: performServerHandshake, altsvc and origin frames (ignored), and stream priority (h2 sends no \
      PRIORITY frames)",
     "dgram: IPv6 source-specific membership on Windows, and bind with a file descriptor",
-    "process: binding, dlopen (native .node addons; supported on the Node backend), \
-     setUncaughtExceptionCaptureCallback, and running code after process.exit when the embedder's on_exit \
-     callback returns (the runtime is shutting down)",
+    "process: dlopen (native .node addons; supported on the Node backend), and the process.binding members \
+     backed by Node's C++ handles and state: all of async_wrap, contextify, crypto, fs, fs_event_wrap, icu, \
+     inspector, js_stream, process_wrap, signal_wrap, spawn_sync, tls_wrap, and v8, the handle classes of \
+     cares_wrap, pipe_wrap, stream_wrap, tcp_wrap, tty_wrap, and udp_wrap, \
+     stream_wrap.streamBaseState, url apart from domainToASCII, domainToUnicode, and canParse, zlib apart \
+     from crc32, and uv.errname of a number that is not negative (Node aborts)",
     "v8: queryObjects",
     "vm: SourceTextModule, SyntheticModule, and Module (Node needs --experimental-vm-modules for them), \
      and breakOnSigint (accepted and ignored)",
@@ -77,7 +80,9 @@ pub const DIFFERENCES: &[&str] = &[
     "perf_hooks: every 'gc' entry has kind NODE_PERFORMANCE_GC_MAJOR and flags 0, as QuickJS only runs \
      full collections; Http2Session entries count the frames and bytes of the h2 crate, which can differ \
      from nghttp2's",
-    "process.exit calls the embedder's on_exit callback when one is set",
+    "process.exit calls the embedder's on_exit callback when one is set, so the host process can keep \
+     running; the runtime then runs no more JavaScript. process.binding('natives') lists only the public \
+     built-in modules, with this runtime's JavaScript sources",
     "os.freemem and os.totalmem come from /proc, sysctl, or vm_stat; os.cpus reports zero times on \
      platforms other than Linux, macOS, and Windows",
     "readline: terminal mode has no tab completion, kill ring (Ctrl+Y), undo (Ctrl+_), or Ctrl+Z \
@@ -94,13 +99,12 @@ pub const DIFFERENCES: &[&str] = &[
      microtask; for-await loops in extension code do not restore the store",
     "v8: heap statistics come from QuickJS memory use, heap snapshots have no nodes, setFlagsFromString \
      and promiseHooks do nothing, and strings with only Latin-1 characters always count as one-byte",
-    "dns: lookup filters getaddrinfo results by family and hints after the call, and every failure other \
-     than a temporary one is ENOTFOUND. Record queries handle localhost and loopback PTRs locally, reject \
-     onion and invalid zones locally, and return EBADNAME for invalid IDNA. Replies must carry the response \
-     flag. UDP ignores datagrams without the matching transaction ID. An empty system server list stays \
-     empty. The resolver refreshes system \
-     settings and hosts in the background. Windows uses adapter metrics alone when the route table is \
-     unavailable and accepts only SystemRoot and windir variables in the registry hosts path",
+    "dns: host names go through UTS #46 (the idna crate) rather than ada, so a name only ada accepts, such \
+     as one with an xn-- label that decodes to ASCII, fails lookup with EINVAL and resolves as the root \
+     name. The resolver rereads system settings and the hosts file in the background, where c-ares reads \
+     settings once per channel and the hosts file when it changes. Windows uses adapter metrics alone when \
+     the route table is unavailable and accepts only SystemRoot and windir variables in the registry hosts \
+     path",
     "crypto: X509Certificate reports 'wrong tag' for most malformed DER in a PEM block, where OpenSSL can \
      name a more specific ASN.1 error; verify returns false for SHA-224 and SHA-3 signatures and for RSA-PSS \
      with an MGF1 digest other than the signature digest; postMessage does not clone X509Certificate objects",

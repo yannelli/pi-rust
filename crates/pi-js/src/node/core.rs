@@ -1,7 +1,6 @@
 //! Natives for output, `pi:host`, timers, and `process`.
 
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use rquickjs::function::{Opt, Rest};
@@ -114,10 +113,14 @@ fn timers<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     set_fn(&timers, "immediate", |ctx: Ctx<'js>, callback: Function<'js>| {
         let state = state();
         let id = state.next_id();
-        state.immediates.borrow_mut().push_back((id, Persistent::save(&ctx, callback)));
+        state.immediates.borrow_mut().insert(id, Persistent::save(&ctx, callback));
         id
     })?;
-    set_fn(&timers, "clearImmediate", |id: u64| state().immediates.borrow_mut().retain(|(known, _)| *known != id))?;
+    set_fn(&timers, "clearImmediate", |id: u64| state().immediates.borrow_mut().remove(id))?;
+    set_fn(&timers, "refImmediate", |id: u64, referenced: bool| {
+        state().immediates.borrow_mut().set_referenced(id, referenced)
+    })?;
+    set_fn(&timers, "hasRefImmediate", |id: u64| state().immediates.borrow().is_referenced(id))?;
     Ok(timers)
 }
 
@@ -141,7 +144,9 @@ fn process<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     set_fn(&process, "uptime", || started().elapsed().as_secs_f64())?;
     set_fn(&process, "scheduleTicks", || state().ticks_pending.set(true))?;
     set_fn(&process, "scheduleIdle", || state().idle_hooks.set(true))?;
-    set_fn(&process, "exit", |code: Opt<i32>| exit(code.0.unwrap_or(0)))?;
+    set_fn(&process, "exit", |ctx: Ctx<'js>, code: Opt<i32>| -> rquickjs::Result<()> {
+        Err(super::process_exit::really_exit(&ctx, code.0.unwrap_or(0)))
+    })?;
     set_fn(&process, "kill", |ctx: Ctx<'js>, pid: i64, signal: Opt<String>| {
         kill(pid, signal.0.as_deref().unwrap_or("SIGTERM")).map_err(|error| throw(&ctx, &error))
     })?;
@@ -149,23 +154,13 @@ fn process<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     set_fn(&process, "abort", abort)?;
     set_fn(&process, "loopTimes", || state().shared.loop_times.millis().to_vec())?;
     set_fn(&process, "uid", |name: String| user_id(&name))?;
+    super::process_fatal::install(&process)?;
     Ok(process)
 }
 
 /// `process.abort`: end the process at once, as Node's abort() does.
 fn abort() {
     std::process::abort()
-}
-
-/// `process.exit`: hand the code to the embedder (or exit), then stop running JavaScript.
-fn exit(code: i32) {
-    let state = state();
-    match &state.shared.config.on_exit {
-        Some(callback) => callback(code),
-        None => std::process::exit(code),
-    }
-    state.shutting_down.set(true);
-    state.shared.interrupt.store(true, Ordering::SeqCst);
 }
 
 pub(crate) fn kill(pid: i64, signal: &str) -> Result<bool, JsError> {

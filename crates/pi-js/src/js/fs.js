@@ -172,6 +172,20 @@ fs.readv = function readv(fd, buffers, position, callback) {
   }
   process.nextTick(callback, null, total, buffers);
 };
+// Node names these callbacks' values for util.promisify and gives exists a promisified form.
+for (const [name, names] of [
+  ["read", ["bytesRead", "buffer"]],
+  ["readv", ["bytesRead", "buffers"]],
+  ["write", ["bytesWritten", "buffer"]],
+  ["writev", ["bytesWritten", "buffer"]],
+]) {
+  Object.defineProperty(fs[name], internal.customPromisifyArgs, { value: names, enumerable: false });
+}
+Object.defineProperty(fs.exists, Symbol.for("nodejs.util.promisify.custom"), {
+  value: function exists(target) {
+    return new Promise((resolve) => fs.exists(target, resolve));
+  },
+});
 
 class Dir {
   #entries;

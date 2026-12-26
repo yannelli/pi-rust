@@ -2,6 +2,21 @@
 // async_hooks; errors thrown under a domain go to its 'error' event.
 const EventEmitter = require("events");
 const { AsyncLocalStorage } = require("async_hooks");
+const { codeError } = require("internal/errors");
+
+// As Node: domains own the uncaught exception capture callback.
+if (process.hasUncaughtExceptionCaptureCallback()) {
+  throw codeError(Error, "ERR_DOMAIN_CALLBACK_NOT_AVAILABLE", "A callback was registered through " +
+    "process.setUncaughtExceptionCaptureCallback(), which is mutually exclusive with using the `domain` module");
+}
+// V8's stack starts with the error's name and message; QuickJS's has the frames only.
+const domainRequireStack = `Error: require(\`domain\`) at this point\n${new Error().stack.trimEnd()}`;
+process.setUncaughtExceptionCaptureCallback = function (fn) {
+  const error = codeError(Error, "ERR_DOMAIN_CANNOT_SET_UNCAUGHT_EXCEPTION_CAPTURE", "The `domain` module is in use, " +
+    "which is mutually exclusive with calling process.setUncaughtExceptionCaptureCallback()");
+  error.stack += `\n${"-".repeat(40)}\n${domainRequireStack}`;
+  throw error;
+};
 
 const storage = new AsyncLocalStorage();
 const stack = [];
@@ -10,10 +25,20 @@ function activeDomain() {
   return storage.getStore();
 }
 
+// Rejections keep the promise's stores but route to the domain active at rejection.
+internal.rejectionDomain = (frame) => frame?.get(storage);
+internal.withoutDomain = (frame) => {
+  if (!frame?.has(storage)) return frame;
+  const stores = new Map(frame);
+  stores.delete(storage);
+  return stores.size ? stores : undefined;
+};
+
 Object.defineProperty(process, "domain", {
   configurable: true,
   enumerable: true,
-  get: activeDomain,
+  // Node's is null until a domain is entered and undefined once every domain has exited.
+  get: () => activeDomain() ?? (exports.active === null ? null : undefined),
   set() {},
 });
 
@@ -26,6 +51,12 @@ function routeError(domain, error) {
   return true;
 }
 
+// Node's capture callback is set while an entered domain has an 'error' listener.
+const hasCapture = process.hasUncaughtExceptionCaptureCallback;
+process.hasUncaughtExceptionCaptureCallback = function hasUncaughtExceptionCaptureCallback() {
+  if (Reflect.apply(hasCapture, this, [])) return true;
+  return [...stack, activeDomain()].some((domain) => domain && domain.listenerCount("error") > 0);
+};
 internal.domainHandler = function domainHandler(error) {
   let domain = activeDomain();
   const frame = internal.thrownFrame(error);
@@ -33,6 +64,27 @@ internal.domainHandler = function domainHandler(error) {
   if (!domain || domain.listenerCount("error") === 0) return false;
   return routeError(domain, error);
 };
+
+// As Node: the first 'uncaughtException' listener leaves every domain.
+function domainUncaughtExceptionClear() {
+  stack.length = 0;
+  exports.active = null;
+  storage.enterWith(undefined);
+}
+process.on("newListener", (name, listener) => {
+  if (name === "uncaughtException" && listener !== domainUncaughtExceptionClear) {
+    process.removeListener(name, domainUncaughtExceptionClear);
+    process.prependListener(name, domainUncaughtExceptionClear);
+  }
+});
+process.on("removeListener", (name, listener) => {
+  if (name === "uncaughtException" && listener !== domainUncaughtExceptionClear) {
+    const listeners = process.listeners("uncaughtException");
+    if (listeners.length === 1 && listeners[0] === domainUncaughtExceptionClear) {
+      process.removeListener(name, domainUncaughtExceptionClear);
+    }
+  }
+});
 
 class Domain extends EventEmitter {
   constructor() {

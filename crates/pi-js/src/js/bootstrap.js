@@ -5,14 +5,15 @@
   internal.config = config;
   Object.defineProperty(globalThis, "__pi_internal", { value: internal, enumerable: false, configurable: false, writable: false });
 
-  // Async context. The frame lives in Rust, which resets it after each job and callback;
-  // promise reactions, ticks, timers, and instrumented awaits restore the frame they captured.
+  // QuickJS scopes promise jobs. Host callbacks restore the frame they captured.
   const asyncContext = native.asyncContext;
   const promiseThen = Promise.prototype.then;
   let contextUsed = false;
   internal.asyncContext = asyncContext;
   internal.promiseThen = promiseThen;
   internal.enableAsyncContext = () => {
+    if (contextUsed) return;
+    asyncContext.enable(asyncContext.set);
     contextUsed = true;
   };
   const thrownFrames = new WeakMap();
@@ -45,17 +46,6 @@
     const frame = contextUsed ? asyncContext.get() : undefined;
     return frame === undefined ? undefined : () => asyncContext.set(frame);
   };
-  Object.defineProperty(Promise.prototype, "then", {
-    value: function then(onFulfilled, onRejected) {
-      const frame = contextUsed ? asyncContext.get() : undefined;
-      if (frame === undefined) return promiseThen.call(this, onFulfilled, onRejected);
-      const fulfilled = typeof onFulfilled === "function" ? bindFrame(onFulfilled, frame) : onFulfilled;
-      const rejected = typeof onRejected === "function" ? bindFrame(onRejected, frame) : onRejected;
-      return promiseThen.call(this, fulfilled, rejected);
-    },
-    writable: true,
-    configurable: true,
-  });
   class AwaitResult {
     constructor(frame, ok, value) {
       this.frame = frame;
@@ -107,6 +97,8 @@
     return module.exports;
   }
   internal.builtin = loadBuiltin;
+  // Node's internal/util customPromisifyArgs: names util.promisify gives a callback's values.
+  internal.customPromisifyArgs = Symbol("customPromisifyArgs");
 
   internal.bytesToLatin1 = function bytesToLatin1(value) {
     let view;
@@ -207,7 +199,8 @@
     return ".js";
   }
 
-  function requireFile(filename, parent) {
+  // An ES module entry point of the `node` command line goes to `loadEsm`, for the loader.
+  function requireFile(filename, parent, loadEsm) {
     const cached = moduleCache[filename];
     if (cached) {
       if (parent && !parent.children.includes(cached)) parent.children.push(cached);
@@ -216,7 +209,7 @@
     const handler = Module._extensions[findExtension(filename)];
     if (typeof handler === "function" && !handler[kBuiltinHandler]) return requireWith(handler, filename, parent);
     const compiled = native.modules.compile(filename);
-    if (compiled.format === "esm") return requireEsm(filename, parent?.filename);
+    if (compiled.format === "esm") return loadEsm ? loadEsm(filename) : requireEsm(filename, parent?.filename);
     const module = new Module(filename, parent);
     module.filename = filename;
     if (!mainModule && !parent) mainModule = module;
@@ -456,13 +449,28 @@
     return { names: [...names], evaluate };
   };
 
+  // For the `node` command line (runner.rs).
+  internal.resolveMain = (request) => native.modules.resolve(request, null, "require").key;
+  internal.runScript = native.vm.run;
+
   // Uncaught errors go to process listeners when there are any.
-  internal.handleUncaught = function handleUncaught(kind, error) {
-    if (kind === "uncaughtException" && internal.domainHandler && internal.domainHandler(error)) return true;
-    const process = builtinCache.get("process");
-    if (!process || process.exports.listenerCount(kind) === 0) return internal.workerUncaught ? internal.workerUncaught(error) : false;
-    process.exports.emit(kind, error);
-    return true;
+  internal.handleRejectionHandled = (promise) => internal.processRejectionHandled?.(promise);
+  internal.handleUncaught = function handleUncaught(kind, error, promise, id, rejectionFrame) {
+    try {
+      if (builtinCache.has("process")) {
+        if (promise !== undefined && contextUsed) {
+          const frame = asyncContext.createdIn(promise);
+          const domain = internal.rejectionDomain?.(rejectionFrame);
+          const store = internal.withoutDomain ? internal.withoutDomain(frame) : frame;
+          return runInFrame(store, internal.processUncaught, internal, [kind, error, promise, id, domain]);
+        }
+        return internal.processUncaught(kind, error, promise, id);
+      }
+    } catch (failure) {
+      if (!internal.workerUncaught) throw failure;
+      return internal.workerUncaught(failure, true);
+    }
+    return internal.workerUncaught ? internal.workerUncaught(error) : false;
   };
 
   // Globals, loaded on first use.
