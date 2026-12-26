@@ -52,6 +52,22 @@ const DIVERGENCES: &[Divergence] = &[
         pi_rust: "false",
         reason: "install telemetry is off unless the user turns it on",
     },
+    Divergence {
+        case: "getter/getCacheWarmingMode/empty",
+        step: 0,
+        member: "getCacheWarmingMode",
+        upstream: "\"streaming\"",
+        pi_rust: "\"idle\"",
+        reason: "upstream 7bcc15c92, after the oracle commit, defaults cacheWarming to idle",
+    },
+    Divergence {
+        case: "getter/getCacheWarmingMode/invalid",
+        step: 0,
+        member: "getCacheWarmingMode",
+        upstream: "\"streaming\"",
+        pi_rust: "\"idle\"",
+        reason: "upstream 7bcc15c92, after the oracle commit, defaults cacheWarming to idle",
+    },
 ];
 
 /// The golden with each divergence's `returned` value replaced by pi-rust's. Panics when an entry

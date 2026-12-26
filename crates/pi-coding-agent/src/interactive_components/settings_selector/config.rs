@@ -154,7 +154,7 @@ impl Default for SettingsConfig {
             session_share_expiry: SessionShareExpiry::Never,
             session_share_visibility: SessionShareVisibility::Link,
             http_idle_timeout_ms: DEFAULT_HTTP_IDLE_TIMEOUT_MS,
-            cache_warming_mode: CacheWarmingMode::Streaming,
+            cache_warming_mode: CacheWarmingMode::Idle,
             retry: RetryConfig {
                 enabled: RETRY_ENABLED,
                 max_retries: RETRY_MAX_RETRIES,

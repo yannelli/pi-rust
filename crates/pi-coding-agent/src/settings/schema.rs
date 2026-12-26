@@ -372,8 +372,8 @@ pub enum ProviderIdentity {
 #[serde(rename_all = "lowercase")]
 pub enum CacheWarmingMode {
     Off,
-    #[default]
     Streaming,
+    #[default]
     Idle,
 }
 

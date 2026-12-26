@@ -88,7 +88,7 @@ async fn warms_an_idle_session_and_records_usage_entries() {
 
 #[tokio::test(start_paused = true)]
 async fn streaming_mode_stops_when_the_run_settles() {
-    let (h, script) = session(json!({}), vec![usage(0, 20_000, 0.0, 0.6)]).await;
+    let (h, script) = session(json!({"cacheWarming": "streaming"}), vec![usage(0, 20_000, 0.0, 0.6)]).await;
     h.session.prompt("hello", Vec::new()).await.unwrap();
     assert_eq!(h.session.cache_warming_status().reason.as_deref(), Some("agent run settled"));
     tokio::time::sleep(Duration::from_secs(5)).await;
