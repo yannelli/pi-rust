@@ -138,6 +138,10 @@ pub enum OAuthError {
     /// The user cancelled the sign-in, or it did not finish in time.
     #[error("Sign-in cancelled")]
     Cancelled,
+    /// From `McpOAuthServerStore::refresh_lock` when another process holds the refresh lock for the whole
+    /// wait. `start_mcp_sign_in` then skips the refresh and goes to the browser step.
+    #[error("Another process is refreshing the MCP server's tokens")]
+    RefreshLockBusy,
     #[error("{0}")]
     Other(String),
 }

@@ -6,10 +6,13 @@ use crate::common;
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use async_trait::async_trait;
 use common::oauth_server::{Browser, BrowserPrompt, OAuthMcpServer, OAuthServerOptions, start_oauth_mcp_server};
-use pi_mcp::oauth::{LoopbackCallbackFactory, McpOAuthState, OAuthTokens};
+use pi_mcp::OAuthError;
+use pi_mcp::oauth::{LoopbackCallbackFactory, McpOAuthState, McpOAuthStateStore, OAuthTokens, RefreshLock};
 use pi_mcp::runtime::{
     AuthStorageBackend, ConnectionOptions, InMemoryAuthStorageBackend, McpAuthProvider, McpOAuthCredentialStore,
     McpOAuthServerStore, McpOAuthSettings, McpServerConnection, ServerState, SignInOptions, create_mcp_auth_provider,
@@ -83,6 +86,81 @@ async fn refreshes_once_when_several_processes_find_the_same_token_rejected() {
         assert_eq!(provider.token().await.unwrap().as_deref(), Some("access-2"));
     }
     // The lock is released.
+    assert_eq!(std::fs::read_dir(lock_dir.path()).unwrap().count(), 0);
+}
+
+/// A store that counts the refresh locks it released.
+struct CountingLocks {
+    store: Arc<dyn McpOAuthServerStore>,
+    released: Arc<AtomicUsize>,
+}
+
+/// Counts a release when dropped, after releasing the wrapped lock.
+struct Released {
+    lock: Option<RefreshLock>,
+    released: Arc<AtomicUsize>,
+}
+
+impl Drop for Released {
+    fn drop(&mut self) {
+        drop(self.lock.take());
+        self.released.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[async_trait]
+impl McpOAuthStateStore for CountingLocks {
+    async fn load(&self) -> Result<Option<McpOAuthState>, OAuthError> {
+        self.store.load().await
+    }
+
+    async fn save(&self, state: McpOAuthState) -> Result<(), OAuthError> {
+        self.store.save(state).await
+    }
+}
+
+#[async_trait]
+impl McpOAuthServerStore for CountingLocks {
+    async fn refresh_lock(&self) -> Result<RefreshLock, OAuthError> {
+        let lock = self.store.refresh_lock().await?;
+        Ok(RefreshLock::new(Released { lock: Some(lock), released: self.released.clone() }))
+    }
+}
+
+#[tokio::test]
+async fn cancels_a_sign_in_that_waits_for_another_processs_refresh() {
+    let server = start_oauth_mcp_server(OAuthServerOptions::default()).await;
+    let lock_dir = tempfile::tempdir().unwrap();
+    let backend = Arc::new(InMemoryAuthStorageBackend::default());
+    sign_in(&server, process(&server, &backend, lock_dir.path()).0).await;
+    let held = process(&server, &backend, lock_dir.path()).0.refresh_lock().await.unwrap();
+    // The sign-in's store, counting its locks.
+    let released = Arc::new(AtomicUsize::new(0));
+    let store = CountingLocks { store: process(&server, &backend, lock_dir.path()).0, released: released.clone() };
+    let cancel = CancellationToken::new();
+    let timer = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        timer.cancel();
+    });
+    let signing_in = sign_in_mcp_server(SignInOptions {
+        server_name: "test".into(),
+        server_url: Url::parse(&server.url).unwrap(),
+        store: Arc::new(store),
+        settings: McpOAuthSettings::default(),
+        challenge: None,
+        prompt: BrowserPrompt::new(Browser::Ignore),
+        cancel,
+        callback_factory: Arc::new(LoopbackCallbackFactory),
+        client: reqwest::Client::new(),
+    });
+    let result = tokio::time::timeout(Duration::from_secs(5), signing_in).await;
+    assert!(matches!(result, Ok(Err(OAuthError::Cancelled))), "{result:?}");
+
+    drop(held);
+    // The cancelled sign-in takes the lock once it is free and releases it without refreshing.
+    common::wait_until(|| released.load(Ordering::SeqCst) == 1).await;
+    assert_eq!(server.log().iter().filter(|entry| *entry == "token refresh").count(), 0);
     assert_eq!(std::fs::read_dir(lock_dir.path()).unwrap().count(), 0);
 }
 

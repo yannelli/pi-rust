@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use serde_json::{Map, Value};
 use url::Url;
 
-use super::lock::{LockOptions, lock_async, lock_sync};
+use super::lock::{LockError, LockOptions, lock_async, lock_sync};
 use crate::config::mcp_namespace;
 use crate::error::OAuthError;
 use crate::oauth::pkce::sha256;
@@ -195,7 +195,8 @@ struct ServerStore {
 impl McpOAuthServerStore for ServerStore {
     /// Keeps out other refreshes of this server's tokens, in this or another process. A lock file per
     /// server: dropping the lock removes it; when the process is killed, the lock goes stale because it is
-    /// no longer renewed, and the next process takes it over.
+    /// no longer renewed, and the next process takes it over. Fails with `RefreshLockBusy` when another
+    /// process holds the lock for the whole wait.
     async fn refresh_lock(&self) -> Result<RefreshLock, OAuthError> {
         let local = self.local.clone().lock_owned().await;
         let Some(dir) = &self.store.lock_dir else { return Ok(RefreshLock::new(local)) };
@@ -207,7 +208,10 @@ impl McpOAuthServerStore for ServerStore {
             retry_delay: REFRESH_LOCK_RETRY,
         };
         let path = dir.join(format!("mcp-auth-refresh-{hash}"));
-        let lock = lock_async(&path, &options).await.map_err(OAuthError::Other)?;
+        let lock = lock_async(&path, &options).await.map_err(|error| match error {
+            LockError::Held => OAuthError::RefreshLockBusy,
+            LockError::Failed(message) => OAuthError::Other(message),
+        })?;
         Ok(RefreshLock::new((local, lock)))
     }
 }

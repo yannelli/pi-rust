@@ -145,7 +145,7 @@ async fn refreshes_the_stored_tokens_instead_of_redirecting() {
 #[tokio::test]
 async fn refreshes_under_the_stores_refresh_lock() {
     let server = start_authorization_server(AuthorizationServerOptions::default()).await;
-    let store = recording_store(false);
+    let store = recording_store(None);
     let mut options = sign_in_options(&server, McpOAuthSettings::default());
     options.oauth.store = store.clone();
     sign_in(&options).await;
@@ -163,14 +163,26 @@ async fn refreshes_under_the_stores_refresh_lock() {
 }
 
 #[tokio::test]
-async fn goes_to_the_browser_step_when_the_refresh_lock_cannot_be_taken() {
+async fn goes_to_the_browser_step_when_another_process_holds_the_refresh_lock_for_too_long() {
     let server = start_authorization_server(AuthorizationServerOptions::default()).await;
     let mut options = sign_in_options(&server, McpOAuthSettings::default());
-    options.oauth.store = recording_store(true);
+    options.oauth.store = recording_store(Some(OAuthError::RefreshLockBusy));
     sign_in(&options).await;
 
     assert!(matches!(start_mcp_sign_in(&options).await.unwrap(), McpSignInStart::Redirect(_)));
     assert_eq!(server.grant_types(), ["authorization_code"]);
+}
+
+#[tokio::test]
+async fn fails_when_the_refresh_lock_fails_for_another_reason() {
+    let server = start_authorization_server(AuthorizationServerOptions::default()).await;
+    let mut options = sign_in_options(&server, McpOAuthSettings::default());
+    options.oauth.store = recording_store(Some(OAuthError::other("EACCES: permission denied")));
+
+    let error = start_mcp_sign_in(&options).await.unwrap_err();
+    assert_eq!(error.to_string(), "EACCES: permission denied");
+    assert!(server.registrations().is_empty());
+    assert!(server.authorizations().is_empty());
 }
 
 #[tokio::test]
@@ -364,6 +376,33 @@ async fn registers_dynamically_without_documents_or_with_a_client_name() {
     assert_eq!(names, ["app", "Other"]);
 }
 
+/// Documents that list only the application's https callback route.
+fn route_documents() -> McpClientMetadataDocuments {
+    McpClientMetadataDocuments {
+        base_url: "https://app.example/oauth".into(),
+        lists_redirect_url: Arc::new(|redirect_url| redirect_url == ROUTE),
+    }
+}
+
+#[tokio::test]
+async fn refreshes_the_tokens_of_a_document_that_lists_only_an_https_route() {
+    for client_registration in ["auto", "cimd"] {
+        let server = start_authorization_server(AuthorizationServerOptions { cimd: true, iss_parameter: true }).await;
+        let mut options = sign_in_options(&server, registration(client_registration));
+        options.oauth.client_metadata_documents = Some(route_documents());
+        let authorization = sign_in(&options).await;
+        let document = "https://app.example/oauth/client.json";
+        assert_eq!(url_param(&authorization.authorization_url, "client_id").as_deref(), Some(document));
+        assert_eq!(stored(&options.oauth.store).await.client_information, None);
+
+        assert_eq!(start_mcp_sign_in(&options).await.unwrap(), McpSignInStart::Authorized, "{client_registration}");
+        assert_eq!(server.authorizations().len(), 1);
+        assert_eq!(server.token_request(1, "grant_type").as_deref(), Some("refresh_token"));
+        assert_eq!(server.token_request(1, "client_id").as_deref(), Some(document));
+        assert_eq!(stored(&options.oauth.store).await.tokens.unwrap().access_token, "access-2");
+    }
+}
+
 #[tokio::test]
 async fn fails_with_cimd_when_the_server_does_not_support_documents() {
     let server =
@@ -409,6 +448,27 @@ async fn cancels_a_completion_whose_token_request_does_not_answer() {
     cancel_after(&options.cancel, Duration::from_millis(50));
     let completed = complete_mcp_sign_in(&options, &authorization, &response).await;
     assert!(matches!(completed, Err(OAuthError::Cancelled)), "{completed:?}");
+}
+
+#[tokio::test]
+async fn cancels_at_once_while_another_process_holds_the_refresh_lock_and_refreshes_nothing() {
+    let server = start_authorization_server(AuthorizationServerOptions::default()).await;
+    let recording = recording_store(None);
+    let mut options = sign_in_options(&server, McpOAuthSettings::default());
+    options.oauth.store = recording.clone();
+    sign_in(&options).await;
+
+    recording.hold();
+    cancel_after(&options.cancel, Duration::from_millis(50));
+    let started = tokio::time::timeout(Duration::from_secs(2), start_mcp_sign_in(&options)).await;
+    assert!(matches!(started, Ok(Err(OAuthError::Cancelled))), "{started:?}");
+
+    // The lock arrives after the cancellation: nothing runs under it, and it is released.
+    recording.release();
+    common::wait_until(|| recording.lock_runs_finished()).await;
+    assert!(!recording.is_locked());
+    assert_eq!(server.grant_types(), ["authorization_code"]);
+    assert_eq!(server.authorizations().len(), 1);
 }
 
 #[tokio::test]

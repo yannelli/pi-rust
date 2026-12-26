@@ -75,7 +75,9 @@ impl RefreshLock {
 pub trait McpOAuthServerStore: McpOAuthStateStore {
     /// Wait until no other process refreshes the server's tokens, and keep them out until the returned lock
     /// is dropped. Not reentrant: `start_mcp_sign_in` and `McpAuthProvider` take it themselves, so never
-    /// call them while holding it.
+    /// call them while holding it. Fail with `OAuthError::RefreshLockBusy` when another process holds the
+    /// lock for the whole wait: `start_mcp_sign_in` then goes to the browser step. Any other error fails
+    /// the sign-in or refresh.
     async fn refresh_lock(&self) -> Result<RefreshLock, OAuthError>;
 }
 
