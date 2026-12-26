@@ -364,8 +364,7 @@ impl InteractiveMode {
             } else if mode.uses_process_terminal
                 && let Some(command) = super::util::resume_command(&mode.session(), &mode.agent_dir)
             {
-                let label = theme().fg(ThemeColor::Dim, "To resume this session:");
-                println!("{label} {command}");
+                print!("{}", super::util::resume_hint(&command));
             }
             mode.state.borrow_mut().exit = true;
             mode.bridge.waker().wake();
