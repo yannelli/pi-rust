@@ -28,6 +28,7 @@ use crate::resources::parse_skill_block;
 use crate::resources::paths::resolve_link_url;
 use crate::session::entry::{Entry, EntryData};
 use crate::session::session_entry_to_context_messages;
+use crate::settings::schema::Notice;
 use crate::theme::{ThemeColor, get_markdown_theme, theme};
 
 /// One transcript item of a session replay.
@@ -321,7 +322,7 @@ impl InteractiveMode {
     pub(super) fn render_session_items(&self, items: Vec<RenderItem>, update_footer: bool, populate_history: bool) {
         self.state.borrow_mut().pending_tools.clear();
         let session = self.session();
-        let cache_misses = if self.settings().show_cache_miss_notices() {
+        let cache_misses = if self.settings().notices().shown(Notice::CacheMisses) {
             let manager = session.session_manager();
             collect_cache_misses(manager.entries(), session.model_runtime().as_ref())
         } else {
@@ -380,7 +381,7 @@ impl InteractiveMode {
     }
 
     fn add_cache_warming_usage(&self, usage: &crate::session::entry::UsageEntry) {
-        if !self.settings().show_cache_miss_notices() {
+        if !self.settings().notices().shown(Notice::CacheWarming) {
             return;
         }
         let text = format_cache_warming_usage(usage);
@@ -390,7 +391,7 @@ impl InteractiveMode {
 
     /// Billing of a compaction or branch summary, derived from the stored usage.
     pub(super) fn add_summary_cost_notice(&self, compaction: bool, usage: &Usage) {
-        if !self.settings().show_cache_miss_notices() {
+        if !self.settings().notices().shown(Notice::CompactionCosts) {
             return;
         }
         let tokens = usage.input + usage.output + usage.cache_read + usage.cache_write;

@@ -66,6 +66,7 @@ pub(super) struct Submenus {
     pub model_thinking_summary: String,
     pub theme: SubmenuFactory,
     pub providers: SubmenuFactory,
+    pub notices: SubmenuFactory,
 }
 
 /// Every setting in upstream order; image settings follow auto-compact.
@@ -238,13 +239,6 @@ pub(super) fn build_items(config: &SettingsConfig, supports_images: bool, submen
             BOOL,
         ),
         item(
-            "cache-miss-notices",
-            "Cache miss notices",
-            "Show transcript notices for cache costs and provider recovery diagnostics",
-            bool_str(config.show_cache_miss_notices),
-            BOOL,
-        ),
-        item(
             "collapse-changelog",
             "Collapse changelog",
             "Show condensed changelog after updates",
@@ -292,6 +286,13 @@ pub(super) fn build_items(config: &SettingsConfig, supports_images: bool, submen
             "Default filter when opening /tree",
             enum_str(config.tree_filter_mode),
             &["default", "no-tools", "user-only", "labeled-only", "all"],
+        ),
+        submenu_item(
+            "notices",
+            "Notices",
+            "Notices about cache misses, cache warming, compaction costs and dropped reasoning",
+            "configure".into(),
+            submenus.notices,
         ),
         item(
             "remember-last-model",
@@ -394,7 +395,6 @@ pub(super) fn dispatch_change(callbacks: &mut SettingsCallbacks, id: &str, value
         "hide-thinking" => (callbacks.on_hide_thinking_block_change)(flag),
         "mermaid-rendering" => parse_enum(value).into_iter().for_each(&mut callbacks.on_mermaid_rendering_mode_change),
         "show-link-urls" => (callbacks.on_show_link_urls_change)(flag),
-        "cache-miss-notices" => (callbacks.on_show_cache_miss_notices_change)(flag),
         "collapse-changelog" => (callbacks.on_collapse_changelog_change)(flag),
         "quiet-startup" => {
             let quiet = match value {

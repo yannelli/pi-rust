@@ -111,7 +111,7 @@ pub enum AgentSessionEvent<'a> {
         route: &'a RoutedModel,
         reason: ModelRouteReason,
     },
-    /// A completed response re-billed cached prompt tokens (pi-rust; `showCacheMissNotices`).
+    /// A completed response re-billed cached prompt tokens (pi-rust; `notices.cacheMisses`).
     /// Sent right after its `message_end`, with the transcript notice.
     CacheMiss {
         miss: CacheMiss,

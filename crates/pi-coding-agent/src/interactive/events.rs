@@ -353,7 +353,7 @@ impl InteractiveMode {
     }
 
     fn maybe_show_thinking_drop_notice(&self, message: &pi_ai::AssistantMessage) {
-        if !self.settings().show_cache_miss_notices() {
+        if !self.settings().notices().shown(crate::settings::schema::Notice::ReasoningDrops) {
             return;
         }
         let dropped = count_dropped_thinking_blocks(message);

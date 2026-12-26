@@ -12,9 +12,9 @@ use crate::settings::defaults::{
     RETRY_ENABLED, RETRY_MAX_AGENT_DELAY_MS, RETRY_MAX_RETRIES,
 };
 use crate::settings::schema::{
-    CacheWarmingMode, DoubleEscapeAction, FullscreenExitOutput, FullscreenScrollbar, MermaidRenderingMode,
-    ProviderIdentity, SessionShareDestination, SessionShareExpiry, SessionShareViewer, SessionShareVisibility,
-    TreeFilterMode, TuiMode,
+    CacheWarmingMode, DoubleEscapeAction, FullscreenExitOutput, FullscreenScrollbar, MermaidRenderingMode, Notice,
+    NoticeSettings, ProviderIdentity, SessionShareDestination, SessionShareExpiry, SessionShareViewer,
+    SessionShareVisibility, TreeFilterMode, TuiMode,
 };
 use crate::settings::{ProviderRetryConfig, QuietStartup, RetryConfig};
 use crate::theme::{SYSTEM_THEME_NAME, TerminalTheme};
@@ -110,7 +110,6 @@ pub struct SettingsConfig {
     pub hide_thinking_block: bool,
     pub mermaid_rendering_mode: MermaidRenderingMode,
     pub show_link_urls: bool,
-    pub show_cache_miss_notices: bool,
     pub collapse_changelog: bool,
     pub enable_install_telemetry: bool,
     pub provider_identity: ProviderIdentity,
@@ -132,6 +131,8 @@ pub struct SettingsConfig {
     pub fullscreen_copy_on_select: bool,
     /// Lines per wheel event; `None` is `auto`.
     pub fullscreen_wheel_scroll_lines: Option<u64>,
+    /// Unset notices show their defaults.
+    pub notices: NoticeSettings,
 }
 
 /// Upstream `SETTINGS_DEFAULTS`, with no models and no themes.
@@ -178,7 +179,6 @@ impl Default for SettingsConfig {
             hide_thinking_block: false,
             mermaid_rendering_mode: MermaidRenderingMode::Streaming,
             show_link_urls: false,
-            show_cache_miss_notices: false,
             collapse_changelog: false,
             enable_install_telemetry: false,
             provider_identity: ProviderIdentity::Pi,
@@ -198,6 +198,7 @@ impl Default for SettingsConfig {
             fullscreen_scrollbar: FullscreenScrollbar::Auto,
             fullscreen_copy_on_select: true,
             fullscreen_wheel_scroll_lines: None,
+            notices: NoticeSettings::DEFAULTS,
         }
     }
 }
@@ -210,6 +211,8 @@ pub type OnText = Box<dyn FnMut(&str)>;
 pub type OnModelLevel = Box<dyn FnMut(&str, &str, ThinkingLevel)>;
 /// Receives a provider and a model id.
 pub type OnModel = Box<dyn FnMut(&str, &str)>;
+/// Receives a notice and whether it is shown.
+pub type OnNotice = Box<dyn FnMut(Notice, bool)>;
 
 /// Called when the user changes a setting. They run on the UI thread while the selector is
 /// borrowed; use [`super::SettingsSelector::value_updater`] to correct a shown value.
@@ -250,7 +253,6 @@ pub struct SettingsCallbacks {
     pub on_hide_thinking_block_change: OnChange<bool>,
     pub on_mermaid_rendering_mode_change: OnChange<MermaidRenderingMode>,
     pub on_show_link_urls_change: OnChange<bool>,
-    pub on_show_cache_miss_notices_change: OnChange<bool>,
     pub on_collapse_changelog_change: OnChange<bool>,
     pub on_enable_install_telemetry_change: OnChange<bool>,
     pub on_provider_identity_change: OnChange<ProviderIdentity>,
@@ -271,6 +273,8 @@ pub struct SettingsCallbacks {
     pub on_fullscreen_copy_on_select_change: OnChange<bool>,
     /// `None` is `auto`.
     pub on_fullscreen_wheel_scroll_lines_change: OnChange<Option<u64>>,
+    /// Receives the notice and whether it is shown.
+    pub on_notice_change: OnNotice,
     pub on_cancel: Box<dyn FnMut()>,
 }
 
@@ -313,7 +317,6 @@ impl Default for SettingsCallbacks {
             on_hide_thinking_block_change: ignore(),
             on_mermaid_rendering_mode_change: ignore(),
             on_show_link_urls_change: ignore(),
-            on_show_cache_miss_notices_change: ignore(),
             on_collapse_changelog_change: ignore(),
             on_enable_install_telemetry_change: ignore(),
             on_provider_identity_change: ignore(),
@@ -333,6 +336,7 @@ impl Default for SettingsCallbacks {
             on_fullscreen_scrollbar_change: ignore(),
             on_fullscreen_copy_on_select_change: ignore(),
             on_fullscreen_wheel_scroll_lines_change: ignore(),
+            on_notice_change: Box::new(|_, _| {}),
             on_cancel: Box::new(|| {}),
         }
     }
