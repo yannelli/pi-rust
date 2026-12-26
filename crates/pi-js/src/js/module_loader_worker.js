@@ -9,7 +9,7 @@ function invalidReturn(expected, name, property, value) {
     `Expected ${expected} to be returned for the "${property}" from the "${name}" hook but got ${describe(value)}.`);
 }
 
-async function chain(name, first, context) {
+async function chain(name, first, context, meta = false) {
   let finished = false;
   let identifier;
   const nextName = name === "resolve" ? "nextResolve" : "nextLoad";
@@ -29,7 +29,9 @@ async function chain(name, first, context) {
     }
     if (index < 0) finished = true;
     const hook = entry[name];
-    const result = await hook(value, context, (arg, options) => invoke(index - 1, arg, options));
+    const result = index < 0
+      ? await hook(value, context, meta)
+      : await hook(value, context, (arg, options) => invoke(index - 1, arg, options));
     if (result === null || typeof result !== "object") {
       throw codeError(TypeError, "ERR_INVALID_RETURN_VALUE",
         `Expected an object to be returned from the "${caller}" function but got ${describe(result)}.`);
@@ -45,9 +47,9 @@ async function chain(name, first, context) {
   return { identifier, result };
 }
 
-async function resolve({ specifier, parentURL, importAttributes }) {
+async function resolve({ specifier, parentURL, importAttributes, meta }) {
   const conditions = ["node", "import", "module-sync", "node-addons"];
-  const { result, identifier } = await chain("resolve", specifier, { conditions, importAttributes, parentURL });
+  const { result, identifier } = await chain("resolve", specifier, { conditions, importAttributes, parentURL }, meta);
   const { format, url } = result;
   if (typeof url !== "string" || !URL.canParse(url)) throw invalidReturn("a URL string", identifier, "url", url);
   const attributes = "importAttributes" in result ? result.importAttributes : result.importAssertions;

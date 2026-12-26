@@ -45,17 +45,29 @@ async function prepare(job, resolution) {
   const result = job.result = await dispatch("load", resolution);
   if (result?.format === "commonjs" && key.startsWith("file:")) result.filename = fileURLToPath(key);
   if (result?.source == null || result.format === "commonjs" || result.format === "json") return [];
-  const imports = modules.moduleRequests(key, result.format, result.source);
+  return resolveEdges(job, resolution.url, result);
+}
+
+function resolveEdges(job, parentURL, result) {
+  const imports = modules.moduleRequests(job.key, result.format, result.source);
   return imports.map(async item => {
     const name = typeof item === "string" ? item : item.specifier;
-    const child = await resolve(name, resolution.url, item.attributes ?? {});
+    const child = await resolve(name, parentURL, item.attributes ?? {});
     job.children.set(requestId(name, item.attributes), [toKey(child.url), cacheAttributes(child.importAttributes)]);
     return child;
   });
 }
 
 async function importWithHooks(specifier, parent, attributes = {}) {
-  const root = await resolve(specifier, toUrl(parent), attributes);
+  return evaluateGraph(await resolve(specifier, toUrl(parent), attributes));
+}
+
+// String entry points already have source. Hooks only see their dependencies.
+function evaluateWithHooks(key, source, evaluate) {
+  return evaluateGraph({ url: toUrl(key), importAttributes: {} }, { source, evaluate });
+}
+
+async function evaluateGraph(root, entry) {
   const graph = new Map();
   async function visit(resolution) {
     const key = toKey(resolution.url);
@@ -63,7 +75,10 @@ async function importWithHooks(specifier, parent, attributes = {}) {
     const identity = id(key, attributes.type);
     if (graph.has(identity)) return;
     let job = jobs.get(identity);
-    if (!job) {
+    if (entry && resolution === root) {
+      job = { key, children: new Map() };
+      job.edges = resolveEdges(job, root.url, { format: "module", source: entry.source });
+    } else if (!job) {
       job = { key, attributes: cacheAttributes(attributes), children: new Map() };
       jobs.set(identity, job);
       job.edges = prepare(job, resolution);
@@ -81,7 +96,7 @@ async function importWithHooks(specifier, parent, attributes = {}) {
   const previous = active;
   try {
     active = graph;
-    rootJob.evaluation = preparedModule(rootJob.key, rootJob.attributes, false);
+    rootJob.evaluation = entry ? entry.evaluate() : preparedModule(rootJob.key, rootJob.attributes, false);
   } finally {
     active = previous;
   }
@@ -105,6 +120,7 @@ function install(send) {
   });
   dispatch = send;
   internal.importWithHooks = importWithHooks;
+  internal.evaluateWithHooks = evaluateWithHooks;
   internal.hookResolve = (name, base, type) => {
     if (active?.has(id(name, type))) return name;
     return modules.resolve(name, base, "import").key;

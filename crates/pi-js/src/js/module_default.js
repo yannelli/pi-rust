@@ -4,7 +4,7 @@ const { fileURLToPath, pathToFileURL } = require("url");
 const path = require("path");
 const formats = { ".mjs": "module", ".mts": "module", ".cjs": "commonjs", ".cts": "commonjs", ".json": "json" };
 
-function resolve(specifier, { parentURL }) {
+function resolve(specifier, { parentURL }, meta = false) {
   const parent = parentURL?.startsWith("file:") ? fileURLToPath(parentURL) : undefined;
   const relative = /^\.{1,2}(?:\/|$)/.test(specifier);
   let target;
@@ -23,10 +23,17 @@ function resolve(specifier, { parentURL }) {
   } else if (URL.canParse(specifier)) {
     target = new URL(specifier);
   }
-  if (target && target.protocol !== "file:" && target.protocol !== "node:" && specifier !== "pi:host") {
+  if (target?.protocol === "node:") return { url: target.href, format: "builtin" };
+  if (target && target.protocol !== "file:" && specifier !== "pi:host") {
     return { url: target.href };
   }
 
+  if (target?.protocol === "file:" && /%2f|%5c/i.test(target.pathname)) {
+    const from = parent ?? parentURL;
+    throw codeError(TypeError, "ERR_INVALID_MODULE_SPECIFIER",
+      `Invalid module "${target.pathname}" must not include encoded "/" or "\\" characters` +
+      (from ? ` imported from ${from}` : ""));
+  }
   const filename = target?.protocol === "file:" ? fileURLToPath(target) : undefined;
   let resolved;
   try {
@@ -44,6 +51,13 @@ function resolve(specifier, { parentURL }) {
   }
   if (resolved.kind === "builtin") return { url: resolved.key, format: "builtin" };
   if (resolved.kind === "virtual") return { url: "pi:virtual/" + encodeURIComponent(resolved.key) };
+  // Extension and index probes are for loading files, not for import.meta.resolve.
+  if (meta && filename && resolved.key !== filename &&
+      !require("fs").statSync(filename, { throwIfNoEntry: false })?.isFile()) {
+    const error = codeError(Error, "ERR_MODULE_NOT_FOUND", `Cannot find module '${filename}' imported from ${parent}`);
+    error.url = target.href;
+    throw error;
+  }
   const url = pathToFileURL(resolved.key);
   if (target) {
     url.search = target.search;

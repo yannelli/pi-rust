@@ -370,9 +370,19 @@
   internal.requireFile = requireFile;
 
   internal.resolveUrl = function resolveUrl(specifier, parentPath) {
-    if (internal.hookResolveSync) return internal.hookResolveSync(String(specifier), parentPath);
-    const resolved = native.modules.resolve(String(specifier), parentPath, "import");
-    return resolved.kind === "file" ? loadBuiltin("url").pathToFileURL(resolved.key).href : resolved.key;
+    const name = String(specifier);
+    try {
+      if (internal.hookResolveSync) return internal.hookResolveSync(name, parentPath);
+      const parentURL = path.isAbsolute(parentPath) ? loadBuiltin("url").pathToFileURL(parentPath).href : parentPath;
+      const result = loadBuiltin("internal/module_default").resolve(name, { parentURL }, true);
+      return result.url.startsWith("pi:virtual/") ? decodeURIComponent(result.url.slice(11)) : result.url;
+    } catch (error) {
+      // import.meta.resolve returns the URL even when a file can't be imported.
+      if ((error?.code === "ERR_MODULE_NOT_FOUND" || error?.code === "ERR_UNSUPPORTED_DIR_IMPORT") && error.url) {
+        return error.url;
+      }
+      throw error;
+    }
   };
 
   // Facades re-export an object's keys so ES modules can import built-ins, JSON, and values.

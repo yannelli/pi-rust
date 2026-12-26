@@ -52,6 +52,93 @@ return null;
 }
 
 #[tokio::test]
+async fn inline_evaluation_prepares_only_the_dependencies() {
+    let (_dir, root) = tempdir();
+    write(
+        &root,
+        "hooks.mjs",
+        r#"
+export async function resolve(specifier, {parentURL}) {
+  if (!parentURL.endsWith("/[eval1]") || specifier !== "entry:child") throw new Error(specifier);
+  return {url: specifier, shortCircuit: true};
+}
+export async function load(url) {
+  if (url !== "entry:child") throw new Error(url);
+  return {format: "module", source: "export default 42", shortCircuit: true};
+}
+"#,
+    );
+    let (runtime, _capture) = runtime(&root);
+    let actual = run_cjs_within(
+        &runtime,
+        &root,
+        r#"
+const path = require("path");
+const stage = step => require("fs").appendFileSync(path.join(__dirname, "stage"), step + "\n");
+stage("register");
+require("module").register("./hooks.mjs", require("url").pathToFileURL(__filename));
+stage("evaluate");
+const entry = path.join(__dirname, "[eval1]");
+return __pi_internal.evaluateWithHooks(entry, "import 'entry:child'", () => {
+  stage("prepared");
+  return __pi_internal.hookLoad("entry:child").source;
+});
+"#,
+        20,
+    )
+    .await;
+    assert_eq!(actual, json!("export default 42"));
+}
+
+#[tokio::test]
+async fn meta_resolves_missing_files_but_import_still_fails() {
+    let (_dir, root) = tempdir();
+    write(&root, "dir/x.mjs", "export default 1;");
+    write(
+        &root,
+        "resolve.mjs",
+        r#"
+export function resolve(name) {
+  try { return import.meta.resolve(name) } catch (error) { return error.code }
+}
+"#,
+    );
+    let (runtime, _capture) = runtime(&root);
+    let actual = run_cjs_within(
+        &runtime,
+        &root,
+        r#"
+const stage = step => require("fs").appendFileSync(require("path").join(__dirname, "stage"), step + "\n");
+stage("resolve");
+const {resolve} = await import("./resolve.mjs");
+const check = () => [resolve("./missing.mjs?q#part").endsWith("/missing.mjs?q#part"),
+  resolve("data:text/javascript,x"), resolve("missing-test-package"), resolve("node:missing"),
+  resolve("./dir/x").endsWith("/dir/x"), resolve("./dir%2Fx.mjs"), resolve("./dir%5cx.mjs"),
+  resolve("./x?q=%2F").endsWith("/x?q=%2F")];
+const plain = check();
+stage("import");
+const missing = await import("./missing.mjs").catch(e => e.code);
+stage("register");
+require("module").register("data:text/javascript,export%20{}");
+return [plain, missing, check()];
+"#,
+        20,
+    )
+    .await;
+    let expected = json!([
+        true,
+        "data:text/javascript,x",
+        "ERR_MODULE_NOT_FOUND",
+        "node:missing",
+        true,
+        "ERR_INVALID_MODULE_SPECIFIER",
+        "ERR_INVALID_MODULE_SPECIFIER",
+        true
+    ]);
+    assert_eq!(actual, json!([expected, "ERR_MODULE_NOT_FOUND", expected]));
+}
+
+#[tokio::test]
 async fn shutdown_releases_blocked_registration() {
     let (_dir, root) = tempdir();
     write(

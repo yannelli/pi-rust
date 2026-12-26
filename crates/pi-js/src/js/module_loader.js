@@ -108,17 +108,8 @@ function register(specifier, parentURL, options) {
   sendSync("register", { specifier, parentURL, data: options.data }, transfers);
   graph.install(dispatch);
   internal.hookRequire = hookRequire;
-  internal.hookResolveSync = (specifier, parent) => {
-    try {
-      return sendSync("resolve", { specifier, parentURL: graph.toUrl(parent), importAttributes: {} }).url;
-    } catch (error) {
-      // import.meta.resolve can return the URL of a file that doesn't exist yet.
-      if ((error?.code === "ERR_MODULE_NOT_FOUND" || error?.code === "ERR_UNSUPPORTED_DIR_IMPORT") && error.url) {
-        return error.url;
-      }
-      throw error;
-    }
-  };
+  internal.hookResolveSync = (specifier, parent) =>
+    sendSync("resolve", { specifier, parentURL: graph.toUrl(parent), importAttributes: {}, meta: true }).url;
 }
 
 module.exports = { register };
