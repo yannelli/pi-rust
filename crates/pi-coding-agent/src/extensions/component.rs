@@ -75,6 +75,10 @@ impl ComponentFactory {
         self.target
     }
 
+    pub(crate) fn runner(&self) -> Weak<ExtensionRunner> {
+        self.runner.clone()
+    }
+
     pub(crate) fn host(&self) -> Result<JsRef, String> {
         let runner = self.runner.upgrade().ok_or("The extension host has shut down")?;
         Ok(runner.host().clone())

@@ -235,7 +235,7 @@ impl InteractiveMode {
             let _ = sender.send(None);
             return;
         };
-        let options = pi_tui::autocomplete::SuggestionOptions { force: request.force, ..Default::default() };
+        let options = pi_tui::autocomplete::SuggestionOptions { signal: request.signal, force: request.force };
         let future = base.get_suggestions(&request.lines, request.cursor_line, request.cursor_col, options);
         tokio::task::spawn_local(async move {
             let _ = sender.send(future.await);

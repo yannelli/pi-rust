@@ -34,6 +34,19 @@ impl InteractiveMode {
         }
     }
 
+    /// Whether the editor shown now has its completion list open or loading, which an editor that replaces it opens again.
+    fn current_editor_completes(&self) -> bool {
+        let custom = self.state.borrow().extensions.editor.clone();
+        match custom {
+            Some(editor) => {
+                let pending = editor.try_borrow().ok().and_then(|js| js.js().blocking_get("autocompletePending").ok());
+                pending.is_some_and(|pending| !pending.into_json().is_null())
+                    || call_js(&editor, "isShowingAutocomplete", Vec::new()) == Some(Value::Bool(true))
+            }
+            None => self.editor.editor().is_autocompleting(),
+        }
+    }
+
     pub(super) fn set_extension_editor_text(&self, text: &str) {
         let custom = self.state.borrow().extensions.editor.clone();
         match custom {
@@ -58,7 +71,6 @@ impl InteractiveMode {
     /// While an extension dialog is open, the new editor waits behind it and shows when the last
     /// dialog closes, so the dialog stays visible and answerable (upstream #11431).
     pub(super) fn set_custom_editor(&self, factory: Option<ComponentFactory>) {
-        let text = self.current_editor_text();
         if !self.dialog_open() {
             self.selector.dispose_active();
         }
@@ -69,6 +81,7 @@ impl InteractiveMode {
             }
         }
         let Some(factory) = factory else {
+            let (text, completing) = (self.current_editor_text(), self.current_editor_completes());
             let restored = {
                 let mut state = self.extensions_state();
                 state.bump("editor");
@@ -81,11 +94,16 @@ impl InteractiveMode {
             if let Some(default) = restored {
                 self.mount_editor(default);
             }
+            if completing {
+                self.editor.editor().request_autocomplete();
+            }
             return;
         };
         let settings = self.settings();
         let (padding, visible) = (settings.editor_padding_x(), settings.autocomplete_max_visible());
         self.build_component("editor".into(), factory, move |mode, js| {
+            // Read now, not before the factory ran, so keys typed meanwhile are kept.
+            let (text, completing) = (mode.current_editor_text(), mode.current_editor_completes());
             let editor = Rc::new(RefCell::new(js));
             call_js(&editor, "setText", vec![json!(text)]);
             call_js(&editor, "setPaddingX", vec![json!(padding)]);
@@ -94,6 +112,9 @@ impl InteractiveMode {
                 dispose(&old);
             }
             mode.attach_custom_editor_autocomplete();
+            if completing {
+                call_js(&editor, "tryTriggerAutocomplete", Vec::new());
+            }
             mode.mount_editor(editor);
         });
     }

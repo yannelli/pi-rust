@@ -19,6 +19,8 @@ pub struct AutocompleteRequest {
     pub cursor_line: usize,
     pub cursor_col: usize,
     pub force: bool,
+    /// Aborted when the caller no longer needs the suggestions.
+    pub signal: pi_tui::autocomplete::AbortSignal,
 }
 
 /// The run mode an extension sees as `ctx.mode`.

@@ -109,6 +109,8 @@ fn file_completion_skips_command_names() {
     let provider = CombinedAutocompleteProvider::new(commands(), ".", None);
     let lines = vec!["/mod".to_string()];
     assert!(!provider.should_trigger_file_completion(&lines, 0, 4));
+    let lines = vec!["/model ".to_string()];
+    assert!(provider.should_trigger_file_completion(&lines, 0, 7));
     let lines = vec!["/model ./".to_string()];
     assert!(provider.should_trigger_file_completion(&lines, 0, 9));
 }
@@ -123,4 +125,25 @@ fn wrapping_merges_trigger_characters() {
     let wrapped = wrap_autocomplete_provider(base.clone(), &[dollar, percent]);
     assert_eq!(wrapped.trigger_characters(), ["$", "%"]);
     assert!(wrap_autocomplete_provider(base, &[]).trigger_characters().is_empty());
+}
+
+#[test]
+fn tab_prefers_arguments_and_completes_files_for_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("notes.md"), "").unwrap();
+    let command = SlashCommand::new("open", None).with_argument_completions(|prefix| {
+        prefix
+            .is_empty()
+            .then(|| vec![AutocompleteItem::new("recent", "recent"), AutocompleteItem::new("last", "last")])
+    });
+    let provider = CombinedAutocompleteProvider::new(
+        vec![command.into(), SlashCommand::new("plain", None).into()],
+        dir.path().display().to_string(),
+        None,
+    );
+    let tab = |text: &str| values(&suggest(&provider, text, text.len(), true));
+    assert_eq!(tab("/open "), ["recent", "last"]);
+    assert_eq!(tab("/open no"), ["notes.md"], "no matching argument");
+    assert_eq!(tab("/open ./no"), ["./notes.md"], "a typed path");
+    assert_eq!(tab("/plain no"), ["notes.md"], "no completer");
 }

@@ -6,8 +6,8 @@ use super::fd::fuzzy_file_suggestions;
 use super::files::get_file_suggestions;
 use super::paths::{extract_at_prefix, extract_path_prefix, parse_path_prefix};
 use super::{
-    AutocompleteItem, AutocompleteProvider, AutocompleteSuggestions, CommandEntry, CompletionResult, SuggestionOptions,
-    SuggestionsFuture,
+    ArgumentCompletionsFuture, AutocompleteItem, AutocompleteProvider, AutocompleteSuggestions, CommandEntry,
+    CompletionResult, SuggestionOptions, SuggestionsFuture,
 };
 use crate::fuzzy::fuzzy_filter;
 use crate::utils::{is_js_whitespace, js_trim};
@@ -27,6 +27,16 @@ impl CombinedAutocompleteProvider {
     /// `base_path` resolves relative paths; `fd_path` enables `@` fuzzy search.
     pub fn new(commands: Vec<CommandEntry>, base_path: impl Into<String>, fd_path: Option<String>) -> Self {
         Self { commands: Rc::new(commands), base_path: base_path.into(), fd_path }
+    }
+
+    /// The completions command `name` offers for `argument`; `None` when it has no completer.
+    fn argument_completions(&self, name: &str, argument: &str) -> Option<ArgumentCompletionsFuture> {
+        match self.commands.iter().find(|entry| entry.name() == name)? {
+            CommandEntry::Command(command) => {
+                command.get_argument_completions.as_ref().map(|complete| complete(argument))
+            }
+            CommandEntry::Item(_) => None,
+        }
     }
 
     fn command_suggestions(&self, command_text: &str) -> Option<AutocompleteSuggestions> {
@@ -76,6 +86,11 @@ impl CombinedAutocompleteProvider {
     }
 }
 
+fn path_suggestions(base_path: &str, prefix: String) -> Option<AutocompleteSuggestions> {
+    let items = get_file_suggestions(base_path, &prefix);
+    (!items.is_empty()).then_some(AutocompleteSuggestions { items, prefix })
+}
+
 fn ready(value: Option<AutocompleteSuggestions>) -> SuggestionsFuture {
     Box::pin(std::future::ready(value))
 }
@@ -120,31 +135,32 @@ impl AutocompleteProvider for CombinedAutocompleteProvider {
         }
 
         let command_text = text_before.trim_start_matches(is_js_whitespace);
-        if !options.force && command_text.starts_with('/') {
-            let Some(space) = command_text.find(' ') else {
-                return ready(self.command_suggestions(command_text));
-            };
-            let name = &command_text[1..space];
-            let argument = command_text[space + 1..].to_string();
-            let completer = self.commands.iter().find(|entry| entry.name() == name).and_then(|entry| match entry {
-                CommandEntry::Command(command) => command.get_argument_completions.clone(),
-                CommandEntry::Item(_) => None,
-            });
-            let Some(completer) = completer else {
-                return ready(None);
-            };
-            let pending = completer(&argument);
+        if command_text.starts_with('/')
+            && let Some((name, argument)) = command_text[1..].split_once(' ')
+        {
+            // Tab completes the arguments a command offers before files, which upstream always does here; a typed
+            // path still completes files.
+            let is_path = argument.starts_with(['.', '/', '~', '"']);
+            let pending = if options.force && is_path { None } else { self.argument_completions(name, argument) };
+            let (force, base, prefix) = (options.force, self.base_path.clone(), argument.to_string());
+            let path_prefix = extract_path_prefix(text_before, force);
             return Box::pin(async move {
-                let items = pending.await.filter(|items| !items.is_empty())?;
-                Some(AutocompleteSuggestions { items, prefix: argument })
+                let items = match pending {
+                    Some(pending) => pending.await.filter(|items| !items.is_empty()),
+                    None => None,
+                };
+                match items {
+                    Some(items) => Some(AutocompleteSuggestions { items, prefix }),
+                    None => path_prefix.filter(|_| force).and_then(|path| path_suggestions(&base, path)),
+                }
             });
         }
+        if !options.force && command_text.starts_with('/') {
+            return ready(self.command_suggestions(command_text));
+        }
 
-        let Some(path_prefix) = extract_path_prefix(text_before, options.force) else {
-            return ready(None);
-        };
-        let items = get_file_suggestions(&self.base_path, &path_prefix);
-        ready((!items.is_empty()).then_some(AutocompleteSuggestions { items, prefix: path_prefix }))
+        let path_prefix = extract_path_prefix(text_before, options.force);
+        ready(path_prefix.and_then(|path_prefix| path_suggestions(&self.base_path, path_prefix)))
     }
 
     fn apply_completion(
@@ -211,9 +227,10 @@ pub fn apply_default_completion(
     replace(new_line, before_prefix.len() + value_offset)
 }
 
-/// Whether an explicit Tab completes files: not while typing a command name.
+/// Whether an explicit Tab completes arguments or files: not while typing a command name. A space ends the name,
+/// also with nothing after it, where upstream still sees the name.
 pub fn default_should_trigger_file_completion(lines: &[String], cursor_line: usize, cursor_col: usize) -> bool {
     let current_line = line_at(lines, cursor_line);
-    let text_before = js_trim(&current_line[..floor_boundary(current_line, cursor_col)]);
+    let text_before = current_line[..floor_boundary(current_line, cursor_col)].trim_start_matches(is_js_whitespace);
     !(text_before.starts_with('/') && !text_before.contains(' '))
 }
