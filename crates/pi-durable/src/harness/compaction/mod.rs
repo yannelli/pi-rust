@@ -50,7 +50,6 @@ pub struct SummaryRequest {
     pub model: ModelRef,
     pub thinking_level: ThinkingLevel,
     pub stream_options: ConversationStreamOptions,
-    pub max_tokens: u64,
     /// Newest entry of the context the range was selected from.
     pub tail: EntryId,
     /// First entry kept verbatim; the summary's `head`.
@@ -130,7 +129,7 @@ async fn select_phase(task: TaskRecord, runtime: TaskRuntime, context: Context) 
     let agent = runtime.agent(&context).await?;
     let settings = runtime.settings();
     let model = agent.model.as_ref().and_then(|m| runtime.models().get_model(&m.provider, &m.model_id));
-    let (Some(model_ref), Some(model)) = (agent.model.clone(), model) else {
+    let (Some(model_ref), Some(_)) = (agent.model.clone(), model) else {
         return fail_no_model(&runtime, agent.model.as_ref(), &context).await;
     };
     let policy = settings.compaction_for(&model_ref);
@@ -163,14 +162,12 @@ async fn select_phase(task: TaskRecord, runtime: TaskRuntime, context: Context) 
         Some(CompactionDecision::Summary(summary)) => return place(&runtime, first_kept, summary, &context).await,
         None => {}
     }
-    let model_max = if model.max_tokens > 0 { model.max_tokens } else { u64::MAX };
     let tail = view.entries.iter().map(|entry| entry.id).fold(first_kept, EntryId::max);
     let request = SummaryRequest {
         attempt: 1,
         model: model_ref,
         thinking_level: agent.thinking_level,
         stream_options: settings.stream,
-        max_tokens: ((policy.reserve_tokens as f64 * 0.8).floor() as u64).min(model_max),
         tail,
         first_kept,
     };
@@ -205,6 +202,8 @@ async fn summarize_phase(task: TaskRecord, runtime: TaskRuntime, context: Contex
         Message::User(UserMessage { content: UserContent::Blocks(vec![ContentBlock::text(prompt)]), timestamp: now }),
     ];
     let stream = &request.stream_options;
+    // No max_tokens: the provider sizes the output from the model's limit and this request's context, as for a
+    // turn. A cap at a share of reserveTokens left too little room for thinking at high levels (#13546).
     let options = SimpleStreamOptions {
         signal: Some(runtime.signal()),
         telemetry: Some(context.telemetry()),
@@ -215,7 +214,6 @@ async fn summarize_phase(task: TaskRecord, runtime: TaskRuntime, context: Contex
         transport: stream.transport,
         metadata: stream.metadata.as_ref().and_then(|m| Json::from(m.clone()).to_serde().as_object().cloned()),
         cache_retention: Some(pi_ai::CacheRetention::None),
-        max_tokens: Some(request.max_tokens),
         session_id: Some(ensure_provider_session_id(&runtime, &context).await?),
         // One request, so a thinking mode reasons at its effort.
         reasoning: Some(pi_ai::simple_options::effort_thinking_level(&model, request.thinking_level))
