@@ -47,6 +47,8 @@ let wanted = null;
 const observer = new PerformanceObserver((list) => {
   for (const entry of list.getEntries()) {
     const key = `${entry.entryType}:${entry.name}`;
+    // Both ends of an HTTP/2 connection report a session, in the order they close; keep the client's.
+    if (entry.name === "Http2Session" && entry.detail.type !== "client") continue;
     if (!seen.has(key)) seen.set(key, entry);
   }
   if (wanted && wanted.keys.every((key) => seen.has(key))) wanted.resolve();
