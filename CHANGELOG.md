@@ -2,6 +2,13 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.21] - 2026-12-26
+
+### Added
+
+- **coding-agent:** integrate ACP session controls ([c4025cb](https://github.com/yannelli/pi-rust/commit/c4025cbafc5a1c987c8c8e144d8516fc1eb6980e))
+- **ai:** negotiate ACP session capabilities ([2b04259](https://github.com/yannelli/pi-rust/commit/2b04259a7f079ead270e6b196a94bd9d8762b621))
+
 ## [0.13.20] - 2026-12-25
 
 ### Added
