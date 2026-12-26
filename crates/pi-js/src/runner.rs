@@ -1,10 +1,13 @@
 //! A `node`-style command line on pi-js, for children made by `child_process.fork` (or a
 //! spawn of `process.execPath`). Host binaries call [`child_main`] first thing in `main`.
 
+mod input;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::runtime::{JsRuntime, JsRuntimeOptions};
+use crate::transpile::TypeScriptMode;
 use crate::{JsError, OutputStream, StdOutput};
 
 /// Set in a child's environment when the parent wants it to run JavaScript like `node`.
@@ -64,6 +67,10 @@ struct NodeCli {
     dns_order: Option<String>,
     unhandled_rejections: Option<String>,
     eval: Option<String>,
+    input_type: Option<input::InputType>,
+    no_strip_types: bool,
+    transform_types: bool,
+    no_warnings: bool,
     /// `-p`: print the result of the code from -e or stdin.
     print: bool,
     preload: Vec<String>,
@@ -159,6 +166,7 @@ const VALUE_OPTIONS: [&str; 75] = [
 /// lines (see [`runs_host`]).
 fn parse(args: Vec<String>) -> NodeCli {
     let mut cli = NodeCli::default();
+    let mut input_type = None;
     let mut iter = args.into_iter().peekable();
     while let Some(arg) = iter.next_if(|arg| arg.len() > 1 && arg.starts_with('-')) {
         if arg == "--" {
@@ -174,6 +182,22 @@ fn parse(args: Vec<String>) -> NodeCli {
         if name.strip_prefix("--no-").is_some_and(|rest| VALUE_OPTIONS.contains(&format!("--{rest}").as_str())) {
             cli.error = Some(format!("{arg} is an invalid negation because it is not a boolean option"));
             return cli;
+        }
+        match name.as_str() {
+            "--experimental-transform-types" => {
+                cli.transform_types = true;
+                cli.no_strip_types = false;
+            }
+            "--no-experimental-transform-types" => cli.transform_types = false,
+            "--experimental-strip-types" => cli.no_strip_types = false,
+            "--no-experimental-strip-types" => cli.no_strip_types = true,
+            "--strip-types" | "--no-strip-types" | "--transform-types" | "--no-transform-types" => {
+                cli.error = Some(format!("bad option: {arg}"));
+                return cli;
+            }
+            "--no-warnings" => cli.no_warnings = true,
+            "--warnings" => cli.no_warnings = false,
+            _ => {}
         }
         // `-p` and `--print` take the next argument as code unless it looks like an option; `-pe` always does.
         let print = matches!(name.as_str(), "-p" | "--print" | "-pe");
@@ -200,6 +224,7 @@ fn parse(args: Vec<String>) -> NodeCli {
             "--eval" | "-e" => cli.eval = Some(value),
             "--require" | "-r" => cli.preload.push(value),
             "--import" => cli.imports.push(value),
+            "--input-type" => input_type = Some(value),
             "--dns-result-order" => cli.dns_order = Some(value),
             "--unhandled-rejections" => match value.as_str() {
                 "none" | "warn" | "strict" | "throw" | "warn-with-error-code" => cli.unhandled_rejections = Some(value),
@@ -209,6 +234,12 @@ fn parse(args: Vec<String>) -> NodeCli {
                 }
             },
             _ => {}
+        }
+    }
+    if let Some(value) = input_type {
+        match input::InputType::parse(&value) {
+            Ok(kind) => cli.input_type = Some(kind),
+            Err(error) => cli.error = Some(error),
         }
     }
     if cli.eval.is_none() {
@@ -241,10 +272,11 @@ async fn run_step(runtime: &JsRuntime, code: &str) -> Result<bool, JsError> {
 }
 
 /// The step that runs -e code, -p code or stdin. Node prints the result of -p at the 'exit' event.
-fn eval_step(code: &str, name: &str, print: bool) -> String {
+fn eval_step(code: &str, name: &str, print: bool, display: Option<&str>) -> String {
+    let display = display.map(json).unwrap_or_else(|| "code".into());
     let print = if print { " process.on('exit', () => console.log(result));" } else { "" };
     format!(
-        "const code = {}; __pi_internal.commandLine.evalSources.set({name}, code); \
+        "const code = {}; __pi_internal.setupScript({name}); __pi_internal.commandLine.evalSources.set({name}, {display}); \
          const result = __pi_internal.runScript(0, code, {name}, undefined, false);{print}",
         json(code),
         name = json(name),
@@ -270,7 +302,8 @@ pub fn run_node_cli(args: Vec<String>) -> i32 {
         crate::resolve::canonical(&path).display().to_string()
     });
     let mut options = JsRuntimeOptions::new(&cwd);
-    options.argv = std::iter::once(exe).chain(script.clone()).chain(cli.args.iter().cloned()).collect();
+    let argv1 = script.clone().or_else(|| cli.script.clone());
+    options.argv = std::iter::once(exe).chain(argv1).chain(cli.args.iter().cloned()).collect();
     options.env = Some(std::env::vars().filter(|(key, _)| key != FORK_ENV).collect::<BTreeMap<_, _>>());
     options.on_uncaught = Some(Arc::new(|_kind, error: &JsError| {
         crate::OutputSink::write(
@@ -287,10 +320,28 @@ pub fn run_node_cli(args: Vec<String>) -> i32 {
     let base = json(&cwd.join("[eval]").display().to_string());
     let result = futures::executor::block_on(async {
         runtime.post(|_| crate::runtime::state::state().emit_before_exit.set(true))?;
-        let exec_argv = serde_json::to_string(&cli.exec_argv).unwrap_or_default();
+        let exec_argv = serde_json::to_string(&cli.exec_argv)?;
+        let typescript = if cli.transform_types {
+            "'transform'"
+        } else if cli.no_strip_types {
+            "false"
+        } else {
+            "'strip'"
+        };
+        let eval = cli
+            .eval
+            .as_deref()
+            .map(|source| {
+                format!(
+                    "Object.defineProperty(process, '_eval', {{ value: {}, enumerable: true, configurable: true }});",
+                    json(source)
+                )
+            })
+            .unwrap_or_default();
         runtime
             .eval(format!(
-                "process.execArgv = {exec_argv}; globalThis.require ??= __pi_internal.createRequire({base}); {COMMAND_LINE}"
+                "process.execArgv = {exec_argv}; globalThis.require ??= __pi_internal.createRequire({base}); {COMMAND_LINE}; \
+                 process.features.typescript = {typescript}; {eval} __pi_internal.commandLine.noWarnings = {}; void 0", cli.no_warnings
             ))
             .await?;
         if let Some(mode) = &cli.unhandled_rejections {
@@ -308,44 +359,15 @@ pub fn run_node_cli(args: Vec<String>) -> i32 {
             }
         }
         if !stopped {
-            let code = match (&cli.eval, &script) {
-                (Some(code), _) => Some((code.clone(), "[eval]", cli.print)),
-                (None, Some(_)) => None,
-                (None, None) => {
-                    Some((std::io::read_to_string(std::io::stdin()).unwrap_or_default(), "[stdin]", cli.print))
-                }
-            };
-            let main = script.as_deref().map(json).unwrap_or_default();
-            if !cli.imports.is_empty() {
-                // With --import, Node runs the entry point through the ES module loader too, and an error
-                // from the imports or the entry point takes the loader's path (js/process_fatal.js).
-                let imports = serde_json::to_string(&cli.imports).unwrap_or_default();
-                let (entry, evaluated) = match &code {
-                    Some((code, name, print)) => (eval_step(code, name, *print), true),
-                    None => (format!("await import({main});"), false),
-                };
-                runtime
-                    .eval(format!(
-                        "(async () => {{ let running = false; try {{ for (const specifier of {imports}) \
-                         await import(specifier); running = true; {{ {entry} }} }} catch (error) \
-                         {{ __pi_internal.commandLine.errors().loaderError(error, {evaluated} && running); }} }})(); void 0"
-                    ))
-                    .await?;
-            } else if let Some((code, name, print)) = &code {
-                run_step(&runtime, &eval_step(code, name, *print)).await?;
-            } else {
-                run_step(
-                    &runtime,
-                    &format!(
-                        "__pi_internal.requireFile(__pi_internal.resolveMain({main}), null, (file) => import(file)\
-                         .then(undefined, (error) => __pi_internal.commandLine.errors().loaderError(error, false)));"
-                    ),
-                )
-                .await?;
-            }
+            input::run(&runtime, &cli, &cwd, script.as_deref()).await?;
         }
         runtime.idle().await?;
-        run_step(&runtime, "process.exit();").await.map(|_| ())
+        run_step(
+            &runtime,
+            "if (__pi_internal.commandLine.pending && !process.exitCode) __pi_internal.commandLine.errors().unsettled(); process.exit();",
+        )
+        .await
+        .map(|_| ())
     });
     match result {
         Ok(()) => 0,

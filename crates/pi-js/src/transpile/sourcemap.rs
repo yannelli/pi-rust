@@ -32,6 +32,19 @@ impl PositionMap {
         Self { tokens }
     }
 
+    pub(super) fn insertions(tokens: Vec<[u32; 4]>) -> Self {
+        Self { tokens }
+    }
+
+    pub(super) fn remap(&mut self, input: &Self) {
+        for [_, _, line, column] in &mut self.tokens {
+            if let Some(original) = input.original(*line + 1, *column + 1) {
+                *line = original.line - 1;
+                *column = original.column - 1;
+            }
+        }
+    }
+
     /// Map a 1-based generated position to the original one.
     pub fn original(&self, line: u32, column: u32) -> Option<SourcePosition> {
         let key = [line.checked_sub(1)?, column.saturating_sub(1), u32::MAX, u32::MAX];
@@ -56,6 +69,8 @@ struct Registered {
     transpiled: Option<Arc<Transpiled>>,
     /// Characters the loader put before the code on the first line.
     first_line_offset: u32,
+    /// Transformed CLI modules map stack frames one step further than the diagnostic header.
+    stack_map: Option<Box<PositionMap>>,
 }
 
 impl Registered {
@@ -79,7 +94,14 @@ thread_local! {
 /// Record how the module named `file` maps back to its source, for stack rewriting.
 pub(crate) fn register_source_map(file: &str, transpiled: Option<Arc<Transpiled>>, first_line_offset: u32) {
     REGISTRY.with(|registry| {
-        registry.borrow_mut().insert(file.to_string(), Registered { transpiled, first_line_offset });
+        registry.borrow_mut().insert(file.to_string(), Registered { transpiled, first_line_offset, stack_map: None });
+    });
+}
+
+pub(super) fn register_input(file: &str, transpiled: Option<Arc<Transpiled>>, stack_map: Option<PositionMap>) {
+    REGISTRY.with(|registry| {
+        let entry = Registered { transpiled, first_line_offset: 0, stack_map: stack_map.map(Box::new) };
+        registry.borrow_mut().insert(file.to_string(), entry);
     });
 }
 
@@ -109,7 +131,15 @@ fn remap_frame(line: &str, registry: &HashMap<String, Registered>) -> String {
         return line.to_string();
     };
     match entry.original(line_number, column) {
-        Some(position) => format!("{head}{file}:{}:{}{tail}", position.line, position.column),
+        Some(position) => {
+            if let Some(map) = &entry.stack_map
+                && let Some(base) = file.strip_suffix("[eval1]")
+                && let Some(original) = map.original(position.line, position.column)
+            {
+                return format!("{head}{base}[eval]:{}:{}{tail}", original.line, original.column);
+            }
+            format!("{head}{file}:{}:{}{tail}", position.line, position.column)
+        }
         None => line.to_string(),
     }
 }

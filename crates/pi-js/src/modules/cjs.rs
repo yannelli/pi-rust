@@ -26,7 +26,7 @@ pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
             |ctx: Ctx<'js>, specifier: String, parent: Opt<Option<String>>, kind: Opt<String>| {
                 let kind = if kind.0.as_deref() == Some("import") { ResolveKind::Import } else { ResolveKind::Require };
                 let (kind, key) = resolve_kind(&specifier, parent.0.flatten().as_deref(), kind)
-                    .map_err(|error| throw(&ctx, &error))?;
+                    .map_err(|error| super::throw_resolution(&ctx, &error))?;
                 let result = Object::new(ctx.clone())?;
                 result.set("kind", kind)?;
                 result.set("key", key)?;

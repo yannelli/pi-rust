@@ -4,7 +4,8 @@ const { invalidArgType, validate } = require("internal/errors");
 
 module.exports = function setup(process) {
   let traceHelperShown = false;
-  const disabled = () => process.env.NODE_NO_WARNINGS === "1" || process.execArgv.includes("--no-warnings");
+  const disabled = () => process.env.NODE_NO_WARNINGS === "1" ||
+    (internal.commandLine?.noWarnings ?? process.execArgv.includes("--no-warnings"));
 
   // What Node's default 'warning' listener writes.
   function onWarning(warning) {

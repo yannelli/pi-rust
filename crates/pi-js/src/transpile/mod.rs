@@ -5,8 +5,10 @@
 mod await_context;
 mod cache;
 mod cjs_exports;
+mod input;
 mod requests;
 mod sourcemap;
+mod strip;
 
 use std::path::Path;
 
@@ -111,6 +113,30 @@ fn parse<'a>(allocator: &'a Allocator, source: &'a str, source_type: SourceType)
 
 /// Transpile one file. Syntax and transform errors carry `path:line:col` of the original text.
 pub fn transpile(path: &Path, source: &str, options: &TranspileOptions) -> Result<Transpiled, JsError> {
+    transpile_source(path, source, options, None)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum TypeScriptMode {
+    Disabled,
+    #[default]
+    Strip,
+    Transform,
+}
+
+pub(crate) use input::{CliInput, cli_input};
+
+struct Entry {
+    mode: TypeScriptMode,
+    stripped: Option<String>,
+}
+
+fn transpile_source(
+    path: &Path,
+    source: &str,
+    options: &TranspileOptions,
+    entry: Option<&mut Entry>,
+) -> Result<Transpiled, JsError> {
     let allocator = Allocator::default();
     let source_type = source_type_for(path);
     let mut parsed = parse(&allocator, source, source_type);
@@ -122,10 +148,36 @@ pub fn transpile(path: &Path, source: &str, options: &TranspileOptions) -> Resul
         }
     }
     if parsed.fatal_error || !parsed.diagnostics.is_empty() {
+        if entry.is_some()
+            && source_type.is_typescript()
+            && let Some(first) = parsed.diagnostics.first()
+        {
+            return Err(strip::invalid(source, first));
+        }
         return Err(diagnostics_error(path, source, &parsed.diagnostics, "SyntaxError"));
     }
+    let is_input = entry.is_some();
+    let transform_input = entry.as_ref().is_some_and(|entry| entry.mode == TypeScriptMode::Transform);
+    if let Some(entry) = entry
+        && entry.mode == TypeScriptMode::Strip
+        && source_type.is_typescript()
+    {
+        entry.stripped = Some(strip::display_source(&parsed.program, source)?);
+    }
     let format = if parsed.program.source_type.is_module() { ModuleFormat::Esm } else { ModuleFormat::CommonJs };
-    let source = match await_context::instrument(source, &parsed.program) {
+    let mut input_map = None;
+    let instrumented = if transform_input {
+        // Transform mode instruments the generated script rather than the original TypeScript.
+        None
+    } else if is_input {
+        input::instrument(source, &parsed.program).map(|(text, map)| {
+            input_map = Some(map);
+            text
+        })
+    } else {
+        await_context::instrument(source, &parsed.program)
+    };
+    let source = match instrumented {
         Some(text) => {
             let text = allocator.alloc_str(&text);
             parsed = parse(&allocator, text, parsed.program.source_type);
@@ -146,22 +198,44 @@ pub fn transpile(path: &Path, source: &str, options: &TranspileOptions) -> Resul
         };
         let requests = requests::collect(&program, source);
         let cjs_exports = cjs_exports_of(format, &program, source);
-        return Ok(Transpiled { code: source.to_string(), format, free_globals, map: None, requests, cjs_exports });
+        return Ok(Transpiled {
+            code: source.to_string(),
+            format,
+            free_globals,
+            map: input_map,
+            requests,
+            cjs_exports,
+        });
     }
 
     let semantic = SemanticBuilder::new().with_excess_capacity(2.0).with_enum_eval(true).build(&program);
     let scoping = semantic.semantic.into_scoping();
-    let transform_options = transform_options(options);
+    let mut transform_options = transform_options(options);
+    if is_input {
+        transform_options.typescript.only_remove_type_imports = true;
+        transform_options.decorator = DecoratorOptions::default();
+    }
     let transformed = Transformer::new(&allocator, path, &transform_options).build_with_scoping(scoping, &mut program);
     if !transformed.diagnostics.is_empty() {
         return Err(diagnostics_error(path, source, &transformed.diagnostics, "TransformError"));
+    }
+    // Oxc inserts an empty export when it removes the last type-only import.
+    // Keep user-written exports for the script parser to reject.
+    if is_input
+        && source_type.is_commonjs()
+        && matches!(program.body.last(), Some(oxc_ast::ast::Statement::ExportNamedDeclaration(decl)) if decl.span.is_unspanned())
+    {
+        program.body.pop();
     }
     let free_globals = free_globals(&transformed.scoping);
     let requests = requests::collect(&program, source);
     let cjs_exports = cjs_exports_of(format, &program, source);
     let codegen_options = CodegenOptions { source_map_path: Some(path.to_path_buf()), ..CodegenOptions::default() };
     let generated = Codegen::new().with_options(codegen_options).build(&program);
-    let map = generated.map.as_ref().map(PositionMap::from_source_map);
+    let mut map = generated.map.as_ref().map(PositionMap::from_source_map);
+    if let (Some(map), Some(input)) = (&mut map, input_map) {
+        map.remap(&input);
+    }
     Ok(Transpiled { code: generated.code, format, free_globals, map, requests, cjs_exports })
 }
 

@@ -158,7 +158,7 @@ impl ModuleResolver {
         };
         match found {
             Some(path) => Ok(Resolved::File(canonical(&path))),
-            None => Err(not_found(specifier, from.unwrap_or(base_dir), kind)),
+            None => Err(not_found(specifier, from.unwrap_or(base_dir), dir, kind)),
         }
     }
 
@@ -359,12 +359,24 @@ pub fn canonical(path: &Path) -> PathBuf {
     }
 }
 
-fn not_found(specifier: &str, from: &Path, kind: ResolveKind) -> JsError {
-    let code = match kind {
-        ResolveKind::Import => "ERR_MODULE_NOT_FOUND",
-        ResolveKind::Require => "MODULE_NOT_FOUND",
-    };
-    JsError::new(format!("Cannot find module '{specifier}' imported from {}", from.display())).with_code(code)
+fn not_found(specifier: &str, from: &Path, dir: &Path, kind: ResolveKind) -> JsError {
+    let parent = from.display();
+    if matches!(kind, ResolveKind::Require) {
+        return JsError::new(format!("Cannot find module '{specifier}' imported from {parent}"))
+            .with_code("MODULE_NOT_FOUND");
+    }
+    let path =
+        file_url_path(specifier).or_else(|| is_path_specifier(specifier).then(|| normalize(&dir.join(specifier))));
+    if let Some(path) = path {
+        let error = JsError::new(format!("Cannot find module '{}' imported from {parent}", path.display()))
+            .with_code("ERR_MODULE_NOT_FOUND");
+        return match url::Url::from_file_path(path) {
+            Ok(url) => error.with_data("url", url.as_str()),
+            Err(()) => error,
+        };
+    }
+    let name = split_package(specifier).map_or(specifier, |(name, _)| name);
+    JsError::new(format!("Cannot find package '{name}' imported from {parent}")).with_code("ERR_MODULE_NOT_FOUND")
 }
 
 #[cfg(test)]
