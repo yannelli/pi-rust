@@ -209,11 +209,17 @@ impl JsRuntime {
                 source_files: RwLock::default(),
             })
         });
+        let transpiler = match (&options.backend, &options.cache_dir) {
+            (JsBackend::QuickJs, Some(dir)) => {
+                TranspileCache::background(options.transpile.clone(), dir.clone(), tokio.clone())
+            }
+            _ => TranspileCache::new(options.transpile.clone(), options.cache_dir.clone()),
+        };
         let shared = Arc::new(Shared {
             tokio,
             modules,
             host_functions: RwLock::new(options.host_functions.clone()),
-            transpiler: TranspileCache::new(options.transpile.clone(), options.cache_dir.clone()),
+            transpiler,
             resolver: ModuleResolver::new(),
             prefetch: Default::default(),
             files: Default::default(),

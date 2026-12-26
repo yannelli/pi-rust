@@ -3,8 +3,10 @@
 //! JavaScript files are parsed only to tell ES modules from CommonJS; their text is kept as is.
 
 mod await_context;
+mod binary;
 mod cache;
 mod cjs_exports;
+mod disk;
 mod requests;
 pub(crate) mod sourcemap;
 

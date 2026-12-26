@@ -245,4 +245,6 @@ PI_NODE_PATH=/opt/node22/bin/node pi --extension-runtime node
 - pi finds `node` in `PI_NODE_PATH`, then on `PATH`.
 - If Node is missing, older than version 22, or does not start, pi shows one warning and uses QuickJS.
 
+On QuickJS, pi caches the JavaScript it generates for larger extension files in `~/.pi/agent/cache/pi-js` (or `cache/pi-js` under your agent directory). Pi checks the file contents on each launch, so edits and package updates take effect without clearing the cache. You can delete this directory to reclaim disk space.
+
 See [Node backend](../../../docs/agents/node-compat.md#node-backend) for how the backend works.
