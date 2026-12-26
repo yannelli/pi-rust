@@ -121,6 +121,25 @@ async fn rejects_a_missing_exit_code_from_custom_operations() {
     assert_eq!(error.to_string(), "partial\n\n\nCommand terminated without an exit code");
 }
 
+// Upstream #12062: a short line followed by one line far past the limit returned no output at all.
+#[tokio::test]
+async fn shows_the_end_of_an_over_long_last_line_after_a_short_line() {
+    let operations = FakeOperations::new(|options| {
+        let data = format!("first line\n{}END\n", "y".repeat(219_000));
+        for chunk in data.as_bytes().chunks(8192) {
+            (options.on_data)(chunk);
+        }
+        Ok(Some(0))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let tool = create_bash_tool(dir.path(), BashToolOptions { operations: Some(operations), ..Default::default() });
+    let result = bash(tool.as_ref(), "grep -n x bundle.min.js").await.unwrap();
+    let output = text(&result);
+    assert_eq!(result.details.as_ref().unwrap()["truncation"]["lastLinePartial"], true);
+    assert!(output.contains("yyyyEND"), "{output}");
+    assert!(output.contains("[Showing last 50.0KB of line 2 "), "{output}");
+}
+
 #[tokio::test]
 async fn timeout_and_abort_errors_name_the_full_output_file() {
     let full_output = regex::Regex::new(r"\[Showing lines \d+-\d+ of \d+\. Full output: ([^\]\n]+)\]").unwrap();
