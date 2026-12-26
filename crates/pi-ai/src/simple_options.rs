@@ -19,14 +19,27 @@ pub const OPENAI_PROMPT_CACHE_KEY_MAX_LENGTH: usize = 64;
 pub const DEFAULT_THINKING_BUDGETS: ThinkingBudgets =
     ThinkingBudgets { minimal: Some(1024), low: Some(2048), medium: Some(8192), high: Some(16384) };
 
-/// Cap `max_tokens` so the estimated context plus the output fits the context window.
+/// OpenRouter counts the input with its own tokenizer and rejects input + max_tokens above the
+/// window before routing. It counted prose up to 12% above the provider's count (#10497).
+const CONTEXT_SAFETY_RATIO: f64 = 0.15;
+/// The 15% margin is kept only while it leaves at least this much output. Otherwise (a nearly full
+/// large window, or any small window such as a 32k local model) only the fixed margin is kept, and
+/// output is capped at this size so an OpenRouter overcount still fits for a while before compaction.
+const MIN_OUTPUT_WITH_RATIO_MARGIN: u64 = 32768;
+
+/// Fit `max_tokens` into the context window, leaving room for the input being counted higher
+/// than estimated.
 pub fn clamp_max_tokens_to_context(model: &Model, messages: &[Message], max_tokens: u64) -> u64 {
     if model.context_window == 0 {
         return max_tokens.max(1);
     }
-    let used = estimate_context_tokens(messages).tokens + CONTEXT_SAFETY_TOKENS;
-    let available = model.context_window.saturating_sub(used).max(1);
-    max_tokens.min(available)
+    let input = estimate_context_tokens(messages).tokens;
+    let margin = CONTEXT_SAFETY_TOKENS.max((input as f64 * CONTEXT_SAFETY_RATIO).ceil() as u64);
+    let mut room = model.context_window.saturating_sub(input + margin);
+    if room < MIN_OUTPUT_WITH_RATIO_MARGIN {
+        room = MIN_OUTPUT_WITH_RATIO_MARGIN.min(model.context_window.saturating_sub(input + CONTEXT_SAFETY_TOKENS));
+    }
+    max_tokens.min(room.max(1))
 }
 
 /// How `model.thinking_level_map` treats a level.
