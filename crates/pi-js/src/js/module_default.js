@@ -43,7 +43,7 @@ function resolve(specifier, { parentURL }, meta = false) {
     if (filename) {
       error.url = target.href;
       error.message = `Cannot find module '${filename}' imported from ${parent}`;
-    } else {
+    } else if (!error.url) {
       const name = specifier.split("/").slice(0, specifier.startsWith("@") ? 2 : 1).join("/");
       error.message = `Cannot find package '${name}' imported from ${parent}`;
     }

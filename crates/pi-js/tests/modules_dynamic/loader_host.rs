@@ -139,6 +139,45 @@ return [plain, missing, check()];
 }
 
 #[tokio::test]
+async fn missing_package_files_keep_the_resolved_url() {
+    let (_dir, root) = tempdir();
+    write(&root, "node_modules/plain/package.json", "{}");
+    write(&root, "node_modules/mapped/package.json", r#"{"exports":{"./x":"./missing.js"}}"#);
+    write(&root, "node_modules/bare/other.js", "");
+    write(&root, "entry.mjs", "export const resolve = import.meta.resolve; export const load = name => import(name);");
+    let (runtime, _capture) = runtime(&root);
+    let actual = run_cjs_within(
+        &runtime,
+        &root,
+        r#"
+const path = require("path");
+const {pathToFileURL} = require("url");
+const stage = step => require("fs").appendFileSync(path.join(__dirname, "stage"), step + "\n");
+stage("entry");
+const {resolve, load} = await import("./entry.mjs");
+const results = [];
+for (const mode of ["plain", "registered"]) {
+  stage(mode);
+  if (mode === "registered") require("module").register("data:text/javascript,export%20{}");
+  for (const [request, target] of [["plain/missing.mjs","plain/missing.mjs"],["mapped/x","mapped/missing.js"],["bare/x","bare/x"]]) {
+    stage(request);
+    const file = path.join(__dirname, "node_modules", target);
+    const expected = pathToFileURL(file).href;
+    const parent = path.join(__dirname, "entry.mjs");
+    const error = await load(request).catch(e => e);
+    results.push([resolve(request) === expected, error.url === expected, error.code,
+      error.message === "Cannot find module '" + file + "' imported from " + parent]);
+  }
+}
+return results;
+"#,
+        20,
+    )
+    .await;
+    assert_eq!(actual, json!(vec![json!([true, true, "ERR_MODULE_NOT_FOUND", true]); 6]));
+}
+
+#[tokio::test]
 async fn shutdown_releases_blocked_registration() {
     let (_dir, root) = tempdir();
     write(
