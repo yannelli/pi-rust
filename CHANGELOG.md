@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.23] - 2026-12-26
+
+### Fixed
+
+- **compaction:** split oversized summary requests ([b98c678](https://github.com/yannelli/pi-rust/commit/b98c67879b1bf68d666823eb6f398523371eaac7))
+
 ## [0.13.22] - 2026-12-26
 
 ### Added
