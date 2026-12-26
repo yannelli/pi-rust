@@ -7,6 +7,8 @@
 
 #[path = "fake_acp_config.rs"]
 mod fake_acp_config;
+#[path = "negotiated.rs"]
+mod negotiated;
 
 use std::io::{BufRead, Read, Write};
 
@@ -186,8 +188,10 @@ impl Agent {
         let list = mcp_post(url, authorization, &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
         let tools = list.pointer("/result/tools").and_then(Value::as_array).cloned().unwrap_or_default();
         let names: Vec<&str> = tools.iter().filter_map(|tool| tool["name"].as_str()).collect();
+        let name = names.first().copied().unwrap_or_default();
+        let arguments = if name == "pi_read" { json!({"path":"sample.txt"}) } else { json!({"query":"rust"}) };
         let call = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-            "params": {"name": names.first().copied().unwrap_or_default(), "arguments": {"query": "rust"}}});
+            "params": {"name": name, "arguments": arguments}});
         let result = mcp_post(url, authorization, &call);
         let text = result.pointer("/result/content/0/text").and_then(Value::as_str).unwrap_or_default();
         chunk("agent_message_chunk", &format!("proxy-tools={} proxy-result={text}", names.join(",")));
@@ -252,6 +256,26 @@ impl Agent {
                 continue;
             };
             let params = &message["params"];
+            if self.variant == "negotiated" && matches!(method.as_str(), "session/resume" | "session/options") {
+                let code = match params["sessionId"].as_str() {
+                    Some("load-only") if method == "session/resume" => Some(-32601),
+                    Some("gone") => {
+                        std::fs::write("stale", "1").unwrap();
+                        Some(-32002)
+                    }
+                    _ => None,
+                };
+                if let Some(code) = code {
+                    send(&json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":"unavailable"}}));
+                    continue;
+                }
+            }
+            if self.variant == "negotiated"
+                && let Some(result) = self.negotiated(&method, params)
+            {
+                send(&json!({"jsonrpc":"2.0","id":id,"result":result}));
+                continue;
+            }
             let result = match method.as_str() {
                 "initialize" => {
                     let mut methods = vec![json!({"id": "agent-login", "name": "Log in"})];
@@ -260,9 +284,13 @@ impl Agent {
                             json!({"id": "term", "name": "Terminal login", "type": "terminal", "args": ["--login"]}),
                         );
                     }
-                    json!({"protocolVersion": 1, "authMethods": methods, "agentCapabilities": {"loadSession": true,
+                    let mut reply = json!({"protocolVersion": 1, "authMethods": methods, "agentCapabilities": {"loadSession": true,
                         "mcpCapabilities": {"http": true},
-                        "promptCapabilities": {"image": true, "embeddedContext": true}}})
+                        "promptCapabilities": {"image": true, "embeddedContext": true}}});
+                    if self.variant == "steering" {
+                        reply["agentCapabilities"]["_meta"] = json!({"kiro":{"extensionMethods":["_session/steer"]}});
+                    }
+                    reply
                 }
                 "authenticate" => json!({}),
                 "session/new" | "session/load" => {
@@ -282,6 +310,14 @@ impl Agent {
                     json!({})
                 }
                 "session/set_config_option" => {
+                    if params["configId"] == "verbose" {
+                        assert_eq!(params["type"], "boolean");
+                        assert!(params["value"].is_boolean());
+                        let mut options = self.config().unwrap();
+                        options[3]["currentValue"] = params["value"].clone();
+                        send(&json!({"jsonrpc":"2.0","id":id,"result":{"configOptions":options}}));
+                        continue;
+                    }
                     let value = params["value"].as_str().unwrap_or_default().to_string();
                     match params["configId"].as_str().unwrap_or_default() {
                         "model" => self.model = value,
@@ -294,6 +330,10 @@ impl Agent {
                 "session/set_model" => {
                     self.model = params["modelId"].as_str().unwrap_or_default().to_string();
                     json!({})
+                }
+                "session/prompt" if self.variant == "steering" && self.turns == 0 => {
+                    self.steering_turn(id);
+                    continue;
                 }
                 "session/prompt" => {
                     self.cancelled = false;

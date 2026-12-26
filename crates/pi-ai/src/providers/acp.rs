@@ -1,11 +1,21 @@
 //! ACP agents (Kiro CLI, Amp, and agents of the ACP registry) as a provider. pi starts the agent
 //! over stdio and streams its session into one assistant message; the agent runs its own tools.
 
+mod activity;
 mod auth;
+mod exchange;
+mod setup;
+mod steering;
+mod vendor;
+pub use steering::steer;
+pub use vendor::{command, supports_command};
 mod checkpoints;
 mod client;
 pub(crate) mod connection;
+mod history;
 mod host;
+mod initial;
+pub use history::{RemoteSession, delete_session, fork_session, import_session, list_sessions};
 mod mcp;
 pub(crate) mod process;
 mod prompt;
@@ -13,36 +23,28 @@ mod proxy;
 mod render;
 mod session;
 mod terminal;
+mod turn;
 mod updates;
 
+use self::turn::drive;
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
-use std::time::Duration;
+use std::sync::{LazyLock, Mutex};
 
-use serde_json::{Value, json};
-use tokio::time::Instant;
-use tokio_util::sync::CancellationToken;
-
-pub use self::auth::{AuthMethod, TerminalLogin, auth_methods, auth_methods_of, authenticate};
-use self::connection::{Connection, Incoming};
+pub use self::auth::{AuthMethod, TerminalLogin, auth_methods, auth_methods_of, auth_status, authenticate, logout};
 pub use self::host::{
     AcpHost, AgentCommand, AgentLaunch, Choice, FileChange, McpProxy, PermissionRequest, PlanEntry, PriorFile,
-    ProxyTool, Selector, SessionInfo, agent, set_agents, set_host,
+    ProxyTool, Selector, SessionInfo, SessionOptions, agent, set_agents, set_host,
 };
-use self::render::Transcript;
 pub(crate) use self::session::selectors as session_selectors;
-use self::session::{Runtime, Shared, is_current, rpc, slot, take_slots};
+use self::session::{Runtime, Shared, is_current, slot, take_slots};
 use crate::registry::{ApiProvider, StreamOptions};
 use crate::simple_options::{MappedLevel, mapped_thinking_level};
 use crate::stream::{AssistantMessageEventStream, MessageBuilder, event_channel};
-use crate::types::{Context, Message, Model, ModelCost, StopReason, Usage};
+use crate::types::{Context, Message, Model, StopReason};
 
 pub const API: &str = "acp";
 /// The model ID that keeps the model the agent chose.
 pub const DEFAULT_MODEL: &str = "default";
-const PROMPT_TIMEOUT: Duration = Duration::from_secs(12 * 3600);
-/// How long pi waits for the agent to end a cancelled turn.
-const CANCEL_GRACE: Duration = Duration::from_secs(10);
 const ABORTED: &str = "Request was aborted";
 
 /// Selector values per `(provider, pi session)` that wait for the session to start.
@@ -111,13 +113,22 @@ async fn open_in(agent: &AgentLaunch, pi_session: &str, shared: Shared) -> Resul
     }
     let stale =
         guard.as_ref().is_some_and(|runtime| runtime.connection.closed_reason().is_some() || runtime.agent != *agent);
-    if stale {
-        *guard = None;
+    if stale && let Some(mut old) = guard.take() {
+        old.shutdown().await;
     }
     if guard.is_none() {
         *guard = Some(start_live(agent, pi_session).await?);
     }
     Ok(guard.as_ref().expect("started above").info())
+}
+
+/// A logout must not leave the selected agent running with its old credentials.
+pub async fn close_provider(provider: &str, pi_session: &str) {
+    let shared = slot(provider, pi_session);
+    let mut guard = shared.lock().await;
+    if let Some(mut runtime) = guard.take() {
+        runtime.shutdown().await;
+    }
 }
 
 /// Stops the agents of `pi_session` with their process groups, and drops the values waiting for
@@ -127,7 +138,7 @@ pub async fn close_session(pi_session: &str) {
     for shared in take_slots(pi_session) {
         let runtime = shared.lock().await.take();
         if let Some(mut runtime) = runtime {
-            runtime.process.shutdown().await;
+            runtime.shutdown().await;
         }
     }
 }
@@ -139,11 +150,7 @@ async fn start_live(agent: &AgentLaunch, pi_session: &str) -> Result<Runtime, St
         Some(cwd) => cwd,
         None => std::env::current_dir().map_err(|error| format!("Cannot read the working directory: {error}"))?,
     };
-    let (mut runtime, resumed) = Runtime::start(agent.clone(), cwd, pi_session, false).await?;
-    if resumed {
-        skip_replay(&mut runtime).await;
-        runtime.resumed = true;
-    }
+    let mut runtime = Runtime::start(agent.clone(), cwd, pi_session, false).await?;
     let key = (agent.provider.clone(), pi_session.to_string());
     let pending = PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&key);
     for (id, value) in pending.unwrap_or_default() {
@@ -177,10 +184,13 @@ async fn run(
         runtime.seen = index + 1;
     }
     let stale = guard.as_ref().is_some_and(|runtime| {
-        runtime.connection.closed_reason().is_some() || runtime.seen > messages.len() || runtime.agent != agent
+        runtime.connection.closed_reason().is_some()
+            || runtime.seen > messages.len()
+            || runtime.agent != agent
+            || runtime.options_changed()
     });
-    if stale {
-        *guard = None;
+    if stale && let Some(mut old) = guard.take() {
+        old.shutdown().await;
     }
     if guard.is_none() {
         *guard = Some(start_live(&agent, pi_session).await?);
@@ -260,7 +270,7 @@ async fn one_shot(
 ) -> Result<StopReason, String> {
     let cwd = std::env::current_dir().map_err(|error| format!("Cannot read the working directory: {error}"))?;
     let pi_session = options.session_id.clone().unwrap_or_default();
-    let (mut runtime, _) = Runtime::start(agent, cwd, &pi_session, true).await?;
+    let mut runtime = Runtime::start(agent, cwd, &pi_session, true).await?;
     let result = async {
         prepare(&mut runtime, model, options).await?;
         let blocks = prompt::one_shot(context, runtime.capabilities, &runtime.client.cwd);
@@ -268,143 +278,8 @@ async fn one_shot(
         drive(out, &mut runtime, blocks, &model.cost, &options.cancel).await
     }
     .await;
-    runtime.process.shutdown().await;
+    runtime.shutdown().await;
     result
-}
-
-/// Drops the history that `session/load` replays; pi has it already.
-async fn skip_replay(runtime: &mut Runtime) {
-    let connection = runtime.connection.clone();
-    let mut incoming = connection.incoming.lock().await;
-    while let Ok(event) = incoming.try_recv() {
-        updates::apply(runtime, &event.params["update"]);
-    }
-}
-
-async fn drive(
-    out: &mut MessageBuilder,
-    runtime: &mut Runtime,
-    blocks: Vec<Value>,
-    cost: &ModelCost,
-    cancel: &CancellationToken,
-) -> Result<StopReason, String> {
-    let connection = runtime.connection.clone();
-    let mut incoming = connection.incoming.lock().await;
-    runtime.client.checkpoints.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clear();
-    let turn = CancellationToken::new();
-    let _close_dialogs = turn.clone().drop_guard();
-    let params = json!({"sessionId": runtime.session_id, "prompt": blocks});
-    let prompt = connection.request("session/prompt", params, PROMPT_TIMEOUT);
-    let mut prompt = std::pin::pin!(prompt);
-    let mut transcript = Transcript::default();
-    let mut deadline: Option<Instant> = None;
-    loop {
-        let grace = async {
-            match deadline {
-                Some(deadline) => tokio::time::sleep_until(deadline).await,
-                None => std::future::pending().await,
-            }
-        };
-        tokio::select! {
-            biased;
-            () = cancel.cancelled(), if deadline.is_none() => {
-                turn.cancel();
-                connection.notify("session/cancel", json!({"sessionId": runtime.session_id}));
-                deadline = Some(Instant::now() + CANCEL_GRACE);
-            }
-            () = grace => return Err(ABORTED.into()),
-            event = incoming.recv() => match event {
-                Some(event) => dispatch(out, runtime, &connection, &mut transcript, event, &turn),
-                None => {
-                    let reason = connection.closed_reason().unwrap_or_else(|| format!("{} exited", runtime.agent.name));
-                    let stderr = runtime.process.stderr_tail();
-                    return Err(if stderr.is_empty() { reason } else { format!("{reason}\n{stderr}") });
-                }
-            },
-            reply = &mut prompt => {
-                // The reader queues updates before the reply, but they can land after this select polled `incoming`.
-                while let Ok(event) = incoming.try_recv() {
-                    dispatch(out, runtime, &connection, &mut transcript, event, &turn);
-                }
-                transcript.flush_plan(out);
-                let reply = reply.map_err(|error| rpc(&runtime.agent.name, error))?;
-                let previous = runtime.cost_usd;
-                runtime.cost_usd = transcript.cost_usd.or(previous);
-                return finish(out, &transcript, &reply, cost, previous);
-            }
-        }
-    }
-}
-
-/// An agent request goes to the client; a notification updates the reply.
-fn dispatch(
-    out: &mut MessageBuilder,
-    runtime: &mut Runtime,
-    connection: &Arc<Connection>,
-    transcript: &mut Transcript,
-    event: Incoming,
-    turn: &CancellationToken,
-) {
-    match event.id {
-        Some(_) => client::handle(connection, &runtime.client, event, turn.clone()),
-        None => update(out, runtime, transcript, &event.params),
-    }
-}
-
-fn update(out: &mut MessageBuilder, runtime: &mut Runtime, transcript: &mut Transcript, params: &Value) {
-    if params["sessionId"].as_str().is_some_and(|id| id != runtime.session_id) {
-        return;
-    }
-    let update = &params["update"];
-    let kind = update["sessionUpdate"].as_str().unwrap_or_default();
-    if updates::apply(runtime, update) && kind != "usage_update" {
-        return runtime.report();
-    }
-    let client = &runtime.client;
-    if matches!(kind, "tool_call" | "tool_call_update") && !client.read_only {
-        let mut checkpoints = client.checkpoints.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        checkpoints.tool_update(&client.pi_session, &client.cwd, update);
-    }
-    transcript.update(out, update, &client.terminals);
-    if kind == "plan"
-        && !client.read_only
-        && let Some(host) = host::host()
-    {
-        host.plan(&client.pi_session, &transcript.plan);
-    }
-}
-
-/// `previous` is the session cost before the turn; `usage_update` reports the session total.
-fn finish(
-    out: &mut MessageBuilder,
-    transcript: &Transcript,
-    reply: &Value,
-    cost: &ModelCost,
-    previous: Option<f64>,
-) -> Result<StopReason, String> {
-    let count = |key: &str| reply["usage"][key].as_u64().unwrap_or_default();
-    let cache_read = count("cachedReadTokens");
-    let mut usage = Usage {
-        input: count("inputTokens").saturating_sub(cache_read),
-        output: count("outputTokens"),
-        cache_read,
-        cache_write: count("cachedWriteTokens"),
-        reasoning: reply["usage"]["thoughtTokens"].as_u64(),
-        total_tokens: transcript.context_tokens.unwrap_or_else(|| count("totalTokens")),
-        ..Usage::default()
-    };
-    usage.apply_cost(cost);
-    if let Some(amount) = transcript.cost_usd {
-        usage.cost.total = (amount - previous.unwrap_or_default()).max(0.0);
-        usage.cost.total_from_provider = Some(true);
-    }
-    out.message_mut().usage = usage;
-    match reply["stopReason"].as_str() {
-        Some("cancelled") => Err(ABORTED.into()),
-        Some("refusal") => Err("The agent refused the request".into()),
-        Some("max_tokens" | "max_turn_requests") => Ok(StopReason::Length),
-        _ => Ok(StopReason::Stop),
-    }
 }
 
 #[cfg(test)]

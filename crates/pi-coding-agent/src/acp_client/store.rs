@@ -19,6 +19,25 @@ fn raw(settings: &SettingsManager, scope: AcpScope) -> Vec<Value> {
     }
 }
 
+pub(crate) fn session_config(settings: &SettingsManager, provider: &str) -> Option<Value> {
+    let mut entry = [AcpScope::Project, AcpScope::Global]
+        .into_iter()
+        .filter(|scope| *scope == AcpScope::Global || settings.is_project_trusted())
+        .find_map(|scope| {
+            raw(settings, scope)
+                .into_iter()
+                .find(|entry| entry["id"].as_str().is_some_and(|id| super::provider_id(id) == provider))
+        })?;
+    if entry["enabled"] == false {
+        return None;
+    }
+    let fields = entry.as_object_mut()?;
+    fields.retain(|k, _| {
+        matches!(k.as_str(), "systemPrompt" | "_meta" | "configOptions" | "additionalDirectories" | "piTools")
+    });
+    (!fields.is_empty()).then_some(entry)
+}
+
 /// Whether either settings file has this ID, including entries that do not parse.
 pub fn contains_id(settings: &SettingsManager, id: &str) -> bool {
     [AcpScope::Global, AcpScope::Project]

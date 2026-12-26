@@ -139,10 +139,36 @@ pub struct McpProxy {
     pub tools: Vec<ProxyTool>,
 }
 
+/// Trusted instructions and settings for a live session, never the one-shot summarizer.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SessionOptions {
+    pub instructions: String,
+    pub config: Value,
+}
+
 #[async_trait]
 pub trait AcpHost: Send + Sync {
     /// The chosen `optionId`, or `None` to answer `cancelled`.
     async fn request_permission(&self, request: PermissionRequest) -> Option<String>;
+    fn session_options(&self, _provider: &str, _pi_session: &str) -> SessionOptions {
+        SessionOptions::default()
+    }
+    fn interactive(&self) -> bool {
+        false
+    }
+    async fn elicit(&self, _agent: &str, _params: &Value) -> Result<Value, String> {
+        Ok(serde_json::json!({"action":"cancel"}))
+    }
+    async fn open_url(&self, _agent: &str, _url: &str) -> Result<bool, String> {
+        Ok(false)
+    }
+    async fn consent(&self, _request: &PermissionRequest, _consent: &Value) -> Option<Value> {
+        None
+    }
+    fn notice(&self, _pi_session: &str, _text: &str) {}
+    fn activity(&self, _pi_session: &str, _lines: &[String]) {}
+    fn context_percent(&self, _pi_session: &str, _percent: f64) {}
+    fn title(&self, _pi_session: &str, _title: &str) {}
     fn session_changed(&self, _info: &SessionInfo) {}
     /// The ACP session that pi session `pi_session` used with `provider`, for `session/load`.
     fn recall_session(&self, _provider: &str, _pi_session: &str) -> Option<String> {
@@ -167,6 +193,12 @@ pub trait AcpHost: Send + Sync {
     /// The servers whose tools pi offers the agent through its proxy (see [`McpProxy`]).
     async fn mcp_proxy(&self, _pi_session: &str) -> McpProxy {
         McpProxy::default()
+    }
+    async fn mcp_proxy_for(&self, _provider: &str, pi_session: &str) -> McpProxy {
+        self.mcp_proxy(pi_session).await
+    }
+    async fn call_mcp_proxy_for(&self, _provider: &str, pi_session: &str, tool: &str, arguments: Value) -> Value {
+        self.call_mcp_proxy(pi_session, tool, arguments).await
     }
     /// Calls proxy tool `tool`; the reply is an MCP `CallToolResult`.
     async fn call_mcp_proxy(&self, _pi_session: &str, tool: &str, _arguments: Value) -> Value {

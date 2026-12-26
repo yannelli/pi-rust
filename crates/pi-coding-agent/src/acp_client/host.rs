@@ -144,6 +144,21 @@ pub fn set_ui(ui: Arc<dyn ExtensionUi>, mode: ExtensionMode) {
     }
 }
 
+/// A local branch must never resume its parent's abandoned turns.
+pub(crate) fn bind_session(provider: &str, pi: &str, remote: Option<String>) {
+    if let Some(host) = HOST.read().unwrap_or_else(|p| p.into_inner()).as_ref() {
+        host.update(|state| {
+            let key = session_key(provider, pi);
+            if let Some(id) = remote {
+                state.sessions.insert(key, id);
+                true
+            } else {
+                state.sessions.remove(&key).is_some()
+            }
+        });
+    }
+}
+
 fn session_key(provider: &str, pi_session: &str) -> String {
     format!("{provider} {pi_session}")
 }
@@ -174,6 +189,80 @@ impl AcpHost for PiAcpHost {
         let session = session(&request.pi_session);
         let permissions = session.as_ref().map(|session| &session.acp_permissions);
         super::permissions::select(ui.as_ref(), &request, permissions).await
+    }
+
+    fn interactive(&self) -> bool {
+        self.ui().is_some()
+    }
+
+    fn session_options(&self, provider: &str, pi: &str) -> pi_ai::providers::acp::SessionOptions {
+        session(pi).map(|s| s.acp_options(provider)).unwrap_or_default()
+    }
+
+    async fn elicit(&self, agent: &str, params: &serde_json::Value) -> Result<serde_json::Value, String> {
+        let Some(ui) = self.ui() else { return Ok(serde_json::json!({"action":"cancel"})) };
+        super::dialogs::elicit(ui.as_ref(), agent, params).await
+    }
+
+    async fn open_url(&self, agent: &str, url: &str) -> Result<bool, String> {
+        let Some(ui) = self.ui() else { return Ok(false) };
+        super::dialogs::open_url(ui.as_ref(), agent, url).await
+    }
+
+    async fn consent(&self, request: &PermissionRequest, consent: &serde_json::Value) -> Option<serde_json::Value> {
+        super::dialogs::consent(self.ui()?.as_ref(), request, consent).await
+    }
+
+    fn notice(&self, _pi: &str, text: &str) {
+        if let Some(ui) = self.ui() {
+            ui.notify(text, None);
+        }
+    }
+
+    fn activity(&self, _pi: &str, lines: &[String]) {
+        if let Some(ui) = self.ui() {
+            ui.set_widget("acp-activity", (!lines.is_empty()).then_some(lines), None);
+        }
+    }
+
+    fn context_percent(&self, pi: &str, percent: f64) {
+        if let Some(s) = session(pi)
+            && let Some(model) = s.model()
+        {
+            crate::agent_session::lock(&s.state).acp_context = Some((model.provider, percent));
+        }
+    }
+
+    fn title(&self, pi: &str, title: &str) {
+        if let Some(s) = session(pi)
+            && s.session_name().is_none()
+            && let Err(e) = s.set_session_name(title)
+        {
+            self.notice(pi, &format!("Could not save agent title: {e}"));
+        }
+    }
+
+    async fn mcp_proxy_for(&self, provider: &str, pi: &str) -> McpProxy {
+        let mut offered = self.mcp_proxy(pi).await;
+        if let Some(session) = session(pi) {
+            offered.tools.extend(session.acp_tools(provider));
+        }
+        offered
+    }
+
+    async fn call_mcp_proxy_for(
+        &self,
+        provider: &str,
+        pi: &str,
+        tool: &str,
+        arguments: serde_json::Value,
+    ) -> serde_json::Value {
+        if !tool.starts_with("mcp__")
+            && let Some(session) = session(pi)
+        {
+            return session.acp_call(provider, tool, arguments).await;
+        }
+        self.call_mcp_proxy(pi, tool, arguments).await
     }
 
     fn session_changed(&self, info: &SessionInfo) {

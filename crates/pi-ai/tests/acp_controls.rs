@@ -24,6 +24,28 @@ impl AcpHost for Host {
     async fn request_permission(&self, _request: PermissionRequest) -> Option<String> {
         None
     }
+    fn session_options(&self, provider: &str, pi: &str) -> acp::SessionOptions {
+        if provider != "fake-negotiated" {
+            return Default::default();
+        }
+        let root = self.session_cwd(pi).unwrap().join("extra");
+        std::fs::create_dir_all(&root).unwrap();
+        acp::SessionOptions {
+            instructions: "Only instructions".into(),
+            config: serde_json::json!({"_meta":{"kiro":{"modeId":"spec"}},"additionalDirectories":[root]}),
+        }
+    }
+    fn recall_session(&self, _: &str, pi: &str) -> Option<String> {
+        match pi {
+            "negotiated-resume" => Some("s1".into()),
+            "negotiated-load" => Some("load-only".into()),
+            "negotiated-stale" => Some("gone".into()),
+            _ => None,
+        }
+    }
+    fn context_percent(&self, pi: &str, percent: f64) {
+        std::fs::write(self.session_cwd(pi).unwrap().join("percent"), percent.to_string()).unwrap();
+    }
     fn session_changed(&self, info: &SessionInfo) {
         self.sessions.lock().unwrap().push(info.clone());
     }
@@ -35,6 +57,50 @@ impl AcpHost for Host {
     }
     fn turn_started(&self, pi_session: &str, _cwd: &std::path::Path) {
         self.turns.lock().unwrap().push(pi_session.into());
+    }
+}
+
+#[tokio::test]
+async fn negotiated_acp_session_lifecycle() {
+    let provider = "fake-negotiated";
+    let (dir, pi) = session("negotiated-new");
+    acp::set_session_option(provider, &pi, "model", "smart").await.unwrap();
+    let info = acp::open_session(provider, &pi).await.unwrap();
+    assert_eq!(selector(&info, "model").current.as_deref(), Some("smart"));
+    assert_eq!(std::fs::read_to_string(dir.path().join("method")).unwrap(), "session/new");
+    assert_eq!(std::fs::read_to_string(dir.path().join("percent")).unwrap(), "30.25");
+    assert_eq!(acp::command(provider, &pi, "rename", "Title").await.unwrap(), "Title");
+    assert!(acp::command(provider, &pi, "context", "").await.unwrap().contains("42"));
+    assert!(acp::command(provider, &pi, "compact", "").await.is_ok());
+    assert_eq!(acp::fork_session(provider, &pi, true, None).await.unwrap().as_deref(), Some("branch"));
+    assert_eq!(acp::fork_session(provider, &pi, false, None).await.unwrap(), None);
+    acp::close_session(&pi).await;
+    assert_eq!(std::fs::read_to_string(dir.path().join("closed")).unwrap(), "s1");
+    let (page, _) = acp::list_sessions(provider, dir.path(), None).await.unwrap();
+    assert_eq!(page.len(), 1);
+    let history = acp::import_session(provider, dir.path(), &page[0].id).await.unwrap();
+    assert_eq!(history.len(), 2);
+    assert!(matches!(history[0], Message::User(_)));
+    acp::delete_session(provider, dir.path(), "s1").await.unwrap();
+    let agent = acp::agent(provider).unwrap();
+    assert_eq!(acp::auth_status(&agent, dir.path()).await.unwrap(), "Signed in · Test");
+    acp::authenticate(&agent, dir.path(), Some("test")).await.unwrap();
+    acp::logout(&agent, dir.path()).await.unwrap();
+    let (resumed, id) = session("negotiated-resume");
+    acp::open_session(provider, &id).await.unwrap();
+    assert_eq!(std::fs::read_to_string(resumed.path().join("method")).unwrap(), "session/resume");
+    acp::close_session(&id).await;
+}
+
+#[tokio::test]
+async fn acp_falls_back_from_resume_to_load_or_fresh_history() {
+    let provider = "fake-negotiated";
+    for (name, expected) in [("negotiated-load", "session/load"), ("negotiated-stale", "session/new")] {
+        let (dir, pi) = session(name);
+        acp::set_session_option(provider, &pi, "model", "smart").await.unwrap();
+        acp::open_session(provider, &pi).await.unwrap();
+        assert_eq!(std::fs::read_to_string(dir.path().join("method")).unwrap(), expected);
+        acp::close_session(&pi).await;
     }
 }
 
@@ -57,7 +123,7 @@ fn launch(provider: &str, variant: &str, extra: &[(&str, String)]) -> AgentLaunc
 static HOST: LazyLock<Arc<Host>> = LazyLock::new(|| {
     let host = Arc::new(Host::default());
     acp::set_host(Some(host.clone()));
-    let mut agents: Vec<AgentLaunch> = ["default", "numeric", "grouped", "legacy"]
+    let mut agents: Vec<AgentLaunch> = ["default", "numeric", "grouped", "legacy", "negotiated"]
         .into_iter()
         .map(|variant| launch(&format!("fake-{variant}"), variant, &[]))
         .collect();
@@ -176,7 +242,17 @@ async fn numeric_effort_without_a_category_takes_the_mapped_value() {
     let effort = selector(&info, "thought_level");
     assert_eq!((effort.id.as_str(), ids(effort)), ("effortLevel", vec!["1", "2", "3"]));
     assert_eq!(selector(&info, "mode").id, "permission", "an uncategorized permission option is the mode");
-    assert!(info.selectors.iter().all(|selector| selector.id != "verbose"), "boolean options are not selectors");
+    let verbose = info.selectors.iter().find(|s| s.id == "verbose").unwrap();
+    assert_eq!(verbose.current.as_deref(), Some("false"));
+    assert_eq!(ids(verbose), ["true", "false"]);
+    acp::set_session_option("fake-numeric", &id, "verbose", "true").await.unwrap();
+    assert!(
+        acp::session_info("fake-numeric", &id)
+            .unwrap()
+            .selectors
+            .iter()
+            .any(|s| s.id == "verbose" && s.current.as_deref() == Some("true"))
+    );
     let levels: &[(&str, Option<&str>)] =
         &[("low", Some("1")), ("medium", Some("2")), ("high", Some("3")), ("max", None)];
     let high = ask(&model("fake-numeric", "default", Some(levels)), &id, Some(ThinkingLevel::High)).await;

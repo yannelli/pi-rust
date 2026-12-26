@@ -105,7 +105,7 @@ fn prepare_next_turn_hook(weak: Weak<AgentSession>) -> PrepareNextTurnFn {
 }
 
 /// `tool_result` handlers, then image normalization of the final content.
-fn after_tool_call_hook(weak: Weak<AgentSession>) -> AfterToolCallFn {
+pub(super) fn after_tool_call_hook(weak: Weak<AgentSession>) -> AfterToolCallFn {
     Arc::new(move |call, _cancel| {
         let weak = weak.clone();
         async move {
@@ -191,7 +191,7 @@ fn force_system_prompt(messages: Vec<Message>, forced: String) -> Vec<Message> {
 /// The SDK `agent.beforeToolCall` decides a call first; nested calls skip it, as upstream.
 /// A call then waits for the MCP servers it needs (upstream MCP `tool_call` handler).
 /// Extension `tool_call` handlers run after the wait and may block or edit the call.
-fn before_tool_call_hook(weak: Weak<AgentSession>) -> BeforeToolCallFn {
+pub(super) fn before_tool_call_hook(weak: Weak<AgentSession>) -> BeforeToolCallFn {
     Arc::new(move |call, cancel| {
         let weak = weak.clone();
         async move {

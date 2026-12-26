@@ -25,6 +25,12 @@ impl InteractiveMode {
         match action {
             "mode" if value.is_empty() => self.acp_mode(),
             "auto-approve" => self.acp_auto_approve(value.trim()),
+            "sessions" | "delete" => self.acp_history(action == "delete"),
+            "context" | "compact" | "status" | "login-mcp" => {
+                if !self.agent_control(action, value.trim()) {
+                    self.show_warning("The active agent does not offer this action.");
+                }
+            }
             _ => self.show_acp_browser(),
         }
     }
@@ -69,6 +75,12 @@ impl InteractiveMode {
                                 let Some((entry, _)) = find(&settings, &id) else { continue };
                                 close();
                                 mode.acp_login(entry);
+                                break;
+                            }
+                            AcpAction::LoginStatus(ref id) | AcpAction::Logout(ref id) => {
+                                let Some((entry, _)) = find(&settings, id) else { continue };
+                                close();
+                                mode.acp_account(entry, matches!(action, AcpAction::Logout(_)));
                                 break;
                             }
                             AcpAction::SetDefault(id) => {
@@ -201,7 +213,11 @@ async fn apply(
             }
             Ok(format!("Removed {}.", entry.name))
         }
-        AcpAction::Close | AcpAction::Login(_) | AcpAction::SetDefault(_) => Ok(String::new()),
+        AcpAction::Close
+        | AcpAction::Login(_)
+        | AcpAction::LoginStatus(_)
+        | AcpAction::Logout(_)
+        | AcpAction::SetDefault(_) => Ok(String::new()),
     }
 }
 

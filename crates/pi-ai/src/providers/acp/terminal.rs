@@ -2,7 +2,6 @@
 //! kept up to `outputByteLimit` bytes (the oldest bytes go first).
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
@@ -78,11 +77,11 @@ async fn supervise(mut child: Child, exit: watch::Sender<Option<Value>>, kill: A
 }
 
 impl Terminals {
-    pub fn create(&self, params: &Value, cwd: &Path) -> Result<Value, String> {
+    pub fn create(&self, params: &Value, context: &super::client::ClientContext) -> Result<Value, String> {
         let command = params["command"].as_str().ok_or("terminal/create needs a command")?;
         let directory = match params["cwd"].as_str() {
-            Some(dir) => super::client::inside(cwd, dir)?,
-            None => cwd.to_path_buf(),
+            Some(dir) => super::client::session_path(context, dir)?,
+            None => context.cwd.clone(),
         };
         let mut process = Command::new(command);
         let args = params["args"].as_array().into_iter().flatten().filter_map(Value::as_str);

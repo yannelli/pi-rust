@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-pub(crate) use self::bridge::{BridgeTool, error_result};
+pub(crate) use self::bridge::{BridgeTool, error_result, exposed_name};
 use self::controls::{ensure, is_current, slot};
 use self::runtime::{Runtime, rpc};
 use crate::providers::acp;

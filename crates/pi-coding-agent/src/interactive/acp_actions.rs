@@ -44,7 +44,7 @@ impl InteractiveMode {
     /// Shows the auth methods of the agent and runs the chosen one: a terminal method runs while
     /// the TUI is stopped, an agent method goes to `authenticate`.
     pub(super) fn acp_login(&self, entry: AcpAgentEntry) {
-        let launch = register::launch(&entry);
+        let launch = register::launch_in(&entry, &self.settings());
         let cwd = self.session().cwd().to_path_buf();
         self.spawn(move |mode| async move {
             mode.show_status(&format!("Starting {}...", entry.name));
@@ -81,6 +81,31 @@ impl InteractiveMode {
                 tokio::spawn(async move { acp::authenticate(&launch, &cwd, method_id.as_deref()).await }).await;
             match result {
                 Ok(Ok(())) => mode.show_status(&format!("Logged in to {}", entry.name)),
+                Ok(Err(error)) => mode.show_error(&error),
+                Err(error) => mode.show_error(&error.to_string()),
+            }
+        });
+    }
+
+    pub(super) fn acp_account(&self, entry: AcpAgentEntry, logout: bool) {
+        let launch = register::launch_in(&entry, &self.settings());
+        let session = self.session();
+        self.spawn(move |mode| async move {
+            if logout && !mode.ask_confirm("Log out?", &format!("Log out of {} for this account?", entry.name)).await {
+                return;
+            }
+            let result = tokio::spawn(async move {
+                if logout {
+                    acp::logout(&launch, session.cwd()).await?;
+                    acp::close_provider(&launch.provider, &session.session_id()).await;
+                    Ok("Logged out".into())
+                } else {
+                    acp::auth_status(&launch, session.cwd()).await
+                }
+            })
+            .await;
+            match result {
+                Ok(Ok(text)) => mode.show_status(&text),
                 Ok(Err(error)) => mode.show_error(&error),
                 Err(error) => mode.show_error(&error.to_string()),
             }
