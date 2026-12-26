@@ -1,6 +1,6 @@
 # ACP agents as providers
 
-Created: 2026-10-30. Last updated: 2026-12-25.
+Created: 2026-10-30. Last updated: 2026-12-26.
 
 pi can run an external [Agent Client Protocol](https://agentclientprotocol.com) (ACP) agent, such as Kiro CLI or Amp, and show its work in the pi transcript. This page has the acceptance criteria, the design decision, the research with sources, and the user guide. For pi as an ACP server (`pi --mode acp`), see [acp.md](acp.md).
 
@@ -21,8 +21,8 @@ pi can run an external [Agent Client Protocol](https://agentclientprotocol.com) 
 6. `fs/read_text_file`, `fs/write_text_file`, and `terminal/create`, `terminal/output`, `terminal/wait_for_exit`, `terminal/kill`, `terminal/release` use the session working directory. An explicit `additionalDirectories` setting can grant more roots for file operations and terminal working directories.
 7. Escape interrupts setup or sends `session/cancel` during a prompt. If the agent does not reply within two seconds, pi stops it and reconnects on the next turn. The stream ends with stop reason `aborted`.
 8. Modes (`modes` or a `configOptions` selector of category `mode`) are selectable with `/acp mode` before a prompt. Models (`configOptions` category `model`, or `models.availableModels` of older agents) are selectable in `/model`. `/thinking` uses the agent's advertised effort choices: pi level names match option IDs or labels without regard to case, and pi sends the exact advertised option ID. Unsupported levels are omitted. Options without categories use known model, permission, and effort IDs, including Kiro's `effortLevel`.
-9. `/acp` opens a browser with two tabs. **Installed** lists every `acpAgents` entry of the global and the project settings. A global entry that a project entry replaces is marked and can be edited, enabled, disabled, or removed. The other entries can also be logged in to, set as default, and moved to the other settings file. **Add custom agent** creates an entry; **Edit** changes any installed entry while keeping its ID, scope, and install metadata. **Registry** lists the ACP registry and the built-in entries for Kiro and Amp. Install asks for the global or the project settings.
-10. Install uses the distribution of the registry entry: `npx` and `uvx` store the command; `binary` downloads the archive for the platform, checks the SHA-256 when the entry has one, and unpacks it under `~/.pi/agent/acp/agents/<id>/<version>/`.
+9. `/acp` opens a browser with two tabs. **Installed** lists every `acpAgents` entry of the global and the project settings. A global entry that a project entry replaces is marked and can be edited, enabled, disabled, or removed. The other entries can also be logged in to, set as default, and moved to the other settings file. **Add custom agent** creates an entry; **Edit** changes any installed entry while keeping its ID, scope, and install metadata. **Registry** lists the ACP registry. The built-in Kiro and Amp entries appear when the registry does not list their ID or has no package of it for this host. Install asks for the global or the project settings.
+10. Install uses the distribution of the registry entry: `npx` and `uvx` store the command; `binary` downloads the archive for the platform (the `-musl` target on a musl Linux host), checks the SHA-256 when the entry has one, and unpacks it under `~/.pi/agent/acp/agents/<id>/<version>/`.
 11. Log in shows the `authMethods` of the agent. A terminal method (`type: "terminal"` or `_meta["terminal-auth"]`) runs in the terminal while the TUI is stopped. Other methods go to `authenticate`.
 12. Tests use a fake ACP agent and a local mock HTTP server. They cover initialize, prompt streaming, tool call updates, permission requests, fs read and write, cancel, registry fetch, install, and criteria 13 to 17. No test uses the network, a real agent, or a key.
 13. `session/new`, `session/resume` and `session/load` get the enabled, not hidden servers of `mcp.json`, plus `.pi/mcp.json` in a trusted project:
@@ -53,7 +53,7 @@ Consequences:
 
 ## Research
 
-All sources read on 2026-10-30.
+All sources read on 2026-10-30. The Registry, Kiro, and Amp sections were read again on 2026-12-26.
 
 ### Protocol
 
@@ -71,42 +71,44 @@ Source: [schema/v1/schema.json](https://github.com/agentclientprotocol/agent-cli
 
 ### Registry
 
-Source: [agentclientprotocol/registry](https://github.com/agentclientprotocol/registry), `FORMAT.md` and `AUTHENTICATION.md`.
+Source: [agentclientprotocol/registry](https://github.com/agentclientprotocol/registry), `FORMAT.md`, `AUTHENTICATION.md`, and `agent.schema.json`.
 
-- Index: `https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`, shape `{version, agents[], extensions[]}`. It listed 43 agents.
-- Entry: `id`, `name`, `version`, `description`, `repository`, `website`, `authors`, `license`, `icon`, and `distribution` with one or more of:
+- Index: `https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`, shape `{version, agents[], extensions[]}`. It listed 46 agents.
+- Entry: `id`, `name`, `version`, `description`, `repository`, `website`, `authors`, `license`, `license_url` (required except for `dimcode`), `icon`, and `distribution` with one or more of:
   - `npx: {package, args, env}`, run as `npx <package> <args>`;
   - `uvx: {package, args}`, run as `uvx <package> <args>`;
-  - `binary: {<platform>: {archive, sha256, cmd, args, env}}`. The platforms are `darwin-aarch64`, `darwin-x86_64`, `linux-aarch64`, `linux-x86_64`, `windows-aarch64`, `windows-x86_64`. The archive is `.zip`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, or a raw binary. `cmd` is relative to the unpacked archive.
+  - `binary: {<platform>: {archive, sha256, cmd, args, env}}`. The platforms are `darwin-aarch64`, `darwin-x86_64`, `linux-aarch64`, `linux-aarch64-musl`, `linux-x86_64`, `linux-x86_64-musl`, `windows-aarch64`, `windows-x86_64`. The archive is `.zip`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, or a raw binary. `cmd` is relative to the unpacked archive.
+- The unsuffixed Linux targets are for glibc. On a musl host a client uses the `-musl` target, and without one it treats the binary distribution as unavailable. pi's Linux builds link musl statically and also run on glibc, so pi asks the host: `/usr/bin/ldd` names its libc, and without `ldd` the musl loader `/lib/ld-musl-<arch>.so.1` decides.
 - Agents in the registry support the agent or the terminal auth method.
 
 ### Kiro
 
-Sources: [Kiro CLI V3](https://kiro.dev/docs/cli/v3/), [ACP migration for V3](https://kiro.dev/docs/cli/v3/acp-migration/), [Kiro CLI ACP](https://kiro.dev/docs/cli/acp/), [authentication](https://kiro.dev/docs/getting-started/authentication/), registry PR [#561](https://github.com/agentclientprotocol/registry/pull/561).
+Sources: [agent harness](https://kiro.dev/docs/cli/agent-harness/), [ACP migration for V3](https://kiro.dev/docs/cli/v3/acp-migration/), [Kiro CLI ACP](https://kiro.dev/docs/cli/acp/), [authentication](https://kiro.dev/docs/getting-started/authentication/), the registry entry [`kiro`](https://github.com/agentclientprotocol/registry/blob/main/kiro/agent.json).
 
-- "Kiro V3" is Kiro CLI V3, which uses the agent harness of Kiro IDE. It runs next to Kiro CLI 2.x.
+- V3 is the agent harness of Kiro IDE. In Kiro CLI 3.0 and later, `kiro-cli acp` starts V3 on a machine that can run it unless `--agent-engine` or the `acp.agentEngine` setting names `v1` or `v2`. V2 gets no new features.
 - Install: `curl -fsSL https://cli.kiro.dev/install | bash`. The program is `kiro-cli`.
-- ACP: `kiro-cli acp --agent-engine=v3` (V3) or `kiro-cli acp` (2.x). V3 rejects `--agent`, `--model`, `--effort`, `--trust-all-tools`, and `--trust-tools`.
-- Login: `kiro-cli login` (browser or device code). `KIRO_API_KEY` works in non-interactive mode.
+- ACP: `kiro-cli acp --agent-engine=v3` names V3. V3 rejects `--agent`, `--model`, `--effort`, `--trust-all-tools`, and `--trust-tools`.
+- Workspace trust (3.9 and later): `--workspace-trust=trusted` or `--workspace-trust=untrusted` works only with `--agent-engine=v3`. Without it, Kiro trusts the workspace.
+- Login: `kiro-cli login` (browser or device code). `KIRO_API_KEY` works in non-interactive mode. In 2.37 and later, a signed-out `kiro-cli acp` offers the terminal method Log in to Kiro to clients that declare terminal auth.
 - V3 sends models and the effort level in `configOptions` (`model`, `effortLevel`) and modes with `session/set_mode`. 2.x supports `session/set_model`.
-- The registry does not list Kiro: PR #561 is open. pi has a built-in entry.
+- The registry lists `kiro` since 2026-11-02 (registry PR #33; PR #561 was closed). Its binary targets download Kiro CLI (3.14.0 on 2026-12-26) and run `kiro-cli acp`, with no targets for Windows. pi adds `--agent-engine=v3` when it launches a registry install of 3.9 or newer whose arguments are only `acp`. The built-in entry runs the installed `kiro-cli` and appears only when the registry does not list `kiro` or has no package of it for this host.
 
 ### Amp
 
 Sources: [amp-acp](https://github.com/tao12345666333/amp-acp) `src/server.ts`, the registry entry `amp-acp`, and the [Amp manual](https://ampcode.com/manual).
 
-- Adapter: npm `amp-acp` 0.10.0 (community), run with `npx -y amp-acp`. The registry entry `amp-acp` ships binaries. `AMP_CLI_PATH` selects the `amp` program.
+- Adapter: npm `amp-acp` 0.14.0 (community), run with `npx -y amp-acp`. The registry entry `amp-acp` ships binaries for every platform except Windows ARM64 and the musl targets, and has no `npx` distribution. The built-in entry runs `npx -y amp-acp`. It applies when the registry does not list `amp-acp`, for example when pi cannot fetch it, or has no package of it for this host. `AMP_CLI_PATH` selects the `amp` program.
 - The Amp CLI has no ACP mode of its own.
 - Login: `amp login`, or `AMP_API_KEY`. The adapter offers the auth method `setup` with `_meta["terminal-auth"]` (`--setup`).
 - Amp sends `configOptions`: `execution-environment` and `permission` (category `mode`) and `amp-mode` (category `model`, values `low`, `medium`, `high`, `ultra`).
 
 ## Use an ACP agent
 
-1. Run `/acp`. The **Registry** tab lists the agents of the registry, plus Kiro CLI (V3) and Amp.
+1. Run `/acp`. The **Registry** tab lists the agents of the registry. When pi cannot fetch the registry, it lists the built-in Kiro CLI (V3) and Amp entries.
 2. Select an agent and press Enter. Then choose the global settings (every project) or the project settings (this project only). A project entry replaces a global entry with the same ID.
-3. If the agent needs a login, select the agent in the **Installed** tab and choose **Log in**. For Kiro:
+3. If the agent needs a login, select the agent in the **Installed** tab and choose **Log in**. The registry's Kiro CLI downloads its own `kiro-cli` and offers the terminal method Log in to Kiro. For the built-in Kiro CLI (V3):
    - If `kiro-cli` is not on PATH or in `~/.local/bin`, Install offers to run the official installer (`curl -fsSL https://cli.kiro.dev/install | bash`) in the terminal after you confirm.
-   - Then log in with `kiro-cli login` or the **Log in** action. Kiro CLI exits before ACP starts when it has no login, so **Log in** runs `kiro-cli login` in the terminal.
+   - Then log in with `kiro-cli login` or the **Log in** action. Kiro CLI 2.37 and later offers the terminal method Log in to Kiro. When an older Kiro CLI exits before ACP starts, **Log in** runs `kiro-cli login` in the terminal.
    - The installer and an authenticated Kiro session were not run in the tests.
 4. Select the model `<provider>/default` with `/model`, or choose **Set as default**. pi opens that provider's session, and `/model` then lists its advertised models without a prompt. A selected ACP provider also opens at startup. Other providers are not started just to populate the list.
 5. Run `/acp mode` to change an advertised permission mode or another agent setting. Run `/thinking` to choose a supported thinking level. These controls open the session when needed. A failed change leaves the local selection unchanged.
@@ -158,7 +160,7 @@ On the **Installed** tab of `/acp`, select **Add custom agent** or press Ctrl+N.
 - While the agent runs, steering uses live delivery on compatible Claude, Codex, Copilot and Kiro adapters. Unsupported input stays in pi's queue. pi saves a Kiro steer only after a matching `steering_injected` event. If Kiro clears it or delivery is uncertain, pi returns the text to the editor without resending it.
 - Interactive agents can ask form questions or request a browser sign-in. pi asks before opening a URL. Plans, notices, compaction and subagent activity appear separately from the main reply.
 - `/acp status` shows reported agent, sandbox, native tool and MCP information. For Kiro, `/acp login-mcp <server>` requests a fresh sign-in for a server reporting an authorization failure. `/acp context` and `/acp compact` target the agent. `/context` and `/compact` use these actions when advertised and fall back locally only when the agent does not support them. If the agent is busy or not yet open, pi tells you instead.
-- pi passes the workspace trust decision at launch to Kiro CLI V3 (requires 3.9 or newer) and Cursor. A persistent Kiro permission requires an explicit choice of scope and resource pattern.
+- pi passes the workspace trust decision at launch to Kiro CLI V3 and Cursor. Kiro needs version 3.9 or newer and the arguments `acp` and `--agent-engine=v3`. pi adds the engine flag to a registry install of 3.9 or newer. A persistent Kiro permission requires an explicit choice of scope and resource pattern.
 
 ## Settings
 
@@ -224,4 +226,5 @@ pi keeps these files in `~/.pi/agent/acp/`:
 - pi runs the tool calls that come through `pi-mcp` without its own permission dialog. The agent asks for permission for its MCP tools in its own way.
 - `pi-mcp` lists the tools that are connected when the agent asks. pi updates the list at each turn, but an agent that lists tools only once at the start of a session does not see servers that connect later.
 - Process group cleanup is for Unix. On Windows, pi stops only the agent process.
+- pi does not unpack `.tar.bz2` or `.tbz2` archives. goose ships only `.tar.bz2` on macOS and Linux, so its registry install fails there.
 - Agent compaction does not compact the local pi transcript.
