@@ -205,6 +205,30 @@ fn edit_previews_the_diff_and_reports_errors() {
     );
 }
 
+// Upstream `tools.test.ts` "an existing entry named as written wins over other spellings": a folder, for the preview.
+#[test]
+fn edit_preview_reports_a_folder_named_as_written_instead_of_using_another_spelling() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("my 10.00 AM.md")).unwrap();
+    std::fs::write(root.path().join("my 10.00\u{202F}AM.md"), "before: sibling").unwrap();
+    let edits = [crate::tools::edit_diff::Edit { old_text: "before".into(), new_text: "after".into() }];
+    let preview = edit::compute_edits_diff("my 10.00 AM.md", &edits, root.path());
+    assert!(matches!(preview, edit::EditPreview::Error(_)));
+}
+
+// The preview finds the file as the edit tool does, and names the spelling found.
+#[test]
+fn edit_preview_names_the_file_found_by_another_spelling() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("meeting notes.md"), "before").unwrap();
+    let edits = [crate::tools::edit_diff::Edit { old_text: "before".into(), new_text: "after".into() }];
+    let edit::EditPreview::Diff { diff, .. } = edit::compute_edits_diff("meeting\u{3000}notes.md", &edits, root.path())
+    else {
+        panic!("diff");
+    };
+    assert!(diff.contains("after"), "{diff}");
+}
+
 #[test]
 fn pending_edit_previews_yield_to_new_arguments_and_applied_results() {
     let runtime = tokio::runtime::Builder::new_current_thread().max_blocking_threads(1).build().unwrap();

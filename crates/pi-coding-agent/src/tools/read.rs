@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::operations::{LocalFileOperations, ReadOperations};
-use super::path_utils::resolve_read_path_async;
+use super::path_utils::{PathLookup, Probed, find_existing, local_entry, read_candidates};
 use super::truncate::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, TruncatedBy, format_size};
 use super::{as_count, check_aborted, parse_args};
 use crate::images::{ProcessImageOptions, process_image};
@@ -117,15 +117,27 @@ impl ReadTool {
         let args: ReadArgs = parse_args("read", args)?;
         check_aborted(&cancel)?;
         let ops = self.operations.as_deref().unwrap_or(&LocalFileOperations);
-        let absolute =
-            resolve_read_path_async(
-                &args.path,
-                &self.cwd,
-                |candidate| async move { ops.access(&candidate).await.is_ok() },
-            )
-            .await;
+        let candidates = read_candidates(&args.path, &self.cwd);
+        let lookup = if self.operations.is_some() {
+            let probe =
+                |candidate: PathBuf| async move { ops.access(&candidate).await.map(|()| Some(Probed::Accessible)) };
+            find_existing(&candidates, probe, &cancel).await
+        } else {
+            let probe = |candidate| async { local_entry(candidate).await.map(|entry| entry.map(|_| Probed::Entry)) };
+            find_existing(&candidates, probe, &cancel).await
+        };
+        check_aborted(&cancel)?;
+        let written = &candidates[0].absolute_path;
+        let lookup = lookup.map_err(|e| anyhow!("Could not read file {}: {e}", written.display()))?;
+        let absolute = lookup.candidate().absolute_path.clone();
+        let spelling = lookup.candidate().spelling.clone();
         let unreadable = |e: anyhow::Error| anyhow!("Could not read file {}: {e}", absolute.display());
-        ops.access(&absolute).await.map_err(unreadable)?;
+        // Check if file exists and is readable, unless the lookup's probe was that check.
+        match lookup {
+            PathLookup::Missing { absence: Some(absence), .. } => return Err(unreadable(absence)),
+            PathLookup::Found { answer: Probed::Accessible, .. } => {}
+            _ => ops.access(&absolute).await.map_err(unreadable)?,
+        }
         check_aborted(&cancel)?;
         let mime_type = ops.detect_image_mime_type(&absolute).await.map_err(unreadable)?;
         check_aborted(&cancel)?;
@@ -143,7 +155,7 @@ impl ReadTool {
                 window.push(&String::from_utf8_lossy(&buffer));
             }
             check_aborted(&cancel)?;
-            return read_text(window, &args);
+            return read_text(window, &args, &spelling);
         };
         let buffer = ops.read_file(&absolute).await.map_err(unreadable)?;
         check_aborted(&cancel)?;
@@ -273,7 +285,7 @@ impl AgentTool for ReadTool {
     }
 }
 
-fn read_text(window: TextWindow, args: &ReadArgs) -> anyhow::Result<AgentToolResult> {
+fn read_text(window: TextWindow, args: &ReadArgs, spelling: &str) -> anyhow::Result<AgentToolResult> {
     let (start, total, user_limited) = (window.start, window.total, window.limit);
     let start_display = start + 1;
     if start >= total {
@@ -286,10 +298,9 @@ fn read_text(window: TextWindow, args: &ReadArgs) -> anyhow::Result<AgentToolRes
     let output = if truncation.first_line_exceeds_limit {
         let size = format_size(window.first_line_bytes);
         let limit = format_size(DEFAULT_MAX_BYTES);
-        let path = &args.path;
         details = Some(json!({ "truncation": truncation }));
         format!(
-            "[Line {start_display} is {size}, exceeds {limit} limit. Use bash: sed -n '{start_display}p' {path} | head -c {DEFAULT_MAX_BYTES}]"
+            "[Line {start_display} is {size}, exceeds {limit} limit. Use bash: sed -n '{start_display}p' {spelling} | head -c {DEFAULT_MAX_BYTES}]"
         )
     } else if truncation.truncated {
         let end_display = start_display + truncation.output_lines - 1;

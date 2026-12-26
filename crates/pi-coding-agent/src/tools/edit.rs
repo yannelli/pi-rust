@@ -15,9 +15,9 @@ use super::edit_diff::{
     normalize_to_lf, spawn_edit_diff,
 };
 use super::file_changes::{SharedFileChangeRecorder, write_recorded};
-use super::mutation_queue::with_file_mutation_queue;
+use super::mutation_queue::with_file_mutation_queues;
 use super::operations::{EditOperations, EditToolOptions, describe_error};
-use super::path_utils::resolve_read_path_async;
+use super::path_utils::{PathLookup, Probed, find_existing, local_entry, read_candidates};
 use super::{check_aborted, parse_args};
 
 const BOM: char = '\u{FEFF}';
@@ -25,6 +25,8 @@ const BOM: char = '\u{FEFF}';
 pub struct EditTool {
     cwd: PathBuf,
     operations: Arc<dyn EditOperations>,
+    /// Whether `operations` are custom ones, asked about each spelling instead of the local file system.
+    custom: bool,
     recorder: Option<SharedFileChangeRecorder>,
 }
 
@@ -41,7 +43,7 @@ impl EditTool {
     }
 
     pub fn with_options(cwd: PathBuf, options: EditToolOptions) -> Self {
-        Self { cwd, operations: options.resolve(), recorder: options.recorder }
+        Self { cwd, operations: options.resolve(), custom: options.operations.is_some(), recorder: options.recorder }
     }
 }
 
@@ -144,23 +146,48 @@ impl AgentTool for EditTool {
             bail!("Edit tool input is invalid. edits must contain at least one replacement.");
         }
         let path = args.path.as_str();
-        let ops = &self.operations;
-        let absolute =
-            resolve_read_path_async(path, &self.cwd, |candidate| async move { ops.access(&candidate).await.is_ok() })
-                .await;
+        let candidates = read_candidates(path, &self.cwd);
+        let places: Vec<PathBuf> = candidates.iter().map(|candidate| candidate.absolute_path.clone()).collect();
 
-        with_file_mutation_queue(&absolute, || async {
+        // Queued on every place the path may name, in request order: the lookup runs inside, so an edit and a
+        // later write of one file never swap, and other files' mutations don't wait for it.
+        with_file_mutation_queues(&places, || async {
             check_aborted(&cancel)?;
             let ops = &self.operations;
-            if let Err(error) = ops.access(&absolute).await {
+
+            // Find the file, then check it exists and is writable (unless the lookup's probe was that check).
+            // Messages and the patch name the spelling found.
+            let mut absolute = candidates[0].absolute_path.clone();
+            let mut shown = path.to_string();
+            let checked: anyhow::Result<()> = async {
+                let lookup = if self.custom {
+                    let probe = |candidate: PathBuf| async move {
+                        ops.access(&candidate).await.map(|()| Some(Probed::Accessible))
+                    };
+                    find_existing(&candidates, probe, &cancel).await?
+                } else {
+                    let probe =
+                        |candidate| async { local_entry(candidate).await.map(|entry| entry.map(|_| Probed::Entry)) };
+                    find_existing(&candidates, probe, &cancel).await?
+                };
+                absolute = lookup.candidate().absolute_path.clone();
+                shown = lookup.candidate().spelling.clone();
+                match lookup {
+                    PathLookup::Missing { absence: Some(absence), .. } => Err(absence),
+                    PathLookup::Found { answer: Probed::Accessible, .. } => Ok(()),
+                    _ => ops.access(&absolute).await,
+                }
+            }
+            .await;
+            if let Err(error) = checked {
                 check_aborted(&cancel)?;
-                bail!("Could not edit file: {path}. {}.", describe_error(&error));
+                bail!("Could not edit file: {shown}. {}.", describe_error(&error));
             }
             check_aborted(&cancel)?;
             let buffer = ops
                 .read_file(&absolute)
                 .await
-                .map_err(|e| anyhow!("Could not edit file: {path}. {}.", describe_error(&e)))?;
+                .map_err(|e| anyhow!("Could not edit file: {shown}. {}.", describe_error(&e)))?;
             check_aborted(&cancel)?;
 
             let raw = String::from_utf8_lossy(&buffer);
@@ -170,7 +197,7 @@ impl AgentTool for EditTool {
             };
             let normalized = normalize_to_lf(content);
             let AppliedEditsResult { base_content, new_content, replacements } =
-                apply_edits_to_normalized_content(&normalized, &args.edits, path)?;
+                apply_edits_to_normalized_content(&normalized, &args.edits, &shown)?;
             // Splice into the original text, so untouched lines keep their line endings. Without any CR
             // the original is the normalized text, and the normalized result is already final.
             let final_content = match content == normalized {
@@ -179,20 +206,20 @@ impl AgentTool for EditTool {
             };
             // Diff before writing, so diff computation cannot fail after the write.
             let EditDiff { diff, first_changed_line, patch } =
-                spawn_edit_diff(path.to_string(), base_content, new_content, replacements).await;
+                spawn_edit_diff(shown.clone(), base_content, new_content, replacements).await;
             check_aborted(&cancel)?;
 
             let write = || ops.write_file(&absolute, &final_content);
             write_recorded(self.recorder.as_ref(), &absolute, Some(&buffer), &final_content, write)
                 .await
-                .map_err(|e| anyhow!("Could not write file: {path}. {e}"))?;
+                .map_err(|e| anyhow!("Could not write file: {shown}. {e}"))?;
             check_aborted(&cancel)?;
 
             let mut details = json!({ "diff": diff, "patch": patch });
             if let Some(line) = first_changed_line {
                 details["firstChangedLine"] = json!(line);
             }
-            let text = format!("Successfully replaced {} block(s) in {path}.", args.edits.len());
+            let text = format!("Successfully replaced {} block(s) in {shown}.", args.edits.len());
             Ok(AgentToolResult::text(text).with_details(details))
         })
         .await

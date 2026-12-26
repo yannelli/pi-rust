@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::operations::{LsOperations, LsToolOptions};
-use super::path_utils::resolve_read_path_async;
+use super::path_utils::{PathLookup, find_existing, read_candidates};
 use super::truncate::{DEFAULT_MAX_BYTES, TruncationOptions, format_size, truncate_head};
 use super::{as_count, check_aborted, details_or_none, parse_args};
 
@@ -86,13 +86,19 @@ impl AgentTool for LsTool {
         let args: LsArgs = parse_args("ls", args)?;
         check_aborted(&cancel)?;
         let ops = &self.operations;
-        let dir = resolve_read_path_async(args.path.as_deref().unwrap_or("."), &self.cwd, |candidate| async move {
-            ops.exists(&candidate).await.unwrap_or(false)
-        })
-        .await;
+        let probe = |candidate: PathBuf| async move { Ok(ops.exists(&candidate).await?.then_some(true)) };
+        let lookup =
+            find_existing(&read_candidates(args.path.as_deref().unwrap_or("."), &self.cwd), probe, &cancel).await?;
+        let dir = lookup.candidate().absolute_path.clone();
         let limit = as_count(args.limit).unwrap_or(DEFAULT_LIMIT).max(0) as usize;
 
-        if !ops.exists(&dir).await.unwrap_or(false) {
+        // Check if path exists, unless the lookup asked.
+        let missing = match lookup {
+            PathLookup::Missing { .. } => true,
+            PathLookup::Unchecked { .. } => !ops.exists(&dir).await.unwrap_or(false),
+            PathLookup::Found { .. } => false,
+        };
+        if missing {
             bail!("Path not found: {}", dir.display());
         }
         if !ops.is_directory(&dir).await.map_err(|_| anyhow!("Path not found: {}", dir.display()))? {

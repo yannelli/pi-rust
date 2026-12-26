@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{anyhow, bail};
+use anyhow::bail;
 use async_trait::async_trait;
 use ignore::WalkBuilder;
 use ignore::overrides::OverrideBuilder;
@@ -16,7 +16,7 @@ use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::operations::{GrepOperations, GrepToolOptions};
-use super::path_utils::resolve_read_path_async;
+use super::path_utils::{PathLookup, find_existing, read_candidates};
 use super::truncate::{
     DEFAULT_MAX_BYTES, GREP_MAX_LINE_LENGTH, TruncationOptions, format_size, truncate_head, truncate_line,
 };
@@ -213,13 +213,26 @@ async fn run_grep(
     cwd: &Path,
     cancel: CancellationToken,
 ) -> anyhow::Result<AgentToolResult> {
-    // `is_directory` fails for a path that names nothing.
-    let search_path = resolve_read_path_async(args.path.as_deref().unwrap_or("."), cwd, |candidate| async move {
-        ops.is_directory(&candidate).await.is_ok()
-    })
-    .await;
-    let is_dir =
-        ops.is_directory(&search_path).await.map_err(|_| anyhow!("Path not found: {}", search_path.display()))?;
+    let candidates = read_candidates(args.path.as_deref().unwrap_or("."), cwd);
+    // `is_directory` fails with ENOENT for a path that names nothing; the lookup keeps its answer.
+    let probe = |candidate: PathBuf| async move { ops.is_directory(&candidate).await.map(Some) };
+    let target = match find_existing(&candidates, probe, &cancel).await {
+        Ok(PathLookup::Found { candidate, answer }) => Ok(Some((candidate.absolute_path, answer))),
+        Ok(PathLookup::Unchecked { candidate }) => {
+            ops.is_directory(&candidate.absolute_path).await.map(|is_dir| Some((candidate.absolute_path, is_dir)))
+        }
+        Ok(PathLookup::Missing { .. }) => Ok(None),
+        Err(error) => Err(error),
+    };
+    let target = match target {
+        Ok(target) => target,
+        Err(error) if cancel.is_cancelled() => return Err(error),
+        Err(_) => None,
+    };
+    let Some((search_path, is_dir)) = target else {
+        bail!("Path not found: {}", candidates[0].absolute_path.display());
+    };
+    check_aborted(&cancel)?;
     let limit = as_count(args.limit).unwrap_or(DEFAULT_LIMIT).max(1) as usize;
     let context = as_count(args.context).unwrap_or(0).max(0) as usize;
     let path = search_path.clone();

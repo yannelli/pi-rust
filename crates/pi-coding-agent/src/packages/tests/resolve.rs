@@ -62,6 +62,24 @@ async fn package_resources_feed_the_resource_loader() {
     assert_eq!(extension.source_info.source, pkg.display().to_string());
 }
 
+// A Unicode space inside a name is part of it (U+3000 in Japanese and Chinese names); outer whitespace is trimmed.
+#[tokio::test]
+async fn keeps_a_unicode_space_inside_an_extension_path_and_trims_outer_whitespace() {
+    let fixture = Fixture::new();
+    for name in ["test\u{3000}code.ts", "\u{3000}code.ts", "code.ts"] {
+        write(&fixture.cwd.join(name), "");
+    }
+    for (given, expected) in [("test\u{3000}code.ts", "test\u{3000}code.ts"), ("\u{3000}code.ts", "code.ts")] {
+        let resolved = fixture
+            .manager(MockRunner::failing())
+            .resolve_extension_sources(&[given.to_string()], false, true)
+            .await
+            .unwrap();
+        let paths: Vec<_> = resolved.extensions.iter().map(|resource| resource.path.clone()).collect();
+        assert_eq!(paths, [fixture.cwd.join(expected)], "{given}");
+    }
+}
+
 #[tokio::test]
 async fn extension_sources_resolve_builtins_files_and_manifests() {
     let fixture = Fixture::new();

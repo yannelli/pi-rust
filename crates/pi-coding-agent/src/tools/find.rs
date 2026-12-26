@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::grep::{build_walker, to_slash_relative};
 use super::operations::{FindGlobOptions, FindOperations, FindToolOptions};
-use super::path_utils::{resolve_read_path, resolve_read_path_async};
+use super::path_utils::{PathLookup, find_existing, read_candidates};
 use super::truncate::{DEFAULT_MAX_BYTES, TruncationOptions, format_size, truncate_head};
 use super::{as_count, check_aborted, details_or_none, parse_args};
 
@@ -144,8 +144,7 @@ pub fn relativize_find_result_path(result_path: &str, search_path: &Path) -> Str
     if had_trailing_separator && !posix.ends_with('/') { format!("{posix}/") } else { posix }
 }
 
-fn run_find(args: FindArgs, cwd: &Path, cancel: &CancellationToken) -> anyhow::Result<AgentToolResult> {
-    let search_path = resolve_read_path(args.path.as_deref().unwrap_or("."), cwd);
+fn run_find(args: FindArgs, search_path: PathBuf, cancel: &CancellationToken) -> anyhow::Result<AgentToolResult> {
     let meta = std::fs::metadata(&search_path).map_err(|_| anyhow!("Path not found: {}", search_path.display()))?;
     if !meta.is_dir() {
         bail!("Not a directory: {}", search_path.display());
@@ -163,12 +162,16 @@ async fn run_custom_find(
     cwd: &Path,
     cancel: &CancellationToken,
 ) -> anyhow::Result<AgentToolResult> {
-    let search_path = resolve_read_path_async(args.path.as_deref().unwrap_or("."), cwd, |candidate| async move {
-        ops.exists(&candidate).await.unwrap_or(false)
-    })
-    .await;
+    let probe = |candidate: PathBuf| async move { Ok(ops.exists(&candidate).await?.then_some(true)) };
+    let lookup = find_existing(&read_candidates(args.path.as_deref().unwrap_or("."), cwd), probe, cancel).await?;
+    let search_path = lookup.candidate().absolute_path.clone();
     let limit = as_count(args.limit).unwrap_or(DEFAULT_LIMIT).max(1) as usize;
-    if !ops.exists(&search_path).await.unwrap_or(false) {
+    let missing = match lookup {
+        PathLookup::Missing { .. } => true,
+        PathLookup::Unchecked { .. } => !ops.exists(&search_path).await.unwrap_or(false),
+        PathLookup::Found { .. } => false,
+    };
+    if missing {
         bail!("Path not found: {}", search_path.display());
     }
     check_aborted(cancel)?;
@@ -256,7 +259,12 @@ impl AgentTool for FindTool {
         if let Some(ops) = &self.operations {
             return run_custom_find(ops.as_ref(), args, &self.cwd, &cancel).await;
         }
-        let cwd = self.cwd.clone();
-        tokio::task::spawn_blocking(move || run_find(args, &cwd, &cancel)).await?
+        let probe = |candidate: PathBuf| async move {
+            Ok(tokio::fs::try_exists(&candidate).await.unwrap_or(false).then_some(true))
+        };
+        let lookup =
+            find_existing(&read_candidates(args.path.as_deref().unwrap_or("."), &self.cwd), probe, &cancel).await?;
+        let search_path = lookup.candidate().absolute_path.clone();
+        tokio::task::spawn_blocking(move || run_find(args, search_path, &cancel)).await?
     }
 }
