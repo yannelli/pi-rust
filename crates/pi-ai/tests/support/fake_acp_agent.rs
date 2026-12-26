@@ -268,7 +268,17 @@ impl Agent {
             }
             if self.variant == "negotiated" {
                 let code = match params["sessionId"].as_str() {
-                    Some("load-only") if method == "session/resume" => Some(-32601),
+                    Some("load-only" | "unknown") if method == "session/resume" => Some(-32601),
+                    Some("unknown") if matches!(method.as_str(), "session/options" | "session/load") => {
+                        send(&json!({"jsonrpc":"2.0","id":id,"error":{
+                            "code":-32602,"message":"Invalid params: Unknown sessionId: unknown"
+                        }}));
+                        continue;
+                    }
+                    Some("invalid") if method == "session/resume" => {
+                        send(&json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":"Invalid params: cwd"}}));
+                        continue;
+                    }
                     Some("broken") if method == "session/resume" || method == "session/load" => Some(-32603),
                     Some("locked") if method == "session/resume" => Some(-32000),
                     Some("gone") if matches!(method.as_str(), "session/resume" | "session/options") => {

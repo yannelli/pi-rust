@@ -48,6 +48,8 @@ impl AcpHost for Host {
             "negotiated-stale" => Some("gone".into()),
             "negotiated-broken" => Some("broken".into()),
             "negotiated-locked" => Some("locked".into()),
+            "negotiated-unknown" => Some("unknown".into()),
+            "negotiated-invalid" => Some("invalid".into()),
             _ => None,
         }
     }
@@ -103,9 +105,12 @@ async fn negotiated_acp_session_lifecycle() {
 #[tokio::test]
 async fn acp_falls_back_from_resume_to_load_or_fresh_history() {
     let provider = "fake-negotiated";
-    for (name, expected) in
-        [("negotiated-load", "session/load"), ("negotiated-stale", "session/new"), ("negotiated-broken", "session/new")]
-    {
+    for (name, expected) in [
+        ("negotiated-load", "session/load"),
+        ("negotiated-stale", "session/new"),
+        ("negotiated-unknown", "session/new"),
+        ("negotiated-broken", "session/new"),
+    ] {
         let (dir, pi) = session(name);
         acp::set_session_option(provider, &pi, "model", "smart").await.unwrap();
         acp::open_session(provider, &pi).await.unwrap();
@@ -116,6 +121,10 @@ async fn acp_falls_back_from_resume_to_load_or_fresh_history() {
     let (dir, pi) = session("negotiated-locked");
     let error = acp::open_session(provider, &pi).await.unwrap_err();
     assert!(error.contains("login"), "{error}");
+    assert!(!dir.path().join("method").exists());
+    let (dir, pi) = session("negotiated-invalid");
+    let error = acp::open_session(provider, &pi).await.unwrap_err();
+    assert!(error.contains("Invalid params: cwd"), "{error}");
     assert!(!dir.path().join("method").exists());
 }
 

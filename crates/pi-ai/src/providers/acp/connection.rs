@@ -26,6 +26,14 @@ pub(crate) struct RpcError {
     pub message: String,
 }
 
+impl RpcError {
+    pub(super) fn is_missing_session(&self, id: &str) -> bool {
+        // pi --mode acp reports unknown sessions as invalid params. Other invalid inputs must surface.
+        self.code == -32002
+            || (self.code == -32602 && self.message.strip_prefix("Invalid params: Unknown sessionId: ") == Some(id))
+    }
+}
+
 impl std::fmt::Display for RpcError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "{} ({})", self.message, self.code)
