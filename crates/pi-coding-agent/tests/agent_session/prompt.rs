@@ -396,6 +396,41 @@ async fn blocks_images_when_configured() {
 }
 
 #[tokio::test]
+async fn names_the_requests_model_and_patches_only_that_section_after_a_model_switch() {
+    let h = harness(Options {
+        responses: vec![FauxResponse::text("first"), FauxResponse::text("second")],
+        tiny: json!({"name": "One"}),
+        ..Options::default()
+    })
+    .await;
+    let session = Arc::clone(&h.session);
+    session.prompt("one", Vec::new()).await.unwrap();
+    let head = session.messages().into_iter().find_map(|message| match message {
+        Message::System(system) => system.sections,
+        _ => None,
+    });
+    assert_eq!(
+        head.unwrap()["model"],
+        "<model>\nYou are powered by the model One (id: tiny, provider: local).\n</model>"
+    );
+    let system = h.requests()[0].system_prompt.clone().unwrap();
+    assert!(system.contains("You are powered by the model One (id: tiny, provider: local)."), "{system}");
+
+    let other = session.model_runtime().get_model("local", "other").unwrap();
+    session.set_model(other, false).await.unwrap();
+    assert!(session.system_prompt().contains("You are powered by the model other (provider: local)."));
+    session.prompt("two", Vec::new()).await.unwrap();
+    let update = session.messages().into_iter().rev().find_map(|message| match message {
+        Message::System(system) => system.sections,
+        _ => None,
+    });
+    let expected = json!({"model": "<model>\nYou are powered by the model other (provider: local).\n</model>"});
+    assert_eq!(serde_json::Value::Object(update.unwrap()), expected);
+    let system = h.requests()[1].system_prompt.clone().unwrap();
+    assert_eq!(system, session.system_prompt());
+}
+
+#[tokio::test]
 async fn thinking_modes_add_their_prompt_section_and_cycling_skips_them() {
     use pi_ai::ThinkingLevel::{High, Off, Ultra};
     let h = harness(Options {
