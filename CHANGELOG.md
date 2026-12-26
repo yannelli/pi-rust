@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.25] - 2026-12-26
+
+### Fixed
+
+- **pi-js:** release closed tcp listeners ([331f4ab](https://github.com/yannelli/pi-rust/commit/331f4abff93720e9b3a98c5cfc0a49f21aa69dbe))
+
 ## [0.13.24] - 2026-12-26
 
 ### Added
