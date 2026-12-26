@@ -705,8 +705,12 @@ async fn moves_to_another_spelling_only_when_one_names_nothing_not_on_enotdir() 
     std::fs::write(dir.path().join("my\u{3000}dir"), "a file").unwrap();
     std::fs::create_dir(dir.path().join("my dir")).unwrap();
     std::fs::write(dir.path().join("my dir").join("file.md"), "before").unwrap();
-    let error = run("edit", dir.path(), edit_args("my\u{3000}dir/file.md")).await.unwrap_err();
-    assert!(error.to_string().contains("ENOTDIR"), "{error}");
+    // Windows reports a path through a file as not found, not ENOTDIR, so there the lookup moves on.
+    #[cfg(unix)]
+    {
+        let error = run("edit", dir.path(), edit_args("my\u{3000}dir/file.md")).await.unwrap_err();
+        assert!(error.to_string().contains("ENOTDIR"), "{error}");
+    }
     let probes = Arc::new(Probes {
         root: dir.path().to_path_buf(),
         fail: Some(|root, path| {

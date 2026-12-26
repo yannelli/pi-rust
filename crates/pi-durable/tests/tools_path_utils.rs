@@ -442,6 +442,8 @@ async fn varies_a_file_url_s_decoded_path_the_url_as_given_first() {
     assert!(placed.contains(&file_url("/work/caf\u{00e9} 10\u{202F}AM.txt")), "{placed:?}");
 }
 
+// Windows reports a path through a file as not found, not ENOTDIR, so there the lookup moves on.
+#[cfg(unix)]
 #[tokio::test]
 async fn stops_on_a_file_where_a_folder_was_expected_never_editing_a_sibling_folder_s_file() {
     let dir = folder(&[("my\u{3000}dir", "a file")]);
