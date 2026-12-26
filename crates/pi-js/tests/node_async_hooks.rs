@@ -87,6 +87,52 @@ return {
 }
 
 #[tokio::test]
+async fn streams_keep_async_context_across_iterations() {
+    let (_dir, root) = tempdir();
+    let (runtime, _capture) = runtime(&root);
+    let body = r#"
+const { AsyncLocalStorage } = require("async_hooks");
+const { Readable, Writable } = require("stream");
+const { pipeline } = require("stream/promises");
+const { text } = require("stream/consumers");
+const stage = name => require("fs").writeFileSync("stage", name);
+const als = new AsyncLocalStorage();
+const seen = [];
+const note = label => seen.push(label + ":" + als.getStore());
+const each = tag => als.run(tag, () => Readable.from([1, 2]).forEach(n => note(tag + n)));
+stage("forEach");
+await Promise.all([each("A"), each("B")]);
+
+function source(label) {
+  let i = 0;
+  return {
+    [Symbol.asyncIterator]() { return this; },
+    async next() {
+      note(label + i);
+      return { done: i++ === 1, value: "x" };
+    },
+  };
+}
+stage("pipeline");
+await als.run("C", () => pipeline(source("pipe"), new Writable({
+  write(chunk, encoding, cb) { note("write"); cb(); },
+  final(cb) { note("end"); cb(); },
+})));
+stage("consumers");
+await als.run("D", () => text(source("text")));
+return { seen: seen.sort(), outside: als.getStore() === undefined };
+"#;
+    let actual = run_cjs_within(&runtime, &root, body, 20).await;
+    assert_eq!(
+        actual,
+        json!({
+            "seen": ["A1:A", "A2:A", "B1:B", "B2:B", "end:C", "pipe0:C", "pipe1:C", "text0:D", "text1:D", "write:C"],
+            "outside": true
+        })
+    );
+}
+
+#[tokio::test]
 async fn emitter_resources_channels_and_domains_use_async_context() {
     let actual = run(r#"
 const { AsyncLocalStorage } = require("async_hooks");
@@ -120,10 +166,22 @@ const active = d3.run(() => [process.domain === d3, domain.active === d3]);
 const tsFile = require("path").join(__dirname, "context.ts");
 require("fs").writeFileSync(tsFile, "export async function f(s: any): Promise<string> { await new Promise((r) => setTimeout(r, 1)); return s.getStore() as string; }");
 const ts = await als.run("ts", () => require(tsFile).f(als));
-return { ts, seen, stored, caught, emitted, intercepted, active, after: process.domain === undefined && domain.active === undefined };
+// assert.rejects calls the validator after an await inside node:assert.
+const validated = [];
+const rejects = (tag, promise) => als.run(tag, () => require("assert").rejects(
+  promise,
+  (error) => { validated.push(`${error.message} ${als.getStore()}`); return true; },
+));
+const a = Promise.withResolvers(), b = Promise.withResolvers();
+const checks = Promise.all([rejects("A", a.promise), rejects("B", b.promise)]);
+b.reject(new Error("B"));
+a.reject(new Error("A"));
+await checks;
+return { ts, validated, seen, stored, caught, emitted, intercepted, active, after: process.domain === undefined && domain.active === undefined };
 "#)
     .await;
     assert_eq!(actual["ts"], "ts");
+    assert_eq!(actual["validated"], json!(["B B", "A A"]));
     assert_eq!(actual["seen"], 42);
     assert_eq!(actual["stored"], 7);
     assert_eq!(actual["caught"], json!(["boom", true, true]));

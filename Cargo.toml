@@ -71,9 +71,11 @@ icu_segmenter = { version = "2.1", default-features = false, features = ["compil
 # - A module read from bytecode loads its imports as one compiled from source does, and its
 #   template objects are frozen. Bytecode keeps the local names of exports, which tell whether
 #   two `export *` name one binding. Writing bytecode fails when memory runs out.
+# - JS_WriteObjectWithSource and JS_ReadObjectWithSource store function sources as ranges of
+#   the built-in module text. This bytecode has a separate version byte.
 # - Runtime errors use V8's wording. The parser records the source text V8 prints for callees,
-#   iterables, and destructured values, and bytecode keeps it with the debug info (BC_VERSION 30;
-#   the builtin-*.h bytecode is regenerated with qjsc).
+#   iterables, and destructured values, and bytecode keeps it with the debug info. Regenerate
+#   builtin-*.h with qjsc when the bytecode version changes.
 # - The tokenizer makes atoms for ASCII identifiers from the source without copying them, and
 #   stack traces are formatted without temporary C strings.
 # build.rs also watches the C sources, and passes the Android clang target to bindgen

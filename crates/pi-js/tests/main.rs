@@ -19,6 +19,7 @@ mod node_backend_env;
 mod node_backend_modules;
 mod node_backend_transport;
 mod node_buffer;
+mod node_builtin_sources;
 mod node_child;
 mod node_child_kill;
 mod node_core;
