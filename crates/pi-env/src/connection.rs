@@ -19,7 +19,8 @@ use crate::session::{start_session, write_frame};
 pub use crate::frame::Json;
 
 pub(crate) const PING_INTERVAL: Duration = Duration::from_secs(5);
-/// The daemon pings every five seconds; this much silence means the connection is gone.
+/// The daemon pings every five seconds; this much silence after its `hello` means the connection is gone. Before
+/// `hello`, only `START_TIMEOUT` applies: a daemon may take longer than this to start (a VM booting without KVM, say).
 pub(crate) const SILENCE_LIMIT: Duration = Duration::from_secs(30);
 /// How long starting the daemon and its `hello` may take.
 const START_TIMEOUT: Duration = Duration::from_secs(60);
@@ -208,6 +209,8 @@ pub(crate) struct Session {
     pub writer: Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>>,
     pub kill: Mutex<Option<oneshot::Sender<()>>>,
     pub last_seen: Mutex<Instant>,
+    /// The daemon answered `hello`; only then does silence count as a lost connection.
+    pub ready: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -295,7 +298,7 @@ impl Inner {
             return false;
         }
         write_frame(session, frame(PING, 0, &Json::new(), &[]));
-        if lock(&session.last_seen).elapsed() > SILENCE_LIMIT {
+        if session.ready.load(Ordering::SeqCst) && lock(&session.last_seen).elapsed() > SILENCE_LIMIT {
             self.teardown(session, RemoteError::lost("pi-env connection timed out"));
             return false;
         }
@@ -526,10 +529,54 @@ async fn start(inner: Arc<Inner>) -> Result<Ready, RemoteError> {
             .map_err(|error| RemoteError::lost(&format!("Invalid hello from pi-env: {error}")))
     });
     match result {
-        Ok(info) => Ok(Ready { info: Arc::new(info), session }),
+        Ok(info) => {
+            session.ready.store(true, Ordering::SeqCst);
+            Ok(Ready { info: Arc::new(info), session })
+        }
         Err(error) => {
             inner.teardown(&session, error.clone());
             Err(error)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn inner() -> Inner {
+        Inner { options: ConnectionOptions::new(Vec::new()), state: Mutex::default(), next_id: AtomicU32::new(1) }
+    }
+
+    /// A live session last heard from `silent` ago, whose daemon answered `hello` when `ready`.
+    fn session(silent: Duration, ready: bool) -> Arc<Session> {
+        Arc::new(Session {
+            id: 1,
+            pending: Mutex::default(),
+            live: AtomicBool::new(true),
+            writer: Mutex::new(None),
+            kill: Mutex::new(None),
+            last_seen: Mutex::new(Instant::now().checked_sub(silent).expect("uptime")),
+            ready: AtomicBool::new(ready),
+        })
+    }
+
+    // #12648: the silence limit (30 s) applied before hello and cut the 60 s start short.
+    #[test]
+    fn lets_the_daemon_take_longer_than_the_silence_limit_to_answer_hello() {
+        let session = session(Duration::from_secs(40), false);
+        assert!(inner().ping(&session));
+        assert!(session.live.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn counts_a_ready_daemon_silent_for_over_30_s_as_lost() {
+        let session = session(Duration::from_secs(35), true);
+        let (reply, mut receiver) = oneshot::channel();
+        lock(&session.pending).insert(1, Pending { reply, on_event: None });
+        assert!(!inner().ping(&session));
+        let error = receiver.try_recv().expect("settled").expect_err("lost");
+        assert!(is_connection_lost(&error));
+        assert_eq!(error.message, "pi-env connection timed out");
     }
 }
