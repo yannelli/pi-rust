@@ -70,7 +70,7 @@ pub(super) async fn drive(
             }
             () = grace => return Err(ABORTED.into()),
             event = incoming.recv() => match event {
-                Some(event) => dispatch(out, runtime, &mut transcript, event, &turn),
+                Some(event) => dispatch(out, runtime, &mut transcript, event, &turn, steering.as_ref()),
                 None => {
                     let reason = connection.closed_reason().unwrap_or_else(|| format!("{} exited", runtime.agent.name));
                     let stderr = runtime.process.stderr_tail();
@@ -78,15 +78,15 @@ pub(super) async fn drive(
                 }
             },
             reply = &mut prompt => {
+                // Injection and clear notifications can already be queued when the reply wins.
+                while let Ok(event) = incoming.try_recv() {
+                    dispatch(out, runtime, &mut transcript, event, &turn, steering.as_ref());
+                }
                 if let Some(guard) = steering.take() {
                     tokio::select! {
                         () = cancel.cancelled() => return Err(ABORTED.into()),
                         () = guard.finish() => {}
                     }
-                }
-                // The reader queues updates before the reply, but they can land after this select polled `incoming`.
-                while let Ok(event) = incoming.try_recv() {
-                    dispatch(out, runtime, &mut transcript, event, &turn);
                 }
                 transcript.flush_plan(out);
                 let reply = reply.map_err(|error| rpc(&runtime.agent.name, error))?;
@@ -105,10 +105,17 @@ fn dispatch(
     transcript: &mut Transcript,
     event: Incoming,
     turn: &CancellationToken,
+    steering: Option<&steering::Guard>,
 ) {
+    if event.id.is_none()
+        && event.method == "session/update"
+        && let Some(guard) = steering
+    {
+        guard.observe(&event.params);
+    }
     match event.id {
         Some(_) => runtime.callback(event, turn),
-        None if runtime.notification(&event) => update(out, runtime, transcript, &event.params),
+        None if runtime.notification(&event, false) => update(out, runtime, transcript, &event.params),
         _ => {}
     }
 }

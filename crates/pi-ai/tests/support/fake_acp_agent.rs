@@ -9,6 +9,8 @@
 mod fake_acp_config;
 #[path = "negotiated.rs"]
 mod negotiated;
+#[path = "session_lifecycle.rs"]
+mod session_lifecycle;
 
 use std::io::{BufRead, Read, Write};
 
@@ -209,7 +211,12 @@ impl Agent {
         chunk("agent_message_chunk", &greeting);
         match text.as_str() {
             "own-edit" => self.own_edit(cwd),
-            "probe" => self.probe(cwd),
+            "probe" => {
+                update(
+                    json!({"sessionUpdate":"plan","entries":[{"content":"Summarize files","priority":"high","status":"completed"}]}),
+                );
+                self.probe(cwd);
+            }
             "mcp" => {
                 let names: Vec<&str> = self.mcp.iter().filter_map(|server| server["name"].as_str()).collect();
                 chunk("agent_message_chunk", &format!("mcp={}", names.join(",")));
@@ -256,13 +263,19 @@ impl Agent {
                 continue;
             };
             let params = &message["params"];
-            if self.variant == "negotiated" && matches!(method.as_str(), "session/resume" | "session/options") {
+            if self.variant == "lifecycle" && self.lifecycle(&method, &id, params) {
+                continue;
+            }
+            if self.variant == "negotiated" {
                 let code = match params["sessionId"].as_str() {
                     Some("load-only") if method == "session/resume" => Some(-32601),
-                    Some("gone") => {
+                    Some("broken") if method == "session/resume" || method == "session/load" => Some(-32603),
+                    Some("locked") if method == "session/resume" => Some(-32000),
+                    Some("gone") if matches!(method.as_str(), "session/resume" | "session/options") => {
                         std::fs::write("stale", "1").unwrap();
                         Some(-32002)
                     }
+                    _ if method == "session/close" && std::path::Path::new("reject-close").exists() => Some(-32603),
                     _ => None,
                 };
                 if let Some(code) = code {
@@ -287,7 +300,7 @@ impl Agent {
                     let mut reply = json!({"protocolVersion": 1, "authMethods": methods, "agentCapabilities": {"loadSession": true,
                         "mcpCapabilities": {"http": true},
                         "promptCapabilities": {"image": true, "embeddedContext": true}}});
-                    if self.variant == "steering" {
+                    if self.variant.starts_with("steering") {
                         reply["agentCapabilities"]["_meta"] = json!({"kiro":{"extensionMethods":["_session/steer"]}});
                     }
                     reply
@@ -331,7 +344,7 @@ impl Agent {
                     self.model = params["modelId"].as_str().unwrap_or_default().to_string();
                     json!({})
                 }
-                "session/prompt" if self.variant == "steering" && self.turns == 0 => {
+                "session/prompt" if self.variant.starts_with("steering") && self.turns == 0 => {
                     self.steering_turn(id);
                     continue;
                 }

@@ -8,6 +8,8 @@ impl Agent {
         let steer: Value = serde_json::from_str(&self.lines.next().unwrap().unwrap()).unwrap();
         assert_eq!(steer["method"], "_session/steer");
         assert_eq!(steer["params"], json!({"sessionId":"s1", "message":"use blue"}));
+        let kind = if self.variant == "steering-clear" { "steering_cleared" } else { "steering_injected" };
+        update(json!({"sessionUpdate":"session_info_update","_meta":{"kiro":{"kind":kind,"messageId":"steer-1"}}}));
         send(&json!({"jsonrpc":"2.0","id":prompt,"result":{"stopReason":"end_turn"}}));
         send(&json!({"jsonrpc":"2.0","id":steer["id"],"result":{"queued":true,"messageId":"steer-1"}}));
     }
@@ -46,15 +48,25 @@ impl Agent {
             "session/list" => {
                 json!({"sessions":[{"sessionId":"s1","cwd":params["cwd"],"title":"One"},{"sessionId":"other","cwd":"another/folder"}]})
             }
-            "session/options" => self.session(),
+            "session/options" => {
+                assert!(params.get("mcpServers").is_none());
+                self.session()
+            }
             "session/load" => {
+                if params["sessionId"] == "load-only" {
+                    assert_eq!(params["configOptions"], json!([{"configId":"model","value":"smart"}]));
+                }
                 std::fs::write("method", method).unwrap();
+                update(json!({"sessionUpdate":"notice","severity":"info","title":"old notice"}));
                 chunk("user_message_chunk", "earlier");
                 chunk("agent_message_chunk", "replayed");
                 self.session()
             }
             "session/fork" => json!({"sessionId":"branch"}),
             "session/new" | "session/resume" => {
+                if method == "session/resume" {
+                    assert!(params.get("configOptions").is_none());
+                }
                 assert_eq!(params["systemPrompt"]["mode"], "append");
                 assert_eq!(params["systemPrompt"]["content"][0]["text"], "Only instructions");
                 assert_eq!(params["_meta"]["kiro"]["modeId"], "spec");

@@ -9,8 +9,13 @@ impl InteractiveMode {
         let session = self.session();
         let Some(model) = session.model().filter(|m| m.api == acp::API) else { return false };
         let pi = session.session_id();
-        if !acp::supports_command(&model.provider, &pi, action) {
-            return false;
+        match acp::command_available(&model.provider, &pi, action) {
+            Ok(false) => return false,
+            Err(message) => {
+                self.show_warning(message);
+                return true;
+            }
+            Ok(true) => {}
         }
         let (action, arg) = (action.to_string(), arg.to_string());
         self.spawn(move |mode| async move {
@@ -68,14 +73,10 @@ impl InteractiveMode {
                 return mode.show_warning("The current session changed.");
             }
             let id = selected.id;
+            if let Err(error) = host::ensure_unlinked(&mode.agent_dir, provider, &id) {
+                return mode.show_warning(&error.to_string());
+            }
             if delete {
-                if host::read_state(&mode.agent_dir)
-                    .sessions
-                    .iter()
-                    .any(|(key, s)| s == &id && key.starts_with(&format!("{provider} ")))
-                {
-                    return mode.show_warning("This agent session is linked to a pi session.");
-                }
                 if !mode
                     .ask_confirm(
                         "Delete agent session?",
@@ -84,6 +85,9 @@ impl InteractiveMode {
                     .await
                 {
                     return;
+                }
+                if let Err(error) = host::ensure_unlinked(&mode.agent_dir, provider, &id) {
+                    return mode.show_warning(&error.to_string());
                 }
                 return match acp::delete_session(provider, session.cwd(), &id).await {
                     Ok(()) => mode.show_status("Agent session deleted."),
@@ -97,6 +101,9 @@ impl InteractiveMode {
             if mode.session().session_id() != session.session_id() || !session.is_idle() {
                 return mode.show_warning("The current session changed.");
             }
+            if let Err(error) = host::ensure_unlinked(&mode.agent_dir, provider, &id) {
+                return mode.show_warning(&error.to_string());
+            }
             let runtime = mode.runtime.clone();
             let setup: crate::agent_session::AsyncSetupFn = Box::new(move |session| {
                 Box::pin(async move {
@@ -107,7 +114,7 @@ impl InteractiveMode {
                         manager.append_message(message)?;
                     }
                     manager.append_session_info(&selected.title)?;
-                    host::bind_session(&model.provider, manager.session_id(), Some(id));
+                    host::bind_session(&session.services().agent_dir, &model.provider, manager.session_id(), Some(id))?;
                     Ok(())
                 })
             });

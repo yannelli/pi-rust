@@ -7,7 +7,7 @@ pi can run an external [Agent Client Protocol](https://agentclientprotocol.com) 
 ## Acceptance criteria
 
 1. Each enabled entry of `acpAgents` is a provider `<id>-acp` (or `<id>` when the ID ends in `-acp`) in `/model`, with the API `acp`. Selecting the provider opens its ACP session without sending a prompt, so its advertised models are available before the first turn. The `default` model keeps the agent's own model choice.
-2. A request starts the agent command over stdio in the session working directory, sends `initialize` (protocol 1, `fs` and `terminal` client capabilities, `auth.terminal`), then `session/new` with the MCP servers of criterion 13. A later request of the same pi session reuses the ACP session. On reconnect pi prefers `session/resume`, then `session/load` when advertised. If neither is available or the saved session no longer exists, pi sends prior conversation as context. pi sends `session/close` before stopping agents that support it.
+2. A request starts the agent command over stdio in the session working directory, sends `initialize` (protocol 1, `fs` and `terminal` client capabilities, `auth.terminal`), then `session/new` with the MCP servers of criterion 13. A later request of the same pi session reuses the ACP session. On reconnect pi prefers `session/resume`, then `session/load` when advertised. If neither method is available, the session is missing, or the agent reports an internal restore error, pi starts a new session with local history. Login, invalid request and connection errors stop the request. A restored session receives the local messages after its last reply, including branch summaries and extension notes. pi sends `session/close` before stopping agents that support it.
 3. `session/prompt` gets the user text, images (when `promptCapabilities.image`), and a `resource_link` for each file that the user message names with `@`.
 4. `session/update` goes into one assistant message:
    - Message chunks as text.
@@ -153,11 +153,11 @@ On the **Installed** tab of `/acp`, select **Add custom agent** or press Ctrl+N.
 ## Session controls
 
 - Use **Login status** or **Log out** in the installed agent menu. Logout asks for confirmation. Agents without these methods still use their own login program.
-- Use `/acp sessions` or `/resume acp` to browse the selected agent's history for this folder. Loading imports visible user and assistant text into a new pi session. Ordinary `/resume` stays local. `/acp delete` asks before deleting an unlinked agent session. Agents must support the corresponding list, load or delete operation.
-- `/clone` and `/fork` use a native fork when pi can identify the target. Otherwise a new session receives the local history. `/name` also updates the agent title when supported.
-- While the agent runs, steering uses live delivery on compatible Claude, Codex, Copilot and Kiro adapters. Unsupported input stays in pi's queue. A Kiro acknowledgement means queued, not necessarily injected. If delivery is uncertain, pi reports it instead of submitting twice.
+- Use `/acp sessions` or `/resume acp` to browse the selected agent's history for this folder. Loading imports visible user and assistant text into a new pi session. If the agent session is already linked, open its existing pi session with `/resume` instead. Ordinary `/resume` stays local. `/acp delete` asks before deleting an unlinked agent session. Agents must support the corresponding list, load or delete operation.
+- `/clone`, `/fork` and `/tree` use a native fork when pi can identify the target. If the agent cannot fork, pi keeps the local branch and sends its history to a new agent session. `/name` also updates the agent title when supported.
+- While the agent runs, steering uses live delivery on compatible Claude, Codex, Copilot and Kiro adapters. Unsupported input stays in pi's queue. pi saves a Kiro steer only after a matching `steering_injected` event. If Kiro clears it or delivery is uncertain, pi returns the text to the editor without resending it.
 - Interactive agents can ask form questions or request a browser sign-in. pi asks before opening a URL. Plans, notices, compaction and subagent activity appear separately from the main reply.
-- `/acp status` shows reported agent, sandbox, native tool and MCP information. For Kiro, `/acp login-mcp <server>` requests a fresh sign-in for a server reporting an authorization failure. `/acp context` and `/acp compact` target the agent. `/context` and `/compact` use these actions when advertised and otherwise keep their local behavior.
+- `/acp status` shows reported agent, sandbox, native tool and MCP information. For Kiro, `/acp login-mcp <server>` requests a fresh sign-in for a server reporting an authorization failure. `/acp context` and `/acp compact` target the agent. `/context` and `/compact` use these actions when advertised and fall back locally only when the agent does not support them. If the agent is busy or not yet open, pi tells you instead.
 - pi passes the workspace trust decision at launch to Kiro CLI V3 (requires 3.9 or newer) and Cursor. A persistent Kiro permission requires an explicit choice of scope and resource pattern.
 
 ## Settings
@@ -197,10 +197,10 @@ Add these optional fields directly to an `acpAgents` entry. They are specific to
 
 | Field | Meaning |
 | --- | --- |
-| `systemPrompt` | `"append"` (default) adds custom, appended and extension instructions when supported. It omits pi's generic tool instructions. `"override"` requires nonempty instructions and an agent advertising override support. `"off"` skips automatic forwarding. |
+| `systemPrompt` | `"append"` (default) adds custom, appended and extension instructions when supported. It omits pi's generic tool instructions. Changes from `before_agent_start` go in the current prompt as turn-specific text rather than restarting the agent. `"override"` requires nonempty instructions and an agent advertising override support. `"off"` skips automatic forwarding. |
 | `piTools` | Explicit tool names, for example `["read", "grep"]`. The default is none. Only active, visible direct tools that do not delegate to other tools qualify. There are no wildcards. |
 | `_meta` | Agent-specific session metadata. For example, Kiro accepts `{"kiro":{"modeId":"spec"}}` when that mode is available. Use only documented fields for that agent. |
-| `configOptions` | Setup choices for agents advertising session options, such as `[{"configId":"verbose","type":"boolean","value":true}]`. Use `/acp mode` to change a choice during the session. |
+| `configOptions` | Defaults for new sessions only, such as `[{"configId":"verbose","type":"boolean","value":true}]`. Use `/acp mode` to change a choice during the session. |
 | `additionalDirectories` | An array of existing absolute directories for agents advertising additional roots. This grants the agent file access and terminal working directories outside the project. |
 
 For example, to share only pi's read tool with Kiro, add `"piTools": ["read"]` to the entry above. The agent receives `pi_read` through `pi-mcp`. This does not disable Kiro's own tools. The allowlist grants access without a second pi permission dialog. pi checks the active tool list again on each call and runs the usual tool hooks. This setting does not affect servers from `mcp.json`.

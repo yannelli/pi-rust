@@ -139,14 +139,7 @@ pub async fn authenticate(agent: &AgentLaunch, cwd: &Path, method: Option<&str>)
             _ => rpc(&agent.name, error),
         }
     })?;
-    if connected.initialize["agentCapabilities"]["sessionCapabilities"]["close"].is_object()
-        && let Some(id) = reply["sessionId"].as_str()
-    {
-        login_request(&connected, agent, "session/close", json!({"sessionId":id}), CHECK_TIMEOUT)
-            .await
-            .map_err(|e| rpc(&agent.name, e))?;
-    }
-    connected.process.shutdown().await;
+    connected.close_temporary(&agent.name, reply["sessionId"].as_str()).await;
     Ok(())
 }
 

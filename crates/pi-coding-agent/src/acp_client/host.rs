@@ -7,9 +7,12 @@ use std::sync::{Arc, LazyLock, Mutex, RwLock, Weak};
 
 use async_trait::async_trait;
 use pi_ai::providers::acp::{
-    AcpHost, AgentCommand, Choice, FileChange, McpProxy, PermissionRequest, PlanEntry, PriorFile, SessionInfo,
+    AcpHost, AgentCommand, FileChange, McpProxy, PermissionRequest, PlanEntry, PriorFile, SessionInfo,
 };
-use serde::{Deserialize, Serialize};
+mod state;
+use state::session_key;
+pub use state::{HostState, read_state, state_path};
+pub(crate) use state::{bind_session, ensure_unlinked};
 
 use super::workspace::{self, Snapshot};
 use crate::agent_session::{AgentSession, ModelRuntime, Written};
@@ -17,52 +20,6 @@ use crate::extension_ui::{ExtensionMode, ExtensionUi};
 use crate::tools::PriorContent;
 
 const PLAN_WIDGET: &str = "acp-plan";
-
-/// `<agent_dir>/acp/state.json`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HostState {
-    /// `"<provider> <pi session>"` to the ACP session ID.
-    #[serde(default)]
-    pub sessions: BTreeMap<String, String>,
-    /// The models each provider advertised in its last session.
-    #[serde(default)]
-    pub models: BTreeMap<String, Vec<Choice>>,
-    /// Providers whose agent has a `thought_level` selector.
-    #[serde(default)]
-    pub thinking: BTreeMap<String, bool>,
-    /// The values of each provider's `thought_level` selector, for the pi thinking levels.
-    #[serde(default)]
-    pub thought_levels: BTreeMap<String, Vec<Choice>>,
-    /// The slash commands each provider advertised in its last session.
-    #[serde(default)]
-    pub commands: BTreeMap<String, Vec<AgentCommand>>,
-    /// The context window per provider and model ID, from `usage_update`.
-    #[serde(default)]
-    pub context: BTreeMap<String, BTreeMap<String, u64>>,
-    /// Whether each provider accepts images.
-    #[serde(default)]
-    pub images: BTreeMap<String, bool>,
-}
-
-pub fn state_path(agent_dir: &Path) -> PathBuf {
-    agent_dir.join("acp").join("state.json")
-}
-
-pub fn read_state(agent_dir: &Path) -> HostState {
-    let text = std::fs::read_to_string(state_path(agent_dir)).unwrap_or_default();
-    serde_json::from_str(&text).unwrap_or_default()
-}
-
-fn write_state(agent_dir: &Path, state: &HostState) {
-    let path = state_path(agent_dir);
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(text) = serde_json::to_string_pretty(state) {
-        let _ = std::fs::write(path, text);
-    }
-}
 
 /// The workspace at the start of an ACP turn and the changes the agent reported since.
 struct Turn {
@@ -74,7 +31,6 @@ pub struct PiAcpHost {
     agent_dir: PathBuf,
     ui: RwLock<Option<(Arc<dyn ExtensionUi>, ExtensionMode)>>,
     runtime: RwLock<Weak<ModelRuntime>>,
-    lock: Mutex<()>,
     turns: Mutex<HashMap<String, Turn>>,
 }
 
@@ -125,7 +81,6 @@ pub fn install(agent_dir: &Path, runtime: &Arc<ModelRuntime>) -> Arc<PiAcpHost> 
                 agent_dir: agent_dir.to_path_buf(),
                 ui: RwLock::default(),
                 runtime: RwLock::default(),
-                lock: Mutex::default(),
                 turns: Mutex::default(),
             });
             pi_ai::providers::acp::set_host(Some(host.clone()));
@@ -144,38 +99,10 @@ pub fn set_ui(ui: Arc<dyn ExtensionUi>, mode: ExtensionMode) {
     }
 }
 
-/// A local branch must never resume its parent's abandoned turns.
-pub(crate) fn bind_session(provider: &str, pi: &str, remote: Option<String>) {
-    if let Some(host) = HOST.read().unwrap_or_else(|p| p.into_inner()).as_ref() {
-        host.update(|state| {
-            let key = session_key(provider, pi);
-            if let Some(id) = remote {
-                state.sessions.insert(key, id);
-                true
-            } else {
-                state.sessions.remove(&key).is_some()
-            }
-        });
-    }
-}
-
-fn session_key(provider: &str, pi_session: &str) -> String {
-    format!("{provider} {pi_session}")
-}
-
 impl PiAcpHost {
     fn ui(&self) -> Option<Arc<dyn ExtensionUi>> {
         let ui = self.ui.read().unwrap_or_else(|poisoned| poisoned.into_inner());
         ui.as_ref().filter(|(_, mode)| mode.has_ui()).map(|(ui, _)| ui.clone())
-    }
-
-    fn update(&self, change: impl FnOnce(&mut HostState) -> bool) -> HostState {
-        let _guard = self.lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut state = read_state(&self.agent_dir);
-        if change(&mut state) {
-            write_state(&self.agent_dir, &state);
-        }
-        state
     }
 }
 
@@ -196,7 +123,22 @@ impl AcpHost for PiAcpHost {
     }
 
     fn session_options(&self, provider: &str, pi: &str) -> pi_ai::providers::acp::SessionOptions {
-        session(pi).map(|s| s.acp_options(provider)).unwrap_or_default()
+        session(pi).map(|s| s.acp_options(provider, false)).unwrap_or_default()
+    }
+
+    fn initial_session_options(&self, provider: &str, pi: &str) -> pi_ai::providers::acp::SessionOptions {
+        session(pi).map(|s| s.acp_options(provider, true)).unwrap_or_default()
+    }
+
+    fn prompt_input_count(&self, pi: &str) -> Option<usize> {
+        use crate::messages::{CustomMessage, CustomRole};
+        session(pi)?.with_state(|state| {
+            let (notes, message) =
+                state.messages.iter().rev().enumerate().find(
+                    |(_, message)| !matches!(message, pi_ai::Message::Custom(m) if m.role == CustomMessage::ROLE),
+                )?;
+            matches!(message, pi_ai::Message::User(_)).then_some(notes + 1)
+        })
     }
 
     async fn elicit(&self, agent: &str, params: &serde_json::Value) -> Result<serde_json::Value, String> {
@@ -271,7 +213,7 @@ impl AcpHost for PiAcpHost {
         let (thinking, levels) = (thought.is_some(), thought.map(|selector| selector.choices.clone()));
         let agent_model = info.selectors.iter().find(|s| s.category == "model").and_then(|s| s.current.clone());
         let mut models_changed = false;
-        self.update(|state| {
+        if let Err(error) = state::update(&self.agent_dir, |state| {
             let provider = &info.provider;
             let key = session_key(provider, &info.pi_session);
             let mut changed = state.sessions.insert(key, info.acp_session.clone()).as_ref() != Some(&info.acp_session);
@@ -305,9 +247,10 @@ impl AcpHost for PiAcpHost {
                 };
                 changed = true;
             }
-            changed |= models_changed;
-            changed
-        });
+            Ok(changed || models_changed)
+        }) {
+            self.notice(&info.pi_session, &format!("Cannot save ACP session: {error}"));
+        }
         let runtime = self.runtime.read().unwrap_or_else(|poisoned| poisoned.into_inner()).upgrade();
         if let (true, Some(runtime)) = (models_changed, runtime) {
             super::register::refresh_models(&runtime, &self.agent_dir, &info.provider);
