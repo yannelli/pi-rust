@@ -5,6 +5,10 @@ use serde_json::json;
 
 mod graphs;
 mod hooks;
+mod loader;
+mod loader_host;
+mod loader_interop;
+mod loader_results;
 
 #[tokio::test]
 async fn require_sees_only_an_already_started_import() {

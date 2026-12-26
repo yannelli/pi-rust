@@ -335,6 +335,11 @@ module.exports = {
   structuredClone,
   drain,
   receiveMessageOnPort,
+  waitForReply(port) {
+    const endpoint = endpoints.get(port);
+    const envelope = nativeWorker.waitForReply(endpoint.id);
+    return envelope && endpoint.decode(envelope).value;
+  },
   markAsUntransferable,
   isMarkedAsUntransferable,
   moveMessagePortToContext,

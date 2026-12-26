@@ -4,9 +4,9 @@ use std::path::Path;
 
 use rquickjs::context::EvalOptions;
 use rquickjs::function::Opt;
-use rquickjs::{Ctx, Function, Object, Value};
+use rquickjs::{Ctx, Function, IntoJs, Object, Value};
 
-use super::{embeddable, import_sync, require_sync, resolve_kind};
+use super::{embeddable, require_sync, resolve_kind};
 use crate::error::JsError;
 use crate::resolve::ResolveKind;
 use crate::runtime::JsScope;
@@ -36,15 +36,16 @@ pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     )?;
     object.set("compile", Function::new(ctx.clone(), compile)?)?;
     object.set("cjsExports", Function::new(ctx.clone(), cjs_exports)?)?;
-    object.set("importSync", Function::new(ctx.clone(), |ctx: Ctx<'js>, key: String| import_sync(&ctx, &key))?)?;
+    crate::node::set_fn(&object, "moduleRequests", module_requests)?;
+    crate::node::set_fn(&object, "registeredSource", |key: String| {
+        super::registered_source(&state().shared, &key).map(|source| source.to_string())
+    })?;
     let require = |ctx: Ctx<'js>, key: String, parent: Opt<Option<String>>| {
         require_sync(&ctx, &key, parent.0.flatten().as_deref())
     };
     object.set("requireSync", Function::new(ctx.clone(), require)?)?;
     object.set("virtualValue", Function::new(ctx.clone(), virtual_value)?)?;
-    crate::node::set_fn(&object, "settle", super::finish_hook)?;
     crate::node::set_fn(&object, "enableHooks", || state().module_hooks.set(true))?;
-    crate::node::set_fn(&object, "hooksEnabled", || state().module_hooks.get())?;
     crate::node::set_fn(&object, "sourceMapTokens", |file: String| {
         crate::transpile::registered_tokens(&file).map(|tokens| tokens.into_iter().map(Vec::from).collect::<Vec<_>>())
     })?;
@@ -57,6 +58,15 @@ pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
         Ok::<_, rquickjs::Error>(if transpiled.format == ModuleFormat::Esm { "module" } else { "commonjs" })
     })?;
     Ok(object)
+}
+
+fn module_requests<'js>(ctx: Ctx<'js>, key: String, format: String, source: String) -> rquickjs::Result<Value<'js>> {
+    let path = super::hook_path(&key, &format);
+    let module = state().shared.transpiler.get_or_transpile(&path, &source).map_err(|error| throw(&ctx, &error))?;
+    if module.requests.attributes {
+        return from_json(&ctx, &crate::transpile::attributed_imports(&module.code));
+    }
+    module.requests.imports.clone().into_js(&ctx)
 }
 
 /// The text of a file: `source` when given, a registered source, or the file's contents.

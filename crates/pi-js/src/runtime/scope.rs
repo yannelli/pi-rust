@@ -101,12 +101,22 @@ impl<'js> JsScope<'js> {
 
     /// A promise for the namespace of the module `specifier` resolves to from the cwd.
     pub(crate) fn import_promise(&self, specifier: &str) -> Result<Value<'js>, JsError> {
+        if state().module_hooks.get() {
+            let import = || {
+                let internal = state().internal(&self.ctx)?;
+                internal.get::<_, Function>("importWithHooks")?.call((specifier,))
+            };
+            return import().map_err(|error| caught(&self.ctx, error));
+        }
         let key = modules::resolve_key(specifier, None)?;
         Module::import(&self.ctx, key).map(Promise::into_value).map_err(|error| caught(&self.ctx, error))
     }
 
     pub(crate) fn module_promise(&self, name: &str, source: String) -> Result<Value<'js>, JsError> {
         let key = modules::register_inline(name, source);
+        if state().module_hooks.get() {
+            return self.import_promise(&key);
+        }
         Module::import(&self.ctx, key).map(Promise::into_value).map_err(|error| caught(&self.ctx, error))
     }
 }

@@ -130,7 +130,12 @@ impl JsHandle {
 
     pub(crate) fn shutdown(&self) {
         match &self.backend {
-            Backend::QuickJs(sender) => drop(sender.send(Message::Shutdown)),
+            Backend::QuickJs(sender) => {
+                // A loader waiting on a message port cannot drain its task queue.
+                self.shared.terminating.store(true, Ordering::SeqCst);
+                self.shared.interrupt.store(true, Ordering::SeqCst);
+                let _ = sender.send(Message::Shutdown);
+            }
             Backend::Node(client) => client.shutdown(),
         }
     }

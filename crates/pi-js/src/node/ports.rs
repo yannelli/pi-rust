@@ -5,7 +5,8 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard};
+use std::time::Duration;
 
 use rquickjs::{Array, Context, Ctx, Function, Object, Persistent, TypedArray, Value};
 
@@ -31,6 +32,7 @@ struct Endpoint {
     peer_closed: bool,
     listening: bool,
     scheduled: bool,
+    waiter: Option<Arc<Condvar>>,
     turn: u64,
     remaining: usize,
     queue: VecDeque<Envelope>,
@@ -65,6 +67,9 @@ impl Endpoint {
     }
 
     fn notify(&mut self, id: u64) {
+        if let Some(waiter) = &self.waiter {
+            waiter.notify_one();
+        }
         if self.scheduled {
             return;
         }
@@ -256,6 +261,31 @@ fn receive<'js>(ctx: Ctx<'js>, id: u64) -> rquickjs::Result<Value<'js>> {
     to_js(ctx, envelope)
 }
 
+/// Registration and import.meta.resolve block the caller, but not the hook worker.
+fn wait_for_reply<'js>(ctx: Ctx<'js>, id: u64) -> rquickjs::Result<Value<'js>> {
+    let state = state();
+    let ready = Arc::new(Condvar::new());
+    let mut ports = lock(&PORTS);
+    while let Some(endpoint) = ports.get_mut(&id) {
+        if let Some(message) = endpoint.dequeue(id) {
+            drop(ports);
+            return to_js(ctx, message);
+        }
+        if endpoint.peer_closed
+            || state.shared.terminating.load(Ordering::SeqCst)
+            || state.shared.interrupt.load(Ordering::SeqCst)
+            || super::vm::deadline_passed(&state.shared.vm_deadline)
+        {
+            break;
+        }
+        endpoint.waiter = Some(ready.clone());
+        // Interrupts do not send port messages.
+        (ports, _) = ready.wait_timeout(ports, Duration::from_millis(20)).unwrap_or_else(|poison| poison.into_inner());
+    }
+    drop(ports);
+    Ok(Value::new_undefined(ctx))
+}
+
 fn to_js<'js>(ctx: Ctx<'js>, envelope: Envelope) -> rquickjs::Result<Value<'js>> {
     let result = Object::new(ctx.clone())?;
     result.set("data", bytes_to_js(&ctx, envelope.data)?)?;
@@ -334,6 +364,7 @@ pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     set_fn(&object, "listen", listen)?;
     set_fn(&object, "post", post)?;
     set_fn(&object, "receive", receive)?;
+    set_fn(&object, "waitForReply", wait_for_reply)?;
     set_fn(&object, "close", close)?;
     set_fn(&object, "join", join)?;
     set_fn(&object, "broadcast", |ctx: Ctx<'js>, id: u64, data: TypedArray<'js, u8>, shared: Vec<Value<'js>>| {

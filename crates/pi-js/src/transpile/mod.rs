@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 pub use cache::TranspileCache;
 pub use cjs_exports::CjsExports;
 pub use requests::ModuleRequests;
+pub(crate) use requests::attributed_imports;
 pub use sourcemap::{PositionMap, SourcePosition};
 pub(crate) use sourcemap::{register_source_map, registered_tokens, remap_stack};
 

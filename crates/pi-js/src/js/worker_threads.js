@@ -100,6 +100,7 @@ function scriptFile(filename) {
   return path.resolve(filename);
 }
 
+const kLoader = Symbol("loader");
 const kHandle = Symbol("kHandle");
 const kPort = Symbol("kPort");
 const kControl = Symbol("kControl");
@@ -138,6 +139,7 @@ class Worker extends EventEmitter {
     const stdio = (this[kStdio] = { pipe: { stdout: !options.stdout, stderr: !options.stderr }, ended: false });
     let transferList = options.transferList;
     const payload = { workerData: options.workerData, environmentData: [...environmentData] };
+    if (options[kLoader]) payload.loader = true;
     const hasStdin = !!options.stdin;
     this.threadId = nativeWorker.nextThreadId();
     const [portParent, portChild] = nativeWorker.channel();
@@ -178,6 +180,7 @@ class Worker extends EventEmitter {
       const [requested, effective] = limits;
       const MB = 1024 * 1024;
       this[kHandle] = nativeWorker.spawn({
+        loader: !!payload.loader,
         name: `pi-js-worker-${this.threadId}`,
         argv: [process.execPath, ...(file ? [file] : []), ...argv],
         env,
@@ -264,6 +267,9 @@ class Worker extends EventEmitter {
   }
 }
 
+internal.createLoaderWorker = (port) =>
+  new Worker("", { eval: true, [kLoader]: true, workerData: port, transferList: [port] });
+
 // Inside a worker: read the start-up message, then set up parentPort, stdin, and error reports.
 if (info) {
   const control = ports.createPort(info.controlId);
@@ -271,6 +277,7 @@ if (info) {
   const payload = start ? start.message : {};
   mainThreadPort = payload.mainThreadPort ?? control;
   workerData = payload.workerData ?? null;
+  info.loader = !!payload.loader;
   for (const [key, value] of payload.environmentData || []) environmentData.set(key, value);
   parentPort = ports.createPort(info.portId);
   if (info.envStore !== undefined && info.envStore !== null) internal.envStore = info.envStore;
@@ -335,6 +342,7 @@ if (info) {
     if (process.listenerCount("beforeExit") > 0) process.emit("beforeExit", process.exitCode ?? 0);
   };
   internal.workerStart = () => {
+    if (info.loader) return require("internal/module_loader_worker").start(workerData);
     if (info.eval) {
       const filename = path.join(process.cwd(), "[worker eval]");
       const module = { exports: {}, filename, id: filename };
@@ -352,10 +360,10 @@ if (info) {
 
 module.exports = {
   isMainThread,
-  isInternalThread: false,
-  parentPort,
+  isInternalThread: !!info?.loader,
+  parentPort: info?.loader ? null : parentPort,
   threadId,
-  workerData,
+  workerData: info?.loader ? null : workerData,
   resourceLimits: info ? makeResourceLimits(info.resourceLimits) : {},
   postMessageToThread,
   Worker,

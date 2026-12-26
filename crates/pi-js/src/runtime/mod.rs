@@ -176,6 +176,10 @@ pub struct JsRuntime {
 impl JsRuntime {
     /// Start the thread, run the bootstrap, and return once the runtime accepts work.
     pub fn new(options: JsRuntimeOptions) -> Result<Self, JsError> {
+        Self::with_sources(options, Default::default())
+    }
+
+    pub(crate) fn with_sources(options: JsRuntimeOptions, source_files: state::SourceFiles) -> Result<Self, JsError> {
         let (owned_tokio, tokio) = match options.tokio.clone() {
             Some(handle) => (None, handle),
             None => {
@@ -198,7 +202,7 @@ impl JsRuntime {
             prefetch: Default::default(),
             files: Default::default(),
             http: Default::default(),
-            source_files: Default::default(),
+            source_files,
             loop_times: Default::default(),
             interrupt: Arc::new(AtomicBool::new(false)),
             terminating: AtomicBool::new(false),

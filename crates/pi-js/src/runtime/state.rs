@@ -33,6 +33,8 @@ pub(crate) enum Message {
     Shutdown,
 }
 
+pub(crate) type SourceFiles = Arc<RwLock<HashMap<String, Arc<str>>>>;
+
 /// State reachable from any thread through a `JsHandle`.
 pub(crate) struct Shared {
     pub tokio: tokio::runtime::Handle,
@@ -52,7 +54,7 @@ pub(crate) struct Shared {
     pub files: crate::node::fs::FileTable,
     pub http: crate::node::fetch::Clients,
     /// Module sources registered by path; they load as if the files existed.
-    pub source_files: RwLock<HashMap<String, Arc<str>>>,
+    pub source_files: SourceFiles,
     pub loop_times: LoopTimes,
 }
 

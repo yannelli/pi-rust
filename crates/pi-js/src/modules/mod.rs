@@ -12,7 +12,6 @@ use std::cell::RefCell;
 use std::ffi::CString;
 use std::path::{Path, PathBuf};
 
-use rquickjs::function::This;
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
 use rquickjs::{Ctx, Function, Module, Object, Runtime, Value, qjs};
@@ -127,7 +126,12 @@ pub(crate) fn register_inline(name: &str, source: String) -> String {
     let path = Path::new(name);
     let key = if path.is_absolute() { normalize(path) } else { normalize(&state.cwd.borrow().join(path)) };
     let key = key.display().to_string();
-    state.inline_sources.borrow_mut().insert(key.clone(), source);
+    if state.module_hooks.get() {
+        let mut files = state.shared.source_files.write().unwrap_or_else(|poison| poison.into_inner());
+        files.insert(key.clone(), source.into());
+    } else {
+        state.inline_sources.borrow_mut().insert(key.clone(), source);
+    }
     key
 }
 
@@ -145,12 +149,13 @@ impl Resolver for PiResolver {
         ctx: &Ctx<'js>,
         base: &str,
         name: &str,
-        _attributes: Option<ImportAttributes<'js>>,
+        attributes: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<String> {
         let key: String = if state().module_hooks.get() {
             let internal = state().internal(ctx)?;
             let hook: Function = internal.get("hookResolve")?;
-            hook.call((name, base))?
+            let kind = attributes.map(|attrs| attrs.get_type()).transpose()?.flatten();
+            hook.call((name, base, kind))?
         } else {
             resolve_key(name, Some(base)).map_err(|error| throw(ctx, &error))?
         };
@@ -166,19 +171,20 @@ impl Loader for PiLoader {
         &mut self,
         ctx: &Ctx<'js>,
         name: &str,
-        _attributes: Option<ImportAttributes<'js>>,
+        attributes: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<Module<'js, Declared>> {
+        if state().module_hooks.get() {
+            let kind = attributes.map(|attrs| attrs.get_type()).transpose()?.flatten();
+            if let Some(module) = hooked_load(ctx, name, kind).map_err(|error| throw(ctx, &error))? {
+                return Ok(module);
+            }
+        }
         load(ctx, name).map_err(|error| throw(ctx, &error))
     }
 }
 
 fn load<'js>(ctx: &Ctx<'js>, key: &str) -> Result<Module<'js, Declared>, JsError> {
     let state = state();
-    if state.module_hooks.get()
-        && let Some(module) = hooked_load(ctx, key)?
-    {
-        return Ok(module);
-    }
     if let Some(source) = inline_source(&state, key) {
         return load_source(ctx, key, Path::new(key), &source);
     }
@@ -201,23 +207,35 @@ fn load<'js>(ctx: &Ctx<'js>, key: &str) -> Result<Module<'js, Declared>, JsError
 }
 
 /// Run `module.register` load hooks; `None` when no hook supplied the module.
-fn hooked_load<'js>(ctx: &Ctx<'js>, key: &str) -> Result<Option<Module<'js, Declared>>, JsError> {
+fn hooked_load<'js>(ctx: &Ctx<'js>, key: &str, kind: Option<String>) -> Result<Option<Module<'js, Declared>>, JsError> {
     let internal = state().internal(ctx).map_err(|error| caught(ctx, error))?;
     let hook: Function = internal.get("hookLoad").map_err(|error| caught(ctx, error))?;
-    let result: Option<rquickjs::Object> = hook.call((key,)).map_err(|error| caught(ctx, error))?;
+    let result: Option<rquickjs::Object> = hook.call((key, kind.as_deref())).map_err(|error| caught(ctx, error))?;
     let Some(result) = result else { return Ok(None) };
     let format: String = result.get("format").map_err(|error| caught(ctx, error))?;
     let source: Option<String> = result.get("source").map_err(|error| caught(ctx, error))?;
     let module = match (format.as_str(), source) {
         ("builtin", _) => facade(ctx, key, "builtinFacade", (key.strip_prefix("node:").unwrap_or(key).to_string(),))?,
-        ("commonjs", source) => cjs_module(ctx, key, source, None)?,
+        ("commonjs", source) => {
+            let file = result.get::<_, Option<String>>("filename").map_err(|error| caught(ctx, error))?;
+            cjs_module(ctx, key, source, None, file.as_deref())?
+        }
         ("json", Some(source)) => {
             let value = ctx.json_parse(source).map_err(|error| caught(ctx, error))?;
-            facade(ctx, key, "valueFacade", (key.to_string(), value))?
+            facade(ctx, key, "valueFacade", (key.to_string(), value, kind))?
         }
-        (_, source) => load_source(ctx, key, Path::new(key), &source.unwrap_or_default())?,
+        (_, source) => load_source(ctx, key, &hook_path(key, &format), &source.unwrap_or_default())?,
     };
     Ok(Some(module))
+}
+
+fn hook_path(key: &str, format: &str) -> PathBuf {
+    let path = Path::new(key);
+    if format == "module" && !crate::transpile::needs_transform(path) {
+        path.with_extension("mjs")
+    } else {
+        path.to_owned()
+    }
 }
 
 fn load_source<'js>(ctx: &Ctx<'js>, key: &str, path: &Path, source: &str) -> Result<Module<'js, Declared>, JsError> {
@@ -237,7 +255,7 @@ fn load_source<'js>(ctx: &Ctx<'js>, key: &str, path: &Path, source: &str) -> Res
             }
             .map_err(|error| caught(ctx, error))
         }
-        ModuleFormat::CommonJs => cjs_module(ctx, key, None, Some(&transpiled.cjs_exports)),
+        ModuleFormat::CommonJs => cjs_module(ctx, key, None, Some(&transpiled.cjs_exports), None),
     }
 }
 
@@ -248,6 +266,7 @@ fn cjs_module<'js>(
     key: &str,
     source: Option<String>,
     scanned: Option<&CjsExports>,
+    filename: Option<&str>,
 ) -> Result<Module<'js, Declared>, JsError> {
     let module = (|| {
         let internal = state().internal(ctx)?;
@@ -257,7 +276,7 @@ fn cjs_module<'js>(
             Some((last_key, specifier, base)) if last_key == key => (Some(specifier.clone()), Some(base.clone())),
             _ => (None, None),
         });
-        let prepared: Object = prepare.call((key, source, scanned, specifier, base))?;
+        let prepared: Object = prepare.call((filename.unwrap_or(key), source, scanned, specifier, base))?;
         cjs_module::declare(ctx, key, &prepared.get("names")?, &prepared.get("evaluate")?)
     })();
     module.map_err(|error| caught(ctx, error))
@@ -327,14 +346,18 @@ fn esm_text(key: &str, transpiled: &Transpiled) -> (String, usize) {
 
 /// One line put before an ES module: `import.meta` fields and any CommonJS globals it reads.
 fn esm_prefix(key: &str, globals: &FreeGlobals) -> String {
-    let path = Path::new(key);
-    let file = js_string(key);
+    // A query or fragment distinguishes module instances but is not part of the filename.
+    let file_url = key.strip_prefix("file:").and_then(|_| url::Url::parse(key).ok());
+    let filename = file_url.as_ref().and_then(|url| url.to_file_path().ok());
+    let path = filename.as_deref().unwrap_or_else(|| Path::new(key));
+    let file = js_string(&path.to_string_lossy());
     let dir = js_string(&path.parent().map(|dir| dir.display().to_string()).unwrap_or_default());
-    let url = url::Url::from_file_path(path).map(|url| url.to_string()).unwrap_or_else(|_| key.to_string());
+    let url = file_url.or_else(|| url::Url::from_file_path(path).ok());
+    let url = url.as_ref().map_or(key, url::Url::as_str);
     let mut prefix = format!(
         "import.meta.url = {}; import.meta.filename = {file}; import.meta.dirname = {dir}; \
          import.meta.resolve = (s) => globalThis.__pi_internal.resolveUrl(s, {file}); ",
-        js_string(&url)
+        js_string(url)
     );
     if globals.require {
         prefix.push_str(&format!("const require = globalThis.__pi_internal.createRequire({file}); "));
@@ -361,6 +384,12 @@ const REQUIRE_ASYNC_MESSAGE: &str = "require() cannot load a module with top-lev
 /// fails for a module graph with top-level await and runs no other jobs.
 /// `parent` is the file of the module that calls `require`.
 pub(crate) fn require_sync<'js>(ctx: &Ctx<'js>, key: &str, parent: Option<&str>) -> rquickjs::Result<Value<'js>> {
+    if state().module_hooks.get() {
+        let pending: Function = state().internal(ctx)?.get("hookPending")?;
+        if pending.call::<_, bool>((key,))? {
+            return Err(throw(ctx, &require_race(key, parent, false)));
+        }
+    }
     require_module(ctx, key).map_err(|error| require_error(ctx, key, parent, error))
 }
 
@@ -380,23 +409,18 @@ fn require_module<'js>(ctx: &Ctx<'js>, key: &str) -> rquickjs::Result<Value<'js>
     if value.is_exception() { Err(rquickjs::Error::Exception) } else { Ok(value) }
 }
 
-fn finish_hook<'js>(promise: rquickjs::Promise<'js>) -> rquickjs::Result<Value<'js>> {
-    // The caller throws the failure, so the promise must not count as an unhandled rejection.
-    let ignore = Function::new(promise.ctx().clone(), || {})?;
-    promise.then()?.call::<_, ()>((This(promise.clone()), ignore.clone(), ignore))?;
-    promise.finish()
-}
-
-/// Import a module synchronously for `module.register()`, running jobs until it settles. Node
-/// accepts hooks modules with top-level await.
-pub(crate) fn import_sync<'js>(ctx: &Ctx<'js>, key: &str) -> rquickjs::Result<Value<'js>> {
-    match finish_hook(Module::import(ctx, key)?) {
-        Err(rquickjs::Error::WouldBlock) => {
-            let message = format!("cannot load {key}: its top-level await waits for the event loop");
-            Err(throw(ctx, &JsError::new(message).with_code(REQUIRE_ASYNC)))
-        }
-        other => other.map_err(|error| require_error(ctx, key, None, error)),
-    }
+fn require_race(key: &str, parent: Option<&str>, linking: bool) -> JsError {
+    let status = if linking { "Unexpected module status 0. " } else { "" };
+    // Node 22 raises an internal assertion. Node 24 gives the race its own code.
+    let from = parent.map(|parent| format!(" (from {parent})")).unwrap_or_default();
+    let message = format!(
+        "{status}Cannot require() ES Module {key} because it is not yet fully loaded. \
+         This may be caused by a race condition if the module is simultaneously dynamically \
+         import()-ed via Promise.all(). Try await-ing the import() sequentially in a loop instead.{from}\n\
+         This is caused by either a bug in Node.js or incorrect usage of Node.js internals.\n\
+         Please open an issue with this stack trace at https://github.com/nodejs/node/issues\n"
+    );
+    JsError::new(message).with_code("ERR_INTERNAL_ASSERTION")
 }
 
 /// The Node error for a failed `require` of the ES module `key`.
@@ -408,16 +432,7 @@ fn require_error(ctx: &Ctx<'_>, key: &str, parent: Option<&str>, error: rquickjs
     let field = |name: &str| error.as_exception().and_then(|error| error.get::<_, Option<String>>(name).ok().flatten());
     let (message, code) = match (field("code").as_deref(), field("message").as_deref()) {
         (Some("ERR_REQUIRE_ESM_RACE_CONDITION"), Some("dynamic import is linking")) => {
-            // Node 22 raises an internal assertion. Node 24 gives the race its own code.
-            let from = parent.map(|parent| format!(" (from {parent})")).unwrap_or_default();
-            let message = format!(
-                "Unexpected module status 0. Cannot require() ES Module {key} because it is not yet fully loaded. \
-                 This may be caused by a race condition if the module is simultaneously dynamically \
-                 import()-ed via Promise.all(). Try await-ing the import() sequentially in a loop instead.{from}\n\
-                 This is caused by either a bug in Node.js or incorrect usage of Node.js internals.\n\
-                 Please open an issue with this stack trace at https://github.com/nodejs/node/issues\n"
-            );
-            (message, "ERR_INTERNAL_ASSERTION")
+            return throw(ctx, &require_race(key, parent, true));
         }
         (Some(STILL_LOADING), Some(STILL_LOADING_MESSAGE)) => {
             let from = parent.map(|parent| format!(" (from {parent})")).unwrap_or_default();

@@ -11,7 +11,7 @@ use serde::Deserialize;
 use super::{heap_events, ports::StartupPorts, set_fn, worker_limits};
 use crate::error::JsError;
 use crate::runtime::convert::{bytes_to_js, error_value, throw};
-use crate::runtime::state::{Message, state};
+use crate::runtime::state::{Message, SourceFiles, state};
 use crate::runtime::{JsHandle, JsRuntime, JsRuntimeOptions, OutputSink, OutputStream, UncaughtKind, report_error};
 
 type Sender = std::sync::mpsc::Sender<Message>;
@@ -23,6 +23,7 @@ static THREAD_IDS: AtomicU64 = AtomicU64::new(1);
 #[serde(rename_all = "camelCase")]
 struct SpawnOptions {
     name: String,
+    loader: bool,
     argv: Vec<String>,
     env: BTreeMap<String, String>,
     init: String,
@@ -46,8 +47,6 @@ impl WorkerEntry {
     fn terminate(&self) {
         self.terminated.store(true, Ordering::SeqCst);
         if let Some(handle) = self.handle.lock().unwrap_or_else(|poison| poison.into_inner()).as_ref() {
-            handle.shared().terminating.store(true, Ordering::SeqCst);
-            handle.interrupt();
             handle.shutdown();
         }
     }
@@ -129,7 +128,7 @@ impl OutputSink for WorkerOutput {
     }
 }
 
-fn run_worker(options: JsRuntimeOptions, thread: WorkerThread) {
+fn run_worker(options: JsRuntimeOptions, thread: WorkerThread, sources: SourceFiles) {
     let WorkerThread { init, ports, parent, id, slot, stop, started, limited, young_bytes } = thread;
     let code = Arc::new(AtomicI32::new(i32::MIN));
     let mut options = options;
@@ -137,7 +136,7 @@ fn run_worker(options: JsRuntimeOptions, thread: WorkerThread) {
     options.on_exit = Some(Arc::new(move |value| {
         let _ = exit_code.compare_exchange(i32::MIN, value, Ordering::SeqCst, Ordering::SeqCst);
     }));
-    let runtime = match JsRuntime::new(options) {
+    let runtime = match JsRuntime::with_sources(options, sources) {
         Ok(runtime) => runtime,
         Err(error) => {
             drop(ports);
@@ -214,9 +213,19 @@ fn spawn<'js>(ctx: Ctx<'js>, options: Value<'js>, callback: Function<'js>) -> rq
         limited: spawn.memory_limit.is_some(),
         young_bytes: worker_limits::gc_interval(spawn.young_bytes),
     };
+    // Only the internal loader resolves files on behalf of the importing runtime.
+    let sources = if spawn.loader {
+        let mut files = shared.source_files.write().unwrap_or_else(|poison| poison.into_inner());
+        for (key, source) in state.inline_sources.borrow_mut().drain() {
+            files.insert(key, source.into());
+        }
+        shared.source_files.clone()
+    } else {
+        SourceFiles::default()
+    };
     std::thread::Builder::new()
         .name(format!("pi-js-worker-{id}"))
-        .spawn(move || run_worker(options, thread))
+        .spawn(move || run_worker(options, thread, sources))
         .map_err(|error| throw(&ctx, &JsError::from_io(&error, "spawn", None)))?;
     state.add_busy();
     let entry = WorkerEntry { referenced: true, handle: slot, terminated, started };
