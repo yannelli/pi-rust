@@ -19,7 +19,9 @@ use serde::de::DeserializeOwned;
 use tokio::sync::{Notify, OnceCell};
 
 pub use connection::{BundledSqliteDatabase, SqliteStorageOptions, open_sqlite_storage, open_sqlite_storage_with};
-pub use database::{SqliteDatabase, SqliteExecutor, SqliteRow, SqliteValue, TransactionCallback, transaction};
+pub use database::{
+    BOUND_LIMIT, SqliteDatabase, SqliteExecutor, SqliteRow, SqliteValue, TransactionCallback, transaction,
+};
 pub use migrations::{
     CURRENT_SQLITE_SCHEMA_VERSION, SQLITE_MIGRATIONS, SqliteMigration, apply_sqlite_migrations,
     apply_sqlite_migrations_for_schema, apply_sqlite_migrations_to_table, create_sqlite_migrations,
