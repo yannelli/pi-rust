@@ -73,6 +73,7 @@ mod session_tables;
 mod session_watches;
 mod spec_usage;
 mod sqlite_cloudflare;
+mod sqlite_database;
 mod sqlite_facade;
 mod sqlite_migrations;
 mod sqlite_storage;

@@ -11,7 +11,7 @@ use pi_telemetry::{
 
 use super::encode;
 use crate::errors::DurableError;
-use crate::storage::sqlite::{SqliteDatabase, SqliteExecutor, SqliteRow, SqliteValue, transaction};
+use crate::storage::sqlite::{BOUND_LIMIT, SqliteDatabase, SqliteExecutor, SqliteRow, SqliteValue, transaction};
 
 const DEFAULT_LIMIT: usize = 20;
 
@@ -142,7 +142,7 @@ pub(crate) async fn find_traces(db: &dyn SqliteDatabase, query: TraceQuery) -> R
     let heads_sql = format!(
         "WITH heads AS (
 \t\t\tSELECT trace_id, min(started_us) started_us FROM telemetry_spans GROUP BY trace_id
-\t\t) SELECT * FROM heads WHERE {filter} ORDER BY started_us DESC, trace_id LIMIT ?"
+\t\t) SELECT * FROM heads WHERE {filter} ORDER BY started_us DESC, trace_id {BOUND_LIMIT}"
     );
     let page = transaction(db, move |tx: Arc<dyn SqliteExecutor>| {
         Box::pin(async move {
