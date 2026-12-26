@@ -71,6 +71,7 @@ fn provider(
         on_challenge: Arc::new(|_| {}),
         client_name: "app".into(),
         client_metadata_documents: documents,
+        redirect_url: None,
         client: reqwest::Client::new(),
     })
 }
@@ -143,6 +144,42 @@ async fn does_not_register_a_client_to_refresh() {
     assert!(requires_sign_in(provider.on_unauthorized(unauthorized(&server, "access-1")).await));
     assert!(server.registrations().is_empty());
     assert_eq!(server.authorizations().len(), 1);
+}
+
+#[tokio::test]
+async fn refreshes_the_tokens_of_a_document_that_lists_only_the_redirect_uri_passed() {
+    for client_registration in ["auto", "cimd"] {
+        let server = start_authorization_server(AuthorizationServerOptions { cimd: true, iss_parameter: true }).await;
+        let store = memory_store();
+        let documents = McpClientMetadataDocuments {
+            base_url: "https://app.example/oauth".into(),
+            lists_redirect_url: Arc::new(|redirect_url| redirect_url == ROUTE),
+        };
+        let settings =
+            McpOAuthSettings { client_registration: Some(client_registration.into()), ..McpOAuthSettings::default() };
+        let mut options = sign_in_options(&server, &store);
+        options.oauth.settings = settings.clone();
+        options.oauth.client_metadata_documents = Some(documents.clone());
+        sign_in(&options).await;
+        assert_eq!(store.load().await.unwrap().unwrap().client_information, None);
+
+        let provider = create_mcp_auth_provider(McpAuthProviderOptions {
+            server_url: Url::parse(&server.server_url).unwrap(),
+            store: store.clone(),
+            settings: Arc::new(move || Ok(settings.clone())),
+            on_challenge: Arc::new(|_| {}),
+            client_name: "app".into(),
+            client_metadata_documents: Some(documents),
+            redirect_url: Some(ROUTE.into()),
+            client: reqwest::Client::new(),
+        });
+        let refreshed = provider.on_unauthorized(unauthorized(&server, "access-1")).await;
+        assert!(refreshed.is_ok(), "{client_registration}: {refreshed:?}");
+        assert_eq!(provider.token().await.unwrap().as_deref(), Some("access-2"));
+        let client_id = server.token_request(1, "client_id");
+        assert_eq!(client_id.as_deref(), Some("https://app.example/oauth/client.json"));
+        assert_eq!(server.authorizations().len(), 1);
+    }
 }
 
 fn more_scope() -> OAuthChallenge {

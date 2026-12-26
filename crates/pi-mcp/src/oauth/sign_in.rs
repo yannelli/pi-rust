@@ -34,7 +34,8 @@ pub struct McpSignInOptions {
     pub redirect_url: String,
     /// The server's challenge that asked for the sign-in; its resource metadata URL and scope apply.
     pub challenge: Option<OAuthChallenge>,
-    /// Cancelling stops the sign-in with `OAuthError::Cancelled`. A refresh already sent still completes.
+    /// Cancelling stops the sign-in at once with `OAuthError::Cancelled`, also while `start_mcp_sign_in`
+    /// waits for the store's refresh lock. A refresh already sent still completes and saves its tokens.
     pub cancel: CancellationToken,
     /// The client the requests of the sign-in go through.
     pub client: reqwest::Client,
@@ -68,10 +69,11 @@ pub type McpAuthorizationResponse = OAuthCallback;
 
 /// First half of a sign-in. Without a step-up (`insufficient_scope`), it first tries to refresh the stored
 /// tokens with the stored client, whatever `redirect_url` is (`Authorized`). The refresh takes the store's
-/// refresh lock, so never call this while holding it; when the lock cannot be taken (for example it timed
-/// out), the refresh is skipped. Otherwise it prepares the browser step (`Redirect`): a fresh `state`, and a
-/// stored client that cannot use `redirect_url` is dropped with its tokens. Requests to the authorization
-/// server are time-limited.
+/// refresh lock, so never call this while holding it; when another process holds the lock for the whole
+/// wait (`OAuthError::RefreshLockBusy`), the refresh is skipped, and any other failure of the lock fails the
+/// sign-in. Otherwise it prepares the browser step (`Redirect`): a fresh `state`, and a stored client that
+/// cannot use `redirect_url` is dropped with its tokens. Requests to the authorization server are
+/// time-limited.
 pub async fn start_mcp_sign_in(options: &McpSignInOptions) -> Result<McpSignInStart, OAuthError> {
     if options.cancel.is_cancelled() {
         return Err(OAuthError::Cancelled);
@@ -85,11 +87,29 @@ pub async fn start_mcp_sign_in(options: &McpSignInOptions) -> Result<McpSignInSt
     cancellable(&options.cancel, start_browser_step(options, step_up)).await.map(McpSignInStart::Redirect)
 }
 
-/// Refresh the stored tokens, unless `cimd` is to replace a registered client.
+/// Refresh the stored tokens, unless `cimd` is to replace a registered client. The refresh uses
+/// `redirect_url` when the tokens came from a Client ID Metadata Document whose documents list it.
 async fn refresh_before_sign_in(options: &McpSignInOptions) -> Result<OAuthFlowResult, OAuthError> {
+    let refreshed = tokio::spawn(refresh_under_lock(options.clone()));
+    // On cancellation, `refreshed` keeps running: a refresh the server answered must save its tokens.
+    let result = tokio::select! {
+        result = refreshed => result.unwrap_or_else(|error| Err(OAuthError::other(error.to_string()))),
+        _ = options.cancel.cancelled() => return Err(OAuthError::Cancelled),
+    };
+    match result {
+        // Another process is refreshing and took too long. The user signs in instead.
+        Err(OAuthError::RefreshLockBusy) => Ok(OAuthFlowResult::Redirect),
+        result => result,
+    }
+}
+
+async fn refresh_under_lock(options: McpSignInOptions) -> Result<OAuthFlowResult, OAuthError> {
     let McpOAuthClientOptions { store, settings, .. } = &options.oauth;
-    // The lock's own failure: another process holds it too long. The user signs in instead.
-    let Ok(_lock) = store.refresh_lock().await else { return Ok(OAuthFlowResult::Redirect) };
+    let _lock = store.refresh_lock().await?;
+    // The lock may arrive after the sign-in was cancelled: return at once, so it is released.
+    if options.cancel.is_cancelled() {
+        return Ok(OAuthFlowResult::Redirect);
+    }
     let state = store.load().await?;
     let Some(state) = state.filter(|state| state.tokens.as_ref().is_some_and(|tokens| tokens.refresh_token.is_some()))
     else {
@@ -99,7 +119,8 @@ async fn refresh_before_sign_in(options: &McpSignInOptions) -> Result<OAuthFlowR
     if cimd && state.client_information.is_some() && settings.client_id.is_none() {
         return Ok(OAuthFlowResult::Redirect);
     }
-    refresh_stored_tokens(&options.oauth, &state, options.client.clone(), options.challenge.as_ref()).await
+    let (client, challenge) = (options.client.clone(), options.challenge.as_ref());
+    refresh_stored_tokens(&options.oauth, &state, client, challenge, Some(&options.redirect_url)).await
 }
 
 async fn start_browser_step(options: &McpSignInOptions, step_up: bool) -> Result<McpSignInRedirect, OAuthError> {

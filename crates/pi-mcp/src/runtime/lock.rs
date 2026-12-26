@@ -6,6 +6,13 @@ use std::time::{Duration, SystemTime};
 
 use tokio_util::sync::CancellationToken;
 
+/// Why a lock could not be taken.
+pub(crate) enum LockError {
+    /// Another holder kept it for the whole wait.
+    Held,
+    Failed(String),
+}
+
 pub(crate) struct LockOptions {
     pub stale: Duration,
     pub retries: u32,
@@ -89,10 +96,10 @@ pub(crate) fn lock_sync(path: &Path, options: &LockOptions) -> Result<DirLock, S
 }
 
 /// Lock `path`, renewing the lock in the background while it is held.
-pub(crate) async fn lock_async(path: &Path, options: &LockOptions) -> Result<DirLock, String> {
+pub(crate) async fn lock_async(path: &Path, options: &LockOptions) -> Result<DirLock, LockError> {
     let lock = lock_path(path);
     for attempt in 0..=options.retries {
-        if try_acquire(&lock, options.stale).map_err(|error| error.to_string())? {
+        if try_acquire(&lock, options.stale).map_err(|error| LockError::Failed(error.to_string()))? {
             let renew = CancellationToken::new();
             let (stop, renewed, interval) = (renew.clone(), lock.clone(), options.stale / 2);
             tokio::spawn(async move {
@@ -109,7 +116,7 @@ pub(crate) async fn lock_async(path: &Path, options: &LockOptions) -> Result<Dir
             tokio::time::sleep(options.retry_delay).await;
         }
     }
-    Err(locked_error(path))
+    Err(LockError::Held)
 }
 
 #[cfg(test)]

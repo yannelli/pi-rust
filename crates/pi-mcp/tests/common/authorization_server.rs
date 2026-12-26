@@ -2,7 +2,7 @@
 //! from `packages/mcp/test/authorization-server.ts`.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use async_trait::async_trait;
@@ -11,6 +11,7 @@ use pi_mcp::OAuthError;
 use pi_mcp::oauth::pkce::challenge_for;
 use pi_mcp::oauth::{McpOAuthServerStore, McpOAuthState, McpOAuthStateStore, MemoryOAuthStateStore, RefreshLock};
 use serde_json::{Value, json};
+use tokio::sync::watch;
 
 use super::http::{Request, Response, serve};
 
@@ -227,30 +228,61 @@ pub struct Save {
 }
 
 /// An in-memory store that records whether each save happened while the refresh lock was held. With
-/// `lock_fails`, taking the lock fails like a lock that timed out.
+/// `lock_error`, taking the lock fails with it; `hold()` stands for another process holding the lock until
+/// `release()`.
 pub struct RecordingStore {
     memory: MemoryOAuthStateStore,
     pub saves: Mutex<Vec<Save>>,
     locked: Arc<AtomicBool>,
-    lock_fails: bool,
+    lock_error: Option<OAuthError>,
+    held: watch::Sender<bool>,
+    /// Calls of `refresh_lock`, and those that finished and released the lock.
+    runs: AtomicUsize,
+    finished: Arc<AtomicUsize>,
 }
 
-/// Clears `locked` when the lock is released.
-struct Unlock(Arc<AtomicBool>);
+/// Releases the lock: clears `locked` and counts the run as finished.
+struct Unlock {
+    locked: Arc<AtomicBool>,
+    finished: Arc<AtomicUsize>,
+}
 
 impl Drop for Unlock {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
+        self.locked.store(false, Ordering::SeqCst);
+        self.finished.fetch_add(1, Ordering::SeqCst);
     }
 }
 
-pub fn recording_store(lock_fails: bool) -> Arc<RecordingStore> {
+pub fn recording_store(lock_error: Option<OAuthError>) -> Arc<RecordingStore> {
     Arc::new(RecordingStore {
         memory: MemoryOAuthStateStore::default(),
         saves: Mutex::default(),
         locked: Arc::default(),
-        lock_fails,
+        lock_error,
+        held: watch::channel(false).0,
+        runs: AtomicUsize::new(0),
+        finished: Arc::default(),
     })
+}
+
+impl RecordingStore {
+    pub fn hold(&self) {
+        self.held.send_replace(true);
+    }
+
+    pub fn release(&self) {
+        self.held.send_replace(false);
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.locked.load(Ordering::SeqCst)
+    }
+
+    /// Whether every call of `refresh_lock` finished and released the lock.
+    pub fn lock_runs_finished(&self) -> bool {
+        self.runs.load(Ordering::SeqCst) == self.finished.load(Ordering::SeqCst)
+    }
 }
 
 #[async_trait]
@@ -269,11 +301,14 @@ impl McpOAuthStateStore for RecordingStore {
 #[async_trait]
 impl McpOAuthServerStore for RecordingStore {
     async fn refresh_lock(&self) -> Result<RefreshLock, OAuthError> {
-        if self.lock_fails {
-            return Err(OAuthError::other("Lock file is already being held"));
+        self.runs.fetch_add(1, Ordering::SeqCst);
+        let _ = self.held.subscribe().wait_for(|held| !*held).await;
+        if let Some(error) = &self.lock_error {
+            self.finished.fetch_add(1, Ordering::SeqCst);
+            return Err(error.clone());
         }
         self.locked.store(true, Ordering::SeqCst);
-        Ok(RefreshLock::new(Unlock(self.locked.clone())))
+        Ok(RefreshLock::new(Unlock { locked: self.locked.clone(), finished: self.finished.clone() }))
     }
 }
 

@@ -29,6 +29,7 @@ pub fn create_mcp_auth_provider(
         on_challenge,
         client_name: APP_NAME.into(),
         client_metadata_documents: Some(pi_client_metadata_documents()),
+        redirect_url: None,
         client,
     })
 }

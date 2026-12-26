@@ -38,6 +38,10 @@ pub struct McpAuthProviderOptions {
     pub client_name: String,
     /// `None`: dynamic client registration only.
     pub client_metadata_documents: Option<McpClientMetadataDocuments>,
+    /// A redirect URI the application signs in with, such as its https callback route. Refreshing tokens
+    /// from a sign-in with a Client ID Metadata Document needs a redirect URI the documents list; a
+    /// refresh never redirects, so any listed one works. Default: the loopback redirect URI of the settings.
+    pub redirect_url: Option<String>,
     /// The client a refresh before the token expires goes through. A refresh after a 401 uses the transport's.
     pub client: reqwest::Client,
 }
@@ -49,6 +53,7 @@ struct RefreshClient {
     settings: SettingsFn,
     client_name: String,
     client_metadata_documents: Option<McpClientMetadataDocuments>,
+    redirect_url: Option<String>,
 }
 
 /// Auth provider for MCP connections: sends the stored access token and refreshes it when it is about
@@ -73,6 +78,7 @@ pub fn create_mcp_auth_provider(options: McpAuthProviderOptions) -> McpAuthProvi
         settings: options.settings,
         client_name: options.client_name,
         client_metadata_documents: options.client_metadata_documents,
+        redirect_url: options.redirect_url,
     };
     McpAuthProvider {
         refresh: Arc::new(refresh),
@@ -146,26 +152,38 @@ async fn refresh_tokens(
         client_name: refresh.client_name.clone(),
         client_metadata_documents: refresh.client_metadata_documents.clone(),
     };
-    match refresh_stored_tokens(&options, &state, client, challenge.as_ref()).await? {
+    let redirect_url = refresh.redirect_url.as_deref();
+    match refresh_stored_tokens(&options, &state, client, challenge.as_ref(), redirect_url).await? {
         OAuthFlowResult::Redirect => Err(OAuthError::AuthorizationRequired),
         OAuthFlowResult::Authorized => Ok(()),
     }
 }
 
 /// Refresh the tokens of `state` with the stored client (or the document it signed in with), or report
-/// `Redirect` when that is not possible. Never registers a client or prepares an authorization request,
-/// so a pending sign-in stays usable. Call while holding the store's refresh lock. Not cancellable: a
-/// refresh the server answered may have rotated the refresh token, so its answer must be saved.
+/// `Redirect` when that is not possible. `redirect_url` is a redirect URI the application signs in with,
+/// tried before the loopback ones of the settings and the stored client. Never registers a client or
+/// prepares an authorization request, so a pending sign-in stays usable. Call while holding the store's
+/// refresh lock. Not cancellable: a refresh the server answered may have rotated the refresh token, so its
+/// answer must be saved.
 pub(crate) async fn refresh_stored_tokens(
     options: &McpOAuthClientOptions,
     state: &McpOAuthState,
     client: reqwest::Client,
     challenge: Option<&OAuthChallenge>,
+    redirect_url: Option<&str>,
 ) -> Result<OAuthFlowResult, OAuthError> {
-    // Refreshing never redirects the user; the redirect URI only picks the client metadata.
-    let redirect_url = loopback_settings(&options.settings)
-        .fixed_redirect_url
-        .or_else(|| registered_redirect_urls(state.client_information.as_ref()).into_iter().next())
+    // Refreshing never redirects the user; the redirect URI only decides whether tokens without a stored
+    // client can be refreshed with a Client ID Metadata Document, so any URI the documents list works.
+    let candidates = [
+        redirect_url.map(str::to_string),
+        loopback_settings(&options.settings).fixed_redirect_url,
+        registered_redirect_urls(state.client_information.as_ref()).into_iter().next(),
+    ];
+    let documents = options.client_metadata_documents.as_ref();
+    let redirect_url = candidates
+        .into_iter()
+        .flatten()
+        .find(|url| documents.is_some_and(|documents| (documents.lists_redirect_url)(url)))
         .unwrap_or_else(|| DEFAULT_REDIRECT_URL.into());
     let provider = create_oauth_client_provider(options, redirect_url, Arc::new(|_| {}));
     let mut flow = OAuthFlowOptions::new(options.server_url.clone(), timed_http(client));
