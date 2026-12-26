@@ -10,8 +10,9 @@ use std::path::Path;
 use pi_ai::ModelRegistry;
 
 use crate::cli::CommandOutput;
-use crate::cli::table::{CLI_COMMANDS, COMPLETION_SHELLS, CliOption, ValueKind, completable_options};
+use crate::cli::table::{CLI_COMMANDS, COMPLETION_SHELLS, CliOption, ValueKind, completable_options, option_words};
 use crate::config::models_path;
+use crate::packages::cli_commands::{ExtensionCommand, extension_commands};
 use crate::resources::brand::APP_NAME;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,13 +60,13 @@ Open a new shell afterwards.
     )
 }
 
-/// The completion script for `shell`.
-pub fn completion_script(shell: Shell) -> String {
+/// The completion script for `shell`, with the commands that installed packages add.
+pub fn completion_script(shell: Shell, extra: &[ExtensionCommand]) -> String {
     match shell {
-        Shell::Bash => posix::bash(),
-        Shell::Zsh => posix::zsh(),
-        Shell::Fish => shells::fish(),
-        Shell::PowerShell => shells::powershell(),
+        Shell::Bash => posix::bash(extra),
+        Shell::Zsh => posix::zsh(extra),
+        Shell::Fish => shells::fish(extra),
+        Shell::PowerShell => shells::powershell(extra),
     }
 }
 
@@ -108,7 +109,10 @@ pub fn run_completion_command(raw: &[String], agent_dir: &Path) -> Option<Comman
             None => error(&format!("Unknown value list \"{kind}\". Use models or providers.")),
         },
         [name] => match Shell::parse(name) {
-            Some(shell) => CommandOutput { stdout: completion_script(shell), ..CommandOutput::default() },
+            Some(shell) => {
+                let stdout = completion_script(shell, &extension_commands(agent_dir));
+                CommandOutput { stdout, ..CommandOutput::default() }
+            }
             None => error(&format!("Unknown shell \"{name}\". Choose one of: {}.", COMPLETION_SHELLS.join(", "))),
         },
         [_, extra, ..] => error(&format!("Unexpected argument {extra}.")),
@@ -134,6 +138,22 @@ fn valued_options() -> impl Iterator<Item = &'static CliOption> {
 /// The commands and their words, for scripts that branch on the subcommand.
 fn commands() -> impl Iterator<Item = (&'static str, &'static [&'static str])> {
     CLI_COMMANDS.iter().map(|command| (command.name, command.words))
+}
+
+/// The names of every command, then the descriptions: pi's own, then those of packages.
+fn command_names(extra: &[ExtensionCommand]) -> impl Iterator<Item = (&str, &str)> {
+    let own = CLI_COMMANDS.iter().map(|command| (command.name, command.help));
+    own.chain(extra.iter().filter_map(|command| Some((command.name.as_deref()?, command.description.as_str()))))
+}
+
+/// The flags that packages add, with their descriptions.
+fn extra_flags(extra: &[ExtensionCommand]) -> impl Iterator<Item = (&str, &str)> {
+    extra.iter().flat_map(|command| command.flags.iter().map(|flag| (flag.as_str(), command.description.as_str())))
+}
+
+/// Every spelling of pi's options and of the flags that packages add.
+fn all_options(extra: &[ExtensionCommand]) -> Vec<&str> {
+    option_words().into_iter().chain(extra_flags(extra).map(|(flag, _)| flag)).collect()
 }
 
 /// The list `pi completion --values` serves for a `Model` or `Provider` value.

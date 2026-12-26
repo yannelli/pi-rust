@@ -73,7 +73,7 @@ Run `pi --help` to see all options. In interactive mode, type `/` to see the com
 | --- | --- |
 | [Install](crates/pi-coding-agent/docs/install.md) | Script options, manual install, provenance check, update, and build from source |
 | [Interactive commands](crates/pi-coding-agent/docs/commands.md) | `/diff`, `/context`, `/export`, `/init`, `/review`, `/undo`, `/retry`, and prompt history |
-| [CLI commands and flags](crates/pi-coding-agent/docs/cli.md) | `pi completion`, `pi doctor`, `pi sessions`, `pi stats`, run limits, structured output, and `pi extensions` |
+| [CLI commands and flags](crates/pi-coding-agent/docs/cli.md) | `pi completion`, `pi doctor`, `pi sessions`, `pi stats`, run limits, structured output, `pi extensions`, and commands from extensions |
 | [Extension marketplace](crates/pi-coding-agent/docs/marketplace.md) | Find, install, update, and remove native Rust extensions |
 | [Providers](crates/pi-coding-agent/docs/providers.md) | Wire protocols, logins, Cursor, Google Antigravity, `disabledProviders`, OpenRouter, and account model lists |
 | [Status line](crates/pi-coding-agent/docs/status-line.md) | The `marketplace:statusline` extension and the move from the built-in status line |
@@ -204,6 +204,7 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
 | Submitted slash commands join prompts and shell commands in the Up and Down history | | |
 | Thinking modes after `max`: `ultra` (Codex Ultra), `ultracode` (Claude Code ultracode), and `persistent` (GPT-6.3 Astra persistent reasoning, with background streams that resume after a dropped connection and cancel on abort) | Thinking levels stop at `max` | [Thinking modes](crates/pi-coding-agent/docs/providers.md#thinking-modes-pi-rust-extension) |
 | `pi completion` and `pi doctor` | Has neither command | [CLI](crates/pi-coding-agent/docs/cli.md) |
+| Installed packages add shell commands and flags with `pi.cli` in `package.json` | Reads such a word as a prompt and rejects such a flag, unless an extension registers it | [Commands from extensions](crates/pi-coding-agent/docs/cli.md#commands-from-extensions) |
 | `pi sessions` and `pi stats` | Lists and deletes sessions only in its session picker (`pi -r` and `/resume`). Shows usage only for the current session (`/session`). | [Sessions](crates/pi-coding-agent/docs/cli.md#sessions) |
 | `pi extensions` lists, installs, removes, enables, and disables extensions through the package and resource settings | | [Extensions](crates/pi-coding-agent/docs/cli.md#extensions) |
 | `marketplace:` package sources, `pi extensions search`, and `pi extensions info`, which use signed indexes and checksummed native binaries | Has no Rust extension marketplace | [Marketplace](crates/pi-coding-agent/docs/marketplace.md) |

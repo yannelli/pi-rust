@@ -27,6 +27,21 @@ pub struct BinaryAsset {
     pub size: u64,
 }
 
+/// A shell command of a marketplace extension, written to the generated `package.json` as a
+/// `pi.cli` entry that runs the extension's binary.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MarketplaceCommand {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub flags: Vec<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub usage: String,
+    pub description: String,
+    pub args: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MarketplaceEntry {
@@ -39,6 +54,8 @@ pub struct MarketplaceEntry {
     pub binary: String,
     #[serde(default)]
     pub args: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cli: Vec<MarketplaceCommand>,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]

@@ -1,6 +1,6 @@
 # Native extension protocol
 
-Created 2026-10-29. Last updated 2026-12-25.
+Created 2026-10-29. Last updated 2026-12-26.
 
 A native extension is a program that pi starts as a child process. pi and the child exchange JSON-RPC 2.0 messages. The built-in bridge (`crates/pi-coding-agent/src/extensions/js/native*.js`) runs in the extension runtime and maps each message onto the `pi` and `ctx` objects of the JavaScript extension API. The Rust SDK is `crates/pi-ext-sdk` in `yannelli/pi-rust-extensions`.
 
@@ -23,6 +23,41 @@ A package declares native extensions in `package.json`:
 - `args` and `env` are optional. pi adds `env` to its own environment.
 - Each entry loads as one extension. Its extension path is `native:<package name>/<args[0] or file name>`.
 - `--extension <file>` and the settings `extensions` list also accept an executable file that is not `.ts` or `.js`. Its path is `native:<file name>`.
+
+## Shell commands
+
+The `pi.cli` entries of `package.json` add shell commands and flags to pi. pi starts the program of the entry in its own place, without the JSON-RPC protocol:
+
+```json
+{
+  "pi": {
+    "native": [{ "command": "bin/pi-rust-ext", "args": ["daemon"] }],
+    "cli": [
+      {
+        "name": "agents",
+        "usage": "[new|attach|stop]",
+        "description": "Show the background agents",
+        "args": ["daemon", "agents"]
+      },
+      { "flags": ["--bg"], "description": "Start the prompt in the background", "args": ["daemon", "new"] }
+    ]
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `name` | The word after `pi`: lowercase letters, digits, and hyphens, 32 characters at most. `pi <name> <args>` runs the program with `args`, then `<args>`. |
+| `flags` | Long flags that start the program from any place on the command line. The program gets `args`, the claimed flag, the other options as typed, `--`, then the messages and `@files`. A claimed flag takes a value only as `--flag=value`. |
+| `usage`, `description` | Text for `pi --help` |
+| `command` | The program, as in `pi.native`. The default is the command of the first `pi.native` entry. |
+| `args`, `env` | As in `pi.native` |
+
+- An entry needs a `name`, `flags`, or both. pi ignores a name or a flag that pi itself has.
+- `PI_CLI_PROGRAM` holds the path of the pi that started the program.
+- On Unix the program replaces the pi process. On Windows pi waits for it and returns its exit code.
+- Only installed user packages add commands. A pi without this feature ignores `pi.cli`.
+- An entry of the marketplace index has the same list as `cli`, without `command` and `env`. pi copies it to the generated manifest.
 
 ## Transport
 
@@ -106,6 +141,7 @@ Params:
 - `providerAuth`: the `before_provider_auth` event. See [pi-rust events](#pi-rust-events).
 - `contextEvents`: see [Events](#events).
 - `compactionInstructions`: a `session_before_compact` result can have `customInstructions`. See [Events](#events).
+- `cli`: pi runs the `pi.cli` entries of a package. See [Shell commands](#shell-commands).
 
 Older hosts send no `features`. Treat a missing list as empty.
 

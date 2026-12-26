@@ -11,7 +11,7 @@ use pi_coding_agent::app::{
     AppOptions, TrustPassSlot, create_app_runtime, format_no_models_available_message, package_trust_extensions,
 };
 use pi_coding_agent::auth_cli::run_auth_command;
-use pi_coding_agent::cli::help_text_with_flags;
+use pi_coding_agent::cli::help_text_with_extensions;
 use pi_coding_agent::cli::{Args, CommandOutput, OutputMode, normalize_session_name, parse_args};
 use pi_coding_agent::completion::run_completion_command;
 use pi_coding_agent::config::{agent_dir, env_flag, expand_tilde};
@@ -28,6 +28,7 @@ use pi_coding_agent::interactive::{InteractiveOptions, run_interactive};
 use pi_coding_agent::interactive_components::first_time_setup::should_run_first_time_setup;
 use pi_coding_agent::mcp_cli::run_mcp_cli;
 use pi_coding_agent::output_schema::OutputSchema;
+use pi_coding_agent::packages::cli_commands::{extension_commands, run_extension_command, run_extension_flag};
 use pi_coding_agent::packages::{PackageCommandOptions, run_config_command, run_package_command};
 use pi_coding_agent::print_mode::run_print_mode;
 use pi_coding_agent::rpc::{RpcModeOptions, run_rpc_mode};
@@ -364,6 +365,9 @@ async fn start(raw: Vec<String>) -> anyhow::Result<i32> {
         set_child_process_env("PI_SKIP_VERSION_CHECK", "1");
     }
     let agent_dir = agent_dir();
+    if let Some(code) = run_extension_command(&raw, &agent_dir) {
+        return Ok(code);
+    }
     if let Some(output) = run_completion_command(&raw, &agent_dir) {
         return Ok(print_output(output));
     }
@@ -411,6 +415,9 @@ async fn start(raw: Vec<String>) -> anyhow::Result<i32> {
         }
         return Ok(1);
     }
+    if let Some(code) = run_extension_flag(&raw, &args.unknown_flags, &agent_dir) {
+        return Ok(code);
+    }
     time("parseArgs");
     if args.version {
         println!("{}", pi_coding_agent::platform::reported_version());
@@ -456,7 +463,7 @@ async fn start(raw: Vec<String>) -> anyhow::Result<i32> {
     if args.help {
         let options = AppOptions { oauth: Some(oauth_lookup()), ..AppOptions::from_args(&args, &cwd, &agent_dir) };
         let flags = pi_coding_agent::app::extension_help_flags(&options, &cwd).await;
-        say_stdout(&help_text_with_flags(&flags));
+        say_stdout(&help_text_with_extensions(&flags, &extension_commands(&agent_dir)));
         return Ok(0);
     }
     if let Some(search) = &args.list_models {

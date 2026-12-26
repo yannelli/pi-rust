@@ -12,7 +12,7 @@ mod help;
 #[path = "cli_table.rs"]
 pub mod table;
 
-pub use help::{HelpFlag, help_text, help_text_with_flags};
+pub use help::{HelpFlag, help_text, help_text_with_extensions};
 
 /// Exit code and output of a subcommand that runs before the arguments become a prompt.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -119,6 +119,8 @@ pub struct Args {
     pub messages: Vec<String>,
     /// Paths given as `@path`.
     pub file_args: Vec<String>,
+    /// Indexes of the messages and `@path` arguments in the parsed list.
+    pub positionals: Vec<usize>,
     /// Unknown long flags in order, for extension-registered options.
     pub unknown_flags: Vec<(String, FlagValue)>,
     pub errors: Vec<String>,
@@ -184,7 +186,8 @@ pub fn parse_args(raw: &[String]) -> Args {
         let arg = raw[index].as_str();
         match arg {
             "--" => {
-                for positional in &raw[index + 1..] {
+                for (offset, positional) in raw[index + 1..].iter().enumerate() {
+                    args.positionals.push(index + 1 + offset);
                     match positional.strip_prefix('@') {
                         Some(path) => args.file_args.push(path.into()),
                         None => args.messages.push(positional.clone()),
@@ -257,6 +260,7 @@ pub fn parse_args(raw: &[String]) -> Args {
                 {
                     args.messages.push(next.clone());
                     index += 1;
+                    args.positionals.push(index);
                 }
             }
             "--export" => args.export = value(&mut index, arg, &mut args.errors),
@@ -320,7 +324,10 @@ pub fn parse_args(raw: &[String]) -> Args {
                 let (flag, option) = arg.split_once('=').unwrap_or_default();
                 set_output_option(&mut args, flag, option);
             }
-            _ if arg.starts_with('@') => args.file_args.push(arg[1..].into()),
+            _ if arg.starts_with('@') => {
+                args.positionals.push(index);
+                args.file_args.push(arg[1..].into());
+            }
             _ if arg.starts_with("--") => {
                 let flag = &arg[2..];
                 let entry = match flag.split_once('=') {
@@ -336,7 +343,10 @@ pub fn parse_args(raw: &[String]) -> Args {
                 args.unknown_flags.push(entry);
             }
             _ if arg.starts_with('-') => args.errors.push(format!("Unknown option: {arg}")),
-            _ => args.messages.push(arg.into()),
+            _ => {
+                args.positionals.push(index);
+                args.messages.push(arg.into());
+            }
         }
         index += 1;
     }

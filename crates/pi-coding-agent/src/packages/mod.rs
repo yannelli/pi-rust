@@ -4,6 +4,7 @@
 
 mod archive;
 mod cli;
+pub mod cli_commands;
 mod cli_marketplace;
 mod cli_parse;
 mod cli_support;

@@ -99,12 +99,47 @@ pub fn native_entries(package: &Value) -> Vec<NativeEntry> {
         .filter_map(|entry| {
             let command = entry.get("command")?.as_str()?.to_string();
             let args = string_list(entry.get("args")).unwrap_or_default();
-            let env = entry.get("env").and_then(Value::as_object).map(|env| {
-                env.iter().filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_string()))).collect()
-            });
-            Some(NativeEntry { command, args, env: env.unwrap_or_default() })
+            Some(NativeEntry { command, args, env: entry_env(entry) })
         })
         .collect()
+}
+
+/// One `pi.cli` entry of a `package.json`: a shell command the package adds to pi. See
+/// [`super::cli_commands`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CliEntry {
+    pub name: Option<String>,
+    pub flags: Vec<String>,
+    pub usage: String,
+    pub description: String,
+    /// Default: the command of the package's first `pi.native` entry.
+    pub command: Option<String>,
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+}
+
+/// The `pi.cli` entries of a parsed `package.json`.
+pub fn cli_entries(package: &Value) -> Vec<CliEntry> {
+    let entries = package.pointer("/pi/cli").and_then(Value::as_array).into_iter().flatten();
+    let text = |entry: &Value, key: &str| entry.get(key).and_then(Value::as_str).map(String::from);
+    entries
+        .filter(|entry| entry.is_object())
+        .map(|entry| CliEntry {
+            name: text(entry, "name"),
+            flags: string_list(entry.get("flags")).unwrap_or_default(),
+            usage: text(entry, "usage").unwrap_or_default(),
+            description: text(entry, "description").unwrap_or_default(),
+            command: text(entry, "command"),
+            args: string_list(entry.get("args")).unwrap_or_default(),
+            env: entry_env(entry),
+        })
+        .collect()
+}
+
+/// The string values of an entry's `env`.
+fn entry_env(entry: &Value) -> BTreeMap<String, String> {
+    let env = entry.get("env").and_then(Value::as_object).into_iter().flatten();
+    env.filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_string()))).collect()
 }
 
 /// A native entry resolved against its package: the program to start and the extension path.
