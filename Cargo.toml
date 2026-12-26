@@ -25,7 +25,7 @@ members = [
 exclude = ["vendor/rquickjs-sys"]
 
 [workspace.package]
-version = "0.13.19"
+version = "0.13.20"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/yannelli/pi-rust"
