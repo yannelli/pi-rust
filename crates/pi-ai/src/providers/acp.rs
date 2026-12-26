@@ -173,7 +173,7 @@ async fn run(
         return one_shot(out, agent, model, context, options).await;
     };
     let shared = slot(&agent.provider, pi_session);
-    let mut guard = shared.lock().await;
+    let mut guard = options.cancel.run_until_cancelled(shared.lock()).await.ok_or(ABORTED)?;
     if !session::is_current(&agent.provider, pi_session, &shared) {
         return Err(format!("The {} session of {pi_session} was closed", agent.name));
     }
@@ -190,20 +190,29 @@ async fn run(
             || runtime.agent != agent
             || runtime.options.config != current.config
     });
-    if stale && let Some(mut old) = guard.take() {
-        old.shutdown().await;
-    }
-    if guard.is_none() {
-        *guard = Some(start_live(&agent, pi_session).await?);
-    }
+    let setup = async {
+        if stale && let Some(mut old) = guard.take() {
+            old.shutdown().await;
+        }
+        if guard.is_none() {
+            *guard = Some(start_live(&agent, pi_session).await?);
+        }
+        let runtime = guard.as_mut().expect("started above");
+        if std::mem::take(&mut runtime.resumed) {
+            runtime.seen = prompt::resumed_boundary(messages, &agent.provider);
+        }
+        if let Some(proxy) = &runtime.proxy {
+            proxy.refresh(pi_session).await;
+        }
+        prepare(runtime, model, options).await
+    };
+    let Some(ready) = options.cancel.run_until_cancelled(setup).await else {
+        // A half-applied control request cannot safely share the next prompt's connection.
+        guard.take();
+        return Err(ABORTED.into());
+    };
+    ready?;
     let runtime = guard.as_mut().expect("started above");
-    if std::mem::take(&mut runtime.resumed) {
-        runtime.seen = prompt::resumed_boundary(messages, &agent.provider);
-    }
-    if let Some(proxy) = &runtime.proxy {
-        proxy.refresh(pi_session).await;
-    }
-    prepare(runtime, model, options).await?;
     let inputs = host::host().and_then(|h| h.prompt_input_count(pi_session));
     let mut blocks = prompt::build(messages, runtime.seen, inputs, runtime.capabilities, &runtime.client.cwd);
     if let Some(extra) = runtime.turn_instructions(&current) {
@@ -216,9 +225,13 @@ async fn run(
     for notice in std::mem::take(&mut runtime.notices) {
         out.text_delta(&format!("> {notice}\n\n"));
     }
-    turn_hook(runtime, true).await;
+    turn::hook(runtime, true).await;
     let result = drive(out, runtime, blocks, &model.cost, &options.cancel).await;
-    turn_hook(runtime, false).await;
+    turn::hook(runtime, false).await;
+    if runtime.process.is_stopped() {
+        guard.take();
+        return result;
+    }
     runtime.seen = messages.len();
     runtime.last_reply = Some(out.message().timestamp);
     runtime.report();
@@ -256,17 +269,6 @@ async fn prepare(runtime: &mut Runtime, model: &Model, options: &StreamOptions) 
     Ok(())
 }
 
-/// [`AcpHost::turn_started`] or [`AcpHost::turn_ended`] on a blocking thread.
-async fn turn_hook(runtime: &Runtime, started: bool) {
-    let Some(host) = host::host().filter(|_| !runtime.client.read_only) else { return };
-    let (pi_session, cwd) = (runtime.client.pi_session.clone(), runtime.client.cwd.clone());
-    let _ = tokio::task::spawn_blocking(move || match started {
-        true => host.turn_started(&pi_session, &cwd),
-        false => host.turn_ended(&pi_session, &cwd),
-    })
-    .await;
-}
-
 /// A request outside a live pi session, such as a compaction summary: a new read-only session
 /// of its own, whose process ends with the reply.
 async fn one_shot(
@@ -278,15 +280,18 @@ async fn one_shot(
 ) -> Result<StopReason, String> {
     let cwd = std::env::current_dir().map_err(|error| format!("Cannot read the working directory: {error}"))?;
     let pi_session = options.session_id.clone().unwrap_or_default();
-    let mut runtime = Runtime::start(agent, cwd, &pi_session, true).await?;
+    let start = Runtime::start(agent, cwd, &pi_session, true);
+    let mut runtime = options.cancel.run_until_cancelled(start).await.ok_or(ABORTED)??;
     let result = async {
-        prepare(&mut runtime, model, options).await?;
+        options.cancel.run_until_cancelled(prepare(&mut runtime, model, options)).await.ok_or(ABORTED)??;
         let blocks = prompt::one_shot(context, runtime.capabilities, &runtime.client.cwd);
         out.start();
         drive(out, &mut runtime, blocks, &model.cost, &options.cancel).await
     }
     .await;
-    runtime.shutdown().await;
+    if !runtime.process.is_stopped() {
+        runtime.shutdown().await;
+    }
     result
 }
 

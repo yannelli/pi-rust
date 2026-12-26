@@ -28,6 +28,7 @@ struct Host {
     /// `(pi session, started)` for each turn hook.
     turns: Mutex<Vec<(String, bool)>>,
     proxy_calls: Mutex<Vec<(String, String, serde_json::Value)>>,
+    setup_waiting: tokio::sync::Notify,
 }
 
 #[async_trait]
@@ -62,6 +63,10 @@ impl AcpHost for Host {
         self.turns.lock().unwrap().push((pi_session.into(), false));
     }
     async fn mcp_proxy(&self, pi_session: &str) -> McpProxy {
+        if pi_session == "stalled-setup" {
+            self.setup_waiting.notify_one();
+            return std::future::pending().await;
+        }
         if !pi_session.starts_with("proxy") {
             return McpProxy::default();
         }
@@ -208,6 +213,47 @@ async fn cancel_ends_the_turn_as_aborted() {
         Some(AssistantMessageEvent::Error { reason, .. }) => assert_eq!(reason, StopReason::Aborted),
         other => panic!("expected an aborted error, got {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn cancel_interrupts_session_setup_before_the_first_chunk() {
+    let (_dir, id) = session("stalled-setup");
+    let cancel = CancellationToken::new();
+    let mut stream = acp::Acp.stream(&model("default"), &Context::default(), options(&id, cancel.clone()));
+    tokio::time::timeout(std::time::Duration::from_secs(5), HOST.setup_waiting.notified()).await.unwrap();
+    cancel.cancel();
+    let event = tokio::time::timeout(std::time::Duration::from_secs(1), stream.next()).await.unwrap();
+    assert!(matches!(event, Some(AssistantMessageEvent::Error { reason: StopReason::Aborted, .. })));
+    assert!(acp::session_info(PROVIDER, &id).is_none());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn ignored_cancel_stops_the_agent_and_terminal_before_reuse() {
+    let (dir, id) = session("ignore-cancel");
+    let cancel = CancellationToken::new();
+    let context = Context { messages: vec![Message::user("ignore-cancel")], ..Context::default() };
+    let mut stream = acp::Acp.stream(&model("default"), &context, options(&id, cancel.clone()));
+    let pid = dir.path().join("terminal.pid");
+    let wait = async {
+        while !pid.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        cancel.cancel();
+        while let Some(event) = stream.next().await {
+            if let AssistantMessageEvent::Error { reason, .. } = event {
+                return reason;
+            }
+        }
+        panic!("missing abort");
+    };
+    assert_eq!(tokio::time::timeout(std::time::Duration::from_secs(6), wait).await.unwrap(), StopReason::Aborted);
+    assert!(dir.path().join("received-cancel").exists());
+    assert!(exits(&std::fs::read_to_string(dir.path().join("agent.pid")).unwrap()));
+    assert!(exits(std::fs::read_to_string(pid).unwrap().trim()));
+    assert!(acp::session_info(PROVIDER, &id).is_none());
+    let (_, next) = ask("default", vec![Message::user("hello")], options(&id, CancellationToken::new())).await;
+    assert!(text(&next).contains("turn=1"), "{next:?}");
 }
 
 #[tokio::test]
