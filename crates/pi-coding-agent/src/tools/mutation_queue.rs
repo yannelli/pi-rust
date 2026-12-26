@@ -17,6 +17,8 @@ type Turn = Shared<BoxFuture<'static, ()>>;
 static TAILS: LazyLock<Mutex<HashMap<PathBuf, (u64, Turn)>>> = LazyLock::new(Default::default);
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
+/// The canonical path; a path that doesn't resolve (missing, a link loop, a name too long) is queued by its lexical
+/// place, so it never fails the mutation: the lookup reports what is wrong with the place it picks.
 fn queue_key(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
@@ -52,8 +54,9 @@ where
 }
 
 /// Serialize a mutation with every mutation of any of `paths` requested before it, in request order: for a tool that
-/// picks its file among a path's spellings (`read_candidates`) inside `f`. Operations whose files share none of these
-/// still run in parallel. The mutation takes its place when the call is first polled.
+/// picks its file among a path's spellings (`read_candidates`) inside `f`. The first is the path as written; the
+/// others are places the lookup may pick. Operations whose files share none of these still run in parallel. The
+/// mutation takes its place when the call is first polled.
 pub async fn with_file_mutation_queues<F, Fut, T>(paths: &[PathBuf], f: F) -> T
 where
     F: FnOnce() -> Fut,

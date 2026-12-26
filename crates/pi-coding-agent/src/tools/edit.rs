@@ -17,7 +17,7 @@ use super::edit_diff::{
 use super::file_changes::{SharedFileChangeRecorder, write_recorded};
 use super::mutation_queue::with_file_mutation_queues;
 use super::operations::{EditOperations, EditToolOptions, describe_error};
-use super::path_utils::{PathLookup, Probed, find_existing, local_entry, read_candidates};
+use super::path_utils::{FileLookup, find_file, read_candidates};
 use super::{check_aborted, parse_args};
 
 const BOM: char = '\u{FEFF}';
@@ -155,35 +155,15 @@ impl AgentTool for EditTool {
             check_aborted(&cancel)?;
             let ops = &self.operations;
 
-            // Find the file, then check it exists and is writable (unless the lookup's probe was that check).
-            // Messages and the patch name the spelling found.
-            let mut absolute = candidates[0].absolute_path.clone();
-            let mut shown = path.to_string();
-            let checked: anyhow::Result<()> = async {
-                let lookup = if self.custom {
-                    let probe = |candidate: PathBuf| async move {
-                        ops.access(&candidate).await.map(|()| Some(Probed::Accessible))
-                    };
-                    find_existing(&candidates, probe, &cancel).await?
-                } else {
-                    let probe =
-                        |candidate| async { local_entry(candidate).await.map(|entry| entry.map(|_| Probed::Entry)) };
-                    find_existing(&candidates, probe, &cancel).await?
-                };
-                absolute = lookup.candidate().absolute_path.clone();
-                shown = lookup.candidate().spelling.clone();
-                match lookup {
-                    PathLookup::Missing { absence: Some(absence), .. } => Err(absence),
-                    PathLookup::Found { answer: Probed::Accessible, .. } => Ok(()),
-                    _ => ops.access(&absolute).await,
-                }
-            }
-            .await;
-            if let Err(error) = checked {
-                check_aborted(&cancel)?;
-                bail!("Could not edit file: {shown}. {}.", describe_error(&error));
-            }
+            // Find the file and check it exists and is writable. Messages and the patch name the spelling found.
+            let access = |candidate: PathBuf| async move { ops.access(&candidate).await };
+            let lookup = find_file(&candidates, access, self.custom, &cancel).await?;
             check_aborted(&cancel)?;
+            let absolute = lookup.candidate().absolute_path.clone();
+            let shown = lookup.candidate().spelling.clone();
+            if let FileLookup::Failed { error, .. } = &lookup {
+                bail!("Could not edit file: {shown}. {}.", describe_error(error));
+            }
             let buffer = ops
                 .read_file(&absolute)
                 .await

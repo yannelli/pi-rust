@@ -150,9 +150,12 @@ async fn tries_every_spelling_in_order_deduplicated_and_stops_at_the_first_that_
     }
 }
 
+// On disk, a store that treats NFC and NFD as one name (APFS) removes both forms at once: each step expects the first
+// spelling still there. Distinct forms' order is the fake store's test below.
 #[tokio::test]
-async fn finds_each_spelling_on_disk_before_the_ones_after_it_for_every_unicode_space() {
+async fn finds_the_first_spelling_still_on_disk_for_every_unicode_space() {
     let dir = tempfile::tempdir().unwrap();
+    let on_disk = |name: &String| dir.path().join(name).exists();
     let spaces = [0xa0].into_iter().chain(0x2000..=0x200a).chain([0x202f, 0x205f, 0x3000]);
     for code in spaces {
         let space = char::from_u32(code).unwrap();
@@ -161,11 +164,32 @@ async fn finds_each_spelling_on_disk_before_the_ones_after_it_for_every_unicode_
         for name in &names {
             std::fs::write(dir.path().join(name), "x").unwrap();
         }
-        for name in &names {
-            assert_eq!(look_up(&path, dir.path()).await, dir.path().join(name), "U+{code:04X}");
-            std::fs::remove_file(dir.path().join(name)).unwrap();
+        while let Some(next) = names.iter().find(|name| on_disk(name)) {
+            assert_eq!(look_up(&path, dir.path()).await, dir.path().join(next), "U+{code:04X}");
+            std::fs::remove_file(dir.path().join(next)).unwrap();
         }
         assert_eq!(look_up(&path, dir.path()).await, dir.path().join(&path));
+    }
+}
+
+#[tokio::test]
+async fn finds_the_first_spelling_a_normalization_insensitive_store_holds() {
+    use unicode_normalization::UnicodeNormalization;
+    let dir = tempfile::tempdir().unwrap();
+    let key = |path: &Path| path.to_string_lossy().nfd().collect::<String>();
+    let path = "10 AM.d'\u{00e9}\u{2000}memo";
+    let names = unique([forms(path), forms(&path.replace('\u{2000}', " "))].concat());
+    let files = Mutex::new(names.iter().map(|name| key(&dir.path().join(name))).collect::<Vec<_>>());
+    let held = |name: &String| files.lock().unwrap().contains(&key(&dir.path().join(name)));
+    while let Some(next) = names.iter().find(|name| held(name)) {
+        let probe = |candidate: PathBuf| {
+            let hit = files.lock().unwrap().contains(&key(&candidate));
+            async move { Ok(hit.then_some(true)) }
+        };
+        let lookup = find_existing(&read_candidates(path, dir.path()), probe, &CancellationToken::new()).await.unwrap();
+        assert_eq!(lookup.candidate().absolute_path, dir.path().join(next));
+        let gone = key(&dir.path().join(next));
+        files.lock().unwrap().retain(|file| *file != gone);
     }
 }
 
@@ -205,17 +229,38 @@ async fn takes_a_folder_or_a_dangling_link_named_as_written_which_lstat_sees() {
 }
 
 #[tokio::test]
-async fn moves_on_only_for_absence_any_other_failure_ends_the_lookup() {
+async fn moves_on_only_for_absence_enoent_any_other_failure_enotdir_too_ends_the_lookup_on_its_spelling() {
     let dir = tempfile::tempdir().unwrap();
-    let asked = Mutex::new(Vec::new());
-    let probe = |candidate: PathBuf| {
-        asked.lock().unwrap().push(candidate);
-        async { Err::<Option<bool>, _>(anyhow::anyhow!("disk offline")) }
-    };
-    let error =
-        find_existing(&read_candidates("a\u{00A0}b", dir.path()), probe, &CancellationToken::new()).await.unwrap_err();
-    assert_eq!(error.to_string(), "disk offline");
-    assert_eq!(*asked.lock().unwrap(), [dir.path().join("a\u{00A0}b")]);
+    for kind in [std::io::ErrorKind::Other, std::io::ErrorKind::NotADirectory] {
+        let asked = Mutex::new(Vec::new());
+        let probe = |candidate: PathBuf| {
+            let mut asked = asked.lock().unwrap();
+            asked.push(candidate);
+            let error = if asked.len() == 1 { missing() } else { std::io::Error::new(kind, "not here").into() };
+            async move { Err::<Option<bool>, _>(error) }
+        };
+        let lookup =
+            find_existing(&read_candidates("a\u{00A0}b", dir.path()), probe, &CancellationToken::new()).await.unwrap();
+        let PathLookup::Failed { candidate, error } = lookup else { panic!("failed: {lookup:?}") };
+        assert_eq!(candidate, PathCandidate { spelling: "a b".into(), absolute_path: dir.path().join("a b") });
+        assert_eq!(error.downcast_ref::<std::io::Error>().map(std::io::Error::kind), Some(kind));
+        assert_eq!(*asked.lock().unwrap(), [dir.path().join("a\u{00A0}b"), dir.path().join("a b")]);
+    }
+}
+
+fn file_url(path: &Path) -> String {
+    url::Url::from_file_path(path).unwrap().to_string()
+}
+
+#[test]
+fn varies_a_file_urls_decoded_path_the_url_as_given_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = file_url(&dir.path().join("caf\u{00e9} 10 AM.txt"));
+    let places: Vec<PathBuf> =
+        read_candidates(&url, dir.path()).into_iter().map(|candidate| candidate.absolute_path).collect();
+    assert_eq!(places[0], dir.path().join("caf\u{00e9} 10 AM.txt"));
+    assert!(places.contains(&dir.path().join("caf\u{00e9} 10\u{202F}AM.txt")), "{places:?}");
+    assert!(places.contains(&dir.path().join("cafe\u{0301} 10 AM.txt")), "{places:?}");
 }
 
 #[tokio::test]
@@ -326,6 +371,10 @@ struct Probes {
     offline: Vec<PathBuf>,
     /// Aborted on the first check.
     cancel: Option<CancellationToken>,
+    /// The failure of a check, by place, before any other rule.
+    fail: Option<fn(&Path, &Path) -> Option<anyhow::Error>>,
+    /// The folder `fail` is given.
+    root: PathBuf,
     written: Mutex<Vec<(PathBuf, String)>>,
 }
 
@@ -334,6 +383,9 @@ impl Probes {
         self.asked.lock().unwrap().push(path.to_path_buf());
         if let Some(cancel) = &self.cancel {
             cancel.cancel();
+        }
+        if let Some(error) = self.fail.and_then(|fail| fail(&self.root, path)) {
+            return Err(error);
         }
         if self.offline.iter().any(|offline| offline == path) {
             anyhow::bail!("disk offline");
@@ -527,10 +579,14 @@ async fn names_the_file_a_fallback_edit_changed_in_its_message_and_patch() {
 }
 
 #[tokio::test]
-async fn asks_custom_ls_and_find_operations_about_each_spelling() {
+async fn asks_custom_operations_about_each_spelling() {
     let dir = tempfile::tempdir().unwrap();
     let probes = Arc::new(Probes { present: Some(vec![dir.path().join("my dir")]), ..Probes::default() });
     for path in ["my dir", "my\u{00A0}dir"] {
+        execute(&custom_tool("read", dir.path(), &probes), json!({ "path": path }), CancellationToken::new())
+            .await
+            .unwrap();
+        execute(&custom_tool("edit", dir.path(), &probes), edit_args(path), CancellationToken::new()).await.unwrap();
         execute(&custom_tool("ls", dir.path(), &probes), json!({ "path": path }), CancellationToken::new())
             .await
             .unwrap();
@@ -588,6 +644,125 @@ async fn an_aborted_lookup_asks_about_no_further_spelling_after_an_abort() {
     let error = execute(&edit, edit_args("meeting\u{3000}notes.md"), cancel).await.unwrap_err();
     assert!(error.to_string().to_lowercase().contains("aborted"), "{error}");
     assert_eq!(probes.asked(), [dir.path().join("meeting\u{3000}notes.md")]);
+}
+
+// ls, find and grep find their path by the same rule: a dangling link or a denied path named as written wins.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_search_path_named_as_written_wins_a_dangling_link_for_ls_find_and_grep() {
+    let searches = [
+        ("ls", json!({ "path": "my\u{3000}dir" })),
+        ("find", json!({ "pattern": "*.txt", "path": "my\u{3000}dir" })),
+        ("grep", json!({ "pattern": "needle", "path": "my\u{3000}dir" })),
+    ];
+    for (name, args) in searches {
+        let dir = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink("missing", dir.path().join("my\u{3000}dir")).unwrap();
+        std::fs::create_dir(dir.path().join("my dir")).unwrap();
+        std::fs::write(dir.path().join("my dir").join("needle.txt"), "needle").unwrap();
+        assert!(run(name, dir.path(), args).await.is_err(), "{name}");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_search_path_named_as_written_wins_a_path_under_a_folder_it_may_not_enter_for_ls_and_find() {
+    use std::os::unix::fs::PermissionsExt;
+    for (name, args) in [
+        ("ls", json!({ "path": "my\u{3000}dir/sub" })),
+        ("find", json!({ "pattern": "*.txt", "path": "my\u{3000}dir/sub" })),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let locked = dir.path().join("my\u{3000}dir");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::create_dir_all(dir.path().join("my dir").join("sub")).unwrap();
+        std::fs::write(dir.path().join("my dir").join("sub").join("needle.txt"), "needle").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o0)).unwrap();
+        let denied = std::fs::symlink_metadata(locked.join("sub")).is_err();
+        let result = run(name, dir.path(), args).await;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+        if !denied {
+            return; // Running as root: permissions do not apply.
+        }
+        let error = result.unwrap_err();
+        assert!(error.to_string().contains("EACCES"), "{name}: {error}");
+    }
+}
+
+#[tokio::test]
+async fn moves_to_another_spelling_only_when_one_names_nothing_not_on_enotdir() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("my\u{3000}dir"), "a file").unwrap();
+    std::fs::create_dir(dir.path().join("my dir")).unwrap();
+    std::fs::write(dir.path().join("my dir").join("file.md"), "before").unwrap();
+    let error = run("edit", dir.path(), edit_args("my\u{3000}dir/file.md")).await.unwrap_err();
+    assert!(error.to_string().contains("ENOTDIR"), "{error}");
+    let probes = Arc::new(Probes {
+        root: dir.path().to_path_buf(),
+        fail: Some(|root, path| {
+            (path == root.join("meeting\u{3000}notes.md"))
+                .then(|| std::io::Error::new(std::io::ErrorKind::NotADirectory, "not a directory").into())
+        }),
+        ..Probes::default()
+    });
+    let custom = custom_tool("edit", dir.path(), &probes);
+    let error = execute(&custom, edit_args("meeting\u{3000}notes.md"), CancellationToken::new()).await.unwrap_err();
+    assert!(error.to_string().contains("ENOTDIR"), "{error}");
+    assert!(probes.written.lock().unwrap().is_empty());
+    assert_eq!(read_to_string(&dir.path().join("my dir").join("file.md")), "before");
+}
+
+#[tokio::test]
+async fn reports_a_probe_that_failed_on_the_spelling_it_failed_on_never_as_a_miss() {
+    let dir = tempfile::tempdir().unwrap();
+    let probes = Arc::new(Probes {
+        root: dir.path().to_path_buf(),
+        fail: Some(|root, path| {
+            Some(if path == root.join("meeting\u{3000}notes.md") {
+                pi_js::JsError::new("missing").with_code("ENOENT").into()
+            } else {
+                pi_js::JsError::new("disk offline").with_code("EIO").into()
+            })
+        }),
+        ..Probes::default()
+    });
+    let edit = custom_tool("edit", dir.path(), &probes);
+    let args = json!({ "path": "meeting\u{3000}notes.md", "edits": [{ "oldText": "a", "newText": "b" }] });
+    let error = execute(&edit, args, CancellationToken::new()).await.unwrap_err();
+    assert_eq!(error.to_string(), "Could not edit file: meeting notes.md. Error code: EIO.");
+    let grep = custom_tool("grep", dir.path(), &probes);
+    let args = json!({ "pattern": "a", "path": "meeting\u{3000}notes.md" });
+    let error = execute(&grep, args, CancellationToken::new()).await.unwrap_err();
+    let plain = dir.path().join("meeting notes.md");
+    assert_eq!(error.to_string(), format!("Could not check {}: disk offline", plain.display()));
+}
+
+#[tokio::test]
+async fn reads_a_macos_screenshot_through_a_file_url_typed_with_a_plain_space() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("10\u{202F}AM.txt"), "needle").unwrap();
+    let url = file_url(&dir.path().join("10 AM.txt"));
+    let result = run("read", dir.path(), json!({ "path": url })).await.unwrap();
+    assert_eq!(text(&result), "needle");
+}
+
+// Upstream aborts right after the call; a Rust call runs nothing before it is polled, so the token is cancelled
+// before it.
+#[tokio::test]
+async fn asks_nothing_more_once_aborted_with_a_single_spelling() {
+    let dir = tempfile::tempdir().unwrap();
+    let probes = Arc::new(Probes::default());
+    for (name, args) in [
+        ("ls", json!({ "path": "." })),
+        ("find", json!({ "pattern": "*.txt", "path": "." })),
+        ("grep", json!({ "pattern": "needle", "path": "." })),
+    ] {
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let error = execute(&custom_tool(name, dir.path(), &probes), args, cancel).await.unwrap_err();
+        assert!(error.to_string().to_lowercase().contains("aborted"), "{name}: {error}");
+    }
+    assert!(probes.asked().is_empty());
 }
 
 // Upstream `grep-abort-before-spawn.test.ts`: no search after an abort while grep looks up the path's spellings.
@@ -659,4 +834,49 @@ async fn an_edit_lets_another_files_mutation_run_while_it_looks_its_file_up() {
     ops.finish.cancel();
     editing.await.unwrap().unwrap();
     assert_eq!(read_to_string(&dir.path().join("meeting notes.md")), "after");
+}
+
+#[tokio::test]
+async fn an_edit_never_fails_on_a_spelling_that_doesnt_resolve_unused_by_the_lookup() {
+    let long = format!("{} AM.x", "a".repeat(250));
+    for (kind, name) in [("a link loop", "meeting\u{3000}notes.md"), ("a name too long", long.as_str())] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(name), "before").unwrap();
+        #[cfg(unix)]
+        if kind == "a link loop" {
+            std::os::unix::fs::symlink("meeting notes.md", dir.path().join("meeting notes.md")).unwrap();
+        }
+        run("edit", dir.path(), edit_args(name)).await.unwrap();
+        assert_eq!(read_to_string(&dir.path().join(name)), "after", "{kind}");
+    }
+}
+
+#[tokio::test]
+async fn file_mutation_queues_order_mutations_sharing_any_path_also_after_one_fails_and_run_disjoint_ones_at_once() {
+    use crate::tools::mutation_queue::with_file_mutation_queues;
+    let dir = tempfile::tempdir().unwrap();
+    let [a, b, c, d] = ["a", "b", "c", "d"].map(|name| dir.path().join(name));
+    let held = CancellationToken::new();
+    let order = Mutex::new(Vec::new());
+    let (first_paths, second_paths, third_paths) = ([a.clone(), b.clone(), a.clone()], [c.clone(), b], [a, c]);
+    let mut first = std::pin::pin!(with_file_mutation_queues(&first_paths, || async {
+        order.lock().unwrap().push(1);
+        held.cancelled().await;
+        Err::<(), _>(anyhow::anyhow!("first failed"))
+    }));
+    let mut second = std::pin::pin!(with_file_mutation_queues(&second_paths, || async {
+        order.lock().unwrap().push(2);
+    }));
+    let mut third = std::pin::pin!(with_file_mutation_queues(&third_paths, || async {
+        order.lock().unwrap().push(3);
+    }));
+    assert!(futures::poll!(first.as_mut()).is_pending());
+    assert!(futures::poll!(second.as_mut()).is_pending());
+    assert!(futures::poll!(third.as_mut()).is_pending());
+    with_file_mutation_queues(&[d], || async { order.lock().unwrap().push(4) }).await;
+    assert_eq!(*order.lock().unwrap(), [1, 4]);
+    held.cancel();
+    assert_eq!(first.await.unwrap_err().to_string(), "first failed");
+    tokio::join!(second, third);
+    assert_eq!(*order.lock().unwrap(), [1, 4, 2, 3]);
 }

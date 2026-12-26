@@ -260,11 +260,14 @@ macro_rules! resolve_local {
 // The find tool runs its native search without custom operations, so it has no `resolve`.
 resolve_local!(WriteToolOptions: WriteOperations, EditToolOptions: EditOperations, GrepToolOptions: GrepOperations, LsToolOptions: LsOperations);
 
-/// Upstream-style error text of a backend failure: `Error code: ENOENT` for I/O errors,
-/// `Error: <message>` for others.
+/// Upstream-style error text of a backend failure (upstream `accessErrorText`): `Error code: ENOENT` for I/O errors
+/// and JavaScript errors with a code, `Error: <message>` for others.
 pub(crate) fn describe_error(error: &anyhow::Error) -> String {
-    match error.downcast_ref::<io::Error>() {
-        Some(io) => format!("Error code: {}", io_error_code(io.kind())),
+    if let Some(io) = error.downcast_ref::<io::Error>() {
+        return format!("Error code: {}", io_error_code(io.kind()));
+    }
+    match error.downcast_ref::<pi_js::JsError>().and_then(|js| js.code.as_deref()) {
+        Some(code) => format!("Error code: {code}"),
         None => format!("Error: {error}"),
     }
 }
@@ -274,6 +277,7 @@ pub(crate) fn io_error_code(kind: ErrorKind) -> String {
         ErrorKind::NotFound => "ENOENT".into(),
         ErrorKind::PermissionDenied => "EACCES".into(),
         ErrorKind::IsADirectory => "EISDIR".into(),
+        ErrorKind::NotADirectory => "ENOTDIR".into(),
         other => format!("{other:?}"),
     }
 }

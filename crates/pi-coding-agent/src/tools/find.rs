@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::grep::{build_walker, to_slash_relative};
 use super::operations::{FindGlobOptions, FindOperations, FindToolOptions};
-use super::path_utils::{PathLookup, find_existing, read_candidates};
+use super::path_utils::{PathLookup, Probed, find_existing, local_entry, lookup_failure, read_candidates};
 use super::truncate::{DEFAULT_MAX_BYTES, TruncationOptions, format_size, truncate_head};
 use super::{as_count, check_aborted, details_or_none, parse_args};
 
@@ -162,14 +162,18 @@ async fn run_custom_find(
     cwd: &Path,
     cancel: &CancellationToken,
 ) -> anyhow::Result<AgentToolResult> {
-    let probe = |candidate: PathBuf| async move { Ok(ops.exists(&candidate).await?.then_some(true)) };
+    let probe = |candidate: PathBuf| async move { Ok(ops.exists(&candidate).await?.then_some(Probed::Exists)) };
     let lookup = find_existing(&read_candidates(args.path.as_deref().unwrap_or("."), cwd), probe, cancel).await?;
+    check_aborted(cancel)?;
+    if let PathLookup::Failed { candidate, error } = &lookup {
+        return Err(lookup_failure(candidate, error));
+    }
     let search_path = lookup.candidate().absolute_path.clone();
     let limit = as_count(args.limit).unwrap_or(DEFAULT_LIMIT).max(1) as usize;
     let missing = match lookup {
         PathLookup::Missing { .. } => true,
-        PathLookup::Unchecked { .. } => !ops.exists(&search_path).await.unwrap_or(false),
-        PathLookup::Found { .. } => false,
+        PathLookup::Found { answer: Probed::Exists, .. } => false,
+        _ => !ops.exists(&search_path).await.unwrap_or(false),
     };
     if missing {
         bail!("Path not found: {}", search_path.display());
@@ -259,11 +263,12 @@ impl AgentTool for FindTool {
         if let Some(ops) = &self.operations {
             return run_custom_find(ops.as_ref(), args, &self.cwd, &cancel).await;
         }
-        let probe = |candidate: PathBuf| async move {
-            Ok(tokio::fs::try_exists(&candidate).await.unwrap_or(false).then_some(true))
-        };
-        let lookup =
-            find_existing(&read_candidates(args.path.as_deref().unwrap_or("."), &self.cwd), probe, &cancel).await?;
+        let candidates = read_candidates(args.path.as_deref().unwrap_or("."), &self.cwd);
+        let lookup = find_existing(&candidates, local_entry, &cancel).await?;
+        check_aborted(&cancel)?;
+        if let PathLookup::Failed { candidate, error } = &lookup {
+            return Err(lookup_failure(candidate, error));
+        }
         let search_path = lookup.candidate().absolute_path.clone();
         tokio::task::spawn_blocking(move || run_find(args, search_path, &cancel)).await?
     }

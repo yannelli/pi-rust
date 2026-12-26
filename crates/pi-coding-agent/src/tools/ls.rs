@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::operations::{LsOperations, LsToolOptions};
-use super::path_utils::{PathLookup, find_existing, read_candidates};
+use super::path_utils::{PathLookup, Probed, find_existing, local_entry, lookup_failure, read_candidates};
 use super::truncate::{DEFAULT_MAX_BYTES, TruncationOptions, format_size, truncate_head};
 use super::{as_count, check_aborted, details_or_none, parse_args};
 
@@ -22,6 +22,8 @@ pub struct LsTool {
     cwd: PathBuf,
     description: String,
     operations: Arc<dyn LsOperations>,
+    /// Whether `operations` are custom ones, asked about each spelling instead of the local file system.
+    custom: bool,
 }
 
 #[derive(Deserialize)]
@@ -40,7 +42,7 @@ impl LsTool {
             "List directory contents. Returns entries sorted alphabetically, with '/' suffix for directories. Includes dotfiles. Output is truncated to {DEFAULT_LIMIT} entries or {}KB (whichever is hit first).",
             DEFAULT_MAX_BYTES / 1024
         );
-        Self { cwd, description, operations: options.resolve() }
+        Self { cwd, description, operations: options.resolve(), custom: options.operations.is_some() }
     }
 }
 
@@ -86,21 +88,31 @@ impl AgentTool for LsTool {
         let args: LsArgs = parse_args("ls", args)?;
         check_aborted(&cancel)?;
         let ops = &self.operations;
-        let probe = |candidate: PathBuf| async move { Ok(ops.exists(&candidate).await?.then_some(true)) };
-        let lookup =
-            find_existing(&read_candidates(args.path.as_deref().unwrap_or("."), &self.cwd), probe, &cancel).await?;
+        let candidates = read_candidates(args.path.as_deref().unwrap_or("."), &self.cwd);
+        let lookup = if self.custom {
+            let probe = |candidate: PathBuf| async move { Ok(ops.exists(&candidate).await?.then_some(Probed::Exists)) };
+            find_existing(&candidates, probe, &cancel).await?
+        } else {
+            let probe = |candidate| async { local_entry(candidate).await.map(|entry| entry.map(|_| Probed::Entry)) };
+            find_existing(&candidates, probe, &cancel).await?
+        };
+        check_aborted(&cancel)?;
+        if let PathLookup::Failed { candidate, error } = &lookup {
+            return Err(lookup_failure(candidate, error));
+        }
         let dir = lookup.candidate().absolute_path.clone();
         let limit = as_count(args.limit).unwrap_or(DEFAULT_LIMIT).max(0) as usize;
 
-        // Check if path exists, unless the lookup asked.
+        // Check if path exists, unless the lookup's probe was that check.
         let missing = match lookup {
             PathLookup::Missing { .. } => true,
-            PathLookup::Unchecked { .. } => !ops.exists(&dir).await.unwrap_or(false),
-            PathLookup::Found { .. } => false,
+            PathLookup::Found { answer: Probed::Exists, .. } => false,
+            _ => !ops.exists(&dir).await.unwrap_or(false),
         };
         if missing {
             bail!("Path not found: {}", dir.display());
         }
+        check_aborted(&cancel)?;
         if !ops.is_directory(&dir).await.map_err(|_| anyhow!("Path not found: {}", dir.display()))? {
             bail!("Not a directory: {}", dir.display());
         }

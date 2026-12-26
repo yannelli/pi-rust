@@ -88,6 +88,7 @@ fn error_code(error: &std::io::Error) -> String {
         ErrorKind::NotFound => "ENOENT",
         ErrorKind::PermissionDenied => "EACCES",
         ErrorKind::IsADirectory => "EISDIR",
+        ErrorKind::NotADirectory => "ENOTDIR",
         _ => return error.to_string(),
     };
     format!("Error code: {code}")
@@ -102,18 +103,17 @@ fn lookup_error(error: &anyhow::Error) -> String {
 
 /// Upstream `computeEditsDiff`: the diff the edits would produce, without writing.
 pub fn compute_edits_diff(path: &str, edits: &[Edit], cwd: &Path) -> EditPreview {
-    // Find the file as the edit tool does, then check it exists and is readable.
-    let candidates = read_candidates(path, cwd);
-    let (absolute, shown) = match find_local_entry_blocking(&candidates) {
-        Ok(PathLookup::Missing { candidate, absence: Some(absence) }) => {
-            return EditPreview::Error(format!(
-                "Could not edit file: {}. {}.",
-                candidate.spelling,
-                lookup_error(&absence)
-            ));
+    // Find the file as the edit tool does, and check it exists and is readable.
+    let failed = |spelling: &str, error: &anyhow::Error| {
+        EditPreview::Error(format!("Could not edit file: {spelling}. {}.", lookup_error(error)))
+    };
+    let (absolute, shown) = match find_local_entry_blocking(&read_candidates(path, cwd)) {
+        PathLookup::Failed { candidate, error } => return failed(&candidate.spelling, &error),
+        PathLookup::Missing { candidate, absence } => {
+            let error = absence.unwrap_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound).into());
+            return failed(&candidate.spelling, &error);
         }
-        Ok(lookup) => (lookup.candidate().absolute_path.clone(), lookup.candidate().spelling.clone()),
-        Err(error) => return EditPreview::Error(format!("Could not edit file: {path}. {}.", lookup_error(&error))),
+        lookup => (lookup.candidate().absolute_path.clone(), lookup.candidate().spelling.clone()),
     };
     let raw = match std::fs::read(&absolute) {
         Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
