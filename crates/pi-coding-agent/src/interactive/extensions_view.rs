@@ -12,7 +12,7 @@ use std::sync::Arc;
 use tokio::sync::mpsc::unbounded_channel;
 
 use self::component::{BrowserAction, ExtensionsBrowser};
-use self::data::{BrowserBackend, Snapshot, mark_updates};
+use self::data::{BrowserBackend, CatalogRows, Snapshot, mark_updates};
 use super::mode::InteractiveMode;
 use crate::agent_session::BUILTIN_EXTENSIONS;
 use crate::packages::{Marketplace, PackageManager, PackageManagerOptions};
@@ -56,7 +56,7 @@ impl InteractiveMode {
             let market = backend.clone();
             let mut fetch = Some(tokio::spawn(async move { market.marketplace.browse(None).await.map(|catalog| catalog.index) }));
             let mut index = None;
-            let mut catalog = Vec::new();
+            let mut catalog = CatalogRows::default();
             loop {
                 tokio::select! {
                     result = async { fetch.as_mut().expect("active fetch").await }, if fetch.is_some() => {
@@ -68,9 +68,9 @@ impl InteractiveMode {
                                 match tokio::spawn(async move { worker.catalog_rows(&current) }).await {
                                     Ok(Ok(rows)) => {
                                         catalog = rows;
-                                        mark_updates(&mut snapshot, &catalog);
+                                        mark_updates(&mut snapshot, &catalog, &fetched);
                                         view.borrow_mut().set_installed(snapshot.rows.clone());
-                                        view.borrow_mut().set_catalog(catalog.clone(), None);
+                                        view.borrow_mut().set_catalog(catalog.rows.clone(), None);
                                     }
                                     result => view.borrow_mut().set_catalog(Vec::new(), Some(result_error(result))),
                                 }
@@ -118,14 +118,16 @@ impl InteractiveMode {
                                 };
                                 let load_error = match loaded {
                                     Ok(mut loaded) => {
-                                        mark_updates(&mut loaded, &catalog);
+                                        if let Some(index) = &index && catalog_error.is_none() {
+                                            mark_updates(&mut loaded, &catalog, index);
+                                        }
                                         view.borrow_mut().set_installed(loaded.rows.clone());
                                         snapshot = loaded;
                                         None
                                     }
                                     Err(error) => Some(format!("Could not refresh extensions: {error:#}")),
                                 };
-                                if index.is_some() { view.borrow_mut().set_catalog(catalog.clone(), None); }
+                                if index.is_some() { view.borrow_mut().set_catalog(catalog.rows.clone(), None); }
                                 match changed {
                                     Ok(None) => {
                                         view.borrow_mut().set_status(load_error.or(catalog_error).unwrap_or_else(|| "Extension change saved.".into()), false);
