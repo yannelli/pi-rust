@@ -15,6 +15,7 @@ pub mod status_indicator;
 pub mod summaries;
 pub mod themed_text;
 pub mod tool_execution;
+mod user_frame;
 pub mod visual_truncate;
 
 use pi_tui::ComponentRef;

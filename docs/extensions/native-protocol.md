@@ -275,6 +275,8 @@ The ctx snapshot is `{ cwd, mode, hasUI, model, scopedModels, thinkingLevel, ses
 
 #### Footer data
 
+In the TUI, `footer.extensionStatuses` is an object mapping each `setStatus` key to its current text, including the subscriber’s own statuses. Clearing a status removes the key. A change triggers `footer.changed` even if the branch and session statistics stay the same.
+
 In the TUI, `footer.sessionStats` contains the same data as `getSessionStats()` in a JavaScript footer. Read it from the event snapshot and subscribe to `footer_changed` for updates between turns. Older hosts may omit fields.
 
 | Fields | Meaning |
@@ -411,7 +413,7 @@ A tool with `renderCall: true` or `renderResult: true` draws its own call or res
 | `ui.setWorkingIndicator` | `{ frames?: string[], intervalMs? }` | `null` |
 | `ui.setWorkingVisible` | `{ visible }` | `null` |
 | `ui.setHiddenThinkingLabel` | `{ label? }` | `null` |
-| `ui.setChatStyle` | `{ userPrefix?, assistantPrefix?, collapseThinking?, roundedEditor?, editorBorderColor?, promptLayout? }` | `null` |
+| `ui.setChatStyle` | `{ userPrefix?, userMessageStyle?, assistantPrefix?, collapseThinking?, roundedEditor?, editorBorderColor?, promptLayout?, promptMetadata? }` | `null` |
 | `ui.getTheme` | `{}` | the theme, see below |
 | `ui.setEditorText` | `{ text }` | `null` |
 | `ui.getEditorText` | `{}` | string |
@@ -426,7 +428,8 @@ Working indicator (`ui.working`, upstream `ctx.ui.setWorkingMessage`, `setWorkin
 
 Chat style (`ui.chatStyle`, pi-rust `ctx.ui.setChatStyle`): each call replaces the whole style, and a reload resets it.
 
-- `userPrefix` goes before the first line of each user message, and `assistantPrefix` before the first line of the text of each assistant message. The other lines get the same indent.
+- `userMessageStyle` accepts `framed` (rules with a rail), `framed-copy-friendly` (rules without the rail), `compact` (rail only), or `labeled` (rounded box). `userPrefix` supplies the rail or label. Older hosts ignore this field.
+- Without a style, `userPrefix` goes before the first line of each user message, and `assistantPrefix` before the first line of the text of each assistant message. The other lines get the same indent.
 - `collapseThinking: true` shows finished thinking blocks as the hidden thinking label, and keeps the block being written open. A click opens one block. Showing thinking blocks with the thinking toggle (`app.thinking.toggle`) opens them all.
 - `roundedEditor: true` rounds the editor corners and draws side bars in the editor padding (`editorPaddingX`).
 
@@ -437,6 +440,9 @@ Chat style (`ui.chatStyle`, pi-rust `ctx.ui.setChatStyle`): each call replaces t
 | Value | Editor |
 | --- | --- |
 | `frame` | The rounded editor of `roundedEditor: true`. |
+| `rail` | A single left rail without horizontal rules (`ui.promptRail`). |
+| `spaced-rail` | Horizontal rules and a left rail with a blank row above and below the input. Optional `promptMetadata` adds one line above the bottom rule (`ui.promptRail`). |
+| `spaced` | Like `spaced-rail` without the left rail (`ui.promptRail`). |
 | `caret` | A rounded box on all four sides with a column of padding inside (`editorPaddingX` when larger) and a two-column gutter. The first text row starts with a bold accent `›`, and wrapped and later rows start under the text. An empty editor shows a muted placeholder with the cursor on its first cell: `Ask anything · / for commands · @ for files`, or `Queue a message · esc to stop the agent` while the agent runs. The working status and the `↑ N more` labels stay in the border. |
 | `harbor` | `caret` after one blank line. The border rules hold no labels: the working status shows above the editor, and the gutter shows `↑` and `↓` on the first and last rows when rows are hidden. The border uses the theme `border` color unless `editorBorderColor` is set. |
 

@@ -253,7 +253,7 @@ impl InteractiveMode {
                 let mut component = AssistantMessageComponent::new(None, hide, &label, self.render_options());
                 component.update_content(assistant, true);
                 let component = Rc::new(RefCell::new(component));
-                self.add_to_chat(component.clone());
+                self.add_message_row(component.clone());
                 let mut state = self.state.borrow_mut();
                 state.streaming_component = Some(component);
             }

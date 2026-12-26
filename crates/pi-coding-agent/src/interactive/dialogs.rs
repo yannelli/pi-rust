@@ -196,6 +196,7 @@ impl InteractiveMode {
                     refresh: Some(super::model_refresh::selector_refresh(refresh_runtime)),
                 },
             );
+            selector.borrow_mut().patch.bind(session.extension_runner(), "model");
             let dispose = selector.borrow().disposer();
             SelectorSpec::new(selector).with_dispose(Box::new(dispose))
         }));

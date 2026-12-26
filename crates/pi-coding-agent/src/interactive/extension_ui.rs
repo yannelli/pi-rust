@@ -287,6 +287,10 @@ impl ExtensionUi for TuiExtensionUi {
         self.run(move |mode| mode.set_working_indicator(options));
     }
 
+    fn set_message_patches(&self, user: bool, assistant: bool) {
+        self.run(move |mode| mode.set_message_patches(user, assistant));
+    }
+
     fn set_chat_style(&self, style: ChatStyle) {
         self.run(move |mode| mode.set_chat_style(style));
     }
@@ -476,6 +480,10 @@ impl ExtensionUi for TuiExtensionUi {
 
     fn editor_actions(&self) -> Vec<String> {
         lock(&self.mirror.editor_actions).clone()
+    }
+
+    fn refresh_tool_renderers(&self) {
+        self.run(|mode| mode.refresh_tool_renderers());
     }
 
     fn invalidate_tool(&self, tool_call_id: &str) {
