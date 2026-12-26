@@ -17,6 +17,8 @@ pub(crate) struct Compat {
     pub max_tokens_field: String,
     pub requires_tool_result_name: bool,
     pub requires_assistant_after_tool_result: bool,
+    /// Replayed assistant messages without text send `""` instead of `null` content.
+    pub requires_non_null_assistant_content: bool,
     pub requires_thinking_as_text: bool,
     pub requires_reasoning_content: bool,
     pub thinking_format: String,
@@ -147,6 +149,7 @@ impl Compat {
             ),
             requires_tool_result_name: flag("requiresToolResultName", false),
             requires_assistant_after_tool_result: flag("requiresAssistantAfterToolResult", false),
+            requires_non_null_assistant_content: flag("requiresNonNullAssistantContent", false),
             requires_thinking_as_text: flag("requiresThinkingAsText", false),
             requires_reasoning_content: flag("requiresReasoningContentOnAssistantMessages", detected.deepseek),
             thinking_format: text("thinkingFormat", detected.thinking_format()),
