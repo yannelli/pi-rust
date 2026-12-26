@@ -294,10 +294,15 @@ impl EditorCore {
         self.snapped_from_cursor_col = None;
     }
 
+    /// A prompt already in history moves to the most recent position instead of being added twice.
     pub fn add_to_history(&mut self, text: &str) {
         let trimmed = crate::utils::js_trim(text);
-        if trimmed.is_empty() || self.history.front().is_some_and(|newest| newest == trimmed) {
+        if trimmed.is_empty() {
             return;
+        }
+        // Callers re-add prompts when re-rendering a session (tree navigation, fork, resume).
+        if let Some(existing) = self.history.iter().position(|entry| entry == trimmed) {
+            self.history.remove(existing);
         }
         self.history.push_front(trimmed.to_string());
         self.history.truncate(self.history_limit);
