@@ -65,13 +65,13 @@ unsafe extern "C" fn hook(runtime: *mut qjs::JSRuntime, event: c_int, malloc_siz
                     // SAFETY: QuickJS passes its live runtime.
                     unsafe { qjs::JS_SetGCThreshold(runtime, malloc_size.saturating_add(events.young_bytes as _)) };
                 }
-                if let (Some(started), Some(id)) = (events.gc_started.take(), events.gc_callback) {
+                if let Some(started) = events.gc_started.take() {
                     let entry = [millis(started), started.elapsed().as_secs_f64() * 1000.0];
                     events.pending.push(entry);
                     if events.pending.len() == 1
                         && let Some(runtime) = events.runtime.upgrade()
                     {
-                        let _ = runtime.sender.send(Message::Task(Box::new(move |ctx| deliver(ctx, id))));
+                        let _ = runtime.sender.send(Message::Task(Box::new(deliver)));
                     }
                 }
             }
@@ -95,8 +95,10 @@ unsafe extern "C" fn hook(runtime: *mut qjs::JSRuntime, event: c_int, malloc_siz
     c_int::from(fatal.unwrap_or(false))
 }
 
-fn deliver(ctx: &Ctx<'_>, id: u64) {
-    let entries = EVENTS.with_borrow_mut(|events| std::mem::take(&mut events.pending));
+fn deliver(ctx: &Ctx<'_>) {
+    // Node dispatches to the observers registered at delivery, not at collection.
+    let (id, entries) = EVENTS.with_borrow_mut(|events| (events.gc_callback, std::mem::take(&mut events.pending)));
+    let Some(id) = id else { return };
     let callback = state().callbacks.borrow().get(&id).cloned();
     let Some(function) = callback.and_then(|callback| callback.restore(ctx).ok()) else { return };
     let flat: Vec<f64> = entries.into_iter().flatten().collect();
@@ -135,7 +137,6 @@ pub(super) fn observe_gc<'js>(ctx: Ctx<'js>, callback: Option<Function<'js>>) {
     update(&ctx, |events| {
         events.gc_callback = id;
         events.gc_started = None;
-        events.pending.clear();
     });
 }
 

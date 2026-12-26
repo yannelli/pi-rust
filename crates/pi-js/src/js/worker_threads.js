@@ -184,7 +184,7 @@ class Worker extends EventEmitter {
         init,
         ports: [portChild, controlChild],
         memoryLimit: requested[0] > 0 || requested[1] > 0 ? Math.ceil((effective[0] + effective[1]) * MB) : null,
-        youngBytes: requested[0] > 0 ? Math.floor((effective[0] * MB) / 3) : 0,
+        youngBytes: requested[0] > 0 ? Math.max(1, Math.floor((effective[0] * MB) / 3)) : 0,
         stackSize: Math.ceil(effective[3] * MB),
       }, (kind, value) => this[kOnEvent](kind, value));
     } catch (error) {

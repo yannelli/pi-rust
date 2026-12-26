@@ -59,6 +59,7 @@ mod node_webcrypto_errors;
 mod node_worker;
 mod node_worker_clone;
 mod node_worker_delivery;
+mod node_worker_gc;
 mod node_worker_lifecycle;
 mod node_worker_limits;
 mod node_worker_loop;
