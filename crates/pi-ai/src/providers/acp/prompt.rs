@@ -90,7 +90,7 @@ pub(crate) fn build(messages: &[Message], seen: usize, capabilities: PromptCapab
     };
     let outside: Vec<Message> = before
         .iter()
-        .filter(|message| !matches!(message, Message::Assistant(assistant) if assistant.api == API))
+        .filter(|message| seen == 0 || !matches!(message, Message::Assistant(assistant) if assistant.api == API))
         .cloned()
         .collect();
     let mut blocks = Vec::new();

@@ -19,6 +19,7 @@ pub(crate) struct ClientContext {
     pub agent_name: String,
     pub pi_session: String,
     pub cwd: PathBuf,
+    pub roots: Vec<PathBuf>,
     pub terminals: Terminals,
     /// A one-shot session, such as a compaction summary: no writes, terminals, or permissions.
     pub read_only: bool,
@@ -84,8 +85,13 @@ pub(crate) fn inside(cwd: &Path, path: &str) -> Result<PathBuf, String> {
     if resolved.starts_with(&root) { Ok(resolved) } else { Err(format!("{path} is outside {}", root.display())) }
 }
 
+pub(super) fn session_path(context: &ClientContext, path: &str) -> Result<PathBuf, String> {
+    inside(&context.cwd, path)
+        .or_else(|error| context.roots.iter().find_map(|root| inside(root, path).ok()).ok_or(error))
+}
+
 fn read_text_file(context: &ClientContext, params: &Value) -> Result<Value, String> {
-    let path = inside(&context.cwd, params["path"].as_str().unwrap_or_default())?;
+    let path = session_path(context, params["path"].as_str().unwrap_or_default())?;
     let text = std::fs::read_to_string(&path).map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
     let start = params["line"].as_u64().map_or(0, |line| line.saturating_sub(1) as usize);
     let content = match (start, params["limit"].as_u64()) {
@@ -99,7 +105,7 @@ fn read_text_file(context: &ClientContext, params: &Value) -> Result<Value, Stri
 }
 
 fn write_text_file(context: &ClientContext, params: &Value) -> Result<Value, String> {
-    let path = inside(&context.cwd, params["path"].as_str().unwrap_or_default())?;
+    let path = session_path(context, params["path"].as_str().unwrap_or_default())?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| format!("Cannot create {}: {error}", parent.display()))?;
     }
@@ -133,6 +139,18 @@ fn permission_request(context: &ClientContext, params: &Value) -> PermissionRequ
 async fn permission(context: &ClientContext, params: &Value, cancel: &CancellationToken) -> Value {
     let request = permission_request(context, params);
     let known: Vec<String> = request.options.iter().map(|(id, _, _)| id.clone()).collect();
+    if let Some(consent) = params.pointer("/_meta/kiro/consent").filter(|v| v["persistableConsent"] == true)
+        && let Some(host) = host()
+        && host.interactive()
+    {
+        let response = tokio::select! {
+            () = cancel.cancelled() => None,
+            result = host.consent(&request, consent) => result,
+        };
+        return response
+            .filter(|r| r["outcome"]["optionId"].as_str().is_some_and(|id| known.iter().any(|key| key == id)))
+            .unwrap_or_else(|| json!({"outcome":{"outcome":"cancelled"}}));
+    }
     let choice = match host() {
         Some(host) => tokio::select! {
             () = cancel.cancelled() => None,
@@ -143,6 +161,27 @@ async fn permission(context: &ClientContext, params: &Value, cancel: &Cancellati
     match choice.filter(|id| known.contains(id)) {
         Some(option) if !cancel.is_cancelled() => json!({"outcome": {"outcome": "selected", "optionId": option}}),
         _ => json!({"outcome": {"outcome": "cancelled"}}),
+    }
+}
+
+/// Login and session setup may ask questions before a session id exists.
+pub(super) async fn dialog(agent: &str, method: &str, params: &Value) -> Result<Value, String> {
+    match method {
+        "elicitation/create" => match host() {
+            Some(host) => host.elicit(agent, params).await,
+            None => Ok(json!({"action":"cancel"})),
+        },
+        "_kiro/openExternalUrl" => match (host(), params["url"].as_str()) {
+            (Some(host), Some(url)) => host.open_url(agent, url).await.map(|opened| json!({"opened":opened})),
+            _ => Err("Missing URL or interactive session".into()),
+        },
+        "_kiro/terminal/shell_type" => {
+            let default = if cfg!(windows) { "powershell" } else { "sh" };
+            let shell = std::env::var("SHELL").unwrap_or_else(|_| default.into());
+            let name = Path::new(&shell).file_stem().and_then(|s| s.to_str()).unwrap_or(default);
+            Ok(json!({"shellType":name}))
+        }
+        _ => Err("Unsupported ACP login request".into()),
     }
 }
 
@@ -164,9 +203,15 @@ pub(crate) fn handle(
         let result = match method {
             "session/request_permission" if context.read_only => Ok(json!({"outcome": {"outcome": "cancelled"}})),
             "session/request_permission" => Ok(permission(&context, params, &cancel).await),
+            "elicitation/create" | "_kiro/openExternalUrl" | "_kiro/terminal/shell_type" if !context.read_only => {
+                tokio::select! {
+                    () = cancel.cancelled() => Ok(json!({"action":"cancel"})),
+                    result = dialog(&context.agent_name, method, params) => result,
+                }
+            }
             "fs/read_text_file" => read_text_file(&context, params),
             "fs/write_text_file" => write_text_file(&context, params),
-            "terminal/create" => context.terminals.create(params, &context.cwd),
+            "terminal/create" => context.terminals.create(params, &context),
             "terminal/output" => context.terminals.output(params),
             "terminal/wait_for_exit" => context.terminals.wait_for_exit(params).await,
             "terminal/kill" => context.terminals.kill(params),
@@ -175,6 +220,7 @@ pub(crate) fn handle(
         };
         match result {
             Ok(result) => connection.respond(id, result),
+            Err(message) if method == "elicitation/create" => connection.respond_error(id, -32602, &message),
             Err(message) => connection.respond_error(id, -32603, &message),
         }
     });

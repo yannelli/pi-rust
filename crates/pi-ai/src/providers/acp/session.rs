@@ -2,22 +2,20 @@
 //! (modes, models, and other `configOptions`) the agent offers.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::checkpoints::Checkpoints;
-use super::client::{ClientContext, agent_path};
+use super::client::ClientContext;
 use super::connection::{Connection, RpcError};
 use super::host::{AgentCommand, AgentLaunch, Choice, Selector, SessionInfo, host};
 use super::process::{self, Process};
 use super::prompt::PromptCapabilities;
-use super::terminal::Terminals;
 
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(60);
-const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
+pub(super) const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
 pub(crate) const AUTH_REQUIRED: i64 = -32000;
 
 pub(crate) fn rpc(name: &str, error: RpcError) -> String {
@@ -34,12 +32,18 @@ pub(crate) struct Connected {
     pub initialize: Value,
 }
 
-pub(crate) async fn connect(agent: &AgentLaunch, cwd: &Path) -> Result<Connected, String> {
+pub(crate) async fn connect(agent: &AgentLaunch, cwd: &Path, dialogs: bool) -> Result<Connected, String> {
     let process = process::spawn(agent, cwd)?;
     let connection = process.connection.clone();
+    let mut client = json!({"fs": {"readTextFile": true, "writeTextFile": true}, "terminal": true,
+        "auth": {"terminal": true}, "plan": {}, "subagents": {},
+        "session": {"configOptions":{"boolean":{}}, "notices":{}, "compaction":{}}});
+    if dialogs && host().is_some_and(|host| host.interactive()) {
+        client["elicitation"] = json!({"form":{}, "url":{}});
+        client["_meta"] = json!({"kiro":{"openExternalUrl":true}});
+    }
     let params = json!({"protocolVersion": 1,
-        "clientCapabilities": {"fs": {"readTextFile": true, "writeTextFile": true}, "terminal": true,
-            "auth": {"terminal": true}},
+        "clientCapabilities": client,
         "clientInfo": {"name": "pi-rust", "title": "pi", "version": env!("CARGO_PKG_VERSION")}});
     let initialize = match connection.request("initialize", params, INITIALIZE_TIMEOUT).await {
         Ok(initialize) => initialize,
@@ -95,13 +99,20 @@ pub(crate) fn selectors(reply: &Value, config: Option<&[Value]>) -> Vec<Selector
         config.map(<[Value]>::to_vec).or_else(|| reply["configOptions"].as_array().cloned()).unwrap_or_default();
     let mut selectors: Vec<Selector> = config
         .iter()
-        .filter(|option| option["type"] == "select")
+        .filter(|option| option["type"] == "select" || option["type"] == "boolean")
         .map(|option| Selector {
             id: text(option, "id").unwrap_or_default(),
             name: text(option, "name").or_else(|| text(option, "id")).unwrap_or_default(),
             category: category(option),
-            current: text(option, "currentValue"),
-            choices: choices(&option["options"]),
+            current: text(option, "currentValue").or_else(|| option["currentValue"].as_bool().map(|v| v.to_string())),
+            choices: if option["type"] == "boolean" {
+                [("true", "On"), ("false", "Off")]
+                    .into_iter()
+                    .map(|(id, name)| Choice { id: id.into(), name: name.into(), description: None })
+                    .collect()
+            } else {
+                choices(&option["options"])
+            },
             legacy_mode: false,
         })
         .collect();
@@ -149,12 +160,26 @@ pub(crate) fn selectors(reply: &Value, config: Option<&[Value]>) -> Vec<Selector
     selectors
 }
 
+pub(super) fn boolean_ids(config: &[Value]) -> std::collections::HashSet<String> {
+    config
+        .iter()
+        .filter(|option| option["type"] == "boolean")
+        .filter_map(|option| option["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
 pub(crate) struct Runtime {
     pub agent: AgentLaunch,
     pub connection: Arc<Connection>,
     pub process: Process,
     pub session_id: String,
     pub capabilities: PromptCapabilities,
+    pub initialize: Value,
+    pub activity: super::activity::Activity,
+    pub booleans: std::collections::HashSet<String>,
+    pub options: super::SessionOptions,
+    pub status: super::vendor::Status,
+    pub setup: Value,
     pub selectors: Vec<Selector>,
     pub client: ClientContext,
     /// Messages of the pi transcript the session has seen.
@@ -178,86 +203,6 @@ pub(crate) struct Runtime {
 }
 
 impl Runtime {
-    /// Starts the agent and resumes the session of `pi_session` with `session/load` when the agent
-    /// can, else starts a new session. Returns whether the session was resumed. A `read_only`
-    /// session gets no MCP servers and does not resume.
-    pub async fn start(
-        agent: AgentLaunch,
-        cwd: PathBuf,
-        pi_session: &str,
-        read_only: bool,
-    ) -> Result<(Self, bool), String> {
-        let Connected { connection, process, initialize } = connect(&agent, &cwd).await?;
-        let capabilities = &initialize["agentCapabilities"];
-        let (mut servers, mut notices) = match read_only {
-            true => (Vec::new(), Vec::new()),
-            false => super::mcp::servers(capabilities, &agent.name),
-        };
-        let mut proxy = None;
-        if !read_only {
-            match super::proxy::start(capabilities, &agent.name, pi_session).await {
-                Ok(Some((server, started))) => {
-                    servers.push(server);
-                    proxy = Some(started);
-                }
-                Ok(None) => {}
-                Err(notice) => notices.push(notice),
-            }
-        }
-        let resume = host().filter(|_| !read_only).and_then(|host| host.recall_session(&agent.provider, pi_session));
-        let can_load = capabilities["loadSession"] == json!(true);
-        let mut reply = None;
-        if let Some(id) = resume.filter(|_| can_load) {
-            let params = json!({"sessionId": id, "cwd": agent_path(&cwd), "mcpServers": servers});
-            if let Ok(mut loaded) = connection.request("session/load", params, SESSION_TIMEOUT).await {
-                loaded["sessionId"] = json!(id);
-                reply = Some(loaded);
-            }
-        }
-        let resumed = reply.is_some();
-        let reply = match reply {
-            Some(reply) => reply,
-            None => {
-                let params = json!({"cwd": agent_path(&cwd), "mcpServers": servers});
-                connection.request("session/new", params, SESSION_TIMEOUT).await.map_err(|e| rpc(&agent.name, e))?
-            }
-        };
-        let session_id =
-            reply["sessionId"].as_str().filter(|id| !id.is_empty()).ok_or("The agent returned no session id")?;
-        let client = ClientContext {
-            provider: agent.provider.clone(),
-            agent_name: agent.name.clone(),
-            pi_session: pi_session.to_string(),
-            cwd,
-            terminals: Terminals::default(),
-            read_only,
-            checkpoints: Arc::new(Mutex::new(Checkpoints::default())),
-        };
-        let runtime = Self {
-            connection,
-            process,
-            session_id: session_id.to_string(),
-            capabilities: PromptCapabilities {
-                embedded_context: capabilities.pointer("/promptCapabilities/embeddedContext") == Some(&json!(true)),
-                images: capabilities.pointer("/promptCapabilities/image") == Some(&json!(true)),
-            },
-            selectors: selectors(&reply, None),
-            client,
-            agent,
-            seen: 0,
-            cost_usd: None,
-            commands: Vec::new(),
-            commands_known: false,
-            context_window: None,
-            pi_model: super::DEFAULT_MODEL.into(),
-            resumed: false,
-            last_reply: None,
-            notices,
-            proxy,
-        };
-        Ok((runtime, resumed))
-    }
-
     pub fn info(&self) -> SessionInfo {
         SessionInfo {
             provider: self.agent.provider.clone(),
@@ -304,14 +249,17 @@ impl Runtime {
         let (method, params) = match (selector.legacy_mode, selector.category.as_str()) {
             (true, "mode") => ("session/set_mode", json!({"sessionId": self.session_id, "modeId": value})),
             (true, _) => ("session/set_model", json!({"sessionId": self.session_id, "modelId": value})),
+            _ if self.booleans.contains(&selector.id) => (
+                "session/set_config_option",
+                json!({"sessionId":self.session_id,"configId":selector.id,"type":"boolean","value":value=="true"}),
+            ),
             _ => (
                 "session/set_config_option",
                 json!({"sessionId": self.session_id, "configId": selector.id, "value": value}),
             ),
         };
         let selector_id = selector.id.clone();
-        let reply =
-            self.connection.request(method, params, SESSION_TIMEOUT).await.map_err(|e| rpc(&self.agent.name, e))?;
+        let reply = self.exchange(method, params, SESSION_TIMEOUT).await.map_err(|e| rpc(&self.agent.name, e))?;
         match reply["configOptions"].as_array() {
             Some(config) => self.apply_config(config),
             None => self.set_current(&selector_id, value),
@@ -328,6 +276,7 @@ impl Runtime {
 
     /// Replaces the `configOptions` selectors and keeps the `modes` and `models` ones.
     pub fn apply_config(&mut self, config: &[Value]) {
+        self.booleans = boolean_ids(config);
         let mut next = selectors(&Value::Null, Some(config));
         let categories: Vec<String> = next.iter().map(|selector| selector.category.clone()).collect();
         next.extend(self.selectors.drain(..).filter(|s| s.legacy_mode && !categories.contains(&s.category)));
