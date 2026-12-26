@@ -178,16 +178,16 @@ impl EditorCore {
         suggestions: Option<AutocompleteSuggestions>,
         options: RequestOptions,
     ) {
-        let current = !controller.signal().is_aborted()
-            && request_id == self.autocomplete_request_id
-            && self.get_text() == snapshot.0
-            && self.state.cursor_line == snapshot.1
-            && self.state.cursor_col == snapshot.2;
-        if !current {
+        if controller.signal().is_aborted() || request_id != self.autocomplete_request_id {
             return;
         }
+        // The latest request ended, so nothing loads anymore even when its answer no longer fits the text.
         self.autocomplete_request = None;
         self.autocomplete_abort = None;
+        if self.get_text() != snapshot.0 || self.state.cursor_line != snapshot.1 || self.state.cursor_col != snapshot.2
+        {
+            return;
+        }
         let Some(suggestions) = suggestions.filter(|s| !s.items.is_empty()) else {
             self.cancel_autocomplete();
             self.request_render();
