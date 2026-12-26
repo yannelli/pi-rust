@@ -227,7 +227,7 @@ async fn request_body_converts_messages_tools_and_options() {
     assert_eq!((body["temperature"].as_f64(), body["reasoning_effort"].as_str()), (Some(0.2), Some("medium")));
     assert_eq!(body["stream_options"], json!({"include_usage": true}));
     let messages = body["messages"].as_array().unwrap();
-    assert_eq!(messages[0], json!({"role": "developer", "content": "Be brief."}));
+    assert_eq!(messages[0], json!({"role": "system", "content": "Be brief."}));
     assert_eq!(messages[1]["content"][1]["image_url"]["url"], "data:image/png;base64,AAAA");
     assert_eq!(messages[2]["content"], "Reading");
     assert_eq!(messages[2]["reasoning_content"], "hmm");
