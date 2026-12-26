@@ -11,7 +11,7 @@ use pi_chord::{AbortController, with_abort_signal};
 use pi_durable::env::{FileSystem, Shell, ShellCommand, ShellExecOptions, ShellOutputWindow, ShellSpillOptions};
 use pi_env::{
     Connection, ConnectionOptions, Json, ListFilesOptions, NodePlatform, RemoteExecutionEnv, RemoteExecutionEnvOptions,
-    RequestOptions, is_connection_lost, node_platform,
+    RequestOptions, node_platform,
 };
 use support::{ctx, environment};
 
@@ -168,7 +168,7 @@ async fn fails_the_start_after_60_s_without_hello() {
     let connection = silent_daemon();
     let error = connection.info().await.expect_err("no hello");
     connection.close();
-    assert!(is_connection_lost(&error));
+    assert!(pi_env::is_connection_lost(&error));
     assert_eq!(error.message, "pi-env did not answer within 60 s");
 }
 
