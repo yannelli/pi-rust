@@ -154,6 +154,22 @@ impl AgentSession {
         };
         let summarized = summary.is_some();
         let result = self.apply_navigation(target_id, summary, options.label.as_deref(), from_extension)?;
+        if let Some(model) = self.model().filter(|m| m.api == pi_ai::providers::acp::API) {
+            let leaf = self.session_manager().leaf_id().map(str::to_string);
+            let (_, point) = self.acp_branch_point(&model.provider, leaf.as_deref());
+            let pi = self.session_id();
+            let remote = pi_ai::providers::acp::fork_session(&model.provider, &pi, false, point.as_deref()).await;
+            pi_ai::providers::acp::close_session(&pi).await;
+            crate::acp_client::host::bind_session(
+                &model.provider,
+                &pi,
+                remote.unwrap_or_else(|e| {
+                    self.notify(&e, super::NotifyLevel::Warning);
+                    None
+                }),
+            );
+            lock(&self.state).acp_context = None;
+        }
         self.refresh_context();
         self.restore_tools_from_transcript(&[]);
         if let Some(runner) = self.extension_runner() {
@@ -294,6 +310,24 @@ impl AgentSession {
         Ok(NavigateTreeResult { editor_text, cancelled: false, aborted: false, summary_entry_id })
     }
 
+    pub(super) fn acp_branch_point(&self, provider: &str, leaf: Option<&str>) -> (bool, Option<String>) {
+        let manager = self.session_manager();
+        let mut entry = leaf.and_then(|id| manager.get_entry(id));
+        while let Some(current) = entry {
+            if let EntryData::Message(Message::Assistant(reply)) = current.data() {
+                if reply.api != pi_ai::providers::acp::API || reply.provider != provider {
+                    break;
+                }
+                return (leaf == manager.leaf_id(), reply.response_id.clone());
+            }
+            if matches!(current.data(), EntryData::Message(Message::User(_))) {
+                break;
+            }
+            entry = current.parent_id().and_then(|id| manager.get_entry(id));
+        }
+        (false, None)
+    }
+
     /// Cancel a running branch summary.
     pub fn abort_branch_summary(&self) {
         if let Some(token) = &lock(&self.state).branch_summary {
@@ -357,6 +391,17 @@ impl AgentSession {
     /// Current context use of the active branch. `tokens` is unknown right after compaction.
     pub fn context_usage(&self) -> Option<ContextUsage> {
         let model = self.limits_model()?;
+        if model.api == pi_ai::providers::acp::API
+            && let Some((provider, percent)) = &lock(&self.state).acp_context
+            && *provider == model.provider
+        {
+            return Some(ContextUsage {
+                context_window: model.context_window,
+                percent: Some(*percent),
+                tokens: (model.context_window > 0)
+                    .then(|| (*percent * model.context_window as f64 / 100.0).round() as u64),
+            });
+        }
         let manager = self.session_manager();
         let key = UsageKey {
             generation: manager.generation(),

@@ -44,9 +44,17 @@ fn enter_opens_menu_and_runs_items() {
     let (mut browser, calls) = browser();
     browser.handle_input(keys::ENTER);
     let text = render_text(&mut browser, 120);
-    for label in
-        ["Log in", "Set as default", "Disable", "Move to project settings", "Edit", "Remove", "Provider: kiro-acp"]
-    {
+    for label in [
+        "Log in",
+        "Set as default",
+        "Disable",
+        "Move to project settings",
+        "Login status",
+        "Log out",
+        "Edit",
+        "Remove",
+        "Provider: kiro-acp",
+    ] {
         assert!(text.contains(label), "{label}: {text}");
     }
     browser.handle_input(keys::ENTER);
@@ -62,6 +70,20 @@ fn enter_opens_menu_and_runs_items() {
     browser.handle_input(keys::ENTER);
     assert_eq!(calls.take(), vec![AcpAction::Toggle("gemini".into(), AcpScope::Global)]);
     assert!(render_text(&mut browser, 120).contains("Enabling gemini agent"));
+}
+
+#[test]
+fn login_actions_target_selected_agent() {
+    let _keys = setup();
+    let (mut browser, calls) = browser();
+    for (steps, action) in [(4, AcpAction::LoginStatus("kiro".into())), (3, AcpAction::Logout("kiro".into()))] {
+        browser.handle_input(keys::ENTER);
+        for _ in 0..steps {
+            browser.handle_input(keys::UP);
+        }
+        browser.handle_input(keys::ENTER);
+        assert_eq!(calls.take(), vec![action]);
+    }
 }
 
 #[test]

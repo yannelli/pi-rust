@@ -120,6 +120,39 @@ fn every_scope_is_listed_and_entries_move_between_scopes() {
 }
 
 #[test]
+fn launch_obeys_current_workspace_trust() {
+    let settings = SettingsManager::in_memory(json!({}));
+    let mut kiro = entry("kiro", "kiro-cli");
+    kiro.args = vec!["acp".into()];
+    assert_eq!(super::register::launch_in(&kiro, &settings).args, kiro.args);
+    kiro.args.extend(["--agent-engine=v3".into(), "--workspace-trust".into(), "trusted".into()]);
+    let mut cursor = entry("cursor", "cursor-agent");
+    cursor.args = vec!["acp".into()];
+    for (trusted, flag) in [(false, "untrusted"), (true, "trusted")] {
+        settings.set_project_trusted(trusted);
+        assert_eq!(
+            super::register::launch_in(&kiro, &settings).args,
+            vec!["acp".to_string(), "--agent-engine=v3".to_string(), format!("--workspace-trust={flag}")]
+        );
+        assert_eq!(super::register::launch_in(&cursor, &settings).args.contains(&"--trust".to_string()), trusted);
+    }
+}
+
+#[test]
+fn acp_settings_stay_with_their_agent() {
+    let settings = SettingsManager::in_memory(json!({"acpAgents":[
+        {"id":"first","name":"First","command":"one","env":{"SECRET":"private"},"piTools":["read"],"systemPrompt":"off"},
+        {"id":"second","name":"Second","command":"two"},
+        {"id":"disabled","name":"Disabled","command":"three","enabled":false,"piTools":["write"]}
+    ]}));
+    assert_eq!(store::session_config(&settings, "first-acp"), Some(json!({"piTools":["read"],"systemPrompt":"off"})));
+    assert_eq!(store::session_config(&settings, "second-acp"), None);
+    assert_eq!(store::session_config(&settings, "disabled-acp"), None);
+    store::upsert(&settings, &entry("first", "replacement"), AcpScope::Project).unwrap();
+    assert_eq!(store::session_config(&settings, "first-acp"), None);
+}
+
+#[test]
 fn project_write_fails_when_untrusted() {
     let settings = SettingsManager::in_memory(json!({}));
     settings.set_project_trusted(false);

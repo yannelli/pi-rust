@@ -19,6 +19,30 @@ fn fake_acp_agent_process() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn acp_can_only_call_opted_in_pi_tools() {
+    local(async {
+        let _serial = serialize().await;
+        let ui = start_acp(None).await;
+        wait_discovered(&ui).await;
+        ui.submit("proxy-call").await;
+        ui.wait_for("no proxy").await;
+        shut_down(&ui).await;
+
+        let ui = support::start_with_read().await;
+        wait_discovered(&ui).await;
+        std::fs::write(ui.cwd().join("sample.txt"), "delegated read").unwrap();
+        ui.submit("proxy-call").await;
+        ui.wait_until("the delegated reply", has_reply).await;
+        let messages = ui.session().messages();
+        let Some(pi_ai::Message::Assistant(reply)) = messages.last() else { panic!("missing reply") };
+        let text: String = reply.content.iter().filter_map(pi_ai::ContentBlock::as_text).collect();
+        assert!(text.contains("proxy-tools=pi_read proxy-result=delegated read"), "{text}");
+        shut_down(&ui).await;
+    })
+    .await;
+}
+
 async fn wait_thinking_levels(ui: &Ui) {
     let levels = [ThinkingLevel::Low, ThinkingLevel::Medium, ThinkingLevel::High];
     ui.wait_until("the agent thinking levels", |ui| ui.session().available_thinking_levels() == levels).await;

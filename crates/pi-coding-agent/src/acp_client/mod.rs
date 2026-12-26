@@ -1,5 +1,6 @@
 //! ACP agents that pi runs as providers: the `acpAgents` settings, the ACP registry, and install.
 
+mod dialogs;
 pub mod entry;
 pub mod host;
 pub mod install;

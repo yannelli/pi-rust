@@ -26,6 +26,35 @@ pub fn launch(entry: &AcpAgentEntry) -> AgentLaunch {
     }
 }
 
+/// Apply trust at launch, not install time: a global agent runs in different projects.
+pub(crate) fn launch_in(entry: &AcpAgentEntry, settings: &SettingsManager) -> AgentLaunch {
+    let mut agent = launch(entry);
+    let trusted = settings.is_project_trusted();
+    let binary = Path::new(&agent.command).file_stem().and_then(|s| s.to_str());
+    let v3 = agent.args.iter().any(|arg| arg == "--agent-engine=v3")
+        || agent.args.windows(2).any(|args| args == ["--agent-engine", "v3"]);
+    if binary == Some("kiro-cli") && v3 && agent.args.iter().any(|arg| arg == "acp") {
+        let mut args = agent.args.into_iter();
+        let mut filtered = Vec::new();
+        while let Some(arg) = args.next() {
+            if arg == "--workspace-trust" {
+                args.next();
+            } else if !arg.starts_with("--workspace-trust=") {
+                filtered.push(arg);
+            }
+        }
+        let trust = if trusted { "trusted" } else { "untrusted" };
+        filtered.push(format!("--workspace-trust={trust}"));
+        agent.args = filtered;
+    } else if binary == Some("cursor-agent") && agent.args.iter().any(|arg| arg == "acp") {
+        agent.args.retain(|arg| arg != "--trust");
+        if trusted {
+            agent.args.push("--trust".into());
+        }
+    }
+    agent
+}
+
 /// Each pi thinking level to the agent value whose ID or name is that level, ignoring case, and
 /// `None` for the levels the agent does not offer; `None` when it offers none of them.
 pub(super) fn thinking_level_map(choices: &[Choice]) -> Option<BTreeMap<String, Option<String>>> {
@@ -74,7 +103,7 @@ pub fn sync(runtime: &Arc<ModelRuntime>, settings: &SettingsManager, agent_dir: 
     let state = host::read_state(agent_dir);
     let entries: Vec<AcpAgentEntry> =
         store::list(settings).into_iter().map(|(entry, _)| entry).filter(|entry| entry.enabled).collect();
-    acp::set_agents(entries.iter().map(launch).collect());
+    acp::set_agents(entries.iter().map(|entry| launch_in(entry, settings)).collect());
     let mut registered = REGISTERED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let current: BTreeSet<String> = entries.iter().map(|entry| provider_id(&entry.id)).collect();
     for stale in registered.difference(&current) {

@@ -2,6 +2,7 @@
 //! system prompt, queues, persistence, auto retry, compaction, tree navigation, and bash
 //! execution. Every mode (print, JSON, RPC, interactive) drives a session through this API.
 
+mod acp_tools;
 mod antigravity;
 pub mod auth;
 pub mod bash;
@@ -107,6 +108,7 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Mutable run state shared by the prompt loop and the agent event listener.
 #[derive(Default)]
 pub(crate) struct RunState {
+    pub acp_context: Option<(String, f64)>,
     pub steering: Vec<String>,
     pub follow_up: Vec<String>,
     /// Text of each queued message whose images added hints to it, with the text the queues show.

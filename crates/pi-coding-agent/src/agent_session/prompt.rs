@@ -190,6 +190,10 @@ impl AgentSession {
                     "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message."
                 );
             };
+            if self.steer_acp(&expanded, &input_images, behavior, from_extension).await? {
+                preflight(PromptDisposition::Handled);
+                return Ok(PromptDisposition::Handled);
+            }
             if self.queue_message_if_running(&expanded, &input_images, behavior, from_extension) {
                 preflight(PromptDisposition::Queued);
                 return Ok(PromptDisposition::Queued);
@@ -442,6 +446,9 @@ impl AgentSession {
         let Some(expanded) = self.expand_input_with_extensions(&text).await else {
             return Ok(PromptDisposition::Handled);
         };
+        if self.steer_acp(&expanded, &images, behavior, source == "extension").await? {
+            return Ok(PromptDisposition::Handled);
+        }
         self.queue_message(&expanded, images, behavior, source == "extension");
         Ok(PromptDisposition::Queued)
     }
@@ -460,6 +467,39 @@ impl AgentSession {
         }
         let hinted = format!("{text}\n\n{}", hints.join("\n"));
         (user_message(&hinted, images), Some(hinted))
+    }
+
+    async fn steer_acp(
+        &self,
+        text: &str,
+        images: &[ContentBlock],
+        behavior: StreamingBehavior,
+        extension: bool,
+    ) -> anyhow::Result<bool> {
+        if behavior != StreamingBehavior::Steer || !self.is_streaming() {
+            return Ok(false);
+        }
+        let Some(provider) = self
+            .with_state(|state| (state.model.api == pi_ai::providers::acp::API).then(|| state.model.provider.clone()))
+        else {
+            return Ok(false);
+        };
+        let (message, _) = self.queued_user_message(text, images);
+        pi_ai::providers::acp::steer(&provider, &self.session_id(), &message, || {
+            if extension {
+                self.note_extension_prompt(&message);
+            }
+            self.session_manager().append_message(&message).map_err(|error| error.to_string())?;
+            self.agent.update_state(|state| state.messages.push(message.clone()));
+            lock(&self.state).projection_sync = None;
+            self.emit(&super::AgentSessionEvent::Agent(&pi_agent::AgentEvent::MessageStart {
+                message: message.clone(),
+            }));
+            self.emit(&super::AgentSessionEvent::Agent(&pi_agent::AgentEvent::MessageEnd { message: message.clone() }));
+            Ok(())
+        })
+        .await
+        .map_err(anyhow::Error::msg)
     }
 
     fn queue_message(&self, text: &str, images: Vec<ContentBlock>, behavior: StreamingBehavior, from_extension: bool) {

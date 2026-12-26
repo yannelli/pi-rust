@@ -95,7 +95,9 @@ impl InteractiveMode {
             self.handle_diff_command(args);
             clear();
         } else if text == "/context" {
-            self.handle_context_command();
+            if !self.agent_control("context", "") {
+                self.handle_context_command();
+            }
             clear();
         } else if let Some(provider) = argument(text, "usage") {
             clear();
@@ -158,6 +160,9 @@ impl InteractiveMode {
             self.add_spacer();
             let announcement = crate::interactive_components::EarendilAnnouncementComponent::new();
             self.add_to_chat(component(announcement));
+        } else if text == "/resume acp" {
+            clear();
+            self.acp_history(false);
         } else if text == "/resume" {
             clear();
             self.show_session_selector();
@@ -278,6 +283,7 @@ impl InteractiveMode {
             self.show_error(&error.to_string());
             return;
         }
+        self.agent_control("rename", name);
         let stored = session.session_name();
         if stored.as_deref() != Some(name) {
             let normalized = serde_json::Value::from(stored.clone().unwrap_or_default());
@@ -354,6 +360,9 @@ impl InteractiveMode {
 
     fn handle_compact_command(&self, instructions: Option<String>) {
         self.clear_status_indicator(None);
+        if self.agent_control("compact", instructions.as_deref().unwrap_or("")) {
+            return;
+        }
         let session = self.session();
         tokio::spawn(async move {
             let _ = session.compact(instructions.as_deref()).await;
