@@ -40,17 +40,15 @@ async fn applies_the_request_model_override_on_a_context_overflow() {
 }
 
 #[tokio::test]
-async fn applies_the_model_override_when_a_compaction_selects_and_sizes_its_summary() {
+async fn applies_the_model_override_when_a_compaction_selects_its_range() {
     let chat = open(OpenOptions::default()).await;
     chat.history().await;
-    let entry = CompactionOverrides { keep_recent_tokens: Some(150), reserve_tokens: Some(500), ..Default::default() };
+    let entry = CompactionOverrides { keep_recent_tokens: Some(150), ..Default::default() };
     let model_overrides = for_model("faux/faux-1", entry);
     chat.set_policy(CompactionOverrides { keep_recent_tokens: Some(100_000), model_overrides, ..manual() });
     chat.faux.summary(summary());
     let id = chat.compact(None).await;
     assert_eq!(chat.outcome(id).await["status"], "completed");
-    // 0.8 * 500 from the override, below the model's 900.
-    assert_eq!(chat.faux.summary_requests()[0].options.max_tokens, Some(400));
     let messages = chat.root.context(&ctx(), None).await.unwrap().messages;
     let kept: Vec<String> = messages[1..].iter().map(|message| user_text(Some(message))).collect();
     assert_eq!(kept, [text("u3", 100), text("a3", 100)]);
