@@ -223,6 +223,19 @@ impl Agent {
             }
             "proxy-call" => self.proxy_call(),
             "drop-commands" => update(json!({"sessionUpdate": "available_commands_update", "availableCommands": []})),
+            "ignore-cancel" => {
+                std::fs::write("agent.pid", std::process::id().to_string()).unwrap();
+                self.call(
+                    "terminal/create",
+                    json!({"sessionId":"s1", "command":"sh",
+                    "args":["-c", "sleep 30 & echo $! > terminal.pid; wait"]}),
+                );
+                for line in self.lines.by_ref().map_while(Result::ok) {
+                    if line.contains("session/cancel") {
+                        std::fs::write("received-cancel", "").unwrap();
+                    }
+                }
+            }
             "wait-child" => {
                 let child = std::process::Command::new("sleep").arg("30").spawn().map(|child| child.id());
                 chunk("agent_message_chunk", &format!("child={}", child.unwrap_or_default()));

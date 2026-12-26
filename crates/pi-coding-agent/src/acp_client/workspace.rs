@@ -9,6 +9,9 @@ use std::time::SystemTime;
 use crate::agent_session::MAX_CHECKPOINT_FILE_BYTES;
 use crate::tools::{PriorContent, too_large_reason};
 
+mod scan;
+pub(super) use scan::{capture, compare};
+
 /// The most file content one snapshot keeps.
 pub const MAX_SNAPSHOT_BYTES: u64 = 256 * 1024 * 1024;
 const UNSEEN: &str = "pi did not see it before the turn (.gitignore excluded it, or pi could not list it)";
@@ -41,17 +44,25 @@ pub struct Difference {
 }
 
 /// The files under `root` that `.gitignore` does not exclude; hidden files count, `.git` does not.
-fn files(root: &Path) -> Vec<(PathBuf, std::fs::Metadata)> {
+fn files(root: &Path, stop: &dyn Fn() -> bool) -> Option<Vec<(PathBuf, std::fs::Metadata)>> {
     let walk = ignore::WalkBuilder::new(root)
         .hidden(false)
         .require_git(false)
         .follow_links(false)
         .filter_entry(|entry| entry.file_name() != ".git")
         .build();
-    walk.filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
-        .filter_map(|entry| Some((entry.path().to_path_buf(), entry.metadata().ok()?)))
-        .collect()
+    let mut files = Vec::new();
+    for entry in walk.filter_map(Result::ok) {
+        if stop() {
+            return None;
+        }
+        if entry.file_type().is_some_and(|kind| kind.is_file())
+            && let Ok(meta) = entry.metadata()
+        {
+            files.push((entry.into_path(), meta));
+        }
+    }
+    Some(files)
 }
 
 /// The content of `path` when it has at most `limit` bytes; the read stops after `limit + 1`.
@@ -63,10 +74,17 @@ fn read_bounded(path: &Path, limit: u64) -> std::io::Result<Option<Vec<u8>>> {
 
 /// The files under `root`, with content up to the size limits.
 pub fn take(root: &Path) -> Snapshot {
+    take_until(root, &|| false).expect("uninterrupted scan")
+}
+
+fn take_until(root: &Path, stop: &dyn Fn() -> bool) -> Option<Snapshot> {
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let mut budget = MAX_SNAPSHOT_BYTES;
     let mut snapshot = Snapshot { taken: Some(SystemTime::now()), ..Snapshot::default() };
-    for (path, meta) in files(&root) {
+    for (path, meta) in files(&root, stop)? {
+        if stop() {
+            return None;
+        }
         let len = meta.len();
         let metadata = |reason: String| Kept::Metadata { len, modified: meta.modified().ok(), reason };
         let total = || format!("the workspace snapshot keeps at most {} MiB", MAX_SNAPSHOT_BYTES >> 20);
@@ -87,7 +105,7 @@ pub fn take(root: &Path) -> Snapshot {
         };
         snapshot.files.insert(path, kept);
     }
-    snapshot
+    Some(snapshot)
 }
 
 impl Snapshot {
@@ -106,11 +124,18 @@ impl Snapshot {
 
     /// What changed under `root` since the snapshot.
     pub fn differences(&self, root: &Path) -> Vec<Difference> {
+        self.differences_until(root, &|| false).expect("uninterrupted scan")
+    }
+
+    fn differences_until(&self, root: &Path, stop: &dyn Fn() -> bool) -> Option<Vec<Difference>> {
         let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-        let now = files(&root);
+        let now = files(&root, stop)?;
         let present: BTreeSet<&PathBuf> = now.iter().map(|(path, _)| path).collect();
         let mut out = Vec::new();
         for (path, meta) in &now {
+            if stop() {
+                return None;
+            }
             let prior = match self.files.get(path) {
                 None => match self.unseen_prior(meta) {
                     Some(prior) => prior,
@@ -133,11 +158,17 @@ impl Snapshot {
             };
             out.push(Difference { path: path.clone(), prior, exists: true });
         }
-        for path in self.files.keys().filter(|path| !present.contains(path) && !path.exists()) {
+        for path in self.files.keys() {
+            if stop() {
+                return None;
+            }
+            if present.contains(path) || path.exists() {
+                continue;
+            }
             let prior = self.prior(path).expect("the snapshot has the path");
             out.push(Difference { path: path.clone(), prior, exists: false });
         }
-        out
+        Some(out)
     }
 
     /// A file the snapshot did not list is new when it was created after the snapshot. One that
@@ -208,6 +239,17 @@ mod tests {
         let secret = found.iter().find(|(name, _, _)| name == "secret.txt").expect("the change is listed");
         assert!(matches!(&secret.1, PriorContent::NotRestorable(reason) if reason == UNSEEN), "{secret:?}");
         assert!(found.iter().all(|(name, _, _)| name != "quiet.txt"), "an unchanged hidden file is skipped");
+    }
+
+    #[test]
+    fn interrupted_scans_do_not_publish_partial_results() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file.txt");
+        std::fs::write(&path, "old").unwrap();
+        assert!(take_until(dir.path(), &|| true).is_none());
+        let before = take(dir.path());
+        std::fs::remove_file(path).unwrap();
+        assert!(before.differences_until(dir.path(), &|| true).is_none());
     }
 
     #[test]

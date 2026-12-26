@@ -125,6 +125,14 @@ fn launch_obeys_current_workspace_trust() {
     let mut kiro = entry("kiro", "kiro-cli");
     kiro.args = vec!["acp".into()];
     assert_eq!(super::register::launch_in(&kiro, &settings).args, kiro.args);
+    let mut registry = kiro.clone();
+    registry.source = "registry".into();
+    registry.version = Some("3.8.0".into());
+    assert_eq!(super::register::launch_in(&registry, &settings).args, registry.args);
+    registry.version = Some("3.14.0".into());
+    registry.args.push("--agent-engine=v2".into());
+    assert_eq!(super::register::launch_in(&registry, &settings).args, registry.args);
+    registry.args.pop();
     kiro.args.extend(["--agent-engine=v3".into(), "--workspace-trust".into(), "trusted".into()]);
     let mut cursor = entry("cursor", "cursor-agent");
     cursor.args = vec!["acp".into()];
@@ -133,6 +141,10 @@ fn launch_obeys_current_workspace_trust() {
         assert_eq!(
             super::register::launch_in(&kiro, &settings).args,
             vec!["acp".to_string(), "--agent-engine=v3".to_string(), format!("--workspace-trust={flag}")]
+        );
+        assert_eq!(
+            super::register::launch_in(&registry, &settings).args,
+            super::register::launch_in(&kiro, &settings).args
         );
         assert_eq!(super::register::launch_in(&cursor, &settings).args.contains(&"--trust".to_string()), trusted);
     }
