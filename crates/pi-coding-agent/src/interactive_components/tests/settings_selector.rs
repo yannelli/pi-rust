@@ -1,5 +1,6 @@
 //! Settings selector; ports `settings-selector.test.ts`.
 
+mod experimental;
 mod retry;
 mod submenus;
 

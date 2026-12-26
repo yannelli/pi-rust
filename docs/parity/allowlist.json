@@ -659,6 +659,10 @@
       "reason": "pi-rust extension: /retry"
     },
     {
+      "item": "experimental",
+      "reason": "pi-rust extension: /experimental separates alpha, beta, and experimental features from /settings."
+    },
+    {
       "item": "extensions",
       "reason": "pi-rust extension: /extensions browser for installed extensions and the marketplace"
     },

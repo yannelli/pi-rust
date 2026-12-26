@@ -1,4 +1,4 @@
-//! [`SettingsSelector`]: the `/settings` dialog (upstream `settings-selector.ts`), with its
+//! [`SettingsSelector`]: the `/settings` and `/experimental` dialogs with their
 //! submenus (upstream `settings-submenu.ts`).
 
 mod config;
@@ -28,7 +28,7 @@ pub use submenu::{
     SteppedSubmenuOptions, SteppedSubmenuStep, submenu_layout,
 };
 
-use super::common::border;
+use super::common::{border, frame};
 use crate::theme::get_settings_list_theme;
 use items::{Submenus, build_items, dispatch_change};
 use submenus::{ModelThinkingData, model_setting_key, model_thinking_factory, overrides_summary};
@@ -36,6 +36,15 @@ use theme_submenu::{PreviewFn, ThemeSubmenu};
 
 type SharedCallbacks = Rc<RefCell<SettingsCallbacks>>;
 type ValueUpdates = Rc<RefCell<Vec<(String, String)>>>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SettingsMenu {
+    Standard,
+    Experimental,
+}
+
+// Add an item ID from items.rs to one stage to move it out of /settings. Remove it to graduate it.
+const STAGES: &[(&str, &[&str])] = &[("Alpha", &[]), ("Beta", &[]), ("Experimental", &[])];
 
 /// The settings dialog: a searchable [`SettingsList`] between two borders. Each change calls
 /// the matching [`SettingsCallbacks`] entry; Esc calls `on_cancel`.
@@ -48,11 +57,25 @@ pub struct SettingsSelector {
 impl SettingsSelector {
     /// Shows the image settings when the terminal supports inline images.
     pub fn new(config: SettingsConfig, callbacks: SettingsCallbacks) -> Self {
-        Self::with_image_support(config, callbacks, get_capabilities().images.is_some())
+        Self::for_menu(config, callbacks, SettingsMenu::Standard)
+    }
+
+    pub(crate) fn for_menu(config: SettingsConfig, callbacks: SettingsCallbacks, menu: SettingsMenu) -> Self {
+        Self::build(config, callbacks, get_capabilities().images.is_some(), menu, STAGES)
     }
 
     /// Like [`Self::new`], with image support given instead of detected.
     pub fn with_image_support(config: SettingsConfig, callbacks: SettingsCallbacks, supports_images: bool) -> Self {
+        Self::build(config, callbacks, supports_images, SettingsMenu::Standard, STAGES)
+    }
+
+    pub(super) fn build(
+        config: SettingsConfig,
+        callbacks: SettingsCallbacks,
+        supports_images: bool,
+        menu: SettingsMenu,
+        stages: &[(&str, &[&str])],
+    ) -> Self {
         let callbacks: SharedCallbacks = Rc::new(RefCell::new(callbacks));
         let overrides = Rc::new(RefCell::new(config.model_thinking_levels.clone()));
         let current_default_model_key = config
@@ -74,7 +97,15 @@ impl SettingsSelector {
             providers: providers::factory(&config, callbacks.clone()),
             notices: notices::factory(&config, callbacks.clone()),
         };
-        let items = build_items(&config, supports_images, submenus);
+        let mut items = build_items(&config, supports_images, submenus);
+        items.retain_mut(|item| {
+            let Some((stage, _)) = stages.iter().find(|(_, ids)| ids.contains(&item.id.as_str())) else {
+                return menu == SettingsMenu::Standard;
+            };
+            item.label = format!("{} ({stage})", item.label);
+            menu == SettingsMenu::Experimental
+        });
+        let empty = items.is_empty();
 
         let (on_change, on_cancel) = (callbacks.clone(), callbacks);
         let settings_list = Rc::new(RefCell::new(SettingsList::new(
@@ -83,12 +114,20 @@ impl SettingsSelector {
             get_settings_list_theme(),
             move |id: &str, value: &str| dispatch_change(&mut on_change.borrow_mut(), id, value),
             move || (on_cancel.borrow_mut().on_cancel)(),
-            SettingsListOptions { enable_search: true },
+            SettingsListOptions { enable_search: !empty },
         )));
-        let mut container = Container::new();
-        container.add_child(border());
-        container.add_child(settings_list.clone());
-        container.add_child(border());
+        let container = match menu {
+            SettingsMenu::Standard => {
+                let mut container = Container::new();
+                container.add_child(border());
+                container.add_child(settings_list.clone());
+                container.add_child(border());
+                container
+            }
+            SettingsMenu::Experimental => {
+                frame("Experimental settings", vec![settings_list.clone()], empty.then_some("Esc to close"))
+            }
+        };
         Self { container, settings_list, updates: Rc::default() }
     }
 
