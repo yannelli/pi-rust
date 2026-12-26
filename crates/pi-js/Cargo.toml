@@ -81,7 +81,7 @@ libc = "0.2.190"
 
 [target.'cfg(windows)'.dependencies]
 ipconfig = "0.3.4"
-winsafe = { version = "=0.0.24", features = ["kernel"] }
+winsafe = { version = "=0.0.24", features = ["advapi", "kernel"] }
 windows-sys = { version = "0.61.2", features = [
     "Wdk_System_SystemInformation",
     "Win32_Foundation",

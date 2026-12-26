@@ -92,6 +92,7 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, native: &Object<'js>) -> rquickjs::Re
         Ok::<_, rquickjs::Error>(state)
     })?;
     set_fn(&util, "isProxy", |value: Value<'js>| value.is_proxy())?;
+    set_fn(&util, "proxyTarget", |proxy: rquickjs::Proxy<'js>| proxy.target())?;
     native.set("util", util)?;
     native.set("timers", timers(ctx)?)?;
     native.set("process", process(ctx)?)?;
