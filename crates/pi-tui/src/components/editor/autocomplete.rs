@@ -80,6 +80,11 @@ impl EditorCore {
         self.state.cursor_line == 0 && trim_start(text_before_cursor).starts_with('/')
     }
 
+    /// A slash command name is being typed: "/mo", not "/model cla" or "/open /tm".
+    pub(super) fn is_in_slash_command_name_context(&self, text_before_cursor: &str) -> bool {
+        self.is_in_slash_command_context(text_before_cursor) && !trim_start(text_before_cursor).contains(' ')
+    }
+
     pub fn is_at_start_of_message(&self) -> bool {
         if self.state.cursor_line != 0 {
             return false;
@@ -97,8 +102,7 @@ impl EditorCore {
         if self.provider.is_none() {
             return;
         }
-        let before = self.text_before_cursor();
-        let in_command_name = self.is_in_slash_command_context(before) && !trim_start(before).contains(' ');
+        let in_command_name = self.is_in_slash_command_name_context(self.text_before_cursor());
         self.request_autocomplete(RequestOptions { force: !in_command_name, explicit_tab: true });
     }
 
