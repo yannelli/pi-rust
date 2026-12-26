@@ -2,6 +2,32 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.27] - 2026-12-26
+
+### Added
+
+- **extensions:** suggest verified native ports ([5cf8b6e](https://github.com/yannelli/pi-rust/commit/5cf8b6e0fcf2f34f8063d4341d9d023dc1e13219))
+- **coding-agent:** add experimental settings command ([236e5b8](https://github.com/yannelli/pi-rust/commit/236e5b80be421c4e23e40fc96bf1a34f7ec8243f))
+- **pi-js:** run asynchronous module hooks ([a994b37](https://github.com/yannelli/pi-rust/commit/a994b37e37481f8f1b3085bad0dc8d4ab295f7ed))
+
+### Changed
+
+- **extensions:** enable QuickJS startup cache ([64300ad](https://github.com/yannelli/pi-rust/commit/64300ade43072994c24e6adc4c6cbba168190e4e))
+- **pi-js:** cache transpiled extension files ([2ef5b3d](https://github.com/yannelli/pi-rust/commit/2ef5b3d734e12eb45047bd7259de33cb195d43c2))
+
+### Fixed
+
+- **coding-agent:** hide empty experimental suggestions ([277ac62](https://github.com/yannelli/pi-rust/commit/277ac6257885dc8444e00b71a7e1fa19ce4ac03f))
+- **tui:** end the autocomplete request on a stale answer ([378740b](https://github.com/yannelli/pi-rust/commit/378740badfb05eb251b62a55d04d891e190a19fb))
+- **extensions:** support ZenTUI rendering hooks ([896ad6f](https://github.com/yannelli/pi-rust/commit/896ad6ffbabd29545eb418d3b9b66e578fc93c76))
+- **extensions:** fix pi-arnative loading ([535fd92](https://github.com/yannelli/pi-rust/commit/535fd92d4b6a634b5365b3947286017690a11549))
+- **acp:** restore cleared steering drafts ([307e72d](https://github.com/yannelli/pi-rust/commit/307e72d253a33b16848448a01cc8de1aae5644ad))
+- **cli:** answer --version and --help beside an extension flag ([0ef3b4b](https://github.com/yannelli/pi-rust/commit/0ef3b4bb0ec6a363ea9c4988de4751eca04964fb))
+- **acp:** recover missing pi sessions ([7fdd04e](https://github.com/yannelli/pi-rust/commit/7fdd04ec37b08b68d6f1cfd85c506130ececec79))
+- **pi-js:** preserve loader runtime state ([9b49493](https://github.com/yannelli/pi-rust/commit/9b49493cd6f116a201d84dfeb0c31b5f75b38b83))
+- **pi-js:** preserve missing package targets ([3d44234](https://github.com/yannelli/pi-rust/commit/3d44234577887c26340a49a96657aaeb49889b23))
+- **pi-js:** resolve inline module dependencies ([fe7e130](https://github.com/yannelli/pi-rust/commit/fe7e1305b44c64ac15b067f123227391a7d2d797))
+
 ## [0.13.26] - 2026-12-26
 
 ### Fixed
