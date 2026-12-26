@@ -86,33 +86,12 @@ pub fn to_available_commands(commands: &[FileSlashCommand]) -> Vec<AvailableComm
     merge_commands(list.collect(), Vec::new())
 }
 
-/// Split arguments on spaces and tabs, honoring single and double quotes.
+/// Split arguments on spaces and tabs, honoring single and double quotes as prompt template
+/// arguments do (upstream #11861: apostrophes inside words and unclosed quotes stay text). Empty
+/// arguments are dropped.
 pub fn parse_command_args(input: &str) -> Vec<String> {
-    let mut args = Vec::new();
-    let mut current = String::new();
-    let mut quote: Option<char> = None;
-    for c in input.chars() {
-        if let Some(open) = quote {
-            if c == open {
-                quote = None;
-            } else {
-                current.push(c);
-            }
-            continue;
-        }
-        match c {
-            '"' | '\'' => quote = Some(c),
-            ' ' | '\t' => {
-                if !current.is_empty() {
-                    args.push(std::mem::take(&mut current));
-                }
-            }
-            _ => current.push(c),
-        }
-    }
-    if !current.is_empty() {
-        args.push(current);
-    }
+    let mut args = crate::resources::prompts::split_command_args(input, |c| c == ' ' || c == '\t');
+    args.retain(|arg| !arg.is_empty());
     args
 }
 
