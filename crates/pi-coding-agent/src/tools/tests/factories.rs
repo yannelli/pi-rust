@@ -99,7 +99,7 @@ async fn read_returns_text_and_images_as_structured_content() {
     };
     let expected = json!({ "type": "image", "data": data, "mimeType": mime_type, "note": text(&result) });
     assert_eq!(result.structured_content, Some(expected));
-    assert_eq!(text(&result), "Read image file [image/png]");
+    assert_eq!(text(&result), "Read image file image.txt [image/png]");
 }
 
 #[tokio::test]

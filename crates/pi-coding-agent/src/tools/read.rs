@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::operations::{LocalFileOperations, ReadOperations};
-use super::path_utils::resolve_read_path;
+use super::path_utils::{read_path_spelling, resolve_read_path};
 use super::truncate::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, TruncatedBy, format_size};
 use super::{as_count, check_aborted, parse_args};
 use crate::images::{ProcessImageOptions, process_image};
@@ -148,9 +148,11 @@ impl ReadTool {
         check_aborted(&cancel)?;
         let non_vision = model.map_or(self.non_vision_note, |model| !supports_images(model));
         let vision_note = if non_vision { format!("\n{NON_VISION_IMAGE_NOTE}") } else { String::new() };
+        // Name the file: after several reads the model cannot otherwise tell which image is which.
+        let shown = read_path_spelling(&args.path, &absolute, &self.cwd);
         let content = match processed {
             Ok(image) => {
-                let mut note = format!("Read image file [{}]", image.mime_type);
+                let mut note = format!("Read image file {shown} [{}]", image.mime_type);
                 if !image.hints.is_empty() {
                     note.push('\n');
                     note.push_str(&image.hints.join("\n"));
@@ -158,7 +160,9 @@ impl ReadTool {
                 note.push_str(&vision_note);
                 vec![ContentBlock::text(note), ContentBlock::Image { data: image.data, mime_type: image.mime_type }]
             }
-            Err(message) => vec![ContentBlock::text(format!("Read image file [{mime_type}]\n{message}{vision_note}"))],
+            Err(message) => {
+                vec![ContentBlock::text(format!("Read image file {shown} [{mime_type}]\n{message}{vision_note}"))]
+            }
         };
         Ok(AgentToolResult { content, ..Default::default() })
     }

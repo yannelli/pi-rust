@@ -78,6 +78,15 @@ pub fn resolve_to_cwd(input: &str, cwd: &Path) -> PathBuf {
 
 static AM_PM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i) (AM|PM)\.").expect("valid regex"));
 
+/// The macOS screenshot filename variants of `text`, in the order tried.
+fn read_path_variants(text: &str) -> [String; 4] {
+    let am_pm = AM_PM.replace_all(text, format!("{NARROW_NO_BREAK_SPACE}$1.").as_str()).into_owned();
+    let nfd: String = text.nfd().collect();
+    let curly = text.replace('\'', "\u{2019}");
+    let nfd_curly = nfd.replace('\'', "\u{2019}");
+    [am_pm, nfd, curly, nfd_curly]
+}
+
 /// Like [`resolve_to_cwd`], but tries macOS screenshot filename variants when the path is missing.
 pub fn resolve_read_path(input: &str, cwd: &Path) -> PathBuf {
     let resolved = resolve_to_cwd(input, cwd);
@@ -87,14 +96,24 @@ pub fn resolve_read_path(input: &str, cwd: &Path) -> PathBuf {
     let Some(text) = resolved.to_str() else {
         return resolved;
     };
-    let am_pm = AM_PM.replace_all(text, format!("{NARROW_NO_BREAK_SPACE}$1.").as_str()).into_owned();
-    let nfd: String = text.nfd().collect();
-    let curly = text.replace('\'', "\u{2019}");
-    let nfd_curly = nfd.replace('\'', "\u{2019}");
-    for candidate in [am_pm, nfd, curly, nfd_curly] {
+    for candidate in read_path_variants(text) {
         if candidate != text && Path::new(&candidate).exists() {
             return PathBuf::from(candidate);
         }
     }
     resolved
+}
+
+/// The spelling of `input` that names `found` (from [`resolve_read_path`]): `input` itself, or its variant.
+pub fn read_path_spelling(input: &str, found: &Path, cwd: &Path) -> String {
+    let resolved = resolve_to_cwd(input, cwd);
+    if resolved == found {
+        return input.to_owned();
+    }
+    let found_text = found.to_str();
+    let variants = resolved.to_str().map(read_path_variants).unwrap_or_default();
+    match variants.iter().position(|variant| Some(variant.as_str()) == found_text) {
+        Some(index) => read_path_variants(input)[index].clone(),
+        None => found.display().to_string(),
+    }
 }
