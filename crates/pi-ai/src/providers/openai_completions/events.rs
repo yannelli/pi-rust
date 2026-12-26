@@ -5,7 +5,9 @@
 use serde_json::Value;
 
 use super::convert::{GrammarInputs, REASONING_FIELDS};
-use super::reasoning_details::{append_reasoning_detail, is_reasoning_detail};
+use super::reasoning_details::{
+    ThinkingSignature, append_reasoning_detail, encode_thinking_signature, is_reasoning_detail,
+};
 use super::tool_calls::ToolCalls;
 use crate::providers::common::SseHandler;
 use crate::sse::SseEvent;
@@ -24,6 +26,10 @@ pub(super) struct CompletionsStream {
     tools: ToolCalls,
     finish: Option<Result<StopReason, String>>,
     reasoning_details: Option<Vec<Value>>,
+    reasoning_field: Option<&'static str>,
+    /// Copilot sends one opaque value per reasoning segment; like its VS Code client, the latest
+    /// one is replayed with the concatenated reasoning text.
+    reasoning_opaque: Option<String>,
 }
 
 impl CompletionsStream {
@@ -40,6 +46,8 @@ impl CompletionsStream {
             tools: ToolCalls::new(grammar),
             finish: None,
             reasoning_details: None,
+            reasoning_field: None,
+            reasoning_opaque: None,
         }
     }
 }
@@ -58,7 +66,7 @@ impl SseHandler for CompletionsStream {
             return Ok(true);
         }
         if let Some(error) = chunk.get("error").filter(|error| !error.is_null()) {
-            self.apply_reasoning_details(builder);
+            self.apply_replay_data(builder);
             return Err(chunk_error_message(error));
         }
         if builder.message().response_id.is_none()
@@ -95,7 +103,13 @@ impl SseHandler for CompletionsStream {
         });
         if let Some((field, text)) = reasoning {
             let signature = if self.opencode_go && field == "reasoning" { "reasoning_content" } else { field };
+            self.reasoning_field = Some(signature);
             self.thinking_delta(builder, signature, text);
+        }
+        if let Some(opaque) = delta.get("reasoning_opaque").and_then(Value::as_str).filter(|opaque| !opaque.is_empty())
+        {
+            self.ensure_thinking(builder, "");
+            self.reasoning_opaque = Some(opaque.to_string());
         }
         let details = delta.get("reasoning_details").and_then(Value::as_array);
         for detail in details.into_iter().flatten().filter(|detail| is_reasoning_detail(detail)) {
@@ -107,7 +121,7 @@ impl SseHandler for CompletionsStream {
         }
         for call in delta.get("tool_calls").and_then(Value::as_array).into_iter().flatten() {
             if let Err(error) = self.tools.delta(builder, &self.sender, call) {
-                self.apply_reasoning_details(builder);
+                self.apply_replay_data(builder);
                 return Err(error);
             }
         }
@@ -172,18 +186,23 @@ impl CompletionsStream {
         builder.append_delta(OpenBlock::Thinking(index), delta);
     }
 
-    /// Store the streamed `reasoning_details` as the thinking signature for replay.
-    fn apply_reasoning_details(&mut self, builder: &mut MessageBuilder) {
-        let (Some(index), Some(details)) = (self.thinking, &self.reasoning_details) else { return };
-        let signature = Value::Array(details.clone()).to_string();
+    /// Store the streamed `reasoning_details` or `reasoning_opaque` as the thinking signature for
+    /// replay. Without either, the block keeps the reasoning field name it was created with.
+    fn apply_replay_data(&mut self, builder: &mut MessageBuilder) {
+        let Some(index) = self.thinking else { return };
+        let signature = match (&self.reasoning_details, &self.reasoning_opaque) {
+            (Some(details), _) => ThinkingSignature::Details(details.clone()),
+            (None, Some(opaque)) => ThinkingSignature::Opaque { field: self.reasoning_field, opaque: opaque.clone() },
+            (None, None) => return,
+        };
         if let ContentBlock::Thinking { thinking_signature, .. } = &mut builder.message_mut().content[index] {
-            *thinking_signature = Some(signature);
+            *thinking_signature = Some(encode_thinking_signature(&signature));
         }
     }
 
     /// Finalize every block in content order and emit its end event.
     fn finish_blocks(&mut self, builder: &mut MessageBuilder) -> Result<(), String> {
-        self.apply_reasoning_details(builder);
+        self.apply_replay_data(builder);
         for index in 0..builder.message().content.len() {
             let message = builder.message();
             let event = match &message.content[index] {
