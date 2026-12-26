@@ -7,9 +7,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
 
-use alt_select_common::{Harness, await_copy, fixed_copy, osc52, recording_copy, wait_for_render};
+use alt_select_common::{FnComponent, Harness, await_copy, fixed_copy, osc52, recording_copy, wait_for_render};
 use pi_tui::terminal_image::hyperlink;
-use pi_tui::{CopyOutcome, TuiAltScreenOptions, component, render_fake_cursor, ui_loop};
+use pi_tui::{CURSOR_MARKER, CopyOutcome, TuiAltScreenOptions, component, render_fake_cursor, ui_loop};
 use support::Text;
 
 const SELECTABLE: &str = "alpha\nbeta\ngamma\ndelta";
@@ -115,6 +115,27 @@ fn uses_an_injected_copyselection_handler_instead_of_osc_52_and_reports_success(
     assert_eq!(*copied.borrow(), ["alpha\nbeta"]);
     assert!(!h.any_write_contains("\x1b]52;c;"), "must not emit OSC 52 when a copySelection handler is provided");
     assert!(h.viewport().iter().any(|line| line.contains("Copied!")));
+    h.stop();
+}
+
+#[test]
+fn does_not_leak_cursor_markers_while_selecting_after_the_caret() {
+    let options = TuiAltScreenOptions { copy_on_select: Some(false), ..Default::default() };
+    let h = Harness::with_alt(20, 4, options);
+    // Regression for #9257 and #9332: selection slicing must not duplicate cursor markers.
+    h.tui.add_child(component(FnComponent::lines(|_| vec![format!("ab{CURSOR_MARKER}cdefghij")])));
+    h.tui.start();
+    wait_for_render();
+    let event_count = h.event_count();
+
+    h.send("\x1b[<0;5;1M");
+    h.send("\x1b[<32;7;1M");
+    wait_for_render();
+
+    let output = h.writes_since(event_count);
+    assert!(output.contains("\x1b[7m"), "dragged text should be highlighted");
+    assert!(!output.contains(CURSOR_MARKER), "internal cursor markers must not reach the terminal");
+    h.send("\x1b[<0;7;1m");
     h.stop();
 }
 

@@ -1,6 +1,7 @@
 //! Ported from upstream test/tab-width.test.ts. The overlay case needs the TUI renderer and is not here.
 
-use pi_tui::utils::{extract_segments, normalize_terminal_output, slice_with_width, visible_width};
+use pi_tui::CURSOR_MARKER;
+use pi_tui::utils::{SlicedText, extract_segments, normalize_terminal_output, slice_with_width, visible_width};
 
 const TEXT: &str = "out 192M\t.pi/skill-tests/results-ha";
 
@@ -10,6 +11,27 @@ fn keeps_slice_helper_widths_consistent_with_visible_width() {
     assert_eq!(slice.text, "out 192M");
     assert_eq!(slice.width, 8);
     assert_eq!(visible_width(&slice.text), slice.width);
+}
+
+fn sliced(text: &str, width: usize) -> SlicedText {
+    SlicedText { text: text.to_string(), width }
+}
+
+#[test]
+fn does_not_carry_cursor_markers_into_later_slices() {
+    // Regression for #9332: APC markers are positional metadata, not persistent style.
+    let line = format!("ab{CURSOR_MARKER}cdefghij");
+
+    assert_eq!(slice_with_width(&line, 4, 2, true), sliced("ef", 2));
+    assert_eq!(slice_with_width(&line, 6, 4, true), sliced("ghij", 4));
+}
+
+#[test]
+fn continues_to_carry_persistent_styling_into_later_slices() {
+    // Regression for #9332: excluding APC must not disable persistent SGR styling.
+    let line = "\x1b[31mabcdefghij\x1b[0m";
+
+    assert_eq!(slice_with_width(line, 4, 2, true), sliced("\x1b[31mef", 2));
 }
 
 #[test]
