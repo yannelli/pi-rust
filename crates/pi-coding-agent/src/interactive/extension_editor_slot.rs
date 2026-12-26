@@ -34,12 +34,16 @@ impl InteractiveMode {
         }
     }
 
-    /// Whether the editor shown now has its completion list open, which an editor that replaces it opens again.
+    /// Whether the editor shown now has its completion list open or loading, which an editor that replaces it opens again.
     fn current_editor_completes(&self) -> bool {
         let custom = self.state.borrow().extensions.editor.clone();
         match custom {
-            Some(editor) => call_js(&editor, "isShowingAutocomplete", Vec::new()) == Some(Value::Bool(true)),
-            None => self.editor.editor().is_showing_autocomplete(),
+            Some(editor) => {
+                let pending = editor.try_borrow().ok().and_then(|js| js.js().blocking_get("autocompletePending").ok());
+                pending.is_some_and(|pending| !pending.into_json().is_null())
+                    || call_js(&editor, "isShowingAutocomplete", Vec::new()) == Some(Value::Bool(true))
+            }
+            None => self.editor.editor().is_autocompleting(),
         }
     }
 

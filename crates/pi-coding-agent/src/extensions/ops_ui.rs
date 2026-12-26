@@ -4,13 +4,16 @@
 use std::time::Duration;
 
 use pi_js::{HostValue, JsError};
+use pi_tui::autocomplete::AbortController;
 use serde_json::{Value, json};
 
 use super::component::{ComponentFactory, ComponentKind, CustomRequest};
 use super::ops::{Args, error};
 use super::runner::ExtensionRunner;
 use crate::agent_session::lock;
-use crate::extension_ui::{ChatStyle, DialogOptions, NotifyType, WidgetPlacement, WorkingIndicatorOptions};
+use crate::extension_ui::{
+    AutocompleteRequest, ChatStyle, DialogOptions, NotifyType, WidgetPlacement, WorkingIndicatorOptions,
+};
 
 fn placement(value: &Value) -> Option<WidgetPlacement> {
     match value.as_str() {
@@ -322,9 +325,27 @@ pub(crate) async fn autocomplete_base(runner: &ExtensionRunner, args: &Args) -> 
     let lines: Vec<String> = serde_json::from_value(args.json(1)).map_err(error)?;
     let line = args.u64(2) as usize;
     let col = utf16_to_byte(lines.get(line).map_or("", String::as_str), args.u64(3) as usize);
-    let request =
-        crate::extension_ui::AutocompleteRequest { lines, cursor_line: line, cursor_col: col, force: args.bool(4) };
-    let Some(suggestions) = runner.target_ui(args.u64(0)).autocomplete_base(request).await else {
+    let signal = args.json(5).as_u64();
+    let (token, controller) = (runner.token(signal), AbortController::new());
+    let request = AutocompleteRequest {
+        lines,
+        cursor_line: line,
+        cursor_col: col,
+        force: args.bool(4),
+        signal: controller.signal(),
+    };
+    let ui = runner.target_ui(args.u64(0));
+    let suggestions = tokio::select! {
+        suggestions = ui.autocomplete_base(request) => suggestions,
+        () = token.cancelled() => {
+            controller.abort();
+            None
+        }
+    };
+    if let Some(id) = signal {
+        lock(&runner.signals).remove(&id);
+    }
+    let Some(suggestions) = suggestions else {
         return Ok(Value::Null);
     };
     let items: Vec<Value> = suggestions

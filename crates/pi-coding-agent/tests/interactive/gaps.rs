@@ -123,6 +123,64 @@ export default function (pi) {
     .await;
 }
 
+/// Providers that answer late, fail, or never answer, in the built-in editor and in an extension editor.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_or_broken_provider_does_not_stop_the_model_list() {
+    for custom in [false, true] {
+        local(async move {
+            let editor = r#"import { CustomEditor } from "@earendil-works/pi-coding-agent";
+export default function (pi) {
+    pi.on("session_start", (_event, ctx) => ctx.ui.setEditorComponent((...args) => new CustomEditor(...args)));
+}"#;
+            let provider = r#"let mode = "slow";
+export default function (pi) {
+    pi.on("session_start", (_event, ctx) => {
+        ctx.ui.addAutocompleteProvider((current) => ({
+            async getSuggestions(lines, line, col, options) {
+                options.signal.addEventListener("abort", () => ctx.ui.setStatus("abort", "SIGNAL-ABORTED"));
+                if (options.signal.aborted) return null;
+                const [was, text] = [mode, lines[line].slice(0, col)];
+                if (text === "/" && was === "fails") throw new Error("PROVIDER-FAILED");
+                if (text === "/" && was === "hangs") return new Promise(() => {});
+                await new Promise((resolve) => setTimeout(resolve, 80));
+                return current.getSuggestions(lines, line, col, options);
+            },
+            applyCompletion: (...args) => current.applyCompletion(...args),
+        }));
+        ctx.ui.setStatus("ready", "READY-slow");
+    });
+    pi.registerShortcut("f7", { handler: (ctx) => {
+        mode = mode === "slow" ? "fails" : "hangs";
+        ctx.ui.setStatus("ready", `READY-${mode}`);
+    } });
+}"#;
+            let mut files = vec![(".pi/extensions/slow.ts", provider)];
+            if custom {
+                files.push((".pi/extensions/editor.ts", editor));
+            }
+            let ui = start(Options { files, ..Options::default() }).await;
+            for mode in ["READY-slow", "READY-fails", "READY-hangs"] {
+                ui.wait_for(mode).await;
+                ui.send("/").await;
+                ui.settle(20).await;
+                for key in ["m", "o", "d", "e", "l", " "] {
+                    ui.send(key).await;
+                }
+                ui.wait_until(&format!("{mode}: models listed, extension editor: {custom}"), |ui| {
+                    ui.screen().contains("\u{2192} tiny")
+                })
+                .await;
+                ui.send("\x1b").await;
+                ui.wait_until("the list closes", |ui| !ui.screen().contains("\u{2192} tiny")).await;
+                ui.send("\x15").await;
+                ui.send("\x1b[18~").await;
+            }
+            assert!(ui.screen().contains("SIGNAL-ABORTED"), "{}", ui.screen());
+        })
+        .await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn custom_editor_uses_extension_autocomplete_providers() {
     local(async {
