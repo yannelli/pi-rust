@@ -138,6 +138,10 @@ all = { level = "warn", priority = -1 }
 name = "integration"
 path = "tests/main.rs"
 
+# process.cpuUsage() must not count unrelated tests running in parallel.
+[[test]]
+name = "v8_yield_compile"
+
 # Forked children run this test binary, so it needs its own main.
 [[test]]
 name = "node_fork"
