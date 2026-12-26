@@ -87,6 +87,52 @@ return {
 }
 
 #[tokio::test]
+async fn streams_keep_async_context_across_iterations() {
+    let (_dir, root) = tempdir();
+    let (runtime, _capture) = runtime(&root);
+    let body = r#"
+const { AsyncLocalStorage } = require("async_hooks");
+const { Readable, Writable } = require("stream");
+const { pipeline } = require("stream/promises");
+const { text } = require("stream/consumers");
+const stage = name => require("fs").writeFileSync("stage", name);
+const als = new AsyncLocalStorage();
+const seen = [];
+const note = label => seen.push(label + ":" + als.getStore());
+const each = tag => als.run(tag, () => Readable.from([1, 2]).forEach(n => note(tag + n)));
+stage("forEach");
+await Promise.all([each("A"), each("B")]);
+
+function source(label) {
+  let i = 0;
+  return {
+    [Symbol.asyncIterator]() { return this; },
+    async next() {
+      note(label + i);
+      return { done: i++ === 1, value: "x" };
+    },
+  };
+}
+stage("pipeline");
+await als.run("C", () => pipeline(source("pipe"), new Writable({
+  write(chunk, encoding, cb) { note("write"); cb(); },
+  final(cb) { note("end"); cb(); },
+})));
+stage("consumers");
+await als.run("D", () => text(source("text")));
+return { seen: seen.sort(), outside: als.getStore() === undefined };
+"#;
+    let actual = run_cjs_within(&runtime, &root, body, 20).await;
+    assert_eq!(
+        actual,
+        json!({
+            "seen": ["A1:A", "A2:A", "B1:B", "B2:B", "end:C", "pipe0:C", "pipe1:C", "text0:D", "text1:D", "write:C"],
+            "outside": true
+        })
+    );
+}
+
+#[tokio::test]
 async fn emitter_resources_channels_and_domains_use_async_context() {
     let actual = run(r#"
 const { AsyncLocalStorage } = require("async_hooks");

@@ -93,7 +93,8 @@ pub const DIFFERENCES: &[&str] = &[
      file ran, not before; a re-exported file that does not parse adds no names, where Node's lexer reads \
      through the syntax error",
     "async_hooks: createHook sees AsyncResource objects only, not timers, promises, or I/O; async context \
-     follows awaits through a source rewrite, and an await with a store set takes one extra microtask",
+     follows explicit awaits through a source rewrite, and an await with a store set takes one extra \
+     microtask; for-await loops in extension code do not restore the store",
     "v8: heap statistics come from QuickJS memory use, heap snapshots have no nodes, setFlagsFromString \
      and promiseHooks do nothing, and strings with only Latin-1 characters always count as one-byte",
     "dns: lookup filters getaddrinfo results by family and hints after the call, and every failure other \

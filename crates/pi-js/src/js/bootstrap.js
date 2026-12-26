@@ -40,6 +40,11 @@
     const frame = asyncContext.get();
     return frame === undefined ? fn : bindFrame(fn, frame);
   };
+  // The source rewrite handles explicit awaits, not the implicit await of iterator.next().
+  internal.captureForAwait = function captureForAwait() {
+    const frame = contextUsed ? asyncContext.get() : undefined;
+    return frame === undefined ? undefined : () => asyncContext.set(frame);
+  };
   Object.defineProperty(Promise.prototype, "then", {
     value: function then(onFulfilled, onRejected) {
       const frame = contextUsed ? asyncContext.get() : undefined;
