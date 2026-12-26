@@ -46,6 +46,10 @@ pub(crate) enum SettingsMenu {
 // Add an item ID from items.rs to one stage to move it out of /settings. Remove it to graduate it.
 const STAGES: &[(&str, &[&str])] = &[("Alpha", &[]), ("Beta", &[]), ("Experimental", &[])];
 
+pub(crate) fn has_experimental_settings() -> bool {
+    STAGES.iter().any(|(_, ids)| !ids.is_empty())
+}
+
 /// The settings dialog: a searchable [`SettingsList`] between two borders. Each change calls
 /// the matching [`SettingsCallbacks`] entry; Esc calls `on_cancel`.
 pub struct SettingsSelector {

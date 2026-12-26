@@ -9,6 +9,7 @@ use pi_tui::{AutocompleteItem, CombinedAutocompleteProvider, SlashCommand};
 
 use super::mode::InteractiveMode;
 use crate::interactive_components::model_selector::model_search_text;
+use crate::interactive_components::settings_selector::has_experimental_settings;
 use crate::resources::source_info::{SourceInfo, SourceScope};
 
 /// Built-in commands: name, description, and argument hint. `{app}` stands for the CLI name.
@@ -142,6 +143,7 @@ impl InteractiveMode {
             "mcp" => self.session().builtin_extension_enabled("mcp"),
             "llama" => self.session().builtin_extension_enabled(crate::llama::LLAMA_PROVIDER_ID),
             "clear" => !self.has_extension_command("clear"),
+            "experimental" => has_experimental_settings(),
             _ => true,
         };
         for (name, description, hint) in BUILTIN_SLASH_COMMANDS.iter().filter(|(name, _, _)| enabled(name)) {

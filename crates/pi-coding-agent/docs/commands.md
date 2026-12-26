@@ -153,7 +153,7 @@ The new answer starts a new branch. To go back to the old answer, use `/tree`.
 
 ## /experimental
 
-`/experimental` lists features marked **Alpha**, **Beta**, or **Experimental** in this build. If none are available, the menu says **No settings available**. Press Esc to return to the editor.
+`/experimental` lists features marked **Alpha**, **Beta**, or **Experimental** in this build. It appears in command suggestions only when the menu has settings. You can always type `/experimental` directly. Press Esc to return to the editor.
 
 When settings are available, type to search and press Enter to change a value. Each setting appears in either `/experimental` or `/settings`. Moving it between menus keeps your saved value.
 

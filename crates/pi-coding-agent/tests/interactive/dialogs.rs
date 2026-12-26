@@ -87,16 +87,15 @@ async fn settings_open_and_escape_restores_the_editor() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn experimental_opens_from_autocomplete_and_restores_the_editor() {
+async fn experimental_opens_directly_and_is_only_suggested_when_populated() {
     local(async {
         let ui = start(Options::default()).await;
-        ui.send("/exper").await;
-        ui.wait_for("Manage alpha, beta, and experimental features").await;
-        ui.send("\t").await;
-        ui.wait_for("/experimental").await;
-        ui.send("\r").await;
+        ui.send("/ex").await;
+        ui.wait_for("Browse installed extensions").await;
+        let suggested = ui.screen().contains("Manage alpha, beta, and experimental features");
+        ui.submit("perimental").await;
         ui.wait_for("Experimental settings").await;
-        assert!(!ui.screen().contains("Auto-compact"));
+        assert_eq!(suggested, !ui.screen().contains("No settings available"));
         ui.send("\x1b").await;
         ui.wait_until("experimental closed", |ui| !ui.screen().contains("Experimental settings")).await;
         ui.submit("/settings").await;
