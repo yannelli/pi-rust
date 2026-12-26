@@ -35,6 +35,10 @@ pub fn expand_path(input: &str) -> PathBuf {
         }
     }
     if let Some(rest) = normalized.strip_prefix("file://") {
+        // As upstream's `fileURLToPath`: `file:///C:/x` is `C:\x` on Windows, not `/C:/x`.
+        if let Some(path) = url::Url::parse(&normalized).ok().and_then(|url| url.to_file_path().ok()) {
+            return path;
+        }
         return PathBuf::from(percent_decode(rest));
     }
     PathBuf::from(normalized)
