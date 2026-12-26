@@ -1,14 +1,29 @@
 # Open parity gaps
 
-Last reviewed 2026-10-27 against upstream `main` at `531340f10` (2026-10-27). The daily [parity report](README.md#daily-gap-check) finds new gaps. This file keeps the gaps that need a decision or a plan. Remove an entry in the PR that closes the gap.
+Last reviewed 2026-12-26 against upstream `main` at `9f3396b95` (2026-12-26). The daily [parity report](README.md#daily-gap-check) finds new gaps. This file keeps the gaps that need a decision or a plan. Remove an entry in the PR that closes the gap.
 
 ## Upstream commits not yet ported
 
-The ledger was reviewed through `35dfa7573` (2026-10-30) against pi-rust `2f1da357` on 2026-11-02. Of 163 upstream package commits after `531340f10`, 13 are ported, 89 have an explicit allowlist reason, and 61 remain open. The synced commit stays at `531340f10`.
+The ledger was reviewed through `9f3396b95` (2026-12-26) against pi-rust `8b5d8e0e` on 2026-12-26. Of 1896 upstream commits after `531340f10`, 691 are docs, test, or chore only. Of the other 1205, 97 are ported, 124 have an explicit allowlist reason, and 984 remain open. The synced commit stays at `531340f10`. The first open commit is the pi-env fix `479d6e5e2`.
 
-The open set includes 58 runtime or behavior-test commits, plus CLI help text (`2a46c4208`) and two documentation commits tied to unported behavior (`bec1e0f5a`, `3ac64a074`). It includes the three draft-tracker regression cases in `a92283056`; existing Rust tests do not cover them all. The first open commit is the Bedrock fix `842c73170`.
+Counted per package, the open commits are 595 chord, 221 coding-agent, 95 ai, 72 durable, 48 tui, 44 env, 9 mcp, 4 agent, 2 evals, and 2 telemetry. A commit that touches several packages counts once for each package. 583 open commits touch only chord; see [Chord v2](#chord-v2).
 
-The allowlist separates upstream-only design notes, docs and examples from catalog state already present in Rust. Closing a design note does not close its related runtime commit. The conditional upstream Node oracle remains unrun. PR #191 added the OpenCode endpoint test expectations; `177e2ad7e` is allowlisted as catalog state. Neither is a full parity claim.
+The open set includes `a92283056`. pi-rust `6c081921` ports its draft-tracker regression cases, but the older tracker differences remain.
+
+The allowlist covers commits that pi-rust ported under a message that names the upstream issue instead of the SHA. It also covers revert pairs, npm, vitest, example, and TypeScript-only changes, and the Pi Roam, Radius relay, p2, and pi-images host commits, because pi-rust has none of those hosts. Catalog-only fixes are not allowlisted. They land with the next catalog regeneration (see [Model catalog](#model-catalog)). `177e2ad7e` is allowlisted as catalog state, and PR #191 added the OpenCode endpoint test expectations. Neither is a full parity claim. The conditional upstream Node oracle remains unrun.
+
+## Model catalog
+
+The Parity run of 2026-12-26 lists 34 providers whose models differ from upstream (upstream 1980 models, pi-rust 1787). A full regeneration with `cargo xtask models` adds 537 models, removes 348, and changes 663. It waits on these unported pi-ai commits:
+
+- `b82477b7b`: openai-completions defaults to the `system` role. The new data drops the 573 `supportsDeveloperRole: false` flags that the current default needs.
+- `9a8156376` and `c80b089fb`: the OpenRouter chat image and `openrouter-images` APIs of the new image models.
+- `c2f3a5cea`, `9553d5834`, and `604359311`: the `pi-decision` classifier API.
+- `39bfcfca1`: the `pi-image` API.
+- `3e4f87265`: the `qwen-token-plan-individual-cn` provider.
+- `e456b5e5d`: the `google-interactions` API and the `google-ai-ultra` provider. Upstream's Google OAuth client is approved for pi only, so pi-rust needs its own client registration.
+
+The regeneration PR also updates the defaults in `model_resolver.rs` and the counts in `crates/pi-ai/tests/catalog.rs`. The new `discount` field blocks nothing.
 
 ## Deferred work
 
@@ -24,9 +39,24 @@ The allowlist separates upstream-only design notes, docs and examples from catal
 - **Temporary output files.** From upstream `8209929fb`, errors when an output file closes are not detected, because Rust does not report them. Upstream `9e9609216` (bash output that ends with an over-long line and a blank line) is not ported.
 - **`HarnessOptions.models` as a function** (upstream `7ec1f648e`). This item is not planned. Settings are already a function here, and a `Models` implementation can change its catalog at runtime. The commit is older than the synced commit, so the report does not list it.
 
+## Chord v2
+
+Upstream deleted the chord2 host runtime ("Chord v1") on 2026-11-03 (`ed4f48840`, `e9c0ff4d8`) and replaced it with Chord v2 (`93029a0f1`). The last release of the old runtime is chord@1.5.0 (`f9a263655`). pi-chord `host2` stays at that release. It is ported through `9a3ca68bd`, without the routed-host admission fix `c09c98d7d` and the pi-schema part of `be039fb31`. No pi-rust crate uses host2.
+
+Almost all of the 595 open chord commits are Chord v2 work: the store, follows and lists, links and the codec, plugins, surfaces, and their review rounds. None of them changes pi-rust behavior. A Chord v2 port is a separate project, and so is Durable's StoreStorage on the v2 store (`14b4c56e5`).
+
+These smaller upstream fixes apply to pi-rust code now. Each is open in a PR:
+
+- `c09c98d7d`: admit the routed host's connection right after `route.resolve` (`host2/connection/route.rs`, #508).
+- `7aed50ae8` (the lock part): a regular file at the lock path (`ENOTSOCK`) is a stale lock (`host2/process_lock.rs`, #510).
+- `64dec65b9` (the rest): keep the process lock in a fixed per-user directory, not under `$TMPDIR`, and add `processLockState`.
+- `8bbc119b9` with `ca4badd82`: the array diff fast path for shifted arrays (`delta/diff_array.rs`). Port them together, because `ca4badd82` fixes a regression of `8bbc119b9` (#509).
+- `ff33ef42c` (with `378d45a05` and `d84a9b8f1`): telemetry-sqlite schema v2 with integer microsecond times. pi-durable still writes v1, so it cannot read files that upstream writes. #511 ports the store part; the pi-telemetry clock, `renderTrace` escaping, `ingest()`, and the read-only store stay open.
+- `28e57fcbe`: bind limits as `LIMIT +?`, so SQLite does not prepare the statement again on each bind (#512).
+
 ## chord2 differences
 
-These are the intentional differences between pi-chord's `host2` and upstream chord:
+These are the intentional differences between pi-chord's `host2` and upstream chord@1.5.0:
 
 - Hosts get facets from a `FacetLoader`, because upstream's Node module loader (`loader.ts`) cannot be ported. Thus `7d75a0e3e` does not apply. In that commit, the loader registers every facet root before it imports one. The children of a cluster reload load the named modules through their own `FacetLoader`.
 - Factories are synchronous, and `Subscribable::subscribe` cannot fail. A listener's `select` or its resource fails instead.
@@ -85,11 +115,17 @@ These packages of the [npm package audits](extension-packages.md) load native np
 
 ## Extension module exports
 
-Section 8 of the parity report compares the runtime exports of each module in upstream `virtual-modules.ts` with the bundled module. Run `cargo xtask parity --upstream <checkout>` to get the current list. On 2026-10-31 the report found no missing exports.
+Section 8 of the parity report compares the runtime exports of each module in upstream `virtual-modules.ts` with the bundled module. Run `cargo xtask parity --upstream <checkout>` to get the current list. On 2026-12-26 the report found 3 missing exports. `generateChatImagesOpenRouter` of `@earendil-works/pi-ai/compat` waits on `9a8156376` and `c80b089fb`. `googleInteractionsApi` of `@earendil-works/pi-ai/compat` and `googleAiUltraProvider` of `@earendil-works/pi-ai/providers/all` wait on `e456b5e5d`.
+
+pi-rust also has 11 exports that upstream does not have. Most come from vendored files that are older than upstream. They stay until those files are refreshed, because an extension can still import them:
+
+- `@earendil-works/pi-ai/compat`: `supportsXhigh` (removed upstream in `80f06d363`), `clearApiProviders` (removed in `129eb460c`), and `AssistantMessageFrameEncoder` and `reduceAssistantMessageFrames` (removed in `b39979799`). `apiProviders` is the registry map of `host/ai.js`, which upstream never exported.
+- `@earendil-works/pi-coding-agent`: `keyDisplayText` and `formatKeyText`, which upstream renamed in `91bacac73`.
+- `sanitizeSurrogates` of `@earendil-works/pi-ai/compat`, and `APP_NAME`, `GREP_MAX_LINE_LENGTH`, and `theme` of `@earendil-works/pi-coding-agent`. Upstream has these names in internal modules but does not export them from the package.
 
 These exports are present, but they throw `ERR_PI_UNSUPPORTED`:
 
-- `@earendil-works/pi-ai/compat`: `setBedrockProviderModule`. Amazon Bedrock streams in Rust, so there is no Node Bedrock module to inject.
+- `@earendil-works/pi-ai/compat`: `setBedrockProviderModule` and `setBedrockProviderLoader`. Amazon Bedrock streams in Rust, so there is no Node Bedrock module to inject.
 - `@earendil-works/pi-coding-agent`, run modes and CLI: `InteractiveMode`, `RpcClient`, `main`, `runPrintMode`, `runRpcMode`, `resolveModelScopeWithDiagnostics`.
 - `@earendil-works/pi-coding-agent`, sessions and extensions: `AgentSession` and `AgentSessionRuntime` as constructors, `createAgentSessionFromServices`, `createAgentSessionRuntime`, `createAgentSessionServices`, `ExtensionRunner`, `discoverAndLoadExtensions`.
 - `AgentSession.prototype` has the 50 public methods of upstream v1.6.0 `AgentSession`, so extensions that read or wrap one, such as pi-subagents with `compact`, load. Each call throws `ERR_PI_UNSUPPORTED`. Sessions of pi-rust do not inherit from this class, so a method that an extension replaces there does not run.
