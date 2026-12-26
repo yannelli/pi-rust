@@ -3,6 +3,7 @@
 //! byte offsets; [`Editor`] is a cheap-clone handle to one editor.
 
 mod autocomplete;
+mod draft;
 mod editing;
 mod input;
 mod movement;
@@ -17,6 +18,7 @@ mod wrap;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+pub use draft::EditorDraft;
 pub use render::{BorderContext, BorderRenderer, EditorLayout, PromptBox, round_border, scroll_border};
 pub use segment::TextSegment;
 pub use wrap::{TextChunk, word_wrap_line, word_wrap_line_with_segments};

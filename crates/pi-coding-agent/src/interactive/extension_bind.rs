@@ -176,9 +176,12 @@ impl InteractiveMode {
 
     /// Commands and shortcuts of freshly bound extensions.
     pub(super) fn after_extensions_bound(&self) {
+        if self.state.borrow().shutting_down {
+            return;
+        }
         self.setup_autocomplete_provider();
         self.setup_extension_shortcuts();
-        self.state.borrow_mut().ready = true;
+        self.finish_startup_input();
         self.request_render();
         self.open_current_acp_session();
     }

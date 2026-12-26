@@ -15,7 +15,7 @@ use crate::interactive_components::{ExternalEditorResult, edit_in_external_edito
 use crate::settings::schema::DoubleEscapeAction;
 use crate::theme::{ThemeColor, theme};
 
-const DOUBLE_PRESS: Duration = Duration::from_millis(500);
+pub(super) const DOUBLE_PRESS: Duration = Duration::from_millis(500);
 
 /// The queued messages, then `current`, separated by blank lines.
 fn join_with_queued(queued: &[String], current: &str) -> String {
@@ -32,19 +32,64 @@ impl InteractiveMode {
             move || action()
         });
         self.editor.set_on_ctrl_d(Some(self.action(|mode| mode.handle_ctrl_d())));
+        self.editor.editor().set_disable_submit(true);
+        // Intercept submit before a replacement editor can trim the draft or clear its undo stack.
         let weak = self.weak.clone();
-        self.editor.on_submit(move |text| {
-            if let Some(mode) = weak.upgrade() {
-                mode.editor.set_text(text);
-                mode.show_status("Startup is still in progress");
+        let listener = self.tui().add_input_listener(move |data| {
+            use pi_tui::TuiInputListenerResult::{Consume, Pass};
+            let Some(mode) = weak.upgrade() else { return Pass };
+            let keys = pi_tui::get_keybindings();
+            if super::components::custom_editor::SUBMIT_KEYS.iter().any(|id| keys.matches(data, id))
+                && mode
+                    .tui()
+                    .get_focused_component()
+                    .is_some_and(|focus| pi_tui::same_component(&focus, &mode.selector.editor()))
+            {
+                mode.show_startup_pending();
+                return Consume;
             }
+            Pass
         });
+        self.state.borrow_mut().startup_listener = Some(listener);
+    }
+
+    pub(super) fn show_startup_pending(&self) {
+        if self.state.borrow().active_status.is_none() {
+            let mut status = self.ui.status.borrow_mut();
+            status.clear();
+            status.add_child(component(pi_tui::Text::new("Startup is still in progress", 1, 0)));
+        }
+        self.request_render();
+    }
+
+    pub(super) fn finish_startup_input(&self) {
+        let mut state = self.state.borrow_mut();
+        state.ready = true;
+        let output = state.startup_output.take();
+        if let Some(listener) = state.startup_listener.take() {
+            self.tui().remove_input_listener(listener);
+            if state.active_status.is_none() {
+                self.ui.status.borrow_mut().clear();
+            }
+            self.editor.editor().set_disable_submit(false);
+        }
+        drop(state);
+        if let Some(output) = output.and_then(|output| output.finish()) {
+            self.add_to_chat(component(pi_tui::Text::new(&output, 0, 0)));
+        }
     }
 
     pub(super) fn setup_key_handlers(&self) {
         self.editor.set_on_escape(Some(self.action(|mode| mode.handle_escape())));
         let bind = |id: &str, f: fn(&Rc<InteractiveMode>)| {
-            let action = self.action(f);
+            let clear = id == "app.clear";
+            let action = self.action(move |mode| {
+                if clear || mode.is_ready() {
+                    f(mode);
+                } else {
+                    mode.show_startup_pending();
+                }
+            });
             self.editor.on_action(id, move || action());
         };
         bind("app.clear", |mode| mode.handle_ctrl_c());
@@ -69,6 +114,7 @@ impl InteractiveMode {
         bind("app.message.interrupt", |mode| mode.handle_interrupt());
         self.editor.set_on_ctrl_d(Some(self.action(|mode| mode.handle_ctrl_d())));
         let weak = self.weak.clone();
+        self.state.borrow_mut().is_bash_mode = self.editor.get_text().trim_start().starts_with('!');
         self.editor.on_change(move |text| {
             let Some(mode) = weak.upgrade() else { return };
             let bash_mode = text.trim_start().starts_with('!');
@@ -92,8 +138,8 @@ impl InteractiveMode {
             self.restore_queued_messages_to_editor(true, None);
         } else if session.is_bash_running() {
             session.abort_bash();
-        } else if !self.editor.get_text().is_empty() {
-            self.editor.set_text("");
+        } else if !self.current_editor_text().is_empty() {
+            self.set_extension_editor_text("");
             let mut state = self.state.borrow_mut();
             state.is_bash_mode = false;
             state.last_escape = None;
@@ -126,7 +172,11 @@ impl InteractiveMode {
         if double {
             self.request_shutdown();
         } else {
-            self.editor.set_text("");
+            if !self.is_ready() && !self.has_custom_editor() {
+                self.editor.editor().discard_draft();
+            } else {
+                self.set_extension_editor_text("");
+            }
             self.state.borrow_mut().last_sigint = Some(now);
             self.request_render();
         }
@@ -210,13 +260,13 @@ impl InteractiveMode {
     /// Ctrl+G: edit the prompt in `externalEditor`, `$VISUAL`, or `$EDITOR`.
     fn handle_open_external_editor(&self) {
         let command = self.settings().external_editor_command();
-        let content = self.editor.get_expanded_text();
+        let content = self.current_editor_text();
         self.spawn(move |mode| async move {
             let tui = mode.tui();
             tui.stop(pi_tui::TuiStopOptions::default());
             let result = edit_in_external_editor(&command, &content).await;
             if let ExternalEditorResult::Complete(text) = result {
-                mode.editor.set_text(&text);
+                mode.set_extension_editor_text(&text);
             }
             tui.start();
             mode.request_full_render();
@@ -225,7 +275,7 @@ impl InteractiveMode {
 
     /// Alt+Enter: queue a follow-up while streaming, otherwise submit.
     fn handle_follow_up(&self) {
-        let text = self.editor.get_expanded_text().trim().to_string();
+        let text = self.current_editor_text().trim().to_string();
         if text.is_empty() {
             return;
         }
@@ -240,10 +290,10 @@ impl InteractiveMode {
             self.queue_compaction_message(text, true);
         } else if session.is_streaming() {
             self.editor.record_prompt(&text);
-            self.editor.set_text("");
+            self.set_extension_editor_text("");
             self.prompt_while_streaming(text, StreamingBehavior::FollowUp);
         } else {
-            self.editor.set_text("");
+            self.set_extension_editor_text("");
             self.handle_submit(&text);
         }
     }
@@ -274,12 +324,12 @@ impl InteractiveMode {
     /// sends the queued messages and the editor text as one prompt. Commands, and any text while
     /// idle, go through Enter's path.
     fn handle_interrupt(&self) {
-        let text = self.editor.get_expanded_text().trim().to_string();
+        let text = self.current_editor_text().trim().to_string();
         let session = self.session();
         let working = session.is_streaming() || session.is_compacting();
         if !working || text.starts_with('/') || text.starts_with('!') {
             if !text.is_empty() {
-                self.editor.set_text("");
+                self.set_extension_editor_text("");
                 self.handle_submit(&text);
             }
             return;
@@ -292,7 +342,7 @@ impl InteractiveMode {
         if !text.is_empty() {
             self.editor.record_prompt(&text);
         }
-        self.editor.set_text("");
+        self.set_extension_editor_text("");
         self.update_pending_messages_display();
         self.show_status("Interrupting to send now");
         self.spawn(move |mode| async move {
@@ -354,8 +404,8 @@ impl InteractiveMode {
     pub(super) fn restore_queued_messages_to_editor(&self, abort: bool, current_text: Option<String>) -> usize {
         let queued = self.clear_all_queues();
         if !queued.is_empty() {
-            let current = current_text.unwrap_or_else(|| self.editor.get_text());
-            self.editor.set_text(&join_with_queued(&queued, &current));
+            let current = current_text.unwrap_or_else(|| self.current_editor_text());
+            self.set_extension_editor_text(&join_with_queued(&queued, &current));
         }
         self.update_pending_messages_display();
         if abort {
@@ -366,7 +416,7 @@ impl InteractiveMode {
     }
 
     fn queue_compaction_message(&self, text: String, follow_up: bool) {
-        self.editor.set_text("");
+        self.set_extension_editor_text("");
         self.state.borrow_mut().compaction_queue.push(CompactionQueued { text, follow_up });
         self.update_pending_messages_display();
         self.show_status("Queued message for after compaction");
@@ -445,7 +495,7 @@ impl InteractiveMode {
             if !command.is_empty() {
                 if self.session().is_bash_running() {
                     self.show_warning("A bash command is already running. Press Esc to cancel it first.");
-                    self.editor.set_text(&text);
+                    self.set_extension_editor_text(&text);
                     return;
                 }
                 self.handle_bash_command(command.to_string(), excluded);

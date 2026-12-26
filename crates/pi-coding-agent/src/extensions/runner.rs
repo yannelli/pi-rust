@@ -182,7 +182,19 @@ impl ExtensionRunner {
         options.name = "pi-extensions".into();
         options.virtual_modules = modules::virtual_modules();
         options.env = Some(pi_ai::env::process_env());
-        options.on_exit = Some(Arc::new(|code| crate::signals::exit_process(code)));
+        let startup_output = super::startup_output::STARTUP_OUTPUT.try_with(Arc::clone).ok();
+        if let Some(output) = &startup_output {
+            options.output = output.clone();
+            options.track_node_start =
+                Some(Arc::new(|pid| Box::new(crate::signals::DetachedChildGuard::new(Some(pid)))));
+        }
+        options.on_exit = Some(Arc::new(move |code| {
+            pi_tui::process_terminal::restore_active_terminal();
+            if let Some(output) = &startup_output {
+                output.flush_to_terminal();
+            }
+            crate::signals::exit_process(code)
+        }));
         if matches!(backend, JsBackend::Node { .. }) {
             options.cache_dir = Some(agent_dir.join("cache").join("pi-js-node"));
         }

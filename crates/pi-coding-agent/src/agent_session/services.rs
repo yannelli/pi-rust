@@ -240,12 +240,22 @@ pub(super) async fn resolve_loader_packages(
 
 /// Create settings, the model runtime, and the resource loader for `options.cwd`.
 pub async fn create_agent_session_services(options: CreateServicesOptions) -> AgentSessionServices {
+    create_services_with_settings(options, None).await
+}
+
+pub(crate) async fn create_services_with_settings(
+    options: CreateServicesOptions,
+    startup: Option<tokio::sync::oneshot::Sender<Arc<SettingsManager>>>,
+) -> AgentSessionServices {
     let cwd = crate::session::ids::resolve_path(&options.cwd);
     let agent_dir = crate::session::ids::resolve_path(&options.agent_dir);
     let settings = options.settings.unwrap_or_else(|| {
         let project_trusted = options.project_trusted.unwrap_or(true);
         Arc::new(SettingsManager::create(&cwd, &agent_dir, SettingsOptions { project_trusted }))
     });
+    if let Some(startup) = startup {
+        let _ = startup.send(settings.clone());
+    }
     let mut diagnostics: Vec<RuntimeDiagnostic> =
         settings.drain_diagnostics().iter().map(|error| RuntimeDiagnostic::warning(error.diagnostic())).collect();
     let model_runtime = match options.model_runtime {

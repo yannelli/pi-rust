@@ -69,6 +69,13 @@ pub struct Ui {
 
 /// Starts the mode on a 100x30 terminal and waits for the footer. Call inside a `LocalSet`.
 pub async fn start(options: Options) -> Ui {
+    let ui = start_before_ready(options).await;
+    ui.wait_until("startup", |ui| ui.mode.is_ready()).await;
+    ui.wait_for("tiny").await;
+    ui
+}
+
+pub async fn start_before_ready(options: Options) -> Ui {
     let root = tempfile::tempdir().unwrap();
     let cwd = root.path().join("work");
     let agent_dir = options.agent_dir.clone().unwrap_or_else(|| root.path().join("agent"));
@@ -122,10 +129,7 @@ pub async fn start(options: Options) -> Ui {
     tokio::task::spawn_local(async move {
         let _ = running.run().await;
     });
-    let ui = Ui { _root: root, agent_dir, provider, terminal, mode };
-    ui.wait_until("startup", |ui| ui.mode.is_ready()).await;
-    ui.wait_for("tiny").await;
-    ui
+    Ui { _root: root, agent_dir, provider, terminal, mode }
 }
 
 impl Ui {

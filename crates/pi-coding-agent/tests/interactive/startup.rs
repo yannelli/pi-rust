@@ -8,7 +8,164 @@ use pi_coding_agent::resources::trust::ProjectTrustStore;
 use pi_coding_agent::settings::schema::TuiMode;
 use pi_tui::testing::VirtualTerminal;
 
-use crate::interactive::harness::{Options, local, start};
+use crate::interactive::harness::{Options, local, start, start_before_ready};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn submit_preserves_the_draft_until_session_start_finishes() {
+    const EXTENSION: &str = r#"import fs from "node:fs";
+export default function (pi) {
+    pi.on("session_start", async (_event, ctx) => {
+        ctx.ui.notify("Waiting for release");
+        while (!fs.existsSync("./release")) await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    pi.registerCommand("verify", { handler: async args => fs.appendFileSync("./result", args) });
+}"#;
+    local(async {
+        let ui =
+            start_before_ready(Options { files: vec![(".pi/extensions/gate.ts", EXTENSION)], ..Options::default() })
+                .await;
+        ui.wait_for("Waiting for release").await;
+        ui.send("\x1b[200~ /verify prepost\x1b[201~").await;
+        for _ in 0..4 {
+            ui.send("\x1b[D").await;
+        }
+        for key in ["\r", "\x1b[13;3u", "\x1b[13;5u"] {
+            ui.send(key).await;
+        }
+        ui.wait_for("Startup is still in progress").await;
+        ui.send("MID").await;
+        ui.wait_for(" /verify preMIDpost").await;
+        assert!(!ui.mode.is_ready());
+        let result = ui.cwd().join("result");
+        assert!(!result.exists());
+        std::fs::write(ui.cwd().join("release"), "").unwrap();
+        ui.wait_until("session_start", |ui| ui.mode.is_ready()).await;
+        ui.wait_until("clear startup notice", |ui| !ui.screen().contains("Startup is still in progress")).await;
+        ui.send("\r").await;
+        ui.wait_until("command", |_| std::fs::read_to_string(&result).as_deref().ok() == Some("preMIDpost")).await;
+        ui.submit("/quit").await;
+        ui.wait_until("exit", |ui| ui.mode.is_exited()).await;
+    })
+    .await;
+}
+
+const SWAP_EDITOR: &str = r#"import fs from "node:fs";
+import { CustomEditor } from "@earendil-works/pi-coding-agent";
+async function wait(name) {
+    while (!fs.existsSync(name)) await new Promise(resolve => setTimeout(resolve, 10));
+}
+export default function (pi) {
+    pi.on("session_start", async (_event, ctx) => {
+        ctx.ui.notify("Waiting for draft");
+        await wait("./swap");
+        ctx.ui.setEditorComponent((...args) => new class extends CustomEditor {
+            render(width) { return ["Replacement editor", ...super.render(width)]; }
+        }(...args));
+        await wait("./release");
+    });
+    pi.registerCommand("verify", { handler: async args => fs.appendFileSync("./result", args) });
+}"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn replacement_editor_keeps_pastes_undo_and_the_visible_command() {
+    local(async {
+        let follow_up = if cfg!(windows) { "\x11" } else { "\x1b[13;3u" };
+        for (payload, submit) in [("🚀".repeat(501), follow_up), ("line\n".repeat(11), "\x1b[13;5u")] {
+            let ui = start_before_ready(Options {
+                files: vec![(".pi/extensions/swap.ts", SWAP_EDITOR)],
+                ..Options::default()
+            })
+            .await;
+            ui.wait_for("Waiting for draft").await;
+            ui.send(&format!("\x1b[200~ /verify {payload}end\x1b[201~")).await;
+            ui.wait_for("paste #1").await;
+            ui.send("🌙X").await;
+            ui.send("\x1b[D").await;
+            ui.send("TEMP").await;
+            ui.wait_for("🌙TEMPX").await;
+            std::fs::write(ui.cwd().join("swap"), "").unwrap();
+            ui.wait_for("Replacement editor").await;
+            ui.send("\r").await;
+            ui.wait_for("Startup is still in progress").await;
+            ui.send("\x1b[45;5u").await;
+            ui.send("MID").await;
+            ui.wait_for("🌙MIDX").await;
+            ui.send(submit).await;
+            let result = ui.cwd().join("result");
+            assert!(!ui.mode.is_ready() && !result.exists());
+            std::fs::write(ui.cwd().join("release"), "").unwrap();
+            ui.wait_until("editor ready", |ui| ui.mode.is_ready()).await;
+            // Both keys are already queued when the editor forwards the action.
+            ui.terminal.borrow().send_input(submit);
+            ui.terminal.borrow().send_input("NEXT");
+            ui.wait_until("visible command", |_| result.exists()).await;
+            ui.wait_until("next draft", |ui| ui.screen().contains("NEXT")).await;
+            ui.send("\x03").await;
+            ui.send("\x04").await;
+            ui.wait_until("exit", |ui| ui.mode.is_exited()).await;
+            assert_eq!(std::fs::read_to_string(result).unwrap(), format!("{payload}end🌙MIDX"));
+            assert!(ui.provider.requests().is_empty());
+        }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn undo_restores_a_paste_deleted_before_editor_replacement() {
+    local(async {
+        let ui =
+            start_before_ready(Options { files: vec![(".pi/extensions/swap.ts", SWAP_EDITOR)], ..Options::default() })
+                .await;
+        ui.wait_for("Waiting for draft").await;
+        let payload = "P".repeat(1024);
+        ui.send(&format!("\x1b[200~/verify {payload}\x1b[201~")).await;
+        ui.wait_for("paste #1").await;
+        ui.send("\x7f").await;
+        ui.wait_until("empty editor", |ui| !ui.screen().contains("paste #1")).await;
+        std::fs::write(ui.cwd().join("swap"), "").unwrap();
+        ui.wait_for("Replacement editor").await;
+        ui.send("\x1b[45;5u").await;
+        ui.wait_until("restored paste", |ui| ui.screen().contains("paste #1")).await;
+        std::fs::write(ui.cwd().join("release"), "").unwrap();
+        ui.wait_until("editor ready", |ui| ui.mode.is_ready()).await;
+        ui.send("\r").await;
+        ui.wait_until("restored command", |ui| {
+            std::fs::read_to_string(ui.cwd().join("result")).is_ok_and(|text| text == payload)
+        })
+        .await;
+        ui.send("\x04").await;
+        ui.wait_until("exit", |ui| ui.mode.is_exited()).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stopping_during_binding_does_not_leave_the_draft_on_screen() {
+    local(async {
+        for tui_mode in [TuiMode::Regular, TuiMode::Fullscreen] {
+            let ui = start_before_ready(Options {
+                tui_mode,
+                files: vec![(".pi/extensions/swap.ts", SWAP_EDITOR)],
+                ..Options::default()
+            })
+            .await;
+            ui.wait_for("Waiting for draft").await;
+            ui.send("cancelled-draft").await;
+            std::fs::write(ui.cwd().join("swap"), "").unwrap();
+            ui.wait_for("Replacement editor").await;
+            assert!(ui.screen().contains("cancelled-draft") && !ui.mode.is_ready());
+            ui.mode.stop(None);
+            std::fs::write(ui.cwd().join("release"), "").unwrap();
+            assert!(!ui.screen().contains("cancelled-draft"), "{}", ui.screen());
+            if tui_mode == TuiMode::Fullscreen {
+                let writes = ui.writes();
+                let (_, shell) = writes.split_once("\x1b[?1049l").expect("return to main screen");
+                assert!(!shell.contains("cancelled-draft"));
+            }
+        }
+    })
+    .await;
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fullscreen_uses_the_alternate_screen_and_regular_does_not() {

@@ -78,6 +78,7 @@ pub(super) struct ExtensionUiState {
     /// Bottom bar below the transcript/status area (fullscreen only).
     bottom_bar: Option<Mounted>,
     pub editor: Option<SharedJs>,
+    pub editor_host: Option<pi_js::JsRef>,
     pub default_editor: Option<ComponentRef>,
     pub terminal_listener: Option<pi_tui::TuiListenerId>,
     pub working_message: Option<String>,

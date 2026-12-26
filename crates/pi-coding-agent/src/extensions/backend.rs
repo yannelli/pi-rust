@@ -161,7 +161,12 @@ pub fn wants_node_backend(runtime: ExtensionRuntime, entries: &[LoadEntry]) -> b
 
 /// The backend for `runtime`, or why Node cannot run when it was asked for.
 pub fn select_backend(runtime: ExtensionRuntime, entries: &[LoadEntry]) -> Result<JsBackend, String> {
-    if wants_node_backend(runtime, entries) { node_backend() } else { Ok(JsBackend::QuickJs) }
+    if !wants_node_backend(runtime, entries) {
+        return Ok(JsBackend::QuickJs);
+    }
+    let executable = node_executable()?;
+    probe(&executable).map_err(|error| error.to_string())?;
+    Ok(JsBackend::Node { executable })
 }
 
 /// The runtime `requested`, `PI_EXTENSION_RUNTIME`, and the settings of `services` select, with
@@ -174,11 +179,9 @@ pub(crate) fn requested_runtime(
     resolve_runtime(requested, env.as_deref(), services.settings.extension_runtime())
 }
 
-fn node_backend() -> Result<JsBackend, String> {
-    let executable = find_executable()
-        .ok_or_else(|| format!("Node {MIN_NODE_MAJOR} or later was not found on PATH or in {NODE_PATH_ENV}"))?;
-    probe(&executable).map_err(|error| error.to_string())?;
-    Ok(JsBackend::Node { executable })
+fn node_executable() -> Result<PathBuf, String> {
+    find_executable()
+        .ok_or_else(|| format!("Node {MIN_NODE_MAJOR} or later was not found on PATH or in {NODE_PATH_ENV}"))
 }
 
 fn fallback_warning(reason: &str) -> RuntimeDiagnostic {
@@ -194,7 +197,9 @@ pub(crate) async fn start_runner(
     let (runtime, env_warning) = requested_runtime(services, requested);
     let mut diagnostics: Vec<RuntimeDiagnostic> = env_warning.into_iter().map(RuntimeDiagnostic::warning).collect();
     let node = wants_node_backend(runtime, entries);
-    let backend = if node { node_backend() } else { Ok(JsBackend::QuickJs) };
+    // JsRuntime probes the executable once with the startup child tracker installed.
+    let backend =
+        if node { node_executable().map(|executable| JsBackend::Node { executable }) } else { Ok(JsBackend::QuickJs) };
     let backend = backend.unwrap_or_else(|reason| {
         diagnostics.push(fallback_warning(&reason));
         JsBackend::QuickJs
