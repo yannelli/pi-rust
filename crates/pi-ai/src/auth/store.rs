@@ -159,7 +159,9 @@ impl FileCredentialStore {
         }
         let writes = self.writes.lock().await;
         create_parent(&self.path).map_err(|error| storage_error(format!("cannot create auth directory: {error}")))?;
-        let lock = FileLock::acquire(&self.path, &CancellationToken::new()).await?;
+        // Lock the resolved file so symlinked aliases of auth.json share one lock (upstream #11655).
+        let resolved = std::fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
+        let lock = FileLock::acquire(&resolved, &CancellationToken::new()).await?;
         let data = match std::fs::read_to_string(&self.path) {
             Ok(text) => parse_auth_json(&text)?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Map::new(),
