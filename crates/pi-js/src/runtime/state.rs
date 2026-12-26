@@ -201,6 +201,11 @@ impl LoopState {
         STATE.with(|slot| slot.borrow_mut().take());
     }
 
+    pub(super) fn is_stopping(&self) -> bool {
+        // A parent's terminate request can interrupt JS before we receive Shutdown.
+        self.shutting_down.get() || self.shared.terminating.load(Ordering::SeqCst)
+    }
+
     pub fn next_id(&self) -> u64 {
         let id = self.next_id.get();
         self.next_id.set(id + 1);

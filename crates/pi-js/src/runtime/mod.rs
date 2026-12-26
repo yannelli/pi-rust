@@ -313,6 +313,9 @@ pub fn stdin_is_tty() -> bool {
 
 /// Hand an uncaught value to `process` listeners, then to the configured callback.
 pub(crate) fn report_value<'js>(ctx: &Ctx<'js>, kind: UncaughtKind, value: Value<'js>) {
+    if state().is_stopping() {
+        return;
+    }
     let name = match kind {
         UncaughtKind::Exception => "uncaughtException",
         UncaughtKind::Rejection => "unhandledRejection",
@@ -321,6 +324,12 @@ pub(crate) fn report_value<'js>(ctx: &Ctx<'js>, kind: UncaughtKind, value: Value
         .internal(ctx)
         .and_then(|internal| internal.get::<_, Function>("handleUncaught"))
         .and_then(|handler| handler.call::<_, bool>((name, value.clone())));
+    if state().is_stopping() {
+        if matches!(handled, Err(rquickjs::Error::Exception)) {
+            ctx.catch();
+        }
+        return;
+    }
     match handled {
         Ok(true) => {}
         Ok(false) => deliver(kind, &error_from_value(ctx, value)),
@@ -343,6 +352,9 @@ pub(crate) fn report_error(ctx: &Ctx<'_>, kind: UncaughtKind, error: rquickjs::E
 
 fn deliver(kind: UncaughtKind, error: &JsError) {
     let state = state();
+    if state.is_stopping() {
+        return;
+    }
     match &state.shared.config.on_uncaught {
         Some(callback) => callback(kind, error),
         None => {

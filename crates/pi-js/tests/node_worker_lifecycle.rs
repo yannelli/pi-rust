@@ -159,6 +159,44 @@ return [nestedId > 0, code, ref, failure];
 }
 
 #[tokio::test]
+async fn termination_skips_jobs_and_error_listeners() {
+    let (_dir, root) = tempdir();
+    let (runtime, _capture) = runtime(&root);
+    let actual = run_cjs_within(
+        &runtime,
+        &root,
+        r#"
+const { Worker } = require("worker_threads");
+const stage = (step) => require("fs").appendFileSync(require("path").join(__dirname, "stage"), step + "\n");
+const out = [];
+for (const schedule of ["direct", "setImmediate", "process.nextTick", "queueMicrotask"]) {
+  stage(schedule);
+  const flags = new Int32Array(new SharedArrayBuffer(16));
+  const block = `(() => {
+    process.on("uncaughtException", () => Atomics.store(flags, 1, 1));
+    process.nextTick(() => Atomics.store(flags, 2, 1));
+    queueMicrotask(() => Atomics.store(flags, 3, 1));
+    parentPort.postMessage("ready");
+    Atomics.wait(flags, 0, 0);
+  })`;
+  const worker = new Worker(`
+    const { workerData: flags, parentPort } = require("worker_threads");
+    ${schedule === "direct" ? block + "()" : schedule + "(" + block + ")"};
+  `, { eval: true, workerData: flags });
+  await new Promise(resolve => worker.once("message", resolve));
+  stage("terminate " + schedule);
+  out.push([await worker.terminate(), ...flags.slice(1)]);
+}
+return out;
+"#,
+        30,
+    )
+    .await;
+    // Node 22.22.2.
+    assert_eq!(actual, json!(vec![json!([1, 0, 0, 0]); 4]));
+}
+
+#[tokio::test]
 async fn atomics_wait_preserves_notifications_and_timeouts() {
     let (_dir, root) = tempdir();
     let (runtime, _capture) = runtime(&root);

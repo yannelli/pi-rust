@@ -56,7 +56,7 @@ pub(crate) fn run(runtime: &Runtime, context: &Context, receiver: &Receiver<Mess
         turn = turn.wrapping_add(1);
         state.shared.interrupt.store(false, Ordering::SeqCst);
         // A worker termination, unlike a one-off interrupt, survives a turn boundary.
-        if state.shared.terminating.load(Ordering::SeqCst) {
+        if state.is_stopping() {
             break;
         }
         drain_jobs(runtime, context, state);
@@ -67,17 +67,17 @@ pub(crate) fn run(runtime: &Runtime, context: &Context, receiver: &Receiver<Mess
         } else {
             std::mem::take(&mut deferred)
         };
-        if !state.shutting_down.get() {
+        if !state.is_stopping() {
             run_timers(runtime, context, state);
         }
-        if !state.shutting_down.get() {
+        if !state.is_stopping() {
             run_immediates(runtime, context, state);
         }
-        if !state.shutting_down.get() {
+        if !state.is_stopping() {
             run_closing(runtime, context, state);
         }
         let mut resumed = resumed.into_iter().map(Message::Port);
-        while !state.shutting_down.get() {
+        while !state.is_stopping() {
             let next = resumed.next().or_else(|| pending.take());
             match next.map_or_else(|| receiver.try_recv(), Ok) {
                 Ok(message) => handle(message, runtime, context, state, turn, &mut deferred),
@@ -85,7 +85,7 @@ pub(crate) fn run(runtime: &Runtime, context: &Context, receiver: &Receiver<Mess
                 Err(TryRecvError::Disconnected) => break 'turn,
             }
         }
-        if state.shutting_down.get() {
+        if state.is_stopping() {
             break;
         }
         let idle = is_idle(runtime, state);
@@ -178,7 +178,7 @@ fn handle(
             let more = crate::node::ports::dispatch(context, id, turn, || {
                 state.async_frame.borrow_mut().take();
                 drain_jobs(runtime, context, state);
-                !state.shutting_down.get() && !state.shared.terminating.load(Ordering::SeqCst)
+                !state.is_stopping()
             });
             if more {
                 deferred.push(id);
@@ -196,14 +196,14 @@ fn handle(
 /// as Node's `processTicksAndRejections` does; then report rejections nobody handled.
 pub(crate) fn drain_jobs(runtime: &Runtime, context: &Context, state: &LoopState) {
     loop {
-        if state.shutting_down.get() {
+        if state.is_stopping() {
             return;
         }
         if state.ticks_pending.replace(false) {
             run_ticks(context, state);
         }
         loop {
-            if state.shutting_down.get() {
+            if state.is_stopping() {
                 return;
             }
             let more = match runtime.execute_pending_job() {
@@ -264,7 +264,7 @@ fn run_timers(runtime: &Runtime, context: &Context, state: &LoopState) {
         call_callback(context, callback);
         state.async_frame.borrow_mut().take();
         drain_jobs(runtime, context, state);
-        if state.shutting_down.get() {
+        if state.is_stopping() {
             return;
         }
     }
@@ -276,7 +276,7 @@ fn run_immediates(runtime: &Runtime, context: &Context, state: &LoopState) {
         call_callback(context, callback);
         state.async_frame.borrow_mut().take();
         drain_jobs(runtime, context, state);
-        if state.shutting_down.get() {
+        if state.is_stopping() {
             return;
         }
     }
@@ -289,7 +289,7 @@ fn run_closing(runtime: &Runtime, context: &Context, state: &LoopState) {
         call_callback(context, callback);
         state.async_frame.borrow_mut().take();
         drain_jobs(runtime, context, state);
-        if state.shutting_down.get() {
+        if state.is_stopping() {
             return;
         }
     }
