@@ -177,6 +177,15 @@ impl SettingsManager {
         self.set_global_value("lastChangelogVersion", Some(json!(version)));
     }
 
+    /// The last changelog version seen for an extension package (`get_source_package_key`).
+    pub fn extension_changelog_version(&self, key: &str) -> Option<String> {
+        self.state().merged.extension_changelog_versions.as_ref()?.get(key).cloned()
+    }
+
+    pub fn set_extension_changelog_version(&self, key: &str, version: &str) {
+        self.set_global_nested("extensionChangelogVersions", key, Some(json!(version)));
+    }
+
     /// `sessionDir` with a leading `~` expanded.
     pub fn session_dir(&self) -> Option<PathBuf> {
         self.state().merged.session_dir.as_deref().filter(|dir| !dir.is_empty()).map(expand_tilde)

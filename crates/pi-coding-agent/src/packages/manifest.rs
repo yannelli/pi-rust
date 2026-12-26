@@ -19,6 +19,8 @@ pub struct PiManifest {
     /// Gallery preview image and video.
     pub image: Option<String>,
     pub video: Option<String>,
+    /// `pi.changelogPath`, relative to the package root; `""` turns the changelog off.
+    pub changelog_path: Option<String>,
 }
 
 impl PiManifest {
@@ -77,6 +79,7 @@ pub fn read_pi_manifest(package_json: &Path) -> Option<PiManifest> {
         themes: string_list(pi.get("themes")),
         image: text("image"),
         video: text("video"),
+        changelog_path: text("changelogPath"),
     })
 }
 

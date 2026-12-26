@@ -2,9 +2,14 @@
 //! `collapseChangelog` (upstream `utils/changelog.ts`). The source is this repository's
 //! CHANGELOG.md, embedded at build time.
 
+use std::collections::HashSet;
+use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::Regex;
+
+use crate::resources::source_info::{SourceInfo, SourceOrigin, get_source_package_key};
+use crate::settings::SettingsManager;
 
 pub const EMBEDDED_CHANGELOG: &str = include_str!("../../../../CHANGELOG.md");
 
@@ -239,6 +244,72 @@ pub fn normalize_changelog_links_in(markdown: &str, version: &str, repo: &Change
 /// [`normalize_changelog_links_in`] for this repository.
 pub fn normalize_changelog_links(markdown: &str, version: &str) -> String {
     normalize_changelog_links_in(markdown, version, &PI_RUST_CHANGELOG_REPO)
+}
+
+/// The changelog entries of an extension package since its last seen version.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtensionChangelogUpdate {
+    pub name: String,
+    pub version: String,
+    pub markdown: String,
+}
+
+/// The `name` and `version` strings of a package's `package.json`.
+fn read_package_name_and_version(package_root: &Path) -> Option<(Option<String>, Option<String>)> {
+    let package = crate::packages::manifest::read_package_json(&package_root.join("package.json"))?;
+    let text = |key: &str| package.get(key).and_then(serde_json::Value::as_str).map(String::from);
+    Some((text("name"), text("version")))
+}
+
+/// Changelog entries of extension packages updated since the last launch (upstream
+/// `getExtensionChangelogUpdates`). The first time a package is seen, its version is recorded
+/// without showing a changelog. Resumed sessions (`has_messages`) show nothing.
+pub fn extension_changelog_updates<'a>(
+    extensions: impl IntoIterator<Item = &'a SourceInfo>,
+    has_messages: bool,
+    settings: &SettingsManager,
+) -> Vec<ExtensionChangelogUpdate> {
+    if has_messages {
+        return Vec::new();
+    }
+    let mut seen_keys = HashSet::new();
+    let mut updates = Vec::new();
+    for source_info in extensions {
+        let (Some(base_dir), Some(changelog_path)) = (&source_info.base_dir, &source_info.changelog_path) else {
+            continue;
+        };
+        if source_info.origin != SourceOrigin::Package {
+            continue;
+        }
+        let key = get_source_package_key(&source_info.source, source_info.scope);
+        if !seen_keys.insert(key.clone()) {
+            continue;
+        }
+        let Some((name, Some(version))) = read_package_name_and_version(Path::new(base_dir)) else { continue };
+        if version.is_empty() {
+            continue;
+        }
+        let Some(last_version) = settings.extension_changelog_version(&key).filter(|last| !last.is_empty()) else {
+            // Fresh install: record the version, don't show the changelog.
+            settings.set_extension_changelog_version(&key, &version);
+            continue;
+        };
+        let content = std::fs::read_to_string(changelog_path).unwrap_or_default();
+        let new_entries = get_new_entries(&parse_changelog(&content), &last_version);
+        if new_entries.is_empty() {
+            continue;
+        }
+        settings.set_extension_changelog_version(&key, &version);
+        let name = name.filter(|name| !name.is_empty()).unwrap_or_else(|| source_info.source.clone());
+        // Prefix each "## [x.y.z]" heading with the package name so entries render like pi's own.
+        let headed = |entry: &ChangelogEntry| match entry.content.strip_prefix("##") {
+            Some(rest) if rest.starts_with(char::is_whitespace) => format!("## {name} {}", rest.trim_start()),
+            _ => entry.content.clone(),
+        };
+        let markdown = new_entries.iter().map(headed).collect::<Vec<_>>().join("\n\n").trim().to_string();
+        updates.push(ExtensionChangelogUpdate { name, version, markdown });
+    }
+    updates
 }
 
 #[cfg(test)]

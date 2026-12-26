@@ -10,7 +10,7 @@ use super::components::ExpandableText;
 use super::components::pi_logo::{pi_logo_lines, pi_wordmark, supports_pi_logo};
 use super::mode::InteractiveMode;
 use crate::interactive_components::{DynamicBorder, key_hint, key_text, raw_key_hint};
-use crate::platform::changelog::condensed_changelog_notice;
+use crate::platform::changelog::{ExtensionChangelogUpdate, condensed_changelog_notice, extension_changelog_updates};
 use crate::settings::QuietStartup;
 use crate::settings::schema::{FullscreenExitOutput, TuiMode};
 use crate::theme::{ThemeColor, load_resource_themes, set_registered_themes, theme};
@@ -39,8 +39,11 @@ impl InteractiveMode {
         if self.state.borrow().initialized {
             return;
         }
+        // Changelogs show only new entries, and not for resumed sessions.
         let changelog = self.options.borrow_mut().changelog_markdown.take();
         self.state.borrow_mut().changelog_markdown = changelog;
+        let extension_updates = self.extension_changelog_updates();
+        self.state.borrow_mut().extension_changelog_updates = extension_updates;
         self.print_model_scope();
         self.render_widgets();
         self.mount_layout();
@@ -203,33 +206,70 @@ impl InteractiveMode {
         self.state.borrow_mut().header = Some(header_text);
     }
 
-    /// The changelog notice above the first message, once.
+    /// Extension packages updated since the last launch (upstream `getExtensionChangelogUpdates`).
+    fn extension_changelog_updates(&self) -> Vec<ExtensionChangelogUpdate> {
+        let session = self.session();
+        let has_messages = session.with_state(|state| !state.messages.is_empty());
+        let resources = session.services().resources().resources().clone();
+        let extensions = resources.extensions.iter().map(|extension| &extension.source_info);
+        extension_changelog_updates(extensions, has_messages, &self.settings())
+    }
+
+    /// The changelog notices above the first message, once: pi's "What's New" and the
+    /// "Extension Updates" of extension packages.
     pub(super) fn show_startup_notices(&self) {
-        let markdown = {
+        let (markdown, extension_updates) = {
             let mut state = self.state.borrow_mut();
             if std::mem::replace(&mut state.startup_notices_shown, true) {
                 return;
             }
-            state.changelog_markdown.clone()
+            (state.changelog_markdown.clone(), state.extension_changelog_updates.clone())
         };
-        let Some(markdown) = markdown else { return };
+        if markdown.is_none() && extension_updates.is_empty() {
+            return;
+        }
         if !self.ui.chat.borrow().children.is_empty() {
             self.add_spacer();
         }
         self.add_to_chat(component(DynamicBorder::new()));
-        if self.settings().collapse_changelog() {
-            let notice =
-                condensed_changelog_notice(&markdown, VERSION).replace("/changelog", &theme().bold("/changelog"));
-            self.add_to_chat(component(Text::new(&notice, 1, 0)));
-        } else {
-            self.add_text(|| theme().bold(&theme().fg(ThemeColor::Accent, "What's New")), 1, 0);
-            self.add_spacer();
-            let options = self.render_options();
-            let view = pi_tui::Markdown::new(markdown.trim(), 1, 0, options.markdown_theme, None, Default::default());
-            self.add_to_chat(component(view));
-            self.add_spacer();
+        let collapse = self.settings().collapse_changelog();
+        if let Some(markdown) = &markdown {
+            if collapse {
+                let notice =
+                    condensed_changelog_notice(markdown, VERSION).replace("/changelog", &theme().bold("/changelog"));
+                self.add_to_chat(component(Text::new(&notice, 1, 0)));
+            } else {
+                self.add_text(|| theme().bold(&theme().fg(ThemeColor::Accent, "What's New")), 1, 0);
+                self.add_spacer();
+                self.add_startup_markdown(markdown.trim());
+                self.add_spacer();
+            }
+        }
+        if !extension_updates.is_empty() {
+            if markdown.is_some() {
+                self.add_spacer();
+            }
+            if collapse {
+                let condensed: Vec<String> = extension_updates
+                    .iter()
+                    .map(|update| format!("Updated {} to v{}.", update.name, update.version))
+                    .collect();
+                self.add_to_chat(component(Text::new(&condensed.join("\n"), 1, 0)));
+            } else {
+                self.add_text(|| theme().bold(&theme().fg(ThemeColor::Accent, "Extension Updates")), 1, 0);
+                self.add_spacer();
+                let markdown: Vec<&str> = extension_updates.iter().map(|update| update.markdown.as_str()).collect();
+                self.add_startup_markdown(&markdown.join("\n\n"));
+                self.add_spacer();
+            }
         }
         self.add_to_chat(component(DynamicBorder::new()));
+    }
+
+    fn add_startup_markdown(&self, markdown: &str) {
+        let options = self.render_options();
+        let view = pi_tui::Markdown::new(markdown, 1, 0, options.markdown_theme, None, Default::default());
+        self.add_to_chat(component(view));
     }
 
     /// Startup diagnostics, models.json errors, model fallback, and crash notices.
