@@ -30,7 +30,16 @@ pub fn launch(entry: &AcpAgentEntry) -> AgentLaunch {
 /// `None` for the levels the agent does not offer; `None` when it offers none of them.
 pub(super) fn thinking_level_map(choices: &[Choice]) -> Option<BTreeMap<String, Option<String>>> {
     let value = |level: ThinkingLevel| {
-        let named = |text: &str| text.eq_ignore_ascii_case(level.as_str());
+        let named = |text: &str| {
+            text.eq_ignore_ascii_case(level.as_str())
+                || match level {
+                    ThinkingLevel::Off => text.eq_ignore_ascii_case("none"),
+                    ThinkingLevel::Xhigh => {
+                        ["extra_high", "extra-high", "extra"].iter().any(|alias| text.eq_ignore_ascii_case(alias))
+                    }
+                    _ => false,
+                }
+        };
         choices.iter().find(|choice| named(&choice.id) || named(&choice.name)).map(|choice| choice.id.clone())
     };
     let map: BTreeMap<String, Option<String>> =
@@ -41,12 +50,14 @@ pub(super) fn thinking_level_map(choices: &[Choice]) -> Option<BTreeMap<String, 
 /// A model of an agent. The window is the `size` of the agent's last `usage_update` for it, or 0
 /// (unknown) before one; ACP has no output limit, so `maxTokens` is 0 too.
 fn model(id: &str, name: &str, state: &HostState, provider: &str) -> Value {
-    let levels = state.thought_levels.get(provider).map(Vec::as_slice).and_then(thinking_level_map);
-    let advertised = state.thought_levels.contains_key(provider);
-    let reasoning = match advertised {
-        true => levels.is_some(),
-        false => state.thinking.get(provider).copied().unwrap_or(false),
+    let choices = if id == DEFAULT_MODEL {
+        state.thought_levels.get(provider)
+    } else {
+        state.model_thought_levels.get(provider).and_then(|levels| levels.get(id))
     };
+    let levels = choices.and_then(|choices| thinking_level_map(choices));
+    let reasoning =
+        levels.is_some() || (id == DEFAULT_MODEL && choices.is_none() && state.thinking.get(provider) == Some(&true));
     let window = state.context.get(provider).and_then(|windows| windows.get(id)).copied().unwrap_or(0);
     let input = match state.images.get(provider) {
         Some(false) => json!(["text"]),
@@ -88,8 +99,7 @@ pub fn sync(runtime: &Arc<ModelRuntime>, settings: &SettingsManager, agent_dir: 
 }
 
 /// Re-registers `provider` with the models in the host state, after its agent advertised new ones.
-pub(super) fn refresh_models(runtime: &Arc<ModelRuntime>, agent_dir: &Path, provider: &str) {
+pub(super) fn refresh_models(runtime: &Arc<ModelRuntime>, state: &HostState, provider: &str) {
     let Some(agent) = acp::agent(provider) else { return };
-    let state = host::read_state(agent_dir);
-    let _ = runtime.register_extension_provider(provider, config(&agent.name, provider, &state, provider));
+    let _ = runtime.register_extension_provider(provider, config(&agent.name, provider, state, provider));
 }

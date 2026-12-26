@@ -7,62 +7,17 @@ use std::sync::{Arc, LazyLock, Mutex, RwLock, Weak};
 
 use async_trait::async_trait;
 use pi_ai::providers::acp::{
-    AcpHost, AgentCommand, Choice, FileChange, McpProxy, PermissionRequest, PlanEntry, PriorFile, SessionInfo,
+    AcpHost, AgentCommand, FileChange, McpProxy, PermissionRequest, PlanEntry, PriorFile, SessionInfo,
 };
-use serde::{Deserialize, Serialize};
 
+use super::state::write_state;
+pub use super::state::{HostState, read_state, state_path};
 use super::workspace::{self, Snapshot};
 use crate::agent_session::{AgentSession, ModelRuntime, Written};
 use crate::extension_ui::{ExtensionMode, ExtensionUi};
 use crate::tools::PriorContent;
 
 const PLAN_WIDGET: &str = "acp-plan";
-
-/// `<agent_dir>/acp/state.json`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HostState {
-    /// `"<provider> <pi session>"` to the ACP session ID.
-    #[serde(default)]
-    pub sessions: BTreeMap<String, String>,
-    /// The models each provider advertised in its last session.
-    #[serde(default)]
-    pub models: BTreeMap<String, Vec<Choice>>,
-    /// Providers whose agent has a `thought_level` selector.
-    #[serde(default)]
-    pub thinking: BTreeMap<String, bool>,
-    /// The values of each provider's `thought_level` selector, for the pi thinking levels.
-    #[serde(default)]
-    pub thought_levels: BTreeMap<String, Vec<Choice>>,
-    /// The slash commands each provider advertised in its last session.
-    #[serde(default)]
-    pub commands: BTreeMap<String, Vec<AgentCommand>>,
-    /// The context window per provider and model ID, from `usage_update`.
-    #[serde(default)]
-    pub context: BTreeMap<String, BTreeMap<String, u64>>,
-    /// Whether each provider accepts images.
-    #[serde(default)]
-    pub images: BTreeMap<String, bool>,
-}
-
-pub fn state_path(agent_dir: &Path) -> PathBuf {
-    agent_dir.join("acp").join("state.json")
-}
-
-pub fn read_state(agent_dir: &Path) -> HostState {
-    let text = std::fs::read_to_string(state_path(agent_dir)).unwrap_or_default();
-    serde_json::from_str(&text).unwrap_or_default()
-}
-
-fn write_state(agent_dir: &Path, state: &HostState) {
-    let path = state_path(agent_dir);
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(text) = serde_json::to_string_pretty(state) {
-        let _ = std::fs::write(path, text);
-    }
-}
 
 /// The workspace at the start of an ACP turn and the changes the agent reported since.
 struct Turn {
@@ -148,6 +103,10 @@ fn session_key(provider: &str, pi_session: &str) -> String {
     format!("{provider} {pi_session}")
 }
 
+pub(crate) fn saved_session(agent_dir: &Path, provider: &str, pi_session: &str) -> Option<String> {
+    read_state(agent_dir).sessions.remove(&session_key(provider, pi_session))
+}
+
 impl PiAcpHost {
     fn ui(&self) -> Option<Arc<dyn ExtensionUi>> {
         let ui = self.ui.read().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -178,27 +137,20 @@ impl AcpHost for PiAcpHost {
 
     fn session_changed(&self, info: &SessionInfo) {
         let models = info.models();
-        let thought = info.selectors.iter().find(|selector| selector.category == "thought_level");
-        let (thinking, levels) = (thought.is_some(), thought.map(|selector| selector.choices.clone()));
         let agent_model = info.selectors.iter().find(|s| s.category == "model").and_then(|s| s.current.clone());
         let mut models_changed = false;
-        self.update(|state| {
+        let state = self.update(|state| {
             let provider = &info.provider;
             let key = session_key(provider, &info.pi_session);
             let mut changed = state.sessions.insert(key, info.acp_session.clone()).as_ref() != Some(&info.acp_session);
             if !models.is_empty() && state.models.get(provider) != Some(&models) {
-                state.models.insert(provider.clone(), models.clone());
+                if let Some(levels) = state.model_thought_levels.get_mut(provider) {
+                    levels.retain(|id, _| models.iter().any(|model| model.id == *id));
+                }
+                state.models.insert(provider.clone(), models);
                 models_changed = true;
             }
-            if state.thinking.get(provider) != Some(&thinking) {
-                state.thinking.insert(provider.clone(), thinking);
-                models_changed = true;
-            }
-            let stored = match &levels {
-                Some(levels) => state.thought_levels.insert(provider.clone(), levels.clone()),
-                None => state.thought_levels.remove(provider),
-            };
-            models_changed |= stored != levels;
+            models_changed |= state.update_thinking(info, agent_model.as_deref());
             if state.images.insert(provider.clone(), info.images) != Some(info.images) {
                 models_changed = true;
             }
@@ -221,7 +173,7 @@ impl AcpHost for PiAcpHost {
         });
         let runtime = self.runtime.read().unwrap_or_else(|poisoned| poisoned.into_inner()).upgrade();
         if let (true, Some(runtime)) = (models_changed, runtime) {
-            super::register::refresh_models(&runtime, &self.agent_dir, &info.provider);
+            super::register::refresh_models(&runtime, &state, &info.provider);
         }
     }
 
@@ -287,7 +239,7 @@ impl AcpHost for PiAcpHost {
     }
 
     fn recall_session(&self, provider: &str, pi_session: &str) -> Option<String> {
-        read_state(&self.agent_dir).sessions.get(&session_key(provider, pi_session)).cloned()
+        saved_session(&self.agent_dir, provider, pi_session)
     }
 
     fn plan(&self, _pi_session: &str, entries: &[PlanEntry]) {
