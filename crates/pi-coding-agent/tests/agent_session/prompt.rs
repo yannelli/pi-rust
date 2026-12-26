@@ -344,6 +344,38 @@ async fn switches_models_and_thinking_levels_with_events() {
     assert!(kinds.contains(&"thinking_level_change"));
 }
 
+// Regression test for https://github.com/earendil-works/pi/issues/11806
+#[tokio::test]
+async fn cycles_to_the_only_scoped_model_and_to_the_first_scoped_model_from_outside_the_scope() {
+    let h = harness(Options {
+        providers: json!({"third": {"baseUrl": "http://unused", "api": "openai-completions", "apiKey": "test-key",
+            "models": [{"id": "three"}]}}),
+        ..Options::default()
+    })
+    .await;
+    let session = Arc::clone(&h.session);
+    let runtime = session.model_runtime().clone();
+    let model_one = runtime.get_model("local", "tiny").unwrap();
+    let model_two = runtime.get_model("local", "other").unwrap();
+    let model_three = runtime.get_model("third", "three").unwrap();
+    let scoped = |model: &pi_ai::Model| ScopedModel { model: model.clone(), thinking_level: None };
+
+    session.set_scoped_models(vec![scoped(&model_two)]);
+    assert_eq!(session.cycle_model(false, false).map(|result| result.model.id).as_deref(), Some("other"));
+    assert_eq!(session.model().unwrap().id, "other");
+    assert_eq!(session.cycle_model(false, false), None);
+    assert_eq!(session.model().unwrap().id, "other");
+
+    session.set_model(model_one.clone(), false).await.unwrap();
+    session.set_scoped_models(vec![scoped(&model_two), scoped(&model_three)]);
+    session.cycle_model(false, false);
+    assert_eq!(session.model().unwrap().id, "other");
+
+    session.set_model(model_one, false).await.unwrap();
+    session.cycle_model(true, false);
+    assert_eq!(session.model().unwrap().id, "three");
+}
+
 #[tokio::test]
 async fn blocks_images_when_configured() {
     let h = harness(Options {

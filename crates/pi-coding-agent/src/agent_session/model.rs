@@ -18,6 +18,22 @@ fn model_select_event(model: &Model, previous: Option<&Model>, source: &str) -> 
     Some(serde_json::json!({"type": "model_select", "model": model, "previousModel": previous, "source": source}))
 }
 
+/// Index of the model to cycle to, or `None` when there is nothing to switch to. When the
+/// current model is not in the list, forward picks the first entry and backward the last, so a
+/// one-entry list still selects its only model (upstream `getNextCycleIndex`).
+fn next_cycle_index(current_index: Option<usize>, len: usize, backward: bool) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    let Some(index) = current_index else {
+        return Some(if backward { len - 1 } else { 0 });
+    };
+    if len == 1 {
+        return None;
+    }
+    Some(if backward { (index + len - 1) % len } else { (index + 1) % len })
+}
+
 /// Result of [`AgentSession::cycle_model`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelCycleResult {
@@ -194,16 +210,11 @@ impl AgentSession {
         } else {
             available.into_iter().map(|model| ScopedModel { model, thinking_level: None }).collect()
         };
-        if candidates.len() <= 1 {
-            return None;
-        }
         let current = self.model();
         let index = current
             .as_ref()
-            .and_then(|current| candidates.iter().position(|entry| models_are_equal(&entry.model, current)))
-            .unwrap_or(0);
-        let len = candidates.len();
-        let next = if backward { (index + len - 1) % len } else { (index + 1) % len };
+            .and_then(|current| candidates.iter().position(|entry| models_are_equal(&entry.model, current)));
+        let next = next_cycle_index(index, candidates.len(), backward)?;
         Some((candidates[next].clone(), is_scoped))
     }
 
