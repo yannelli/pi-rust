@@ -66,6 +66,7 @@ mod node_worker_ports;
 mod node_worker_shutdown;
 mod node_zlib;
 mod v8_call_printer;
+mod v8_error_values;
 mod v8_iterator_sites;
 mod v8_messages;
 mod v8_syntax_messages;
