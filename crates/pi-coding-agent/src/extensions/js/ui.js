@@ -280,9 +280,21 @@ export function autocompleteChain(target, ids) {
 	return { provider, triggerCharacters };
 }
 
-/** Called by Rust: give a custom editor the chain, as upstream `setupAutocompleteProvider` does. */
+/** Called by Rust: give a custom editor the chain, as upstream `setupAutocompleteProvider` does. Upstream's editor closes
+ * its list then, and nothing asks again before the next key, so a list that is open or loading is asked of the chain. */
 export function setEditorAutocomplete(editor, chain) {
+	const loading = editor.autocompleteAbort || editor.autocompleteDebounceTimer;
+	const mode = editor.autocompleteState ?? (loading ? "regular" : null);
+	const selected = editor.autocompleteList?.getSelectedItem?.()?.value;
 	editor.setAutocompleteProvider?.(chain.provider);
+	if (!mode || typeof editor.requestAutocomplete !== "function") return;
+	editor.requestAutocomplete({ force: mode === "force", explicitTab: false });
+	if (selected === undefined) return;
+	// Keep the row the user moved to.
+	void editor.autocompleteRequestTask?.then(() => {
+		const index = editor.autocompleteList?.filteredItems?.findIndex((item) => item.value === selected) ?? -1;
+		if (index > 0) editor.autocompleteList.setSelectedIndex(index);
+	});
 }
 
 /** Called by Rust with a chain from `autocompleteChain`. */
