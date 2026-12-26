@@ -2,6 +2,14 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.26] - 2026-12-26
+
+### Fixed
+
+- **acp:** preserve local session history ([01386f3](https://github.com/yannelli/pi-rust/commit/01386f3baca8f58d705aa71a317666347af41225))
+- **acp:** preserve agent session inputs ([631781f](https://github.com/yannelli/pi-rust/commit/631781fd612ea4258111ffbd71fa940a75b4992a))
+- **models:** avoid duplicate startup checks ([a03034b](https://github.com/yannelli/pi-rust/commit/a03034ba6c5b8ff8c0ce7c0e5fa49b004aae11bd))
+
 ## [0.13.25] - 2026-12-26
 
 ### Fixed
