@@ -20,6 +20,7 @@ use crate::harness::progress::Progress;
 use crate::harness::registry::RegistrySnapshot;
 use crate::harness::scheduler::{ConversationHandle, TaskRuntime};
 use crate::harness::task::Task;
+use crate::harness::tool_registration::ToolCaller;
 use crate::harness::types::{Agent, NestedToolExecutionResult, ToolDiagnostic};
 use crate::harness::util::{cancellation, lock, with_context};
 use crate::ids::{ConversationId, EntryId, TaskId};
@@ -75,6 +76,9 @@ pub struct ToolExecutionApi {
     pub task_id: TaskId,
     pub conversation_id: ConversationId,
     pub call_id: String,
+    /// Who made this call: the model, or another tool through `execute_tool()`. No program reads the
+    /// `structured_output` of a model's call, so a tool can skip costly work for its value there, never the value itself.
+    pub caller: ToolCaller,
     /// Built by `HarnessOptions::env` for this call.
     pub env: Option<SharedEnv>,
     /// The tail this call's output keeps and the pace of its progress commits; `None` for head retention.

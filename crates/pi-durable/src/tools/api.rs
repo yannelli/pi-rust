@@ -7,7 +7,7 @@ use pi_chord::Context;
 
 use crate::env::{SharedEnv, ShellOutputSkip, ShellOutputWindow};
 use crate::errors::DurableResult;
-use crate::harness::{ToolDiagnostic, ToolExecutionApi};
+use crate::harness::{ToolCaller, ToolDiagnostic, ToolExecutionApi};
 use crate::images::{DEFAULT_IMAGE_LIMITS, ImageLimits};
 
 /// What the conversation's model takes: whether images, and within which limits.
@@ -41,6 +41,10 @@ pub fn image_model_of(model: Option<&Model>) -> ImageModel {
 #[async_trait]
 pub trait ToolCallApi: Send + Sync {
     fn env(&self) -> Option<SharedEnv>;
+    /// Who made this call. Without a Harness, as for upstream's partial api objects, a program may read the value.
+    fn caller(&self) -> ToolCaller {
+        ToolCaller::Tools
+    }
     /// The tail this call's output keeps; `None` for head retention.
     fn output_window(&self) -> Option<ShellOutputWindow>;
     /// Append running output; `skipped` counts output the environment omitted before it.
@@ -60,6 +64,10 @@ pub trait ToolCallApi: Send + Sync {
 impl ToolCallApi for ToolExecutionApi {
     fn env(&self) -> Option<SharedEnv> {
         self.env.clone()
+    }
+
+    fn caller(&self) -> ToolCaller {
+        self.caller
     }
 
     fn output_window(&self) -> Option<ShellOutputWindow> {

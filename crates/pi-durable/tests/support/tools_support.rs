@@ -87,6 +87,12 @@ pub fn messages(result: &ToolExecutionResult) -> Vec<String> {
 /// Runs before a write with its content; `true` makes the write ignore the call's cancellation.
 pub type WriteHook = Arc<dyn Fn(Vec<u8>) -> BoxFuture<'static, bool> + Send + Sync>;
 pub type ReaderHook = Arc<dyn Fn(Box<dyn BinaryReader>) -> Box<dyn BinaryReader> + Send + Sync>;
+/// Opens a binary reader in place of the environment, which it gets with the path, `no_follow`, and the context.
+pub type OpenHook = Arc<
+    dyn Fn(Arc<LocalExecutionEnv>, String, bool, Context) -> BoxFuture<'static, FileResult<Box<dyn BinaryReader>>>
+        + Send
+        + Sync,
+>;
 pub type ExecHook = Arc<
     dyn Fn(
             Arc<LocalExecutionEnv>,
@@ -105,6 +111,7 @@ pub struct HookedEnv {
     pub read_delay: Option<Duration>,
     pub on_write: Option<WriteHook>,
     pub on_reader: Option<ReaderHook>,
+    pub on_open: Option<OpenHook>,
     pub on_exec: Option<ExecHook>,
 }
 
@@ -115,7 +122,7 @@ impl HookedEnv {
 
     pub fn wrap(inner: LocalExecutionEnv) -> Self {
         let inner = Arc::new(inner);
-        Self { inner, id: None, read_delay: None, on_write: None, on_reader: None, on_exec: None }
+        Self { inner, id: None, read_delay: None, on_write: None, on_reader: None, on_open: None, on_exec: None }
     }
 }
 
@@ -149,7 +156,10 @@ impl FileSystem for HookedEnv {
         self.inner.read_binary_file(path, c).await
     }
     async fn open_binary_reader(&self, path: &str, no_follow: bool, c: &Context) -> FileResult<Box<dyn BinaryReader>> {
-        let reader = self.inner.open_binary_reader(path, no_follow, c).await?;
+        let reader = match &self.on_open {
+            Some(hook) => hook(self.inner.clone(), path.to_owned(), no_follow, c.clone()).await?,
+            None => self.inner.open_binary_reader(path, no_follow, c).await?,
+        };
         Ok(match &self.on_reader {
             Some(hook) => hook(reader),
             None => reader,

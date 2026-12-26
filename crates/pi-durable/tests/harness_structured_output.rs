@@ -2,18 +2,27 @@
 
 use crate::support;
 
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use async_trait::async_trait;
 use pi_ai::{ContentBlock, Message, ToolResultMessage};
-use pi_durable::env::{LocalEnvOptions, LocalExecutionEnv};
+use pi_chord::Context;
+use pi_durable::env::{
+    BinaryReader, FileError, FileErrorCode, FileInfo, FileResult, FileSystem, LineRange, LineScan, LocalEnvOptions,
+    LocalExecutionEnv, SharedEnv, ShellOutputSkip, ShellOutputWindow,
+};
 use pi_durable::harness::tool::{ToolHookCall, ToolHooks, tool_task};
 use pi_durable::harness::*;
 use pi_durable::storage::MemoryStorage;
-use pi_durable::tools::{BashToolOptions, create_bash_tool};
-use pi_durable::{CommitChange, DocumentCommitChange, DurableError};
+use pi_durable::tools::{BashToolOptions, ImageModel, ToolCallApi, create_bash_tool, execute_bash};
+use pi_durable::{CommitChange, DocumentCommitChange, DurableError, DurableResult};
 use serde_json::{Value, json};
-use support::chat::{add_tool, answer, call, no_parameters};
+use support::chat::{add_tool, answer, call, calls, no_parameters};
 use support::harness_support::*;
+use support::tools_support::HookedEnv;
 use support::{ControlledStorage, commit_observer};
 
 fn count_schema() -> Value {
@@ -64,10 +73,24 @@ async fn go(root: &Conversation) {
 
 /// Run `name` as a nested call of a `probe` tool and return what the probe received.
 async fn nested(setup: &ChatSetup, name: &'static str) -> NestedToolExecutionResult {
-    let (tool, received) = probe(vec![(name, json!({}))]);
+    nested_with(setup, name, json!({}), None).await
+}
+
+/// `nested` with arguments, in `env` when given.
+async fn nested_with(
+    setup: &ChatSetup,
+    name: &'static str,
+    args: Value,
+    env: Option<SharedEnv>,
+) -> NestedToolExecutionResult {
+    let (tool, received) = probe(vec![(name, args)]);
     add_tool(setup, tool);
     setup.faux.set_responses([call("probe", "c1"), answer("done")]);
-    let (harness, root) = open_chat(Arc::new(MemoryStorage::new()), setup).await;
+    let options = match env {
+        Some(env) => setup.options().with_shared_env(env),
+        None => setup.options(),
+    };
+    let (harness, root) = open_chat_with(Arc::new(MemoryStorage::new()), setup, options).await;
     go(&root).await;
     harness.close(&ctx()).await.unwrap();
     received.lock().unwrap().remove(0)
@@ -335,7 +358,7 @@ async fn keeps_structured_output_when_after_tool_replaces_the_output_and_validat
 }
 
 #[tokio::test]
-async fn gives_callers_of_bash_its_kept_output_and_exit_code_also_for_a_nonzero_exit() {
+async fn gives_callers_of_bash_its_output_and_exit_code_also_for_a_nonzero_exit() {
     if cfg!(windows) {
         // The commands are POSIX shell; the Windows shell cases live in the tools tests.
         return;
@@ -358,4 +381,294 @@ async fn gives_callers_of_bash_its_kept_output_and_exit_code_also_for_a_nonzero_
     assert!(received[1].is_error);
     assert_eq!(value(&received[1]), Some(json!({ "output": "bad", "truncated": false, "exitCode": 4 })));
     assert_eq!(codes(&received[1]), [Some("exit_code".to_owned())]);
+}
+
+// Shell output for programs.
+
+const MIB: usize = 1024 * 1024;
+
+/// A local environment whose spill files stay in `directory`, removed with it (upstream `ReadingEnv`).
+fn reading_env(directory: &Path) -> HookedEnv {
+    let directory = directory.to_string_lossy().into_owned();
+    let options = LocalEnvOptions { temp_dir: Some(directory.clone()), ..LocalEnvOptions::new(directory) };
+    HookedEnv::wrap(LocalExecutionEnv::new(options))
+}
+
+/// Run `cat` over a file holding `content` with `tool`, called by another tool.
+async fn cat(content: &[u8], tool: ToolRegistration) -> Value {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("file"), content).unwrap();
+    let setup = chat_setup(Default::default());
+    add_tool(&setup, tool);
+    let env = Arc::new(reading_env(directory.path()));
+    let result = nested_with(&setup, "bash", json!({ "command": "cat file" }), Some(env)).await;
+    value(&result).unwrap()
+}
+
+fn bash() -> ToolRegistration {
+    create_bash_tool(BashToolOptions::default())
+}
+
+fn output_of(value: &Value) -> &str {
+    value["output"].as_str().unwrap()
+}
+
+#[tokio::test]
+async fn gives_a_program_the_whole_output_past_the_model_s_limits_up_to_1_mib() {
+    if cfg!(windows) {
+        return;
+    }
+    let one_line = format!("HEAD{}", "A".repeat(MIB - 4));
+    let value = cat(one_line.as_bytes(), bash()).await;
+    assert!(value["fullOutputPath"].is_string());
+    assert_eq!(
+        value,
+        json!({ "output": one_line, "truncated": false, "fullOutputPath": value["fullOutputPath"], "exitCode": 0 })
+    );
+    let lines = "x\n".repeat(3000);
+    let value = cat(lines.as_bytes(), bash()).await;
+    assert_eq!((output_of(&value), &value["truncated"]), (lines.as_str(), &json!(false)));
+}
+
+#[tokio::test]
+async fn gives_a_program_no_less_than_the_model_s_limit_when_that_is_higher() {
+    if cfg!(windows) {
+        return;
+    }
+    let content = format!("x\n{}", "A".repeat(2 * MIB));
+    let limits = ToolOutputLimits { max_bytes: Some(3 * MIB), max_lines: Some(1), retain: Some(Retain::Tail) };
+    let value = cat(content.as_bytes(), bash().with_output_limits(limits)).await;
+    assert_eq!((output_of(&value), &value["truncated"]), (content.as_str(), &json!(false)));
+}
+
+#[tokio::test]
+async fn keeps_both_ends_of_longer_output_cut_between_characters_and_counts_what_it_left_out() {
+    if cfg!(windows) {
+        return;
+    }
+    // Three-byte characters after one byte: both cuts fall inside one.
+    let content = format!("a{}", "€".repeat(MIB / 2));
+    let value = cat(content.as_bytes(), bash()).await;
+    assert_eq!(value["truncated"], json!(true));
+    let (first, rest) = output_of(&value).split_once("\n\n[... ").unwrap();
+    let (omitted, last) = rest.split_once(" bytes omitted ...]\n\n").unwrap();
+    assert!(first.starts_with("a€") && first[1..].chars().all(|c| c == '€'), "{}", &first[..10]);
+    assert!(!last.is_empty() && last.chars().all(|c| c == '€'));
+    let kept = first.len() + last.len();
+    // All but the bytes of the character the head's end cut.
+    let uncounted = content.len() as i64 - kept as i64 - omitted.parse::<i64>().unwrap();
+    assert!((0..=3).contains(&uncounted), "{uncounted}");
+    assert!(kept > MIB - 6 && kept <= MIB, "{kept}");
+}
+
+#[tokio::test]
+async fn keeps_both_ends_of_output_that_is_not_utf_8() {
+    if cfg!(windows) {
+        return;
+    }
+    let value = cat(&vec![0x80; MIB + 10], bash()).await;
+    assert!(output_of(&value).chars().count() > MIB - 10);
+}
+
+#[tokio::test]
+async fn sanitizes_it_like_the_retained_output() {
+    if cfg!(windows) {
+        return;
+    }
+    let value = cat(format!("\x1b[31mred\x1b[0m\r\n{}", "x\n".repeat(3000)).as_bytes(), bash()).await;
+    assert!(output_of(&value).starts_with("red\nx\n"));
+}
+
+/// A call api that replaces `secret` in the output and so keeps no window, as a wrapper that transforms it must.
+struct Redacting(ToolExecutionApi);
+
+#[async_trait]
+impl ToolCallApi for Redacting {
+    fn env(&self) -> Option<SharedEnv> {
+        self.0.env.clone()
+    }
+
+    fn caller(&self) -> ToolCaller {
+        self.0.caller
+    }
+
+    fn output_window(&self) -> Option<ShellOutputWindow> {
+        None
+    }
+
+    fn output(&self, chunk: &str, skipped: Option<ShellOutputSkip>) -> DurableResult<()> {
+        ToolCallApi::output(&self.0, &chunk.replace("secret", "[redacted]"), skipped)
+    }
+
+    fn retained_output(&self) -> DurableResult<(String, bool)> {
+        self.0.retained_output()
+    }
+
+    fn diagnostic(&self, diagnostic: ToolDiagnostic) -> DurableResult<()> {
+        self.0.diagnostic(diagnostic)
+    }
+
+    async fn image_model(&self, context: &Context) -> DurableResult<ImageModel> {
+        ToolCallApi::image_model(&self.0, context).await
+    }
+}
+
+#[tokio::test]
+async fn keeps_the_retained_tail_when_a_wrapper_transforms_the_output_whose_file_holds_the_text_before_it() {
+    if cfg!(windows) {
+        return;
+    }
+    let mut redacting = bash();
+    redacting.execute = Arc::new(|args, api, context| {
+        Box::pin(
+            async move { execute_bash(&BashToolOptions::default(), args, Arc::new(Redacting(api)), context).await },
+        )
+    });
+    let value = cat("secret\n".repeat(3000).as_bytes(), redacting).await;
+    assert_eq!(value["truncated"], json!(true));
+    assert_eq!(output_of(&value), "[redacted]\n".repeat(2000));
+}
+
+#[tokio::test]
+async fn keeps_the_retained_tail_when_the_full_output_s_file_cannot_be_read() {
+    if cfg!(windows) {
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let mut env = reading_env(directory.path());
+    env.on_open = Some(Arc::new(|_, path, _, _| {
+        Box::pin(async move { Err(FileError::new(FileErrorCode::NotFound, "gone", Some(path))) })
+    }));
+    let setup = chat_setup(Default::default());
+    add_tool(&setup, bash());
+    let command = "i=1; while [ $i -le 3000 ]; do echo $i; i=$((i + 1)); done; exit 7";
+    let result = nested_with(&setup, "bash", json!({ "command": command }), Some(Arc::new(env))).await;
+    assert!(result.is_error);
+    let value = value(&result).unwrap();
+    assert_eq!((&value["truncated"], &value["exitCode"]), (&json!(true), &json!(7)));
+    assert!(output_of(&value).starts_with("1001\n"));
+}
+
+/// A reader whose `info` is what it was when the file was opened.
+struct StaleInfo {
+    inner: Box<dyn BinaryReader>,
+    info: FileInfo,
+}
+
+#[async_trait]
+impl BinaryReader for StaleInfo {
+    async fn info(&self, _context: &Context) -> FileResult<FileInfo> {
+        Ok(self.info.clone())
+    }
+    async fn read(&self, offset: u64, length: u64, context: &Context) -> FileResult<Vec<u8>> {
+        self.inner.read(offset, length, context).await
+    }
+    async fn scan_lines(&self, range: LineRange, context: &Context) -> FileResult<LineScan> {
+        self.inner.scan_lines(range, context).await
+    }
+    async fn close(&self, context: &Context) {
+        self.inner.close(context).await
+    }
+}
+
+#[tokio::test]
+async fn keeps_the_retained_tail_when_the_file_was_cut_while_it_was_read() {
+    if cfg!(windows) {
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("file"), "x\n".repeat(3000)).unwrap();
+    let mut env = reading_env(directory.path());
+    env.on_open = Some(Arc::new(|inner, path, no_follow, context| {
+        Box::pin(async move {
+            let reader = inner.open_binary_reader(&path, no_follow, &context).await?;
+            let info = reader.info(&context).await?;
+            std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(3).unwrap();
+            Ok(Box::new(StaleInfo { inner: reader, info }) as Box<dyn BinaryReader>)
+        })
+    }));
+    let setup = chat_setup(Default::default());
+    add_tool(&setup, bash());
+    let result = nested_with(&setup, "bash", json!({ "command": "cat file" }), Some(Arc::new(env))).await;
+    let value = value(&result).unwrap();
+    assert_eq!((output_of(&value), &value["truncated"]), ("x\n".repeat(2000).as_str(), &json!(true)));
+}
+
+#[tokio::test]
+async fn hands_after_tool_no_success_when_an_abort_cut_off_the_read() {
+    if cfg!(windows) {
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("file"), "x\n".repeat(3000)).unwrap();
+    let mut env = reading_env(directory.path());
+    let reading = Arc::new(tokio::sync::Notify::new());
+    let notify = reading.clone();
+    env.on_open = Some(Arc::new(move |_, path, _, context| {
+        let notify = notify.clone();
+        Box::pin(async move {
+            notify.notify_one();
+            context.abort_signal().unwrap().cancelled().await;
+            Err(FileError::new(FileErrorCode::Aborted, "aborted", Some(path)))
+        })
+    }));
+    let setup = chat_setup(Default::default());
+    add_tool(&setup, bash());
+    let errors = Arc::new(Mutex::new(Vec::new()));
+    let sink = errors.clone();
+    let hooks = ToolHooks {
+        before_tool: None,
+        after_tool: Some(Arc::new(move |(call, result): (ToolHookCall, ToolExecutionResult), _, _| {
+            if call.call.name == "bash" {
+                sink.lock().unwrap().push(result.is_error);
+            }
+            Box::pin(async { Ok(None) })
+        })),
+    };
+    setup.registry.install(Extension::new("hooks").hook(hook(&tool_task(), hooks))).unwrap();
+    let (tool, _) = probe(vec![("bash", json!({ "command": "cat file" }))]);
+    add_tool(&setup, tool);
+    setup.faux.set_responses([call("probe", "c1"), answer("done")]);
+    let options = setup.options().with_shared_env(Arc::new(env));
+    let (harness, root) = open_chat_with(Arc::new(MemoryStorage::new()), &setup, options).await;
+    let submission = root.submit(SubmissionDraft::input("go"), &ctx()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(30), reading.notified()).await.expect("the spill file is read");
+    root.abort(&ctx(), false).await.unwrap();
+    submission.wait(&ctx()).await.unwrap();
+    harness.close(&ctx()).await.unwrap();
+    let errors = errors.lock().unwrap().clone();
+    assert!(!errors.is_empty());
+    assert!(errors.iter().all(|is_error| *is_error == Some(true)), "{errors:?}");
+}
+
+#[tokio::test]
+async fn reads_the_file_for_a_program_s_call_not_for_the_model_s() {
+    if cfg!(windows) {
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("file"), "x\n".repeat(3000)).unwrap();
+    let mut env = reading_env(directory.path());
+    let opened = Arc::new(AtomicUsize::new(0));
+    let count = opened.clone();
+    env.on_reader = Some(Arc::new(move |reader| {
+        count.fetch_add(1, Ordering::SeqCst);
+        reader
+    }));
+    let env: SharedEnv = Arc::new(env);
+    let calling = chat_setup(Default::default());
+    add_tool(&calling, bash());
+    nested_with(&calling, "bash", json!({ "command": "cat file" }), Some(env.clone())).await;
+    assert_eq!(opened.load(Ordering::SeqCst), 1);
+    let setup = chat_setup(Default::default());
+    add_tool(&setup, bash());
+    setup.faux.set_responses([calls(&[("bash", json!({ "command": "cat file" }), "c1")]), answer("done")]);
+    let options = setup.options().with_shared_env(env);
+    let (harness, root) = open_chat_with(Arc::new(MemoryStorage::new()), &setup, options).await;
+    go(&root).await;
+    let entries = all_entries(&root).await;
+    harness.close(&ctx()).await.unwrap();
+    let entry = entries.into_iter().find(|entry| entry.kind == "pi.tool-result").unwrap();
+    assert!(serde_json::to_string(&entry.model).unwrap().contains("Full output: "));
+    assert_eq!(opened.load(Ordering::SeqCst), 1);
 }
