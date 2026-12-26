@@ -70,6 +70,8 @@ pub fn default_theme() -> MarkdownTheme {
         underline: chalk(&[UNDERLINE]),
         highlight_code: None,
         code_block_indent: None,
+        resolve_link: None,
+        show_link_urls: false,
     }
 }
 

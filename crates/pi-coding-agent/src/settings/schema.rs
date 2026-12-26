@@ -182,6 +182,8 @@ pub struct MarkdownSettings {
     pub code_block_indent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mermaid: Option<MermaidRenderingMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_link_urls: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

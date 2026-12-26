@@ -25,6 +25,7 @@ use crate::messages::{
     BashExecutionMessage, BranchSummaryMessage, CompactionSummaryMessage, CustomMessage, CustomRole,
 };
 use crate::resources::parse_skill_block;
+use crate::resources::paths::resolve_link_url;
 use crate::session::entry::{Entry, EntryData};
 use crate::session::session_entry_to_context_messages;
 use crate::theme::{ThemeColor, get_markdown_theme, theme};
@@ -55,11 +56,14 @@ pub(super) fn abort_message(retry_attempt: u32) -> String {
 }
 
 impl InteractiveMode {
-    /// Markdown theme with the code block indent setting, and the mermaid transformer.
+    /// Markdown theme with the code block indent and link settings, and the mermaid transformer.
     pub(super) fn render_options(&self) -> RenderOptions {
         let settings = self.settings();
         let mut markdown_theme = get_markdown_theme();
         markdown_theme.code_block_indent = Some(settings.code_block_indent());
+        let cwd = self.session().cwd().to_path_buf();
+        markdown_theme.resolve_link = Some(Rc::new(move |href: &str| resolve_link_url(href, &cwd)));
+        markdown_theme.show_link_urls = settings.show_link_urls();
         let mode_source = settings.clone();
         let mermaid = create_mermaid_markdown_transformer(MermaidTransformerOptions {
             get_mode: Arc::new(move || mode_source.mermaid_rendering_mode()),

@@ -151,6 +151,7 @@ pub(super) fn getter(
         "getAutocompleteMaxVisible" => or(v(&["autocompleteMaxVisible"]), json!(5)),
         "getCodeBlockIndent" => or(v(&["markdown", "codeBlockIndent"]), json!("  ")),
         "getMermaidRenderingMode" => one_of(v(&["markdown", "mermaid"]), &["off", "final"], "streaming"),
+        "getShowLinkUrls" => or(v(&["markdown", "showLinkUrls"]), json!(false)),
         "getWarnings" => Value::Object(spread(v(&["warnings"]))),
         _ => return Ok(None),
     }))

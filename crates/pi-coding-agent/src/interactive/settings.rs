@@ -110,6 +110,7 @@ impl InteractiveMode {
             available_themes: get_available_themes(),
             hide_thinking_block: self.state.borrow().hide_thinking_block,
             mermaid_rendering_mode: settings.mermaid_rendering_mode(),
+            show_link_urls: settings.show_link_urls(),
             show_cache_miss_notices: settings.show_cache_miss_notices(),
             collapse_changelog: settings.collapse_changelog(),
             enable_install_telemetry: settings.enable_install_telemetry(),
@@ -275,6 +276,11 @@ impl InteractiveMode {
                 mode.settings().set_mermaid_rendering_mode(rendering);
                 mode.ui.chat.borrow_mut().invalidate();
                 mode.request_render();
+            }),
+            on_show_link_urls_change: on!(weak, |mode, show| {
+                mode.settings().set_show_link_urls(show);
+                // Rendered messages hold the Markdown theme they were created with.
+                mode.rebuild_chat_from_messages();
             }),
             on_show_cache_miss_notices_change: on!(weak, |mode, shown| {
                 mode.settings().set_show_cache_miss_notices(shown);
