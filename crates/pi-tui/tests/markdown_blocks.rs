@@ -132,6 +132,55 @@ fn renders_inline_formatting_inside_blockquotes_and_reapplies_quote_styling() {
     assert!(output.contains("\x1b[1m") && output.contains("\x1b[33m") && output.contains("\x1b[3m"), "{output:?}");
 }
 
+// Regression tests for https://github.com/earendil-works/pi/issues/11710
+fn render_plain(text: &str) -> Vec<String> {
+    rendered_plain(text, 60)
+}
+
+#[test]
+fn hides_block_and_inline_comments_without_extra_spacing() {
+    let _caps = Capabilities::plain();
+    assert_eq!(
+        render_plain("## [1.0.0]\n\n<!-- release-notes:start -->\nFixed a bug.\n\nSee <!-- todo: link --> the docs."),
+        render_plain("## [1.0.0]\n\nFixed a bug.\n\nSee the docs."),
+    );
+}
+
+#[test]
+fn drops_one_blank_line_around_comment_only_blocks() {
+    let _caps = Capabilities::plain();
+    assert_eq!(
+        render_plain(
+            "<!-- start -->\n\n## [1.0.0]\n\n<!-- a -->\n\n- item\n\n<!-- b -->\n\n## [0.9.0]\n\n<!-- end -->"
+        ),
+        render_plain("## [1.0.0]\n\n- item\n\n## [0.9.0]"),
+    );
+}
+
+#[test]
+fn hides_multi_line_and_unclosed_comments() {
+    let _caps = Capabilities::plain();
+    assert_eq!(render_plain("<!--\nmulti\nline\n-->\ntext"), render_plain("text"));
+    assert_eq!(render_plain("text\n\n<!-- streaming"), render_plain("text"));
+}
+
+#[test]
+fn hides_comments_in_blockquotes_and_list_items() {
+    let _caps = Capabilities::plain();
+    assert_eq!(
+        render_plain("> q\n>\n> <!-- c -->\n>\n> r\n\n- a\n\n  <!-- c -->\n\n  b\n- <!-- c --> item"),
+        render_plain("> q\n>\n> r\n\n- a\n\n  b\n- item"),
+    );
+}
+
+#[test]
+fn keeps_other_html_and_the_text_after_a_comment_in_a_block() {
+    let _caps = Capabilities::plain();
+    assert_eq!(render_plain("with <tag> markers"), ["with <tag> markers"]);
+    assert_eq!(render_plain("<!-- c --> trailing text"), ["trailing text"]);
+    assert_eq!(render_plain("<div>\n<!-- c -->a</div>"), ["<div>", "a</div>"]);
+}
+
 #[test]
 fn stabilizes_partial_closing_fence_rendering() {
     let _caps = Capabilities::plain();

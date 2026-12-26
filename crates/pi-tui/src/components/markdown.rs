@@ -13,6 +13,9 @@ mod table;
 mod token;
 
 use std::rc::Rc;
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use crate::component::Component;
 use crate::components::scroll_view::StyleFn;
@@ -134,6 +137,42 @@ fn trim_partial_closing_fences(tokens: &mut [Token]) {
     }
 }
 
+// An unclosed comment runs to the end of an HTML block, as in CommonMark, so streamed comments stay hidden.
+static HTML_COMMENT_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<!--.*?(?:-->|$)").expect("regex"));
+
+fn strip_html_comments(html: &str) -> std::borrow::Cow<'_, str> {
+    HTML_COMMENT_REGEX.replace_all(html, "")
+}
+
+/// Removes block HTML tokens that hold only comments, so they render no line. A removed comment between two
+/// blank lines, or at the start or end, also drops a blank line, so it leaves no extra gap.
+/// See https://github.com/earendil-works/pi/issues/11710.
+fn remove_html_comment_blocks(tokens: &mut Vec<Token>) {
+    let mut i = tokens.len();
+    while i > 0 {
+        i -= 1;
+        match &mut tokens[i] {
+            Token::List(list) => {
+                for item in &mut list.items {
+                    remove_html_comment_blocks(&mut item.tokens);
+                }
+            }
+            Token::Blockquote { tokens: children, .. } => remove_html_comment_blocks(children),
+            Token::Html { raw } if js_trim(&strip_html_comments(raw)).is_empty() => {
+                tokens.remove(i);
+                let is_space = |token: Option<&Token>| matches!(token, Some(Token::Space { .. }));
+                if is_space(tokens.get(i)) && (i == 0 || is_space(tokens.get(i - 1))) {
+                    tokens.remove(i);
+                } else if i == tokens.len() && i > 0 && is_space(tokens.get(i - 1)) {
+                    i -= 1;
+                    tokens.remove(i);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Markdown {
     pub fn new(
         text: &str,
@@ -173,6 +212,7 @@ impl Markdown {
         }
         let mut tokens = lexer::lex(source);
         trim_partial_closing_fences(&mut tokens);
+        remove_html_comment_blocks(&mut tokens);
         let tokens = Rc::new(tokens);
         self.cached_tokens = Some((source.to_string(), tokens.clone()));
         tokens
