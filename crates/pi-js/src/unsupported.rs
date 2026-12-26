@@ -86,8 +86,7 @@ pub const DIFFERENCES: &[&str] = &[
      built-in modules, with this runtime's JavaScript sources",
     "os.freemem and os.totalmem come from /proc, sysctl, or vm_stat; os.cpus reports zero times on \
      platforms other than Linux, macOS, and Windows",
-    "readline: terminal mode has no tab completion, kill ring (Ctrl+Y), undo (Ctrl+_), or Ctrl+Z \
-     suspend, and display widths come from Node's fallback width tables rather than ICU",
+    "readline: Ctrl+Z emits SIGTSTP on Unix but does not suspend the host process",
     "module.register hooks run on the importing thread: a hook's promise must settle from microtasks alone, \
      and hooks apply to import, not require",
     "import of a CommonJS file, as with jiti: a name Node's export scan misses still imports when the file \

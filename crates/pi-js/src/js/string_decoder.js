@@ -47,4 +47,5 @@ class StringDecoder {
   }
 }
 
+internal.StringDecoder = StringDecoder;
 module.exports = { StringDecoder };

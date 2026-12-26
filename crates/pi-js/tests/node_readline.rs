@@ -6,6 +6,114 @@ use crate::common;
 
 use common::*;
 
+const EDITING_SCRIPT: &str = r#"
+process.env.TERM = "xterm-256color";
+const { PassThrough } = require("stream");
+const { once } = require("events");
+const { writeFileSync } = require("fs");
+const stage = name => writeFileSync("stage", name);
+const options = () => ({ input: new PassThrough(), output: new PassThrough(), terminal: true, prompt: "" });
+const results = [];
+stage("callback completion");
+const rl = require("readline").createInterface({
+  ...options(), history: ["beta", "alphabet", "alpha"],
+  completer: (line, done) => done(null, [["alpine", "alpha"], line]),
+});
+const key = (name, flags = {}) => rl.write(null, { name, ...flags });
+const save = () => results.push([rl.line, rl.cursor]);
+rl.write("al");
+key("tab");
+save();
+key("up");
+save();
+key("down");
+save();
+stage("kill ring");
+key("u", { ctrl: true });
+rl.write("new");
+key("u", { ctrl: true });
+key("y", { ctrl: true });
+save();
+key("y", { meta: true });
+save();
+rl.write("!");
+key("_", { sequence: "\x1f" });
+save();
+key("^", { sequence: "\x1e" });
+save();
+rl.clearLine();
+rl.write("a\u05b0\u{1fae8}漢");
+results.push(rl.getCursorPos());
+rl.output.columns = 5;
+for (const text of ["abcd漢", "abcd\u{1d160}", "a\t漢\nabc\u{1d15e}", "abcd\ud800"]) {
+  rl.line = text;
+  rl.cursor = text.length;
+  results.push(rl.getCursorPos());
+}
+rl.close();
+stage("promise completion");
+const asyncRl = require("readline/promises").createInterface({
+  ...options(), completer: async line => [["other"], line],
+});
+asyncRl.write("ot");
+const resumed = once(asyncRl, "resume");
+asyncRl.write(null, { name: "tab" });
+await resumed;
+results.push([asyncRl.line, asyncRl.cursor]);
+asyncRl.close();
+stage("split UTF-8");
+const pipe = require("readline").createInterface({ ...options(), terminal: false });
+const tty = require("readline").createInterface(options());
+const lines = Promise.all([once(pipe, "line"), once(tty, "line")]);
+const a = Buffer.from("漢\n"), b = Buffer.from("🌙\n");
+pipe.input.write(a.subarray(0, 1));
+tty.input.write(b.subarray(0, 2));
+pipe.input.write(a.subarray(1));
+tty.input.write(b.subarray(2));
+results.push(await lines);
+pipe.close();
+tty.close();
+return results;
+"#;
+
+#[tokio::test]
+async fn completion_history_kill_ring_and_undo_match_node() {
+    let (_dir, root) = tempdir();
+    let (runtime, _capture) = runtime(&root);
+    let actual = run_cjs_within(&runtime, &root, EDITING_SCRIPT, 20).await;
+    assert_eq!(
+        actual,
+        serde_json::json!([
+            ["alp", 3], ["alphabet", 8], ["alp", 3], ["new", 3], ["alp", 3],
+            ["alp", 3], ["alp!", 4], {"cols": 5, "rows": 0}, {"cols": 2, "rows": 1},
+            {"cols": 2, "rows": 1}, {"cols": 0, "rows": 3}, {"cols": 0, "rows": 1}, ["other", 5],
+            [["漢"], ["🌙"]]
+        ])
+    );
+}
+
+#[tokio::test]
+async fn readline_captures_the_decoder_at_import() {
+    const SCRIPT: &str = r#"
+const { PassThrough } = require("stream");
+const decoder = require("string_decoder");
+let calls = 0;
+decoder.StringDecoder = class extends decoder.StringDecoder {
+  constructor(...args) { super(...args); calls++; }
+};
+const { createInterface } = require("readline");
+for (const terminal of [false, true]) {
+  createInterface({ input: new PassThrough(), output: new PassThrough(), terminal }).close();
+}
+return calls;
+"#;
+    for (preload, calls) in [("", 2), ("require('readline');", 0)] {
+        let (_dir, root) = tempdir();
+        let (runtime, _capture) = runtime(&root);
+        assert_eq!(run_cjs(&runtime, &root, &format!("{preload}{SCRIPT}")).await, calls);
+    }
+}
+
 const READLINE_SCRIPT: &str = r##"
 process.env.TERM = "xterm-256color";
 const readline = require("readline");
