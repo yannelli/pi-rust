@@ -1,338 +1,301 @@
-// internal/readline_tty: terminal line editing for readline.Interface (cursor keys, home and
-// end, deletion, words, and history), ported from Node's internal/readline/interface.js.
-const { emitKeypressEvents, charLengthAt, charLengthLeft } = require("internal/readline_keys");
+// internal/readline_tty: the terminal line editor of readline's Interface (cursor movement,
+// deletion, words, kill ring, undo and redo, history, tab completion, and the key bindings),
+// ported from Node 22's lib/internal/readline/interface.js.
+const { inspect, stripVTControlCharacters } = require("util");
+const { charLengthAt, charLengthLeft, commonPrefix, getStringWidth } = require("internal/readline_keys");
+const { ttyWrite } = require("internal/readline_bindings");
 
-const LINE_ENDING = /\r?\n|\r(?!\n)/g;
+const kMaxUndoRedoStackSize = 2048;
+const kMaxLengthOfKillRing = 32;
 
-function isFullWidth(code) {
-  return code >= 0x1100 && (code <= 0x115f || code === 0x2329 || code === 0x232a ||
-    (code >= 0x2e80 && code <= 0x3247 && code !== 0x303f) || (code >= 0x3250 && code <= 0x4dbf) ||
-    (code >= 0x4e00 && code <= 0xa4c6) || (code >= 0xa960 && code <= 0xa97c) || (code >= 0xac00 && code <= 0xd7a3) ||
-    (code >= 0xf900 && code <= 0xfaff) || (code >= 0xfe10 && code <= 0xfe19) || (code >= 0xfe30 && code <= 0xfe6b) ||
-    (code >= 0xff01 && code <= 0xff60) || (code >= 0xffe0 && code <= 0xffe6) || (code >= 0x1b000 && code <= 0x1b001) ||
-    (code >= 0x1f200 && code <= 0x1f251) || (code >= 0x1f300 && code <= 0x1f64f) || (code >= 0x20000 && code <= 0x3fffd));
+function callbacks() {
+  return require("readline");
 }
 
-function isZeroWidth(code) {
-  return code <= 0x1f || (code >= 0x7f && code <= 0x9f) || (code >= 0x300 && code <= 0x36f) ||
-    (code >= 0x200b && code <= 0x200f) || (code >= 0x20d0 && code <= 0x20ff) || (code >= 0xfe00 && code <= 0xfe0f) ||
-    (code >= 0xfe20 && code <= 0xfe2f) || (code >= 0xe0100 && code <= 0xe01ef);
-}
-
-function charWidth(char) {
-  const code = char.codePointAt(0);
-  if (isZeroWidth(code)) return 0;
-  return isFullWidth(code) ? 2 : 1;
-}
-
-const output = () => require("readline");
-
-const methods = {
-  get columns() {
-    return this.output && this.output.columns ? this.output.columns : Infinity;
-  },
-  _writeToOutput(text) {
-    if (this.output !== null && this.output !== undefined) this.output.write(text);
-  },
-  _setRawMode(mode) {
-    const wasRaw = this.input.isRaw;
-    if (typeof this.input.setRawMode === "function") this.input.setRawMode(mode);
-    return wasRaw;
-  },
-  _getDisplayPos(str) {
-    let offset = 0;
-    let rows = 0;
-    const col = this.columns;
-    for (const char of require("util").stripVTControlCharacters(str)) {
-      if (char === "\n") {
-        rows += Math.ceil(offset / col) || 1;
-        offset = 0;
-      } else if (char === "\t") {
-        offset += this.tabSize - (offset % this.tabSize);
-      } else {
-        const width = charWidth(char);
-        if (width === 2 && (offset + 1) % col === 0) offset++;
-        offset += width;
-      }
-    }
-    const cols = offset % col;
-    rows += (offset - cols) / col;
-    return { cols, rows };
-  },
-  getCursorPos() {
-    return this._getDisplayPos(this._prompt + this.line.slice(0, this.cursor));
-  },
-  _refreshLine() {
-    const { cursorTo, moveCursor, clearScreenDown } = output();
-    const line = this._prompt + this.line;
-    const display = this._getDisplayPos(line);
-    const cursor = this.getCursorPos();
-    if (this.prevRows > 0) moveCursor(this.output, 0, -this.prevRows);
-    cursorTo(this.output, 0);
-    clearScreenDown(this.output);
-    this._writeToOutput(line);
-    if (display.cols === 0) this._writeToOutput(" ");
-    cursorTo(this.output, cursor.cols);
-    const diff = display.rows - cursor.rows;
-    if (diff > 0) moveCursor(this.output, 0, -diff);
-    this.prevRows = cursor.rows;
-  },
-  _insertString(text) {
-    if (this.cursor < this.line.length) {
-      this.line = this.line.slice(0, this.cursor) + text + this.line.slice(this.cursor);
-      this.cursor += text.length;
-      if (this.isCompletionEnabled === false) this._writeToOutput(text);
-      else this._refreshLine();
-      return;
-    }
-    const before = this.getCursorPos();
-    this.line += text;
-    this.cursor += text.length;
-    if (this.isCompletionEnabled !== false && before.rows < this.getCursorPos().rows) this._refreshLine();
-    else this._writeToOutput(text);
-  },
-  _moveCursor(dx) {
-    if (dx === 0) return;
-    const before = this.getCursorPos();
-    this.cursor = Math.min(Math.max(this.cursor + dx, 0), this.line.length);
-    const after = this.getCursorPos();
-    if (before.rows === after.rows) output().moveCursor(this.output, after.cols - before.cols, 0);
-    else this._refreshLine();
-  },
-  _wordLeft() {
-    if (this.cursor === 0) return;
-    const reversed = Array.from(this.line.slice(0, this.cursor)).reverse().join("");
-    this._moveCursor(-/^\s*(?:[^\w\s]+|\w+)?/.exec(reversed)[0].length);
-  },
-  _wordRight() {
-    if (this.cursor >= this.line.length) return;
-    this._moveCursor(/^(?:\s+|[^\w\s]+|\w+)\s*/.exec(this.line.slice(this.cursor))[0].length);
-  },
-  _deleteLeft() {
-    if (this.cursor === 0 || this.line.length === 0) return;
-    const size = charLengthLeft(this.line, this.cursor);
-    this.line = this.line.slice(0, this.cursor - size) + this.line.slice(this.cursor);
-    this.cursor -= size;
-    this._refreshLine();
-  },
-  _deleteRight() {
-    if (this.cursor >= this.line.length) return;
-    this.line = this.line.slice(0, this.cursor) + this.line.slice(this.cursor + charLengthAt(this.line, this.cursor));
-    this._refreshLine();
-  },
-  _deleteWordLeft() {
-    if (this.cursor === 0) return;
-    let leading = this.line.slice(0, this.cursor);
-    const reversed = Array.from(leading).reverse().join("");
-    leading = leading.slice(0, leading.length - /^\s*(?:[^\w\s]+|\w+)?/.exec(reversed)[0].length);
-    this.line = leading + this.line.slice(this.cursor);
-    this.cursor = leading.length;
-    this._refreshLine();
-  },
-  _deleteWordRight() {
-    if (this.cursor >= this.line.length) return;
-    const trailing = this.line.slice(this.cursor);
-    this.line = this.line.slice(0, this.cursor) + trailing.slice(/^(?:\s+|\W+|\w+)\s*/.exec(trailing)[0].length);
-    this._refreshLine();
-  },
-  _deleteLineLeft() {
-    this.line = this.line.slice(this.cursor);
-    this.cursor = 0;
-    this._refreshLine();
-  },
-  _deleteLineRight() {
-    this.line = this.line.slice(0, this.cursor);
-    this._refreshLine();
-  },
-  clearLine() {
-    this._moveCursor(Infinity);
-    this._writeToOutput("\r\n");
-    this.line = "";
-    this.cursor = 0;
-    this.prevRows = 0;
-  },
-  _addHistory() {
-    if (this.line.length === 0) return "";
-    if (this.historySize === 0 || this.line.trim().length === 0) return this.line;
-    if (this.history.length === 0 || this.history[0] !== this.line) {
-      if (this.removeHistoryDuplicates) {
-        const index = this.history.indexOf(this.line);
-        if (index !== -1) this.history.splice(index, 1);
-      }
-      this.history.unshift(this.line);
-      if (this.history.length > this.historySize) this.history.pop();
-    }
-    this.historyIndex = -1;
-    const line = this.history[0];
-    this.emit("history", this.history);
-    return line;
-  },
-  _line() {
-    const line = this._addHistory();
-    this.clearLine();
-    this._onLine(line);
-  },
-  _historyStep(step) {
-    const search = this._substringSearch || "";
-    let index = this.historyIndex + step;
-    while (index >= 0 && index < this.history.length && (!this.history[index].startsWith(search) || this.line === this.history[index])) {
-      index += step;
-    }
-    this.line = index === -1 || index === this.history.length ? search : this.history[index];
-    this.historyIndex = index;
-    this.cursor = this.line.length;
-    this._refreshLine();
-  },
-  _historyNext() {
-    if (this.historyIndex >= 0) this._historyStep(-1);
-  },
-  _historyPrev() {
-    if (this.historyIndex < this.history.length && this.history.length) this._historyStep(1);
-  },
-  _ttyWrite(s, key) {
-    key = key || {};
-    if ((key.name === "up" || key.name === "down") && !key.ctrl && !key.meta && !key.shift) {
-      if (this._substringSearch === null) this._substringSearch = this.line.slice(0, this.cursor);
-    } else if (this._substringSearch !== null) {
-      this._substringSearch = null;
-      if (this.history.length === this.historyIndex) this.historyIndex = -1;
-    }
-    if (key.name === "escape") return;
-    if (key.ctrl && key.shift) {
-      if (key.name === "backspace") this._deleteLineLeft();
-      else if (key.name === "delete") this._deleteLineRight();
-    } else if (key.ctrl) {
-      const actions = {
-        c: () => (this.listenerCount("SIGINT") > 0 ? this.emit("SIGINT") : this.close()),
-        h: () => this._deleteLeft(),
-        d: () => {
-          if (this.cursor === 0 && this.line.length === 0) this.close();
-          else if (this.cursor < this.line.length) this._deleteRight();
-        },
-        u: () => this._deleteLineLeft(),
-        k: () => this._deleteLineRight(),
-        a: () => this._moveCursor(-Infinity),
-        e: () => this._moveCursor(Infinity),
-        b: () => this._moveCursor(-charLengthLeft(this.line, this.cursor)),
-        f: () => this._moveCursor(charLengthAt(this.line, this.cursor)),
-        l: () => {
-          output().cursorTo(this.output, 0, 0);
-          output().clearScreenDown(this.output);
-          this._refreshLine();
-        },
-        n: () => this._historyNext(),
-        p: () => this._historyPrev(),
-        w: () => this._deleteWordLeft(),
-        backspace: () => this._deleteWordLeft(),
-        delete: () => this._deleteWordRight(),
-        left: () => this._wordLeft(),
-        right: () => this._wordRight(),
-      };
-      if (Object.hasOwn(actions, key.name)) actions[key.name]();
-    } else if (key.meta) {
-      const actions = { b: "_wordLeft", f: "_wordRight", d: "_deleteWordRight", delete: "_deleteWordRight", backspace: "_deleteWordLeft" };
-      if (Object.hasOwn(actions, key.name)) this[actions[key.name]]();
-    } else {
-      if (this._sawReturnAt && key.name !== "enter") this._sawReturnAt = 0;
-      const actions = {
-        return: () => {
-          this._sawReturnAt = Date.now();
-          this._line();
-        },
-        enter: () => {
-          if (this._sawReturnAt === 0 || Date.now() - this._sawReturnAt > this.crlfDelay) this._line();
-          this._sawReturnAt = 0;
-        },
-        backspace: () => this._deleteLeft(),
-        delete: () => this._deleteRight(),
-        left: () => this._moveCursor(-charLengthLeft(this.line, this.cursor)),
-        right: () => this._moveCursor(charLengthAt(this.line, this.cursor)),
-        home: () => this._moveCursor(-Infinity),
-        end: () => this._moveCursor(Infinity),
-        up: () => this._historyPrev(),
-        down: () => this._historyNext(),
-      };
-      if (Object.hasOwn(actions, key.name)) {
-        actions[key.name]();
-      } else if (typeof s === "string" && s) {
-        LINE_ENDING.lastIndex = 0;
-        let lastIndex = 0;
-        let match;
-        while ((match = LINE_ENDING.exec(s)) !== null) {
-          this._insertString(s.slice(lastIndex, match.index));
-          ({ lastIndex } = LINE_ENDING);
-          this._line();
-          LINE_ENDING.lastIndex = lastIndex;
+function install(Interface, k) {
+  const { cursorTo, moveCursor, clearScreenDown } = {
+    cursorTo: (...args) => callbacks().cursorTo(...args),
+    moveCursor: (...args) => callbacks().moveCursor(...args),
+    clearScreenDown: (...args) => callbacks().clearScreenDown(...args),
+  };
+  const methods = {
+    [k.kRefreshLine]() {
+      const line = this[k.kPrompt] + this.line;
+      const dispPos = this[k.kGetDisplayPos](line);
+      const lineCols = dispPos.cols;
+      const lineRows = dispPos.rows;
+      const cursorPos = this.getCursorPos();
+      const prevRows = this.prevRows || 0;
+      if (prevRows > 0) moveCursor(this.output, 0, -prevRows);
+      cursorTo(this.output, 0);
+      clearScreenDown(this.output);
+      this[k.kWriteToOutput](line);
+      if (lineCols === 0) this[k.kWriteToOutput](" ");
+      cursorTo(this.output, cursorPos.cols);
+      const diff = lineRows - cursorPos.rows;
+      if (diff > 0) moveCursor(this.output, 0, -diff);
+      this.prevRows = cursorPos.rows;
+    },
+    [k.kInsertString](c) {
+      this[k.kBeforeEdit](this.line, this.cursor);
+      if (!this.isCompletionEnabled) {
+        if (this.cursor < this.line.length) {
+          this.line = this.line.slice(0, this.cursor) + c + this.line.slice(this.cursor, this.line.length);
+        } else {
+          this.line += c;
         }
-        this._insertString(s.slice(lastIndex));
+        this.cursor += c.length;
+        this[k.kWriteToOutput](c);
+        return;
       }
-    }
-  },
-};
-
-// With TERM=dumb, node:readline replaces line editing with append-only input.
-function ttyWriteDumb(s, key) {
-  key = key || {};
-  if (key.name === "escape") return;
-  if (this._sawReturnAt && key.name !== "enter") this._sawReturnAt = 0;
-  if (key.ctrl && key.name === "c") {
-    if (this.listenerCount("SIGINT") > 0) this.emit("SIGINT");
-    else this.close();
-    return;
-  }
-  if (key.ctrl && key.name === "d") {
-    this.close();
-    return;
-  }
-  if (key.name === "return") {
-    this._sawReturnAt = Date.now();
-    this._line();
-  } else if (key.name === "enter") {
-    if (this._sawReturnAt === 0 || Date.now() - this._sawReturnAt > this.crlfDelay) this._line();
-    this._sawReturnAt = 0;
-  } else if (typeof s === "string" && s) {
-    this.line += s;
-    this.cursor += s.length;
-    this._writeToOutput(s);
-  }
-}
-
-// Switch `rl` to terminal mode: raw input, keypress events, and an editable line.
-function attach(rl) {
-  const { input } = rl;
-  const onkeypress = (s, key) => {
-    rl._ttyWrite(s, key);
-    if (key && key.sequence) {
-      const code = key.sequence.codePointAt(0);
-      if (code >= 0xd800 && code <= 0xdfff) rl._refreshLine();
-    }
+      if (this.cursor < this.line.length) {
+        this.line = this.line.slice(0, this.cursor) + c + this.line.slice(this.cursor, this.line.length);
+        this.cursor += c.length;
+        this[k.kRefreshLine]();
+      } else {
+        const oldPos = this.getCursorPos();
+        this.line += c;
+        this.cursor += c.length;
+        const newPos = this.getCursorPos();
+        if (oldPos.rows < newPos.rows) this[k.kRefreshLine]();
+        else this[k.kWriteToOutput](c);
+      }
+    },
+    async [k.kTabComplete](lastKeypressWasTab) {
+      this.pause();
+      const string = this.line.slice(0, this.cursor);
+      let value;
+      try {
+        value = await this.completer(string);
+      } catch (err) {
+        this[k.kWriteToOutput](`Tab completion error: ${inspect(err)}`);
+        return;
+      } finally {
+        this.resume();
+      }
+      this[k.kTabCompleter](lastKeypressWasTab, value);
+    },
+    [k.kTabCompleter](lastKeypressWasTab, { 0: completions, 1: completeOn }) {
+      if (!completions || completions.length === 0) return;
+      const prefix = commonPrefix(completions.filter((e) => e !== ""));
+      if (prefix.startsWith(completeOn) && prefix.length > completeOn.length) {
+        this[k.kInsertString](prefix.slice(completeOn.length));
+        return;
+      } else if (!completeOn.startsWith(prefix)) {
+        this.line = this.line.slice(0, this.cursor - completeOn.length) + prefix +
+          this.line.slice(this.cursor, this.line.length);
+        this.cursor = this.cursor - completeOn.length + prefix.length;
+        this[k.kRefreshLine]();
+        return;
+      }
+      if (!lastKeypressWasTab) return;
+      this[k.kBeforeEdit](this.line, this.cursor);
+      const completionsWidth = completions.map(getStringWidth);
+      const width = Math.max(...completionsWidth) + 2;
+      let maxColumns = Math.floor(this.columns / width) || 1;
+      if (maxColumns === Infinity) maxColumns = 1;
+      let output = "\r\n";
+      let lineIndex = 0;
+      let whitespace = 0;
+      for (let i = 0; i < completions.length; i++) {
+        const completion = completions[i];
+        if (completion === "" || lineIndex === maxColumns) {
+          output += "\r\n";
+          lineIndex = 0;
+          whitespace = 0;
+        } else {
+          output += " ".repeat(whitespace);
+        }
+        if (completion !== "") {
+          output += completion;
+          whitespace = width - completionsWidth[i];
+          lineIndex++;
+        } else {
+          output += "\r\n";
+        }
+      }
+      if (lineIndex !== 0) output += "\r\n\r\n";
+      this[k.kWriteToOutput](output);
+      this[k.kRefreshLine]();
+    },
+    [k.kWordLeft]() {
+      if (this.cursor > 0) {
+        const leading = this.line.slice(0, this.cursor);
+        const reversed = Array.from(leading).reverse().join("");
+        const match = /^\s*(?:[^\w\s]+|\w+)?/.exec(reversed);
+        this[k.kMoveCursor](-match[0].length);
+      }
+    },
+    [k.kWordRight]() {
+      if (this.cursor < this.line.length) {
+        const trailing = this.line.slice(this.cursor);
+        const match = /^(?:\s+|[^\w\s]+|\w+)\s*/.exec(trailing);
+        this[k.kMoveCursor](match[0].length);
+      }
+    },
+    [k.kDeleteLeft]() {
+      if (this.cursor > 0 && this.line.length > 0) {
+        this[k.kBeforeEdit](this.line, this.cursor);
+        const charSize = charLengthLeft(this.line, this.cursor);
+        this.line = this.line.slice(0, this.cursor - charSize) + this.line.slice(this.cursor, this.line.length);
+        this.cursor -= charSize;
+        this[k.kRefreshLine]();
+      }
+    },
+    [k.kDeleteRight]() {
+      if (this.cursor < this.line.length) {
+        this[k.kBeforeEdit](this.line, this.cursor);
+        const charSize = charLengthAt(this.line, this.cursor);
+        this.line = this.line.slice(0, this.cursor) + this.line.slice(this.cursor + charSize, this.line.length);
+        this[k.kRefreshLine]();
+      }
+    },
+    [k.kDeleteWordLeft]() {
+      if (this.cursor > 0) {
+        this[k.kBeforeEdit](this.line, this.cursor);
+        let leading = this.line.slice(0, this.cursor);
+        const reversed = Array.from(leading).reverse().join("");
+        const match = /^\s*(?:[^\w\s]+|\w+)?/.exec(reversed);
+        leading = leading.slice(0, leading.length - match[0].length);
+        this.line = leading + this.line.slice(this.cursor, this.line.length);
+        this.cursor = leading.length;
+        this[k.kRefreshLine]();
+      }
+    },
+    [k.kDeleteWordRight]() {
+      if (this.cursor < this.line.length) {
+        this[k.kBeforeEdit](this.line, this.cursor);
+        const trailing = this.line.slice(this.cursor);
+        const match = /^(?:\s+|\W+|\w+)\s*/.exec(trailing);
+        this.line = this.line.slice(0, this.cursor) + trailing.slice(match[0].length);
+        this[k.kRefreshLine]();
+      }
+    },
+    [k.kDeleteLineLeft]() {
+      this[k.kBeforeEdit](this.line, this.cursor);
+      const del = this.line.slice(0, this.cursor);
+      this.line = this.line.slice(this.cursor);
+      this.cursor = 0;
+      this[k.kPushToKillRing](del);
+      this[k.kRefreshLine]();
+    },
+    [k.kDeleteLineRight]() {
+      this[k.kBeforeEdit](this.line, this.cursor);
+      const del = this.line.slice(this.cursor);
+      this.line = this.line.slice(0, this.cursor);
+      this[k.kPushToKillRing](del);
+      this[k.kRefreshLine]();
+    },
+    [k.kPushToKillRing](del) {
+      if (!del || del === this[k.kKillRing][0]) return;
+      this[k.kKillRing].unshift(del);
+      this[k.kKillRingCursor] = 0;
+      while (this[k.kKillRing].length > kMaxLengthOfKillRing) this[k.kKillRing].pop();
+    },
+    [k.kYank]() {
+      if (this[k.kKillRing].length > 0) {
+        this[k.kYanking] = true;
+        this[k.kInsertString](this[k.kKillRing][this[k.kKillRingCursor]]);
+      }
+    },
+    [k.kYankPop]() {
+      if (!this[k.kYanking]) return;
+      if (this[k.kKillRing].length > 1) {
+        const lastYank = this[k.kKillRing][this[k.kKillRingCursor]];
+        this[k.kKillRingCursor]++;
+        if (this[k.kKillRingCursor] >= this[k.kKillRing].length) this[k.kKillRingCursor] = 0;
+        const currentYank = this[k.kKillRing][this[k.kKillRingCursor]];
+        const head = this.line.slice(0, this.cursor - lastYank.length);
+        const tail = this.line.slice(this.cursor);
+        this.line = head + currentYank + tail;
+        this.cursor = head.length + currentYank.length;
+        this[k.kRefreshLine]();
+      }
+    },
+    clearLine() {
+      this[k.kMoveCursor](+Infinity);
+      this[k.kWriteToOutput]("\r\n");
+      this.line = "";
+      this.cursor = 0;
+      this.prevRows = 0;
+    },
+    [k.kLine]() {
+      const line = this[k.kAddHistory]();
+      this[k.kUndoStack] = [];
+      this[k.kRedoStack] = [];
+      this.clearLine();
+      this[k.kOnLine](line);
+    },
+    [k.kPushToUndoStack](text, cursor) {
+      if (this[k.kUndoStack].push({ text, cursor }) > kMaxUndoRedoStackSize) this[k.kUndoStack].shift();
+    },
+    [k.kUndo]() {
+      if (this[k.kUndoStack].length <= 0) return;
+      this[k.kRedoStack].push({ text: this.line, cursor: this.cursor });
+      const entry = this[k.kUndoStack].pop();
+      this.line = entry.text;
+      this.cursor = entry.cursor;
+      this[k.kRefreshLine]();
+    },
+    [k.kRedo]() {
+      if (this[k.kRedoStack].length <= 0) return;
+      this[k.kUndoStack].push({ text: this.line, cursor: this.cursor });
+      const entry = this[k.kRedoStack].pop();
+      this.line = entry.text;
+      this.cursor = entry.cursor;
+      this[k.kRefreshLine]();
+    },
+    [k.kHistoryNext]() {
+      if (this.historyIndex >= 0) {
+        this[k.kBeforeEdit](this.line, this.cursor);
+        const search = this[k.kSubstringSearch] || "";
+        let index = this.historyIndex - 1;
+        while (index >= 0 && (!this.history[index].startsWith(search) || this.line === this.history[index])) index--;
+        this.line = index === -1 ? search : this.history[index];
+        this.historyIndex = index;
+        this.cursor = this.line.length;
+        this[k.kRefreshLine]();
+      }
+    },
+    [k.kHistoryPrev]() {
+      if (this.historyIndex < this.history.length && this.history.length) {
+        this[k.kBeforeEdit](this.line, this.cursor);
+        const search = this[k.kSubstringSearch] || "";
+        let index = this.historyIndex + 1;
+        while (index < this.history.length &&
+          (!this.history[index].startsWith(search) || this.line === this.history[index])) index++;
+        this.line = index === this.history.length ? search : this.history[index];
+        this.historyIndex = index;
+        this.cursor = this.line.length;
+        this[k.kRefreshLine]();
+      }
+    },
+    [k.kGetDisplayPos](str) {
+      const columns = this.columns;
+      const text = stripVTControlCharacters(str).toWellFormed();
+      return native.io.displayPosition(text, +columns, +this.tabSize);
+    },
+    getCursorPos() {
+      return this[k.kGetDisplayPos](this[k.kPrompt] + this.line.slice(0, this.cursor));
+    },
+    [k.kMoveCursor](dx) {
+      if (dx === 0) return;
+      const oldPos = this.getCursorPos();
+      this.cursor += dx;
+      if (this.cursor < 0) this.cursor = 0;
+      else if (this.cursor > this.line.length) this.cursor = this.line.length;
+      const newPos = this.getCursorPos();
+      if (oldPos.rows === newPos.rows) moveCursor(this.output, newPos.cols - oldPos.cols, 0);
+      else this[k.kRefreshLine]();
+    },
+    [k.kTtyWrite](s, key) {
+      ttyWrite.call(this, k, s, key);
+    },
   };
-  const onend = () => {
-    if (typeof rl.line === "string" && rl.line.length > 0) rl.emit("line", rl.line);
-    rl.close();
-  };
-  const onresize = () => rl._refreshLine();
-  emitKeypressEvents(input, rl);
-  input.on("keypress", onkeypress);
-  input.on("end", onend);
-  rl._setRawMode(true);
-  rl.cursor = 0;
-  rl.historyIndex = -1;
-  rl._substringSearch = null;
-  rl._sawReturnAt = 0;
-  if (rl.output !== null && rl.output !== undefined && typeof rl.output.on === "function") rl.output.on("resize", onresize);
-  rl.once("close", () => {
-    input.removeListener("keypress", onkeypress);
-    input.removeListener("end", onend);
-    if (rl.output !== null && rl.output !== undefined && typeof rl.output.removeListener === "function") rl.output.removeListener("resize", onresize);
-  });
-  if (typeof input.resume === "function") input.resume();
-}
-
-function install(Interface) {
-  for (const name of Object.getOwnPropertyNames(methods)) {
-    Object.defineProperty(Interface.prototype, name, Object.getOwnPropertyDescriptor(methods, name));
+  for (const key of Reflect.ownKeys(methods)) {
+    const descriptor = Object.getOwnPropertyDescriptor(methods, key);
+    Object.defineProperty(Interface.prototype, key, { ...descriptor, enumerable: false });
   }
 }
 
-module.exports = { attach, install, ttyWriteDumb };
+module.exports = { install };
