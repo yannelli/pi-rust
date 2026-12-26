@@ -380,14 +380,17 @@ fn require_module<'js>(ctx: &Ctx<'js>, key: &str) -> rquickjs::Result<Value<'js>
     if value.is_exception() { Err(rquickjs::Error::Exception) } else { Ok(value) }
 }
 
+fn finish_hook<'js>(promise: rquickjs::Promise<'js>) -> rquickjs::Result<Value<'js>> {
+    // The caller throws the failure, so the promise must not count as an unhandled rejection.
+    let ignore = Function::new(promise.ctx().clone(), || {})?;
+    promise.then()?.call::<_, ()>((This(promise.clone()), ignore.clone(), ignore))?;
+    promise.finish()
+}
+
 /// Import a module synchronously for `module.register()`, running jobs until it settles. Node
 /// accepts hooks modules with top-level await.
 pub(crate) fn import_sync<'js>(ctx: &Ctx<'js>, key: &str) -> rquickjs::Result<Value<'js>> {
-    let promise = Module::import(ctx, key)?;
-    // The caller throws the failure, so the promise must not count as an unhandled rejection.
-    let ignore = Function::new(ctx.clone(), || {})?;
-    promise.then()?.call::<_, ()>((This(promise.clone()), ignore.clone(), ignore))?;
-    match promise.finish::<Value>() {
+    match finish_hook(Module::import(ctx, key)?) {
         Err(rquickjs::Error::WouldBlock) => {
             let message = format!("cannot load {key}: its top-level await waits for the event loop");
             Err(throw(ctx, &JsError::new(message).with_code(REQUIRE_ASYNC)))
@@ -404,6 +407,18 @@ fn require_error(ctx: &Ctx<'_>, key: &str, parent: Option<&str>, error: rquickjs
     let error = ctx.catch();
     let field = |name: &str| error.as_exception().and_then(|error| error.get::<_, Option<String>>(name).ok().flatten());
     let (message, code) = match (field("code").as_deref(), field("message").as_deref()) {
+        (Some("ERR_REQUIRE_ESM_RACE_CONDITION"), Some("dynamic import is linking")) => {
+            // Node 22 raises an internal assertion. Node 24 gives the race its own code.
+            let from = parent.map(|parent| format!(" (from {parent})")).unwrap_or_default();
+            let message = format!(
+                "Unexpected module status 0. Cannot require() ES Module {key} because it is not yet fully loaded. \
+                 This may be caused by a race condition if the module is simultaneously dynamically \
+                 import()-ed via Promise.all(). Try await-ing the import() sequentially in a loop instead.{from}\n\
+                 This is caused by either a bug in Node.js or incorrect usage of Node.js internals.\n\
+                 Please open an issue with this stack trace at https://github.com/nodejs/node/issues\n"
+            );
+            (message, "ERR_INTERNAL_ASSERTION")
+        }
         (Some(STILL_LOADING), Some(STILL_LOADING_MESSAGE)) => {
             let from = parent.map(|parent| format!(" (from {parent})")).unwrap_or_default();
             let message = format!(
