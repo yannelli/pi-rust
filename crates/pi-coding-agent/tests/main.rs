@@ -8,6 +8,7 @@ mod session_fixtures;
 
 mod acp;
 mod agent_session;
+mod ai_tui_exports;
 mod antigravity_interactive;
 mod branch_summary;
 mod cli;

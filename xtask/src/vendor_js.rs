@@ -52,6 +52,8 @@ const SDK_AI_FILES: &[&str] = &[
     "providers/faux.ts",
     "images-api-registry.ts",
     "images.ts",
+    "cache-warming.ts",
+    "classifier-api-registry.ts",
 ];
 
 const TELEMETRY_FILES: &[&str] = &["index.ts", "memory.ts", "metrics.ts", "noop.ts", "render.ts"];
@@ -65,6 +67,7 @@ const TUI_UPDATE_FILES: &[&str] = &[
     "components/select-list.ts",
     "components/settings-list.ts",
     "components/editor.ts",
+    "program-resume.ts",
 ];
 
 const AGENT_CORE_FILES: &[&str] = &["index.ts", "agent.ts", "agent-loop.ts", "proxy.ts", "stream-fn.ts", "types.ts"];

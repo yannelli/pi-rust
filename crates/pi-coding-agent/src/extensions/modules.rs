@@ -54,6 +54,7 @@ const HOST_FILES: &[(&str, &str)] = &[
     ("stderr_route.js", include_str!("js/stderr_route.js")),
     ("stream.js", include_str!("js/stream.js")),
     ("theme.js", include_str!("js/theme.js")),
+    ("tui.js", include_str!("js/tui.js")),
     ("ui.js", include_str!("js/ui.js")),
 ];
 
@@ -115,7 +116,7 @@ pub(crate) fn virtual_modules() -> VirtualModules {
     modules.insert("typebox", reexport_with_default("typebox/build/index.mjs"));
     modules.insert("typebox/compile", reexport_with_default("typebox/build/compile/index.mjs"));
     modules.insert("typebox/value", reexport_with_default("typebox/build/value/index.mjs"));
-    modules.insert("@earendil-works/pi-tui", reexport("pi-tui/src/index.ts"));
+    modules.insert("@earendil-works/pi-tui", reexport("host/tui.js"));
     modules.insert("@earendil-works/pi-ai/compat", reexport("host/ai.js"));
     modules.insert("@earendil-works/pi-ai/models", reexport("host/models.js"));
     modules.insert("@earendil-works/pi-ai/oauth", VirtualModule::Json(serde_json::json!({})));
