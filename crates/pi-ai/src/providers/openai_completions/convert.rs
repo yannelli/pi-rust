@@ -219,7 +219,9 @@ fn convert_assistant(
         }
     }
     let replay = resolve_reasoning_replay(&thinking, &calls);
-    let empty_content = if compat.requires_assistant_after_tool_result { json!("") } else { Value::Null };
+    // Some providers don't accept null content; send an empty string instead.
+    let non_null = compat.requires_assistant_after_tool_result || compat.requires_non_null_assistant_content;
+    let empty_content = if non_null { json!("") } else { Value::Null };
     let mut message = json!({"role": "assistant", "content": empty_content});
     let visible: Vec<&(&str, Option<&str>)> = thinking.iter().filter(|(text, _)| !text.trim().is_empty()).collect();
     if !visible.is_empty() && compat.requires_thinking_as_text {
