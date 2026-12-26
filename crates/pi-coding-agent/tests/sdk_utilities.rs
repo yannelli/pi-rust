@@ -429,7 +429,7 @@ async fn providers_all_reads_the_rust_catalog_and_builds_upstream_providers() {
 
 /// A local server answering each request with the next JSON body; it records the path, the
 /// `authorization` header, and the body (JSON, else text) of every request.
-async fn json_server(bodies: Vec<Value>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<Value>>>) {
+pub(crate) async fn json_server(bodies: Vec<Value>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<Value>>>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
