@@ -2,6 +2,18 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.24] - 2026-12-26
+
+### Added
+
+- **pi-js:** match process and DNS events ([ead5877](https://github.com/yannelli/pi-rust/commit/ead58772f66693aa9c6e234af1d581a2a96cd3db))
+- **pi-js:** support Intl list locales ([d7fbadc](https://github.com/yannelli/pi-rust/commit/d7fbadc5173f8ce0811cafca0a77f525d5567017))
+
+### Fixed
+
+- **pi-js:** check platform DNS results ([c9bacd6](https://github.com/yannelli/pi-rust/commit/c9bacd6843b3a4b0dda46817cab54dccb2596b1e))
+- **pi-js:** match dynamic import timing ([e7eb3b4](https://github.com/yannelli/pi-rust/commit/e7eb3b4a5c9f79dce4d8ec21a4db78eb703f5afa))
+
 ## [0.13.23] - 2026-12-26
 
 ### Fixed
