@@ -14,7 +14,7 @@ use super::{ToolRenderContext, ToolRenderer, ToolResultView, path_arg, render_to
 use crate::interactive::components::diff::render_diff;
 use crate::theme::{ThemeBg, ThemeColor, theme};
 use crate::tools::edit_diff::{Edit, EditDiff, apply_edits_to_normalized_content, generate_edit_diff, normalize_to_lf};
-use crate::tools::path_utils::resolve_to_cwd;
+use crate::tools::path_utils::resolve_read_path;
 
 pub struct EditRenderer;
 
@@ -95,7 +95,7 @@ fn error_code(error: &std::io::Error) -> String {
 
 /// Upstream `computeEditsDiff`: the diff the edits would produce, without writing.
 pub fn compute_edits_diff(path: &str, edits: &[Edit], cwd: &Path) -> EditPreview {
-    let absolute = resolve_to_cwd(path, cwd);
+    let absolute = resolve_read_path(path, cwd);
     let raw = match std::fs::read(&absolute) {
         Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
         Err(error) => return EditPreview::Error(format!("Could not edit file: {path}. {}.", error_code(&error))),

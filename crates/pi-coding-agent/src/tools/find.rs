@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::grep::{build_walker, to_slash_relative};
 use super::operations::{FindGlobOptions, FindOperations, FindToolOptions};
-use super::path_utils::resolve_to_cwd;
+use super::path_utils::{resolve_read_path, resolve_read_path_async};
 use super::truncate::{DEFAULT_MAX_BYTES, TruncationOptions, format_size, truncate_head};
 use super::{as_count, check_aborted, details_or_none, parse_args};
 
@@ -145,7 +145,7 @@ pub fn relativize_find_result_path(result_path: &str, search_path: &Path) -> Str
 }
 
 fn run_find(args: FindArgs, cwd: &Path, cancel: &CancellationToken) -> anyhow::Result<AgentToolResult> {
-    let search_path = resolve_to_cwd(args.path.as_deref().unwrap_or("."), cwd);
+    let search_path = resolve_read_path(args.path.as_deref().unwrap_or("."), cwd);
     let meta = std::fs::metadata(&search_path).map_err(|_| anyhow!("Path not found: {}", search_path.display()))?;
     if !meta.is_dir() {
         bail!("Not a directory: {}", search_path.display());
@@ -163,7 +163,10 @@ async fn run_custom_find(
     cwd: &Path,
     cancel: &CancellationToken,
 ) -> anyhow::Result<AgentToolResult> {
-    let search_path = resolve_to_cwd(args.path.as_deref().unwrap_or("."), cwd);
+    let search_path = resolve_read_path_async(args.path.as_deref().unwrap_or("."), cwd, |candidate| async move {
+        ops.exists(&candidate).await.unwrap_or(false)
+    })
+    .await;
     let limit = as_count(args.limit).unwrap_or(DEFAULT_LIMIT).max(1) as usize;
     if !ops.exists(&search_path).await.unwrap_or(false) {
         bail!("Path not found: {}", search_path.display());

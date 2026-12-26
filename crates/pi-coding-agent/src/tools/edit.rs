@@ -17,7 +17,7 @@ use super::edit_diff::{
 use super::file_changes::{SharedFileChangeRecorder, write_recorded};
 use super::mutation_queue::with_file_mutation_queue;
 use super::operations::{EditOperations, EditToolOptions, describe_error};
-use super::path_utils::resolve_to_cwd;
+use super::path_utils::resolve_read_path_async;
 use super::{check_aborted, parse_args};
 
 const BOM: char = '\u{FEFF}';
@@ -144,7 +144,10 @@ impl AgentTool for EditTool {
             bail!("Edit tool input is invalid. edits must contain at least one replacement.");
         }
         let path = args.path.as_str();
-        let absolute = resolve_to_cwd(path, &self.cwd);
+        let ops = &self.operations;
+        let absolute =
+            resolve_read_path_async(path, &self.cwd, |candidate| async move { ops.access(&candidate).await.is_ok() })
+                .await;
 
         with_file_mutation_queue(&absolute, || async {
             check_aborted(&cancel)?;

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::operations::{LocalFileOperations, ReadOperations};
-use super::path_utils::resolve_read_path;
+use super::path_utils::resolve_read_path_async;
 use super::truncate::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, TruncatedBy, format_size};
 use super::{as_count, check_aborted, parse_args};
 use crate::images::{ProcessImageOptions, process_image};
@@ -116,8 +116,14 @@ impl ReadTool {
     ) -> anyhow::Result<AgentToolResult> {
         let args: ReadArgs = parse_args("read", args)?;
         check_aborted(&cancel)?;
-        let absolute = resolve_read_path(&args.path, &self.cwd);
         let ops = self.operations.as_deref().unwrap_or(&LocalFileOperations);
+        let absolute =
+            resolve_read_path_async(
+                &args.path,
+                &self.cwd,
+                |candidate| async move { ops.access(&candidate).await.is_ok() },
+            )
+            .await;
         let unreadable = |e: anyhow::Error| anyhow!("Could not read file {}: {e}", absolute.display());
         ops.access(&absolute).await.map_err(unreadable)?;
         check_aborted(&cancel)?;

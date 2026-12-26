@@ -16,7 +16,7 @@ use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::operations::{GrepOperations, GrepToolOptions};
-use super::path_utils::resolve_to_cwd;
+use super::path_utils::resolve_read_path_async;
 use super::truncate::{
     DEFAULT_MAX_BYTES, GREP_MAX_LINE_LENGTH, TruncationOptions, format_size, truncate_head, truncate_line,
 };
@@ -213,7 +213,11 @@ async fn run_grep(
     cwd: &Path,
     cancel: CancellationToken,
 ) -> anyhow::Result<AgentToolResult> {
-    let search_path = resolve_to_cwd(args.path.as_deref().unwrap_or("."), cwd);
+    // `is_directory` fails for a path that names nothing.
+    let search_path = resolve_read_path_async(args.path.as_deref().unwrap_or("."), cwd, |candidate| async move {
+        ops.is_directory(&candidate).await.is_ok()
+    })
+    .await;
     let is_dir =
         ops.is_directory(&search_path).await.map_err(|_| anyhow!("Path not found: {}", search_path.display()))?;
     let limit = as_count(args.limit).unwrap_or(DEFAULT_LIMIT).max(1) as usize;
