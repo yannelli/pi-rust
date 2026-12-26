@@ -549,6 +549,10 @@
       "reason": "Legacy key. pi-rust migrates it to steeringMode when settings load (settings/manager.rs) and keeps no field for it in Settings."
     },
     {
+      "item": "showCacheMissNotices",
+      "reason": "Legacy key. pi-rust migrates it to notices when settings load (settings/manager.rs), as upstream settings-manager.ts does, and keeps no field for it in Settings."
+    },
+    {
       "item": "websockets",
       "reason": "Legacy key. pi-rust migrates it to transport when settings load (settings/manager.rs) and keeps no field for it in Settings."
     },
