@@ -5,7 +5,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::ansi::{ansi_code_length, extract_ansi_code, next_ansi_start};
 use super::tracker::AnsiCodeTracker;
 use super::width::visible_width;
-use super::{CJK_BREAK_REGEX, is_printable_ascii, js_trim, js_trim_end};
+use super::{CJK_BREAK_REGEX, is_js_whitespace, is_printable_ascii, js_trim_end};
 
 /// Releases spare capacity of cached lines; the upstream version flattens V8 rope strings.
 pub fn flatten_lines(lines: &mut Vec<String>) {
@@ -13,6 +13,45 @@ pub fn flatten_lines(lines: &mut Vec<String>) {
         line.shrink_to_fit();
     }
     lines.shrink_to_fit();
+}
+
+fn extract_ansi_codes(text: &str) -> String {
+    let mut result = String::new();
+    let mut search = 0;
+    while let Some(offset) = text[search..].find('\x1b') {
+        let escape = search + offset;
+        let length = ansi_code_length(text, escape);
+        if length > 0 {
+            result.push_str(&text[escape..escape + length]);
+            search = escape + length;
+        } else {
+            search = escape + 1;
+        }
+    }
+    result
+}
+
+/// Whether a token's visible text is only whitespace. Codes closing a styled word attach to the following space,
+/// e.g. "\x1b[22m ", so they are skipped. Stops at the first visible non-whitespace text.
+fn is_whitespace_token(token: &str) -> bool {
+    let mut i = 0;
+    while i < token.len() {
+        let c = token[i..].chars().next().unwrap_or_default();
+        if c == '\x1b' {
+            let length = ansi_code_length(token, i);
+            if length == 0 {
+                return false; // A lone ESC is visible text
+            }
+            i += length;
+        } else if c == ' ' || ('\t'..='\r').contains(&c) {
+            i += 1;
+        } else if c.is_ascii() || !is_js_whitespace(c) {
+            return false;
+        } else {
+            i += c.len_utf8();
+        }
+    }
+    true
 }
 
 /// Splits text into word, space, and CJK grapheme tokens; escape codes stay with the next visible text.
@@ -143,13 +182,16 @@ fn wrap_single_line(line: &str, width: usize) -> Vec<String> {
 
     for token in split_into_tokens_with_ansi(line) {
         let token_width = visible_width(&token);
-        let is_whitespace = js_trim(&token).is_empty();
+        let is_whitespace = is_whitespace_token(&token);
 
         if token_width > width && !is_whitespace {
             if !current_line.is_empty() {
+                // Trim before adding the reset, which would otherwise block the final trim_end.
+                let mut line_to_wrap = js_trim_end(&current_line).to_string();
                 // Underline-only reset keeps the background for padding.
-                current_line.push_str(&tracker.get_line_end_reset());
-                wrapped.push(std::mem::take(&mut current_line));
+                line_to_wrap.push_str(&tracker.get_line_end_reset());
+                wrapped.push(line_to_wrap);
+                current_line.clear();
             }
             let mut broken = break_long_word(&token, width, &mut tracker);
             current_line = broken.pop().unwrap_or_default();
@@ -158,18 +200,29 @@ fn wrap_single_line(line: &str, width: usize) -> Vec<String> {
             continue;
         }
 
-        if current_width + token_width > width && current_width > 0 {
+        let total_needed = current_width + token_width;
+        if total_needed > width && current_width > 0 {
             let mut line_to_wrap = js_trim_end(&current_line).to_string();
+            if is_whitespace {
+                // The dropped space may carry codes (e.g. closing a styled word). Keep them on the wrapped line so
+                // the style ends there and is not re-opened on the next line.
+                line_to_wrap.push_str(&extract_ansi_codes(&token));
+                tracker.process_text(&token);
+            }
             line_to_wrap.push_str(&tracker.get_line_end_reset());
             wrapped.push(line_to_wrap);
             if is_whitespace {
                 // Do not start a new line with whitespace.
                 current_line = tracker.get_active_codes();
                 current_width = 0;
-            } else {
-                current_line = tracker.get_active_codes() + &token;
-                current_width = token_width;
+                continue;
             }
+            current_line = tracker.get_active_codes() + &token;
+            current_width = token_width;
+        } else if is_whitespace && total_needed > width && token.contains('\x1b') {
+            // Whitespace wider than an empty line. Plain spaces are removed by the final trim_end, but codes after
+            // them (e.g. a trailing reset) would block that and leave the line wider than width. Keep only the codes.
+            current_line.push_str(&extract_ansi_codes(&token));
         } else {
             current_line.push_str(&token);
             current_width += token_width;
