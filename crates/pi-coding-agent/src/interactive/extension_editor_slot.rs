@@ -27,10 +27,12 @@ impl InteractiveMode {
 
     /// The text of the editor shown now.
     pub(super) fn current_editor_text(&self) -> String {
-        let custom = self.state.borrow().extensions.editor.clone();
-        match custom.and_then(|editor| call_js(&editor, "getText", Vec::new())) {
+        let Some(editor) = self.state.borrow().extensions.editor.clone() else {
+            return self.editor.get_expanded_text();
+        };
+        match call_js(&editor, "getExpandedText", Vec::new()).or_else(|| call_js(&editor, "getText", Vec::new())) {
             Some(Value::String(text)) => text,
-            _ => self.editor.get_text(),
+            _ => String::new(),
         }
     }
 
