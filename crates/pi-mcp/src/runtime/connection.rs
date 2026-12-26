@@ -12,8 +12,7 @@ use futures::future::{BoxFuture, Shared};
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
-use super::auth::{McpAuthProvider, ProviderTokenAuth, ProviderTokenFn};
-use super::signin::McpOAuthSettings;
+use super::auth::{McpAuthProvider, ProviderTokenAuth, ProviderTokenFn, create_mcp_auth_provider};
 use super::store::McpOAuthCredentialStore;
 use super::transport::{TransportFactory, default_transport_factory};
 use crate::auth::AuthProvider;
@@ -24,7 +23,7 @@ use crate::content::CallToolResult;
 use crate::elicitation::McpElicitation;
 use crate::error::McpError;
 use crate::log::McpServerLog;
-use crate::oauth::OAuthChallenge;
+use crate::oauth::{McpOAuthSettings, OAuthChallenge};
 use crate::types::{
     ListResourceTemplatesResult, ListResourcesResult, ReadResourceResult, Resource, ResourceTemplate, Tool,
 };
@@ -167,7 +166,7 @@ impl McpServerConnection {
                 let store = options.credentials.for_server(&entry.name, url.as_str());
                 let settings_entry = entry.clone();
                 let weak = weak.clone();
-                Arc::new(McpAuthProvider::new(
+                Arc::new(create_mcp_auth_provider(
                     url,
                     store,
                     Arc::new(move || oauth_settings(&settings_entry)),

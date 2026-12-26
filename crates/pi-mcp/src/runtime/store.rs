@@ -1,7 +1,6 @@
 //! Per-server OAuth state (client registration, tokens, pending PKCE verifier) in `mcp-auth.json`,
 //! keyed by server name and URL so servers sharing a URL keep separate accounts.
 
-use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -14,7 +13,7 @@ use super::lock::{LockOptions, lock_async, lock_sync};
 use crate::config::mcp_namespace;
 use crate::error::OAuthError;
 use crate::oauth::pkce::sha256;
-use crate::oauth::{McpOAuthState, McpOAuthStateStore, OAuthTokens};
+use crate::oauth::{McpOAuthServerStore, McpOAuthState, McpOAuthStateStore, OAuthTokens, RefreshLock};
 
 /// A refresh lock its holder stopped renewing (the process was killed) is taken over after this.
 const REFRESH_LOCK_STALE: Duration = Duration::from_secs(20);
@@ -160,9 +159,9 @@ impl McpOAuthCredentialStore {
         }
     }
 
-    pub fn for_server(&self, name: &str, server_url: &str) -> Arc<McpOAuthServerStore> {
+    pub fn for_server(&self, name: &str, server_url: &str) -> Arc<dyn McpOAuthServerStore> {
         let (key, legacy_key) = store_keys(name, server_url);
-        Arc::new(McpOAuthServerStore { store: self.clone(), key, legacy_key, local: tokio::sync::Mutex::new(()) })
+        Arc::new(ServerStore { store: self.clone(), key, legacy_key, local: Arc::default() })
     }
 
     /// Stored tokens, for noticing sign-ins done by another process. Does not take over legacy state.
@@ -185,18 +184,21 @@ impl McpOAuthCredentialStore {
 }
 
 /// The state of one server, and the lock that keeps refreshes of its tokens apart.
-pub struct McpOAuthServerStore {
+struct ServerStore {
     store: McpOAuthCredentialStore,
     key: String,
     legacy_key: String,
-    local: tokio::sync::Mutex<()>,
+    local: Arc<tokio::sync::Mutex<()>>,
 }
 
-impl McpOAuthServerStore {
-    /// Run `work` while no other refresh of this server's tokens runs, in this or another process.
-    pub async fn with_refresh_lock<T>(&self, work: impl Future<Output = T>) -> Result<T, OAuthError> {
-        let _local = self.local.lock().await;
-        let Some(dir) = &self.store.lock_dir else { return Ok(work.await) };
+#[async_trait]
+impl McpOAuthServerStore for ServerStore {
+    /// Keeps out other refreshes of this server's tokens, in this or another process. A lock file per
+    /// server: dropping the lock removes it; when the process is killed, the lock goes stale because it is
+    /// no longer renewed, and the next process takes it over.
+    async fn refresh_lock(&self) -> Result<RefreshLock, OAuthError> {
+        let local = self.local.clone().lock_owned().await;
+        let Some(dir) = &self.store.lock_dir else { return Ok(RefreshLock::new(local)) };
         let _ = std::fs::create_dir_all(dir);
         let hash: String = sha256(self.key.as_bytes())[..8].iter().map(|byte| format!("{byte:02x}")).collect();
         let options = LockOptions {
@@ -205,13 +207,13 @@ impl McpOAuthServerStore {
             retry_delay: REFRESH_LOCK_RETRY,
         };
         let path = dir.join(format!("mcp-auth-refresh-{hash}"));
-        let _lock = lock_async(&path, &options).await.map_err(OAuthError::Other)?;
-        Ok(work.await)
+        let lock = lock_async(&path, &options).await.map_err(OAuthError::Other)?;
+        Ok(RefreshLock::new((local, lock)))
     }
 }
 
 #[async_trait]
-impl McpOAuthStateStore for McpOAuthServerStore {
+impl McpOAuthStateStore for ServerStore {
     /// The first server to load legacy state takes it over; others with the same URL sign in again.
     async fn load(&self) -> Result<Option<McpOAuthState>, OAuthError> {
         let state = self

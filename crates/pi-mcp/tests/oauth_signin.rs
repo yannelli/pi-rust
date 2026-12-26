@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use common::oauth_server::{Browser, BrowserPrompt, OAuthMcpServer, OAuthServerOptions, start_oauth_mcp_server};
 use pi_mcp::OAuthError;
 use pi_mcp::oauth::pkce::{base64_url, sha256};
-use pi_mcp::oauth::{LoopbackCallbackFactory, McpOAuthStateStore, OAuthChallenge};
+use pi_mcp::oauth::{LoopbackCallbackFactory, OAuthChallenge};
 use pi_mcp::runtime::{
     InMemoryAuthStorageBackend, McpOAuthCredentialStore, McpOAuthServerStore, McpOAuthSettings, McpSignInPrompt,
     SignInOptions, sign_in_mcp_server,
@@ -18,14 +18,14 @@ use pi_mcp::runtime::{
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
-fn store_for(server: &OAuthMcpServer) -> Arc<McpOAuthServerStore> {
+fn store_for(server: &OAuthMcpServer) -> Arc<dyn McpOAuthServerStore> {
     let credentials = McpOAuthCredentialStore::with_backend(Arc::new(InMemoryAuthStorageBackend::default()), None);
     credentials.for_server("test", &server.url)
 }
 
 async fn sign_in(
     server: &OAuthMcpServer,
-    store: Arc<dyn McpOAuthStateStore>,
+    store: Arc<dyn McpOAuthServerStore>,
     settings: McpOAuthSettings,
     prompt: Arc<dyn McpSignInPrompt>,
     challenge: Option<OAuthChallenge>,
