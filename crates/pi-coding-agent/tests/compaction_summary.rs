@@ -11,7 +11,8 @@ use pi_ai::retry::{RetryEvent, RetryPolicy};
 use pi_ai::{ContentBlock, Message, Model, StopReason, ToolCall};
 use pi_coding_agent::compaction::{
     CompactionPreparation, CompactionSettings, FileOperations, SUMMARIZATION_SYSTEM_PROMPT, SummarizationOptions,
-    compact, compact_session, prepare_compaction, summarize_compaction,
+    compact, compact_session, generate_summary_with_usage, prepare_compaction, serialize_conversation,
+    summarize_compaction,
 };
 use pi_coding_agent::session::{EntryData, SessionManager};
 use serde_json::json;
@@ -50,6 +51,88 @@ fn long_session(turns: usize) -> SessionManager {
         session.append_message(&assistant(&format!("answer {turn} {}", "y".repeat(400)))).unwrap();
     }
     session
+}
+
+#[tokio::test]
+async fn summarizes_oversized_history_in_order_with_one_rolling_checkpoint() {
+    let (provider, mut model) =
+        faux("faux-compact-oversized", (1..=10).map(|i| FauxResponse::text(format!("part {i}"))).collect());
+    model.context_window = 32_000;
+    let messages = [user("original task"), assistant(&"a🌲b".repeat(32_000)), user("last correction")];
+    let (summary, usage) = generate_summary_with_usage(
+        &messages,
+        &model,
+        Some("keep decisions"),
+        Some("earlier work"),
+        &SummarizationOptions::default(),
+    )
+    .await
+    .unwrap();
+    let requests = provider.requests();
+    assert!(requests.len() > 1);
+    let mut history = String::new();
+    let mut previous = "earlier work".to_string();
+    for (index, request) in requests.iter().enumerate() {
+        let prompt = text(&request.messages[0]);
+        let system = request.system_prompt.as_deref().unwrap();
+        assert!(
+            pi_ai::estimate::estimate_text_tokens(&prompt) + pi_ai::estimate::estimate_text_tokens(system)
+                < model.context_window
+        );
+        assert!(prompt.contains(&format!("<previous-summary>\n{previous}\n</previous-summary>")));
+        assert!(prompt.ends_with("Additional focus: keep decisions"));
+        history.push_str(prompt.strip_prefix("<conversation>\n").unwrap().split_once("\n</conversation>").unwrap().0);
+        previous = format!("part {}", index + 1);
+    }
+    assert_eq!(history, serialize_conversation(&messages));
+    assert_eq!(summary, previous);
+    assert_eq!(usage.output, requests.len() as u64);
+}
+
+#[tokio::test]
+async fn reduces_the_turn_prefix_after_a_provider_overflow() {
+    let (provider, model) = faux(
+        "faux-compact-prefix-overflow",
+        vec![
+            FauxResponse::Error("Provider HTTP 400: prompt is too long: 2243888 tokens > 1000000 maximum".into()),
+            FauxResponse::text("partial"),
+            FauxResponse::text("complete"),
+        ],
+    );
+    let mut session = memory();
+    session.append_message(&user(&format!("start {} end", "x".repeat(32_000)))).unwrap();
+    let recent = session.append_message(&assistant("recent answer")).unwrap();
+    let plan =
+        prepare_compaction(&session, &CompactionSettings { keep_recent_tokens: 1, ..Default::default() }).unwrap();
+    assert!(plan.is_split_turn);
+    let result = compact_session(&mut session, &plan, &model, Some("focus"), &Default::default()).await.unwrap();
+    assert_eq!(provider.requests().len(), 3);
+    assert!(prompt_of(&provider, 1).len() < prompt_of(&provider, 0).len());
+    assert!(prompt_of(&provider, 1).contains("start "));
+    let last = prompt_of(&provider, 2);
+    assert!(last.contains(" end") && last.contains("partial"));
+    assert!(last.ends_with("Additional focus: focus"));
+    assert!(result.summary.ends_with("complete"));
+    assert_eq!(result.first_kept_entry_id, recent);
+    assert_eq!(result.usage.output, 2);
+}
+
+#[tokio::test]
+async fn incomplete_chunks_never_replace_session_history() {
+    let (provider, mut model) = faux(
+        "faux-compact-partial",
+        vec![FauxResponse::text("first chunk"), FauxResponse::Error("service unavailable".into())],
+    );
+    model.context_window = 32_000;
+    let mut session = memory();
+    session.append_message(&assistant(&"a".repeat(160_000))).unwrap();
+    session.append_message(&user("continue")).unwrap();
+    let plan =
+        prepare_compaction(&session, &CompactionSettings { keep_recent_tokens: 1, ..Default::default() }).unwrap();
+    let err = compact_session(&mut session, &plan, &model, None, &Default::default()).await.unwrap_err();
+    assert_eq!(err.to_string(), "Summarization failed: service unavailable");
+    assert_eq!(provider.requests().len(), 2);
+    assert_eq!(session.entries().len(), 2);
 }
 
 #[tokio::test]
