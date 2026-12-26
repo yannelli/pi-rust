@@ -206,6 +206,7 @@ async function runCommand({ name, args, ctx }) {
 		await request("ui.setHiddenThinkingLabel", { label: "Thought" });
 		await request("ui.setChatStyle", {
 			userPrefix: "› ",
+			userMessageStyle: "framed",
 			assistantPrefix: 7,
 			collapseThinking: true,
 			roundedEditor: "yes",

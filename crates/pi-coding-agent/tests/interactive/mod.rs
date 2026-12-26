@@ -17,6 +17,7 @@ mod host_additions;
 mod init;
 mod interrupt;
 mod keys;
+mod message_patches;
 mod notify;
 mod prompt_history;
 mod quit;

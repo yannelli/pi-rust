@@ -19,7 +19,7 @@ pub struct SourcePosition {
 /// and sorted by generated position.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PositionMap {
-    tokens: Vec<[u32; 4]>,
+    pub(super) tokens: Vec<[u32; 4]>,
 }
 
 impl PositionMap {

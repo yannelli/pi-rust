@@ -25,6 +25,7 @@ const HOST_FILES: &[(&str, &str)] = &[
     ("coding_utils.js", include_str!("js/coding_utils.js")),
     ("coding_unsupported.js", include_str!("js/coding_unsupported.js")),
     ("compaction_utils.js", include_str!("js/compaction_utils.js")),
+    ("component_patches.js", include_str!("js/component_patches.js")),
     ("component_shims.js", include_str!("js/component_shims.js")),
     ("context.js", include_str!("js/context.js")),
     ("context_color.js", include_str!("js/context_color.js")),

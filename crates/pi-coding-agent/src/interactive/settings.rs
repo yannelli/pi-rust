@@ -387,8 +387,16 @@ impl InteractiveMode {
                     update(id, value);
                 }
             });
-            let callbacks = weak.upgrade().map(|mode| mode.settings_callbacks(revert_value, done)).unwrap_or_default();
-            let selector = SettingsSelector::for_menu(config, callbacks, menu);
+            let Some(mode) = weak.upgrade() else {
+                return SelectorSpec::new(component(SettingsSelector::for_menu(
+                    config,
+                    SettingsCallbacks::default(),
+                    menu,
+                )));
+            };
+            let callbacks = mode.settings_callbacks(revert_value, done);
+            let mut selector = SettingsSelector::for_menu(config, callbacks, menu);
+            selector.patch.bind(mode.session().extension_runner(), "settings");
             *revert.borrow_mut() = Some(Rc::new(selector.value_updater()));
             let list = selector.settings_list();
             SelectorSpec::new(component(selector)).with_focus(list)

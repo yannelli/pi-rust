@@ -1,5 +1,5 @@
 //! Contracts that Pi 1.6 extensions use while they load (issue #250): built-in tool factories,
-//! TypeBox default imports, the `File` global, `AgentSession.prototype`, and provider objects.
+//! TypeBox default imports, the `File` global, prototype hooks, and provider objects.
 
 use std::process::Stdio;
 use std::time::Duration;
@@ -28,7 +28,7 @@ fn probe() -> String {
         r#"import Value from "typebox/value";
 import Type from "typebox";
 import Compile from "typebox/compile";
-import {{ AgentSession, createReadTool }} from "@earendil-works/pi-coding-agent";
+import {{ AgentSession, InteractiveMode, createReadTool }} from "@earendil-works/pi-coding-agent";
 import {{ writeFileSync }} from "node:fs";
 import {{ join }} from "node:path";
 {PROVIDERS}
@@ -39,6 +39,14 @@ const outcome = (run) => {{
 		return {{ code: error.code ?? null, message: error.message }};
 	}}
 }};
+
+// pi-arnative wraps these methods during module evaluation, before its factory runs.
+const mode = InteractiveMode.prototype;
+for (const key of ["showPackageUpdateNotification", "setExtensionWidget"]) {{
+	const original = mode[key];
+	if (typeof original !== "function") throw new Error(`Missing InteractiveMode.${{key}}`);
+	mode[key] = function (...args) {{ return original.apply(this, args); }};
+}}
 
 export default function (pi) {{
 	const atLoad = outcome(() => typeof createReadTool(process.cwd()).execute);
@@ -57,6 +65,9 @@ export default function (pi) {{
 				compact: typeof AgentSession.prototype.compact,
 				compactCall: outcome(() => AgentSession.prototype.compact.call({{}})),
 				construct: outcome(() => new AgentSession()),
+				update: outcome(() => mode.showPackageUpdateNotification([])),
+				widget: outcome(() => mode.setExtensionWidget("key", [])),
+				mode: outcome(() => new InteractiveMode()),
 				providers: ctx.modelRegistry.getRegisteredProviderIds(),
 			}});
 		}},
@@ -82,6 +93,9 @@ async fn pi_1_6_load_contracts_hold() {
     let unsupported = |member: &str| json!({"code": "ERR_PI_UNSUPPORTED", "message": format!("{member} is not supported in pi-rust")});
     assert_eq!(data["compactCall"], unsupported("AgentSession.compact"), "{data}");
     assert_eq!(data["construct"], unsupported("AgentSession"), "{data}");
+    assert_eq!(data["update"], unsupported("InteractiveMode.showPackageUpdateNotification"), "{data}");
+    assert_eq!(data["widget"], unsupported("InteractiveMode.setExtensionWidget"), "{data}");
+    assert_eq!(data["mode"], unsupported("InteractiveMode"), "{data}");
     assert_eq!(data["providers"], json!(["object-provider", "config-object"]), "{data}");
     assert_eq!(h.errors(), ["register_provider: Provider id must not be empty."]);
     assert!(h.session.model_runtime().is_native_provider("object-provider"));

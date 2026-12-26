@@ -53,6 +53,7 @@ pub(crate) fn has_experimental_settings() -> bool {
 /// The settings dialog: a searchable [`SettingsList`] between two borders. Each change calls
 /// the matching [`SettingsCallbacks`] entry; Esc calls `on_cancel`.
 pub struct SettingsSelector {
+    pub(crate) patch: super::common::SelectorPatch,
     container: Container,
     settings_list: Rc<RefCell<SettingsList>>,
     updates: ValueUpdates,
@@ -132,7 +133,7 @@ impl SettingsSelector {
                 frame("Experimental settings", vec![settings_list.clone()], empty.then_some("Esc to close"))
             }
         };
-        Self { container, settings_list, updates: Rc::default() }
+        Self { container, settings_list, updates: Rc::default(), patch: Default::default() }
     }
 
     /// The list of settings (upstream `getSettingsList`). Do not borrow it from a callback.
@@ -176,7 +177,7 @@ fn theme_factory(config: &SettingsConfig, callbacks: &SharedCallbacks) -> Submen
 impl Component for SettingsSelector {
     fn render(&mut self, width: usize) -> Vec<String> {
         self.apply_updates();
-        self.container.render(width)
+        self.patch.apply(self.container.render(width), width)
     }
 
     fn handle_input(&mut self, data: &str) {

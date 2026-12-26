@@ -57,7 +57,7 @@ pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
         let transpiled = state()
             .shared
             .transpiler
-            .get_or_transpile(Path::new(&file), &source)
+            .get_or_transpile_in_memory(Path::new(&file), &source)
             .map_err(|error| throw(&ctx, &error))?;
         Ok::<_, rquickjs::Error>(if transpiled.format == ModuleFormat::Esm { "module" } else { "commonjs" })
     })?;
@@ -66,25 +66,43 @@ pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
 
 fn module_requests<'js>(ctx: Ctx<'js>, key: String, format: String, source: String) -> rquickjs::Result<Value<'js>> {
     let path = super::hook_path(&key, &format);
-    let module = state().shared.transpiler.get_or_transpile(&path, &source).map_err(|error| throw(&ctx, &error))?;
+    let module =
+        state().shared.transpiler.get_or_transpile_in_memory(&path, &source).map_err(|error| throw(&ctx, &error))?;
     if module.requests.attributes {
         return from_json(&ctx, &crate::transpile::attributed_imports(&module.code));
     }
     module.requests.imports.clone().into_js(&ctx)
 }
 
+struct FileSource {
+    text: String,
+    from_disk: bool,
+}
+
+impl FileSource {
+    fn transpile(&self, path: &Path) -> Result<std::sync::Arc<crate::transpile::Transpiled>, JsError> {
+        let state = state();
+        let cache = &state.shared.transpiler;
+        if self.from_disk {
+            cache.get_or_transpile(path, &self.text)
+        } else {
+            cache.get_or_transpile_in_memory(path, &self.text)
+        }
+    }
+}
+
 /// The text of a file: `source` when given, a registered source, or the file's contents.
 /// `None` for an inline ES module.
-fn file_source(ctx: &Ctx<'_>, filename: &str, source: Option<String>) -> rquickjs::Result<Option<String>> {
+fn file_source(ctx: &Ctx<'_>, filename: &str, source: Option<String>) -> rquickjs::Result<Option<FileSource>> {
     let state = state();
     let registered = source.map(Into::into).or_else(|| super::registered_source(&state.shared, filename));
     if registered.is_none() && super::has_inline_source(&state, filename) {
         return Ok(None);
     }
     match registered {
-        Some(source) => Ok(Some(source.to_string())),
+        Some(source) => Ok(Some(FileSource { text: source.to_string(), from_disk: false })),
         None => std::fs::read_to_string(filename)
-            .map(Some)
+            .map(|text| Some(FileSource { text, from_disk: true }))
             .map_err(|error| throw(ctx, &JsError::from_io(&error, "open", Some(filename)))),
     }
 }
@@ -93,7 +111,6 @@ fn file_source(ctx: &Ctx<'_>, filename: &str, source: Option<String>) -> rquickj
 /// `source`, when given, replaces the file's text (`module._compile`, `load` hooks).
 fn compile<'js>(ctx: Ctx<'js>, filename: String, source: Opt<String>) -> rquickjs::Result<Object<'js>> {
     let result = Object::new(ctx.clone())?;
-    let state = state();
     let Some(source) = file_source(&ctx, &filename, source.0)? else {
         result.set("format", "esm")?;
         return Ok(result);
@@ -101,10 +118,10 @@ fn compile<'js>(ctx: Ctx<'js>, filename: String, source: Opt<String>) -> rquickj
     let path = Path::new(&filename);
     if path.extension().is_some_and(|ext| ext == "json") {
         result.set("format", "json")?;
-        result.set("text", source)?;
+        result.set("text", source.text)?;
         return Ok(result);
     }
-    let transpiled = state.shared.transpiler.get_or_transpile(path, &source).map_err(|error| throw(&ctx, &error))?;
+    let transpiled = source.transpile(path).map_err(|error| throw(&ctx, &error))?;
     if transpiled.format == ModuleFormat::Esm {
         result.set("format", "esm")?;
         return Ok(result);
@@ -136,7 +153,7 @@ fn cjs_exports<'js>(
         return Ok(None);
     }
     // As Node's lexer: a file the scan cannot parse has no names. Running it reports the error.
-    let Ok(transpiled) = state().shared.transpiler.get_or_transpile(path, &source) else {
+    let Ok(transpiled) = source.transpile(path) else {
         return exports_object(&ctx, &CjsExports::default()).map(Some);
     };
     if transpiled.format != ModuleFormat::CommonJs {

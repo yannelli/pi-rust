@@ -8,7 +8,42 @@ use pi_tui::list_overflow::{ListRow, ListRows};
 use pi_tui::{ComponentRef, component};
 
 use super::DynamicBorder;
+use crate::extensions::{ExtensionError, ExtensionRunner};
 use crate::theme::{ThemeColor, theme};
+
+/// Let a patched selector decorate the native rows without changing mouse hit targets.
+#[derive(Default)]
+pub(crate) struct SelectorPatch {
+    runner: std::sync::Weak<ExtensionRunner>,
+    kind: &'static str,
+}
+
+impl SelectorPatch {
+    pub(crate) fn bind(&mut self, runner: Option<std::sync::Arc<ExtensionRunner>>, kind: &'static str) {
+        if let Some(runner) = runner.filter(|runner| runner.has_selector_patch(kind)) {
+            self.runner = std::sync::Arc::downgrade(&runner);
+            self.kind = kind;
+        }
+    }
+
+    pub(super) fn apply(&mut self, lines: Vec<String>, width: usize) -> Vec<String> {
+        let Some(runner) = self.runner.upgrade().filter(|runner| !runner.is_stale()) else { return lines };
+        let input = serde_json::json!({"selector": self.kind, "lines": lines});
+        let error = match runner.render_patched_component(input, width) {
+            Ok(patched) if patched.len() == lines.len() => return patched,
+            Ok(_) => "A selector patch changed the number of rows".into(),
+            Err(error) => error,
+        };
+        self.runner = std::sync::Weak::new();
+        runner.emit_error(ExtensionError {
+            extension_path: format!("{} selector", self.kind),
+            event: "render".into(),
+            error,
+            stack: None,
+        });
+        lines
+    }
+}
 
 /// A [`Text`] child.
 pub fn text(content: &str, padding_x: usize, padding_y: usize) -> ComponentRef {

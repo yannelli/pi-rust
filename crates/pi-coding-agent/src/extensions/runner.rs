@@ -183,9 +183,11 @@ impl ExtensionRunner {
         options.virtual_modules = modules::virtual_modules();
         options.env = Some(pi_ai::env::process_env());
         options.on_exit = Some(Arc::new(|code| crate::signals::exit_process(code)));
-        if matches!(backend, JsBackend::Node { .. }) {
-            options.cache_dir = Some(agent_dir.join("cache").join("pi-js-node"));
-        }
+        let cache = match backend {
+            JsBackend::QuickJs => "pi-js",
+            JsBackend::Node { .. } => "pi-js-node",
+        };
+        options.cache_dir = Some(agent_dir.join("cache").join(cache));
         // Host work runs on the caller's runtime, so operations survive the runner they started from.
         options.tokio = tokio::runtime::Handle::try_current().ok();
         let runtime = JsRuntime::new(options).map_err(js_error)?;
