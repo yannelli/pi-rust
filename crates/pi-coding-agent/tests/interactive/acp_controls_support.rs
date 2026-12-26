@@ -52,26 +52,40 @@ fn agent_entry(command: Option<&str>) -> Value {
 /// Starts the mode with the agent's `default` model selected and waits until the UI is ready. Call
 /// inside a `LocalSet`. `provider` of the returned `Ui` is an unused faux provider.
 pub async fn start_acp(command: Option<&str>) -> Ui {
-    start_with_entry(agent_entry(command)).await
+    start_with_entry(agent_entry(command), None).await
 }
 
 pub async fn start_with_steering() -> Ui {
     let mut entry = agent_entry(None);
     entry["env"]["FAKE_ACP_CONFIG"] = json!("steering");
-    start_with_entry(entry).await
+    start_with_entry(entry, None).await
+}
+
+pub async fn start_variant(variant: &str, mode: &str, extension: Option<&str>) -> Ui {
+    let mut entry = agent_entry(None);
+    entry["env"]["FAKE_ACP_CONFIG"] = json!(variant);
+    entry["systemPrompt"] = json!(mode);
+    start_with_entry(entry, extension).await
 }
 
 pub async fn start_with_read() -> Ui {
     let mut entry = agent_entry(None);
     entry["piTools"] = json!(["read"]);
-    start_with_entry(entry).await
+    start_with_entry(entry, None).await
 }
 
-async fn start_with_entry(entry: Value) -> Ui {
+async fn start_with_entry(entry: Value, extension: Option<&str>) -> Ui {
     let root = tempfile::tempdir().unwrap();
     let (cwd, agent_dir) = (root.path().join("work"), root.path().join("agent"));
     std::fs::create_dir_all(&cwd).unwrap();
     std::fs::create_dir_all(&agent_dir).unwrap();
+    if entry["env"]["FAKE_ACP_CONFIG"] == "lifecycle" {
+        std::fs::write(agent_dir.join("APPEND_SYSTEM.md"), "Stable instructions").unwrap();
+    }
+    if let Some(source) = extension {
+        std::fs::create_dir_all(agent_dir.join("extensions")).unwrap();
+        std::fs::write(agent_dir.join("extensions/acp-test.ts"), source).unwrap();
+    }
     let settings = json!({"defaultProvider": PROVIDER, "defaultModel": acp::DEFAULT_MODEL, "theme": "dark",
         "enableInstallTelemetry": false, "lastChangelogVersion": "999.0.0", "acpAgents": [entry]});
     let mut app = AppOptions {

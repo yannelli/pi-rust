@@ -3,6 +3,8 @@
 
 #[path = "../../../pi-ai/tests/support/fake_acp_agent.rs"]
 mod fake_agent;
+#[path = "acp_sessions.rs"]
+mod sessions;
 #[path = "acp_controls_support.rs"]
 mod support;
 
