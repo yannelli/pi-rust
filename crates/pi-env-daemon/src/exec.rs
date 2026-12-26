@@ -3,7 +3,7 @@
 use crate::decode::{StreamDecoder, count_newlines};
 use crate::errors::Failure;
 use crate::frame::{EVENT, Frame};
-use crate::output::Output;
+use crate::output::{Gate, Output};
 use crate::sys::{self, CommandTransport, SHELL_COMMAND_ENV_VAR};
 use crate::window::{Pending, Window};
 use serde_json::{Map, Value, json};
@@ -179,21 +179,21 @@ fn spawn(
     Ok(child)
 }
 
-/// Read one pipe on its own thread. Without an output window, reading waits while too much output is unsent.
+/// Read one pipe on its own thread. With `gate` (no output window), reading waits while too much output is unsent.
 fn spawn_reader(
     stream: usize,
     pipe: impl sys::Pipe + Send + 'static,
     sender: Sender<Message>,
     stop: Arc<AtomicBool>,
-    output: Option<Arc<Output>>,
+    gate: Option<Gate>,
 ) -> std::io::Result<JoinHandle<()>> {
     thread::Builder::new().spawn(move || {
         sys::read_pipe(pipe, &stop, |bytes| {
-            let delivered = sender.send(Message::Data(stream, bytes.to_vec())).is_ok();
-            if let Some(output) = &output {
-                output.wait_for_room(&stop);
+            let deliver = || sender.send(Message::Data(stream, bytes.to_vec())).is_ok();
+            match &gate {
+                Some(gate) => gate.pass(&stop, deliver),
+                None => deliver(),
             }
-            delivered
         });
         let _ = sender.send(Message::Eof(stream));
     })
@@ -262,7 +262,7 @@ pub fn run(
     let deadline = request.timeout.map(|timeout| Instant::now() + timeout);
     let stop = Arc::new(AtomicBool::new(false));
     // Without a window, output is not coalesced; reading then waits for the link.
-    let gate = if request.window.is_none() { Some(output.clone()) } else { None };
+    let gate = if request.window.is_none() { Some(Gate::new(output)) } else { None };
     // A thread that cannot start (a task limit) fails the command; the started child is killed and reaped.
     let abandon = |mut child: Child, readers: &[JoinHandle<()>], error: std::io::Error| {
         stop.store(true, Ordering::SeqCst);
@@ -283,7 +283,7 @@ pub fn run(
         Err(error) => return Err(abandon(child, &readers, error)),
     }
     let stderr = child.stderr.take().unwrap();
-    match spawn_reader(1, stderr, sender.clone(), stop.clone(), gate) {
+    match spawn_reader(1, stderr, sender.clone(), stop.clone(), gate.clone()) {
         Ok(reader) => readers.push(reader),
         Err(error) => return Err(abandon(child, &readers, error)),
     }
@@ -361,8 +361,13 @@ pub fn run(
             break;
         }
         if idle_until.is_some_and(|idle| now >= idle) {
-            // A descendant may hold the pipes open after the process exited; stop waiting for it.
-            break;
+            // Silence while the link holds a reader up is not the end of the output: the pipe may hold more.
+            if gate.as_ref().is_some_and(Gate::held) {
+                idle_until = Some(now + EXIT_STDIO_GRACE);
+            } else {
+                // A descendant may hold the pipes open after the process exited; stop waiting for it.
+                break;
+            }
         }
         if let Some(pending) = &mut pending
             && !pending.is_empty()
