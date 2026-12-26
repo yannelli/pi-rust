@@ -1,6 +1,7 @@
 //! HTML export against `fixtures/export_session.jsonl`. The expected hashes come from
 //! upstream `exportFromFile` (dark theme) and `exportSessionToHtml` (light theme, system
-//! prompt, tools, and the mock renderer below) run on the same fixture.
+//! prompt, tools, and the mock renderer below) run on the same fixture, updated for upstream
+//! 41da1a524, which inserts the `$$` and `$&` of the embedded scripts as is.
 
 use std::path::{Path, PathBuf};
 
@@ -58,8 +59,8 @@ fn export_from_file_matches_upstream_bytes() {
     let written = export_from_file(fixture().to_str().unwrap(), out.to_str(), &ExportTheme::dark()).unwrap();
     assert_eq!(written, out);
     let bytes = std::fs::read(&out).unwrap();
-    assert_eq!(bytes.len(), 289_875);
-    assert_eq!(fnv1a(&bytes), 0xa769_c935_ea99_5432);
+    assert_eq!(bytes.len(), 289_863);
+    assert_eq!(fnv1a(&bytes), 0x41dd_04dd_214a_19dc);
 }
 
 #[test]
@@ -85,8 +86,8 @@ fn session_export_with_state_matches_upstream_bytes() {
     };
     export_session_html(&fixture(), out.to_str(), &options).unwrap();
     let bytes = std::fs::read(&out).unwrap();
-    assert_eq!(bytes.len(), 290_579);
-    assert_eq!(fnv1a(&bytes), 0xff0d_eba1_a5ff_1caa);
+    assert_eq!(bytes.len(), 290_567);
+    assert_eq!(fnv1a(&bytes), 0x2486_fb16_d226_5c14);
 
     let data = session_data(&String::from_utf8(bytes).unwrap());
     let rendered = &data["renderedTools"];
@@ -114,6 +115,7 @@ fn page_structure_embedded_data_and_escaping() {
         "{{SESSION_DATA}}",
         "{{MARKED_JS}}",
         "{{MARKED_CJK_FRIENDLY_JS}}",
+        "{{HIGHLIGHT_JS}}",
         "{{THEME_VARS}}",
         "{{BODY_BG}}",
     ] {
@@ -142,6 +144,29 @@ fn page_structure_embedded_data_and_escaping() {
     assert!(json.contains(r#""data":{"x":1,"y":[1,2.5,0]}"#));
     assert!(json.contains(r#""big":1.2345678901234569e+23"#));
     assert!(json.contains(r#""nestedCalls":{"calls":[{"id":"n1","name":"read""#));
+}
+
+// Upstream #12608: `$$` and `$&` in the inserted scripts are kept.
+#[test]
+fn embeds_the_viewer_and_vendor_scripts_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let header = json!({"type": "session", "version": 3, "id": "embedded-scripts-test",
+        "timestamp": "1970-01-01T00:00:00.000Z", "cwd": dir.path()});
+    let session = dir.path().join("session.jsonl");
+    std::fs::write(&session, format!("{header}\n")).unwrap();
+    let out = dir.path().join("out.html");
+    export_from_file(session.to_str().unwrap(), out.to_str(), &ExportTheme::dark()).unwrap();
+    let html = std::fs::read_to_string(&out).unwrap();
+
+    assert!(html.contains("$${totalCost.toFixed(3)}"), "the header cost keeps its dollar sign");
+    for (name, script) in [
+        ("template.js", include_str!("../src/export/assets/template.js")),
+        ("marked.min.js", include_str!("../src/export/assets/vendor/marked.min.js")),
+        ("marked-cjk-friendly.min.js", include_str!("../src/export/assets/vendor/marked-cjk-friendly.min.js")),
+        ("highlight.min.js", include_str!("../src/export/assets/vendor/highlight.min.js")),
+    ] {
+        assert!(html.contains(script), "{name} is embedded unchanged");
+    }
 }
 
 // Regression test for upstream #9980: provider-reported totals may differ from catalog components.

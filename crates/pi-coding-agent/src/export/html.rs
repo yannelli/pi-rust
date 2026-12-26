@@ -93,50 +93,27 @@ impl SessionData {
     }
 }
 
-/// JavaScript `String.prototype.replace` with a string pattern: first match only, and
-/// `$$`, `$&`, `` $` ``, `$'` in the replacement are expanded. Upstream relies on it, so
-/// the vendored scripts come out with those sequences rewritten.
-pub fn js_replace_first(haystack: &str, pattern: &str, replacement: &str) -> String {
-    let Some(position) = haystack.find(pattern) else { return haystack.to_string() };
-    let (before, after) = (&haystack[..position], &haystack[position + pattern.len()..]);
-    let mut out = String::with_capacity(haystack.len() + replacement.len());
-    out.push_str(before);
-    let mut rest = replacement;
-    while let Some(dollar) = rest.find('$') {
-        out.push_str(&rest[..dollar]);
-        let tail = &rest[dollar + 1..];
-        let (expansion, skip) = match tail.as_bytes().first() {
-            Some(b'$') => ("$", 2),
-            Some(b'&') => (pattern, 2),
-            Some(b'`') => (before, 2),
-            Some(b'\'') => (after, 2),
-            _ => ("$", 1),
-        };
-        out.push_str(expansion);
-        rest = &rest[dollar + skip..];
-    }
-    out.push_str(rest);
-    out.push_str(after);
-    out
-}
-
 /// Build the HTML page for the session data (upstream `generateHtml`).
 pub fn generate_html(data: &SessionData, theme: &ExportTheme) -> String {
     let [body_bg, container_bg, info_bg] = theme.backgrounds();
     let session_json = stringify(&data.to_json());
     let session_base64 = base64::engine::general_purpose::STANDARD.encode(session_json.as_bytes());
 
-    let mut css = js_replace_first(TEMPLATE_CSS, "{{THEME_VARS}}", &theme.css_vars());
-    css = js_replace_first(&css, "{{BODY_BG}}", &body_bg);
-    css = js_replace_first(&css, "{{CONTAINER_BG}}", &container_bg);
-    css = js_replace_first(&css, "{{INFO_BG}}", &info_bg);
+    // Every value is inserted as is: upstream passes each through a function, because a replacement string
+    // expands "$$" and "$&", which the viewer script ("$${totalCost...}") and highlight.js contain.
+    let css = TEMPLATE_CSS
+        .replacen("{{THEME_VARS}}", &theme.css_vars(), 1)
+        .replacen("{{BODY_BG}}", &body_bg, 1)
+        .replacen("{{CONTAINER_BG}}", &container_bg, 1)
+        .replacen("{{INFO_BG}}", &info_bg, 1);
 
-    let mut html = js_replace_first(TEMPLATE_HTML, "{{CSS}}", &css);
-    html = js_replace_first(&html, "{{JS}}", TEMPLATE_JS);
-    html = js_replace_first(&html, "{{SESSION_DATA}}", &session_base64);
-    html = js_replace_first(&html, "{{MARKED_JS}}", MARKED_JS);
-    html = js_replace_first(&html, "{{MARKED_CJK_FRIENDLY_JS}}", MARKED_CJK_FRIENDLY_JS);
-    js_replace_first(&html, "{{HIGHLIGHT_JS}}", HIGHLIGHT_JS)
+    TEMPLATE_HTML
+        .replacen("{{CSS}}", &css, 1)
+        .replacen("{{JS}}", TEMPLATE_JS, 1)
+        .replacen("{{SESSION_DATA}}", &session_base64, 1)
+        .replacen("{{MARKED_JS}}", MARKED_JS, 1)
+        .replacen("{{MARKED_CJK_FRIENDLY_JS}}", MARKED_CJK_FRIENDLY_JS, 1)
+        .replacen("{{HIGHLIGHT_JS}}", HIGHLIGHT_JS, 1)
 }
 
 /// Remove `ESC [ params m` sequences.
