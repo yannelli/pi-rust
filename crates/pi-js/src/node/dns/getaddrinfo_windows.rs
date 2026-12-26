@@ -66,23 +66,29 @@ pub(super) fn getaddrinfo(host: &str, family: u8, flags: i32) -> Result<Vec<IpAd
         return Err(translate(code));
     }
     let mut found = Vec::new();
-    let mut entry = list;
-    while !entry.is_null() {
-        // SAFETY: `entry` is a node of the live list; `ai_addr` holds the address `ai_family` names.
-        unsafe {
-            let info = &*entry;
-            if !info.ai_addr.is_null() && info.ai_family == i32::from(AF_INET) {
-                let address = &*info.ai_addr.cast::<SOCKADDR_IN>();
+    let Some(list) = std::ptr::NonNull::new(list) else {
+        return Ok(Vec::new());
+    };
+    // SAFETY: The resolver owns the linked nodes until we free the head. Check
+    // the address family and size before reading the corresponding socket type.
+    unsafe {
+        let mut next = Some(list.as_ref());
+        while let Some(info) = next {
+            next = info.ai_next.as_ref();
+            if info.ai_addr.is_null() {
+                continue;
+            }
+            let len = info.ai_addrlen;
+            if info.ai_family == i32::from(AF_INET) && len >= size_of::<SOCKADDR_IN>() {
+                let address = info.ai_addr.cast::<SOCKADDR_IN>().read_unaligned();
                 found.push(IpAddr::V4(Ipv4Addr::from(u32::from_be(address.sin_addr.S_un.S_addr))));
-            } else if !info.ai_addr.is_null() && info.ai_family == i32::from(AF_INET6) {
-                let address = &*info.ai_addr.cast::<SOCKADDR_IN6>();
+            } else if info.ai_family == i32::from(AF_INET6) && len >= size_of::<SOCKADDR_IN6>() {
+                let address = info.ai_addr.cast::<SOCKADDR_IN6>().read_unaligned();
                 found.push(IpAddr::V6(Ipv6Addr::from(address.sin6_addr.u.Byte)));
             }
-            entry = info.ai_next;
         }
+        FreeAddrInfoW(list.as_ptr());
     }
-    // SAFETY: `list` came from a successful GetAddrInfoW and is freed once.
-    unsafe { FreeAddrInfoW(list) };
     Ok(found)
 }
 

@@ -75,28 +75,29 @@ pub(super) fn getaddrinfo(host: &str, family: u8, flags: i32) -> Result<Vec<IpAd
         return Err(translate(code));
     }
     let mut found = Vec::new();
-    let mut entry = list;
-    while !entry.is_null() {
-        // SAFETY: `entry` is a node of the list getaddrinfo returned, which is still alive; its
-        // `ai_addr` points to a `sockaddr_in` or `sockaddr_in6` as `ai_family` says.
-        unsafe {
-            let info = &*entry;
-            match info.ai_family {
-                libc::AF_INET if !info.ai_addr.is_null() => {
-                    let address = &*info.ai_addr.cast::<libc::sockaddr_in>();
-                    found.push(IpAddr::V4(Ipv4Addr::from(u32::from_be(address.sin_addr.s_addr))));
-                }
-                libc::AF_INET6 if !info.ai_addr.is_null() => {
-                    let address = &*info.ai_addr.cast::<libc::sockaddr_in6>();
-                    found.push(IpAddr::V6(Ipv6Addr::from(address.sin6_addr.s6_addr)));
-                }
-                _ => {}
+    let Some(list) = std::ptr::NonNull::new(list) else {
+        return Ok(Vec::new());
+    };
+    // SAFETY: The resolver owns the linked nodes until we free the head. Check
+    // the address family and size before reading the corresponding socket type.
+    unsafe {
+        let mut next = Some(list.as_ref());
+        while let Some(info) = next {
+            next = info.ai_next.as_ref();
+            if info.ai_addr.is_null() {
+                continue;
             }
-            entry = info.ai_next;
+            let len = info.ai_addrlen as usize;
+            if info.ai_family == libc::AF_INET && len >= size_of::<libc::sockaddr_in>() {
+                let address = info.ai_addr.cast::<libc::sockaddr_in>().read_unaligned();
+                found.push(IpAddr::V4(Ipv4Addr::from(u32::from_be(address.sin_addr.s_addr))));
+            } else if info.ai_family == libc::AF_INET6 && len >= size_of::<libc::sockaddr_in6>() {
+                let address = info.ai_addr.cast::<libc::sockaddr_in6>().read_unaligned();
+                found.push(IpAddr::V6(Ipv6Addr::from(address.sin6_addr.s6_addr)));
+            }
         }
+        libc::freeaddrinfo(list.as_ptr());
     }
-    // SAFETY: `list` came from a successful getaddrinfo and is freed once.
-    unsafe { libc::freeaddrinfo(list) };
     Ok(found)
 }
 

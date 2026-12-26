@@ -35,6 +35,19 @@ fn unsupported(binding: &str, member: &str, kind: &str) -> bool {
 /// `natives` lists public modules including `_http_common` but not Node's other private modules.
 fn expected() -> Value {
     let mut expected: Value = serde_json::from_str(NODE).unwrap();
+    // The fixture was recorded on Linux. libuv uses its own errno values on Windows.
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Networking::WinSock::{AI_ADDRCONFIG, AI_V4MAPPED};
+        expected["values"]["uv"][0] = json!(-4058);
+        expected["values"]["cares"][0] = json!(AI_ADDRCONFIG);
+        expected["values"]["cares"][1] = json!(AI_V4MAPPED);
+    }
+    #[cfg(unix)]
+    {
+        expected["values"]["cares"][0] = json!(libc::AI_ADDRCONFIG);
+        expected["values"]["cares"][1] = json!(libc::AI_V4MAPPED);
+    }
     for entry in expected["bindings"].as_array_mut().unwrap() {
         let name = entry[0].as_str().unwrap().to_owned();
         let Some(keys) = entry[1].get_mut("keys").and_then(Value::as_array_mut) else { continue };

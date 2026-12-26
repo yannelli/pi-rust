@@ -102,7 +102,6 @@ for (const [key, entry] of [...seen].sort(([a], [b]) => (a < b ? -1 : 1))) {
   const detail = entry.detail;
   let summary = detail;
   if (entry.entryType === "gc" || entry.entryType === "http2") summary = numbers(detail);
-  else if (entry.entryType === "dns") summary = { ...detail, addresses: detail.addresses.map((address) => typeof address) };
   else if (entry.entryType === "http") summary = { req: { ...detail.req, headers: Object.keys(detail.req.headers).sort() }, res: { ...detail.res, headers: Object.keys(detail.res.headers).sort() } };
   else if (entry.entryType === "net") summary = { host: detail.host, port: typeof detail.port };
   entries[key] = {
@@ -117,13 +116,19 @@ out.entries = entries;
 out.gcKind = Object.values(constants).includes(seen.get("gc:gc").detail.kind);
 const resource = [...seen.values()].find((entry) => entry.entryType === "resource");
 out.resource = [resource.constructor.name, resource.initiatorType, resource.name.replace(String(port), "PORT"), Object.keys(resource.toJSON())];
-return out;
+// getaddrinfo can return more than one IPv4 entry for localhost.
+stage("DNS reference");
+const addresses = await dns.promises.lookup("localhost", { family: 4, all: true });
+return { out, addresses: addresses.map(({ address }) => address) };
 "#,
         60,
     )
     .await;
+    let addresses = actual["addresses"].as_array().unwrap();
+    assert!(!addresses.is_empty());
+    assert!(addresses.iter().all(|address| address.as_str().unwrap().parse::<std::net::Ipv4Addr>().is_ok()));
     assert_eq!(
-        actual,
+        actual["out"],
         json!({
             "supported": ["dns", "function", "gc", "http", "http2", "mark", "measure", "net", "resource"],
             "constants": {
@@ -176,7 +181,7 @@ return out;
                         "hints": 0,
                         "verbatim": true,
                         "order": "verbatim",
-                        "addresses": ["string"]
+                        "addresses": addresses
                     }
                 },
                 "gc:gc": {
