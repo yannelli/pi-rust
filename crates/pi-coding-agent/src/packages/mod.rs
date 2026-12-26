@@ -29,6 +29,7 @@ mod marketplace_tests;
 #[cfg(test)]
 mod marketplace_update_tests;
 pub mod moved_features;
+pub(crate) mod native_ports;
 mod npm;
 mod paths;
 mod resolve;
