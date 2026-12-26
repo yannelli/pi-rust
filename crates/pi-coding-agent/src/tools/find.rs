@@ -68,14 +68,21 @@ pub(crate) fn native_glob(
     ignore: &[String],
     cancel: &CancellationToken,
 ) -> anyhow::Result<Vec<String>> {
-    // Like fd --glob: match the basename, or the full path when the pattern contains '/'.
-    let full_path = pattern.contains('/');
-    let pattern = if full_path && !(pattern.starts_with('/') || pattern.starts_with("**/") || pattern == "**") {
-        format!("**/{pattern}")
-    } else {
-        pattern.to_string()
-    };
-    let matcher = GlobBuilder::new(&pattern).literal_separator(true).build()?.compile_matcher();
+    // Like fd --glob: match the basename, or the path when the pattern contains '/'. Full paths
+    // never contain "/./", so "./src/*.ts" would find nothing; drop the "./".
+    let mut pattern = pattern;
+    while let Some(rest) = pattern.strip_prefix("./") {
+        pattern = rest;
+    }
+    let path_pattern = pattern.contains('/');
+    // A relative path pattern is anchored at the search path, like grep's glob (upstream #12066):
+    // 'src/*.ts' finds 'src/a.ts' but not 'pkg/src/b.ts'; '**/src/*.ts' finds both. Absolute
+    // patterns are matched against the absolute path.
+    let relative_path_pattern = path_pattern && !Path::new(pattern).is_absolute();
+    // fd's smart case: an all-lowercase pattern matches case-insensitively.
+    let ignore_case = pattern == pattern.to_lowercase();
+    let matcher =
+        GlobBuilder::new(pattern).literal_separator(true).case_insensitive(ignore_case).build()?.compile_matcher();
     let ignore = ignore_set(ignore)?;
 
     let mut results = Vec::new();
@@ -87,12 +94,15 @@ pub(crate) fn native_glob(
         if entry.depth() == 0 || ignore.is_match(entry.path()) {
             continue;
         }
-        let matched =
-            if full_path { matcher.is_match(entry.path()) } else { matcher.is_match(Path::new(entry.file_name())) };
+        let mut display = to_slash_relative(entry.path(), search_path);
+        let matched = match (relative_path_pattern, path_pattern) {
+            (true, _) => matcher.is_match(&display),
+            (false, true) => matcher.is_match(entry.path()),
+            (false, false) => matcher.is_match(Path::new(entry.file_name())),
+        };
         if !matched {
             continue;
         }
-        let mut display = to_slash_relative(entry.path(), search_path);
         if entry.file_type().is_some_and(|t| t.is_dir()) {
             display.push('/');
         }
@@ -212,7 +222,7 @@ impl AgentTool for FindTool {
             "properties": {
                 "pattern": {
                     "type": "string",
-                    "description": "Glob pattern to match files, e.g. '*.ts', '**/*.json', or 'src/**/*.spec.ts'"
+                    "description": "Glob pattern relative to the search directory, e.g. 'src/**/*.ts'. Without '/', e.g. '*.ts', it matches file names at any depth"
                 },
                 "path": { "type": "string", "description": "Directory to search in (default: current directory)" },
                 "limit": { "type": "number", "description": "Maximum number of results (default: 1000)" }
