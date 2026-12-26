@@ -217,14 +217,15 @@ impl Prefetch {
         if !self.reserve(size, round) {
             return;
         }
-        let source = match registered {
-            Some(source) => source.to_string(),
-            None => match std::fs::read_to_string(key) {
-                Ok(source) => source,
-                Err(_) => return,
-            },
+        let path = Path::new(key);
+        let result = match registered {
+            Some(source) => shared.transpiler.get_or_transpile_in_memory(path, &source),
+            None => {
+                let Ok(source) = std::fs::read_to_string(path) else { return };
+                shared.transpiler.get_or_transpile(path, &source)
+            }
         };
-        let Ok(transpiled) = shared.transpiler.get_or_transpile(Path::new(key), &source) else { return };
+        let Ok(transpiled) = result else { return };
         let requests = &transpiled.requests;
         self.queue(self.requested(shared, Some(key), &requests.imports, &requests.requires), round);
         // Bytecode does not keep import attributes, which tell two loads of one file apart.

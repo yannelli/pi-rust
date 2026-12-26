@@ -130,6 +130,31 @@ fn source_maps_lead_back_to_typescript_lines() {
 }
 
 #[test]
+fn binary_entries_preserve_source_maps_and_reject_damage() {
+    let mut ts = run("/ext/a.ts", "import { n } from './b'; export const text: string = `你好\n${n}`;");
+    ts.map.as_mut().unwrap().tokens.push([65534, 65535, 65536, 100_000]);
+    let cjs = run("/ext/a.cjs", "exports.a = require('./b');");
+    for value in [ts, cjs] {
+        let mut bytes = binary::encode("key", &value).unwrap();
+        assert_eq!(binary::decode("key", &bytes), Some(value));
+        assert_eq!(binary::decode("other", &bytes), None);
+        assert_eq!(binary::decode("key", &bytes[..bytes.len() - 1]), None);
+        let middle = bytes.len() / 2;
+        bytes[middle] ^= 1;
+        assert_eq!(binary::decode("key", &bytes), None);
+    }
+}
+
+#[test]
+fn declaration_files_do_not_share_a_cache_entry_with_scripts() {
+    let cache = TranspileCache::default();
+    let source = "export const a = 1;";
+    let script = cache.get_or_transpile(Path::new("/a.ts"), source).unwrap();
+    let declaration = cache.get_or_transpile(Path::new("/a.d.ts"), source).unwrap();
+    assert!(!Arc::ptr_eq(&script, &declaration));
+}
+
+#[test]
 fn cache_reuses_entries_by_content() {
     let dir = tempfile::tempdir().unwrap();
     let cache = TranspileCache::new(TranspileOptions::default(), Some(dir.path().to_path_buf()));

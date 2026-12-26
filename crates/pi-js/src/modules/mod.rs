@@ -186,7 +186,8 @@ impl Loader for PiLoader {
 fn load<'js>(ctx: &Ctx<'js>, key: &str) -> Result<Module<'js, Declared>, JsError> {
     let state = state();
     if let Some(source) = inline_source(&state, key) {
-        return load_source(ctx, key, Path::new(key), &source, None);
+        let transpiled = state.shared.transpiler.get_or_transpile_in_memory(Path::new(key), &source)?;
+        return load_source(ctx, key, transpiled, None);
     }
     if key.starts_with("node:") || key == "pi:host" {
         let name = key.strip_prefix("node:").unwrap_or(key);
@@ -204,7 +205,8 @@ fn load<'js>(ctx: &Ctx<'js>, key: &str) -> Result<Module<'js, Declared>, JsError
         return facade(ctx, key, "valueFacade", (key.to_string(), value));
     }
     let source = std::fs::read_to_string(&path).map_err(|error| JsError::from_io(&error, "open", Some(key)))?;
-    load_source(ctx, key, &path, &source, None)
+    let transpiled = state.shared.transpiler.get_or_transpile(&path, &source)?;
+    load_source(ctx, key, transpiled, None)
 }
 
 /// Run `module.register` load hooks; `None` when no hook supplied the module.
@@ -225,7 +227,12 @@ fn hooked_load<'js>(ctx: &Ctx<'js>, key: &str, kind: Option<String>) -> Result<O
             let value = ctx.json_parse(source).map_err(|error| caught(ctx, error))?;
             facade(ctx, key, "valueFacade", (key.to_string(), value, kind))?
         }
-        (_, source) => load_source(ctx, key, &hook_path(key, &format), &source.unwrap_or_default(), kind.as_deref())?,
+        (_, source) => {
+            let path = hook_path(key, &format);
+            let transpiled =
+                state().shared.transpiler.get_or_transpile_in_memory(&path, &source.unwrap_or_default())?;
+            load_source(ctx, key, transpiled, kind.as_deref())?
+        }
     };
     Ok(Some(module))
 }
@@ -242,12 +249,10 @@ fn hook_path(key: &str, format: &str) -> PathBuf {
 fn load_source<'js>(
     ctx: &Ctx<'js>,
     key: &str,
-    path: &Path,
-    source: &str,
+    transpiled: std::sync::Arc<Transpiled>,
     kind: Option<&str>,
 ) -> Result<Module<'js, Declared>, JsError> {
     let shared = state().shared.clone();
-    let transpiled = shared.transpiler.get_or_transpile(path, source)?;
     match transpiled.format {
         ModuleFormat::Esm => {
             let compiled = shared.prefetch.compiled.take(key, &transpiled);

@@ -2,6 +2,7 @@
 //! event loop, TypeScript loading through oxc, jiti-compatible module resolution, Node and web
 //! globals, and an async bridge between Rust and JavaScript.
 
+mod cache_dir;
 pub mod error;
 pub mod host;
 mod modules;
