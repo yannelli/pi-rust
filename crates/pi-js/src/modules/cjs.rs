@@ -42,7 +42,7 @@ pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     };
     object.set("requireSync", Function::new(ctx.clone(), require)?)?;
     object.set("virtualValue", Function::new(ctx.clone(), virtual_value)?)?;
-    crate::node::set_fn(&object, "settle", |promise: rquickjs::Promise<'js>| promise.finish::<Value<'js>>())?;
+    crate::node::set_fn(&object, "settle", super::finish_hook)?;
     crate::node::set_fn(&object, "enableHooks", || state().module_hooks.set(true))?;
     crate::node::set_fn(&object, "hooksEnabled", || state().module_hooks.get())?;
     crate::node::set_fn(&object, "sourceMapTokens", |file: String| {

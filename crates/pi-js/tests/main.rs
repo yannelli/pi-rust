@@ -11,6 +11,7 @@ mod host_bridge;
 mod modules;
 mod modules_cjs;
 mod modules_cjs_errors;
+mod modules_dynamic;
 mod node_apis;
 mod node_apis_sys;
 mod node_async_hooks;
