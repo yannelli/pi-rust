@@ -447,6 +447,11 @@ export function createExtensionAPI(extension, runtime, cwd, eventBus) {
 			assertActive();
 			runtime.action("action.appendEntry", customType, data === undefined ? null : data);
 		},
+		/** Usage the session's messages do not carry, such as a subagent's; session totals count it. */
+		appendUsage(record) {
+			assertActive();
+			runtime.action("action.appendUsage", record ?? null);
+		},
 		setSessionName(name) {
 			assertActive();
 			runtime.action("action.setSessionName", name);
