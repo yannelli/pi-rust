@@ -279,7 +279,14 @@ impl AcpHost for PiAcpHost {
     }
 
     fn turn_started(&self, pi_session: &str, cwd: &Path) {
-        let turn = Turn { before: workspace::take(cwd), reported: BTreeMap::new() };
+        let Some(session) = session(pi_session) else { return };
+        let before = match workspace::capture(cwd, || session.abort_requested()) {
+            Ok(Some(before)) => before,
+            // Without a snapshot, file_changed records reported edits directly.
+            Ok(None) => return,
+            Err(error) => return self.notice(pi_session, &error),
+        };
+        let turn = Turn { before, reported: BTreeMap::new() };
         self.turns.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(pi_session.to_string(), turn);
     }
 
@@ -288,13 +295,20 @@ impl AcpHost for PiAcpHost {
     fn turn_ended(&self, pi_session: &str, cwd: &Path) {
         let turn = self.turns.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(pi_session);
         let (Some(Turn { before, mut reported }), Some(session)) = (turn, session(pi_session)) else { return };
-        let root = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
-        for difference in before.differences(&root) {
-            let detected = reported.remove(&difference.path).is_none();
-            let written = if difference.exists { Written::OnDisk } else { Written::Deleted };
-            session.record_file_change(&difference.path, difference.prior, written, detected);
+        match workspace::compare(cwd, before, || session.abort_requested()) {
+            Ok(Some((before, changes))) => {
+                for difference in changes {
+                    let detected = reported.remove(&difference.path).is_none();
+                    let written = if difference.exists { Written::OnDisk } else { Written::Deleted };
+                    session.record_file_change(&difference.path, difference.prior, written, detected);
+                }
+                let root = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+                reported.retain(|path, _| !before.covers(&root, path));
+            }
+            Ok(None) => {}
+            Err(error) => self.notice(pi_session, &error),
         }
-        for (path, prior) in reported.into_iter().filter(|(path, _)| !before.covers(&root, path)) {
+        for (path, prior) in reported {
             let written = if path.exists() { Written::OnDisk } else { Written::Deleted };
             session.record_file_change(&path, prior, written, false);
         }
