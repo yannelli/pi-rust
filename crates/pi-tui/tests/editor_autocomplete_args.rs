@@ -320,3 +320,18 @@ fn a_request_in_flight_is_asked_of_a_new_provider() {
     flush();
     assert!(!editor.is_showing_autocomplete(), "a list the user closed stays closed");
 }
+
+#[test]
+fn tab_completes_the_arguments_a_command_offers() {
+    let editor = editor();
+    editor.set_autocomplete_provider(models(&["alpha", "beta"]));
+    type_text(&editor, "/mod");
+    flush();
+    editor.handle_input("\t");
+    flush();
+    assert_eq!(editor.get_text(), "/model ");
+    assert!(!editor.is_showing_autocomplete(), "Enter opens the selector right after the name completes");
+    editor.handle_input("\t");
+    flush();
+    assert!(popup(&editor).contains("beta"), "{}", popup(&editor));
+}
