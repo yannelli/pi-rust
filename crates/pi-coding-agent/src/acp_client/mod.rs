@@ -8,6 +8,7 @@ pub(crate) mod permissions;
 pub mod providers;
 pub mod register;
 pub mod registry;
+mod state;
 pub mod store;
 pub mod workspace;
 

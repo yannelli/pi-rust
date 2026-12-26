@@ -34,9 +34,13 @@ impl InteractiveMode {
             .collect()
     }
 
-    /// Rebuilds the editor commands after a turn of an ACP agent, which can change its commands.
-    pub(super) fn refresh_acp_commands(&self) {
-        if self.session().model().is_some_and(|model| model.api == acp::API) {
+    /// A first prompt may have opened the session without going through an ACP control.
+    pub(super) fn refresh_acp_session(&self) {
+        let session = self.session();
+        let Some(model) = session.model().filter(|model| model.api == acp::API) else { return };
+        if let Some(info) = acp::session_info(&model.provider, &session.session_id()) {
+            self.apply_acp_session_info(&info);
+        } else {
             self.setup_autocomplete_provider();
         }
     }
