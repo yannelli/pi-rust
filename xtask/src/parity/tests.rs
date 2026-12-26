@@ -21,7 +21,13 @@ fn fake_upstream() -> tempfile::TempDir {
         up,
         &format!("{agent}/core/settings-schema.ts"),
         "const TerminalSettingsSchema = Type.Object({\n\tshowImages: Type.Optional(Type.Boolean()),\n\tzzzTerm: Type.Optional(Type.Boolean()),\n});\n\
-         export const SettingsSchema = Type.Object({\n\ttheme: Type.Optional(Type.String()),\n\tzzzFake: Type.Optional(Type.String()),\n});",
+         const ProviderRetrySettingsSchema = Type.Object({\n\tmaxRetries: Type.Optional(Type.Number()),\n\tzzzProvider: Type.Optional(Type.Number()),\n});\n\
+         const RetrySettingsSchema = Type.Object({\n\tenabled: Type.Optional(Type.Boolean()),\n\tprovider: Type.Optional(ProviderRetrySettingsSchema),\n});\n\
+         const MarkdownSettingsSchema = Type.Object({\n\tcodeBlockIndent: Type.Optional(Type.String()),\n\tzzzMd: Type.Optional(Type.Boolean()),\n});\n\
+         const ZzzOnlyUpstreamSettingsSchema = Type.Object({\n\tzzzInner: Type.Optional(Type.Boolean()),\n});\n\
+         export const SettingsSchema = Type.Object({\n\ttheme: Type.Optional(Type.String()),\n\tzzzFake: Type.Optional(Type.String()),\n\
+         \tterminal: Type.Optional(TerminalSettingsSchema),\n\tretry: Type.Optional(RetrySettingsSchema),\n\
+         \tzzzOnly: Type.Optional(ZzzOnlyUpstreamSettingsSchema),\n\tmarkdown: Type.Optional(MarkdownSettingsSchema)\n});",
     );
     write(
         up,
@@ -98,7 +104,12 @@ fn report_on_a_fake_upstream_tree() {
     assert!(matches!(&find("commits").status, Status::Skipped(reason) if reason.contains("git checkout")));
     assert_eq!(names(&find("cliFlags").missing), ["--zzz-fake"]);
     assert!(names(&find("cliFlags").extra).contains(&"--provider".to_string()));
-    assert_eq!(names(&find("settings").missing), ["terminal.zzzTerm", "zzzFake"]);
+    assert_eq!(
+        names(&find("settings").missing),
+        ["markdown.zzzMd", "retry.provider.zzzProvider", "terminal.zzzTerm", "zzzFake", "zzzOnly"]
+    );
+    assert!(names(&find("settings").extra).contains(&"markdown.mermaid".to_string()));
+    assert!(!names(&find("settings").extra).contains(&"retry.provider.maxRetries".to_string()));
     assert!(names(&find("settings").extra).contains(&"defaultModel".to_string()));
     assert!(names(&find("settings").extra).contains(&"terminal.notifyOnFinish".to_string()));
     assert!(!names(&find("settings").extra).contains(&"theme".to_string()));

@@ -451,6 +451,10 @@
     {
       "item": "acpAgents",
       "reason": "pi-rust extension: ACP agents (Kiro CLI, Amp, ACP registry agents) that pi runs as providers with the acp API. See crates/pi-coding-agent/docs/acp-providers.md."
+    },
+    {
+      "item": "retry.maxDelayMs",
+      "reason": "Legacy key. pi-rust migrates it to retry.provider.maxRetryDelayMs when settings load (settings/manager.rs), as upstream settings-manager.ts does, and keeps no field for it in RetrySettings."
     }
   ],
   "slashCommands": [

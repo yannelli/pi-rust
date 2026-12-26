@@ -14,6 +14,7 @@ export * from "../pi-ai/src/api/lazy.ts";
 export * from "../pi-ai/src/auth/context.ts";
 export * from "../pi-ai/src/auth/credential-store.ts";
 export * from "../pi-ai/src/auth/helpers.ts";
+export * from "../pi-ai/src/cache-warming.ts";
 export {
 	ANTHROPIC_API_KEY_ENV,
 	ANTHROPIC_AUTH_TOKEN_ENV,
@@ -44,8 +45,6 @@ export * from "../pi-ai/src/utils/typebox-helpers.ts";
 export { uuidv7 } from "../pi-ai/src/utils/uuid.ts";
 export * from "../pi-ai/src/utils/validation.ts";
 export * from "../pi-ai/src/utils/version.ts";
-
-export const CACHE_WARMING_MAX_IDLE_AGE_MS = 30 * 60_000;
 
 /** API providers registered from JavaScript (`registerApiProvider`), by API id. */
 export const apiProviders = new Map();

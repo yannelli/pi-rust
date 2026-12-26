@@ -1,5 +1,5 @@
 // Assistant message streams produced in Rust: Rust pushes each event through a callback key and
-// resolves the op with the final message.
+// resolves the op with the final message. Classifications run in Rust too.
 import { createAssistantMessageEventStream } from "../pi-ai/src/utils/event-stream.ts";
 import { callAsync, errorMessage, optional, registerCallback, releaseCallback, signalId } from "./bridge.js";
 
@@ -61,6 +61,9 @@ export function rustStream(model, op, args, options) {
 	);
 	return stream;
 }
+
+/** The classifier API implementation for the built-in classifier APIs, which run in Rust. */
+export const rustClassifier = { classify: (model, context, options) => callAsync("ai.classify", model, context, streamOptionsJson(options)) };
 
 /** `ctx.modelRegistry` streams: the session's auth and request settings apply. */
 export function sessionStream(target, model, context, options) {

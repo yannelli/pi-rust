@@ -3,7 +3,7 @@
 import { call, callAsync, optional } from "./bridge.js";
 import { rustOAuth, withoutNulls } from "./provider_oauth.js";
 import { BUILTIN_PROVIDERS } from "./builtin_providers.js";
-import { rustStream, streamOptionsJson } from "./stream.js";
+import { rustClassifier, rustStream, streamOptionsJson } from "./stream.js";
 import { envApiKeyAuth } from "../pi-ai/src/auth/helpers.ts";
 import { createModels, createProvider } from "../pi-ai/src/models.ts";
 import {
@@ -44,7 +44,6 @@ const rustStreams = (api) => {
 	return { stream: run, streamSimple: run };
 };
 const rustImages = { generateImages: (model, context, options) => callAsync("ai.generateImages", model, context, streamOptionsJson(options)) };
-const rustClassifier = { classify: (model, context, options) => callAsync("ai.classify", model, context, streamOptionsJson(options)) };
 
 /** Operation maps keyed by the `api` ids of `models`, per model type. */
 function operations(models) {
