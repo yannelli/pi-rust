@@ -101,11 +101,13 @@ fn file_error(error: &DurableError) -> Option<&FileError> {
 }
 
 /// A file URL of `path`, each name percent-encoded as `encodeURIComponent` does (upstream `pathToFileURL`).
+#[cfg(unix)]
 fn file_url(path: &str) -> String {
     let names: Vec<String> = path.split('/').map(encode).collect();
     format!("file://{}", names.join("/"))
 }
 
+#[cfg(unix)]
 fn encode(name: &str) -> String {
     name.bytes()
         .map(|byte| match byte {
