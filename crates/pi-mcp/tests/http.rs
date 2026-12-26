@@ -198,6 +198,32 @@ async fn resumes_a_response_stream_the_server_closed_before_answering() {
 }
 
 #[tokio::test]
+async fn matches_a_streamed_response_that_echoes_the_request_id_as_a_string() {
+    let (url, requests) = start(|request, _| async move {
+        if request.method != "POST" || request.json()["method"] != "tools/call" {
+            return protocol(&request);
+        }
+        let id = request.json()["id"].to_string();
+        let result =
+            json!({ "jsonrpc": "2.0", "id": id, "result": { "content": [{ "type": "text", "text": "hello" }] } });
+        Response::sse(format!("id: e1\nretry: 5\ndata: {result}\n\n"))
+    })
+    .await;
+    let client = client();
+    let errors = Arc::new(Mutex::new(Vec::new()));
+    let seen = errors.clone();
+    client.on_error(move |error| seen.lock().unwrap().push(error.to_string()));
+    client.connect(transport(&url, |options| options.open_get_stream = false)).await.unwrap();
+    let options = RequestOptions { timeout: Some(Duration::from_secs(2)), ..RequestOptions::default() };
+    let result = client.call_tool("echo", None, options).await.map(|result| serde_json::to_value(result).unwrap());
+    assert_eq!(result.unwrap(), hello());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(*errors.lock().unwrap(), Vec::<String>::new());
+    assert!(!requests.lock().unwrap().iter().any(|request| request.method == "GET"));
+    client.close().await;
+}
+
+#[tokio::test]
 async fn fails_a_request_whose_response_stream_ends_without_an_answer() {
     let (url, _) = start(|request, _| async move {
         if request.method == "POST" && request.json()["method"] == "tools/call" {

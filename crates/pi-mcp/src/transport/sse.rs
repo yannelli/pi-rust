@@ -27,6 +27,8 @@ pub struct SseParser {
     /// Bytes of the pending event's data with the joining newlines, so endless `data:` lines without
     /// a blank line cannot grow without bound.
     data_bytes: usize,
+    /// The last chunk ended with CR, so an LF that starts the next one belongs to that line ending.
+    skip_leading_lf: bool,
 }
 
 impl SseParser {
@@ -38,6 +40,7 @@ impl SseParser {
             event_id: None,
             data_lines: Vec::new(),
             data_bytes: 0,
+            skip_leading_lf: false,
         }
     }
 
@@ -45,17 +48,50 @@ impl SseParser {
         McpError::other(format!("MCP SSE event exceeds {} bytes", self.max_event_bytes))
     }
 
-    pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<SseItem>, McpError> {
+    pub fn push(&mut self, mut chunk: &[u8]) -> Result<Vec<SseItem>, McpError> {
+        // A CRLF split across chunks: the CR already ended the line, so drop the LF.
+        if self.skip_leading_lf && !chunk.is_empty() {
+            if chunk[0] == b'\n' {
+                chunk = &chunk[1..];
+            }
+            self.skip_leading_lf = false;
+        }
         self.buffered.extend_from_slice(chunk);
         let mut items = Vec::new();
-        while let Some(newline) = self.buffered.iter().position(|byte| *byte == b'\n') {
-            let line: Vec<u8> = self.buffered.drain(..=newline).collect();
-            self.process_line(&String::from_utf8_lossy(&line[..line.len() - 1]), &mut items)?;
-        }
+        self.consume_lines(&mut items)?;
         if self.buffered.len() > self.max_event_bytes {
             return Err(self.too_large());
         }
         Ok(items)
+    }
+
+    /// SSE lines end with CRLF, LF, or a lone CR.
+    fn consume_lines(&mut self, items: &mut Vec<SseItem>) -> Result<(), McpError> {
+        let mut buffered = std::mem::take(&mut self.buffered);
+        let mut start = 0;
+        let mut index = 0;
+        while index < buffered.len() {
+            let byte = buffered[index];
+            if byte != b'\r' && byte != b'\n' {
+                index += 1;
+                continue;
+            }
+            self.process_line(&String::from_utf8_lossy(&buffered[start..index]), items)?;
+            if byte == b'\r' {
+                if index + 1 < buffered.len() {
+                    if buffered[index + 1] == b'\n' {
+                        index += 1;
+                    }
+                } else {
+                    self.skip_leading_lf = true;
+                }
+            }
+            index += 1;
+            start = index;
+        }
+        buffered.drain(..start);
+        self.buffered = buffered;
+        Ok(())
     }
 
     /// Process what is left once the stream ended.
@@ -84,8 +120,7 @@ impl SseParser {
         }));
     }
 
-    fn process_line(&mut self, raw: &str, items: &mut Vec<SseItem>) -> Result<(), McpError> {
-        let line = raw.strip_suffix('\r').unwrap_or(raw);
+    fn process_line(&mut self, line: &str, items: &mut Vec<SseItem>) -> Result<(), McpError> {
         if line.is_empty() {
             self.dispatch(items);
             return Ok(());
@@ -134,6 +169,40 @@ mod tests {
         items.extend(parser.finish().unwrap());
         let event = SseEvent { event: None, data: "{\"one\":\n1}".into(), id: Some("7".into()) };
         assert_eq!(items, vec![SseItem::Id("7".into()), SseItem::Event(event)]);
+    }
+
+    fn parse(chunks: &[&[u8]]) -> Vec<SseItem> {
+        let mut parser = SseParser::new(1024);
+        let mut items = Vec::new();
+        for chunk in chunks {
+            items.extend(parser.push(chunk).unwrap());
+        }
+        items.extend(parser.finish().unwrap());
+        items
+    }
+
+    #[test]
+    fn recognizes_cr_lf_and_crlf_line_endings_including_crlf_split_across_chunks() {
+        let expected = vec![
+            SseItem::Id("1".into()),
+            SseItem::Event(SseEvent { event: None, data: "a\nb".into(), id: Some("1".into()) }),
+            SseItem::Event(SseEvent { event: None, data: "c".into(), id: None }),
+        ];
+        for separator in ["\n", "\r\n", "\r"] {
+            let text = ["id: 1", "data: a", "data: b", "", "data: c", "", ""].join(separator);
+            assert_eq!(parse(&[text.as_bytes()]), expected, "{separator:?}");
+            // One character per chunk splits every CRLF between chunks.
+            let characters: Vec<&[u8]> = text.as_bytes().chunks(1).collect();
+            assert_eq!(parse(&characters), expected, "{separator:?} per character");
+        }
+        assert_eq!(parse(&[b"id: 1\rdata: a\r\ndata: b\n\r", b"\ndata: c\r\r"]), expected);
+    }
+
+    #[test]
+    fn dispatches_cr_terminated_events_while_the_stream_stays_open() {
+        let mut parser = SseParser::new(1024);
+        let event = SseEvent { event: None, data: "first".into(), id: None };
+        assert_eq!(parser.push(b"data: first\r\r").unwrap(), vec![SseItem::Event(event)]);
     }
 
     #[test]

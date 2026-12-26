@@ -163,8 +163,9 @@ async fn adds_no_usage_when_a_hook_declines_or_supplies_the_summary() {
     }
 }
 
+// #13546: a cap at 0.8 * reserveTokens left too little room for thinking at high levels.
 #[tokio::test]
-async fn caps_max_tokens_at_the_models_output_limit_and_sends_no_tools() {
+async fn sets_no_max_tokens_and_sends_no_tools() {
     let chat = open(OpenOptions::default()).await;
     let read = define_tool("read", "read", json!({ "type": "object" }), |_, _, _| async {
         Ok(ToolExecutionResult { output: Some(Vec::new()), ..Default::default() })
@@ -179,8 +180,7 @@ async fn caps_max_tokens_at_the_models_output_limit_and_sends_no_tools() {
     let task = chat.compact(None).await;
     chat.result(task).await;
     let request = chat.faux.summary_requests()[0].clone();
-    // 0.8 * 2000 = 1600, above the model's 900.
-    assert_eq!(request.options.max_tokens, Some(900));
+    assert_eq!(request.options.max_tokens, None);
     assert_eq!(request.messages.len(), 2);
     let adds_tools = |message: &Message| matches!(message, Message::System(system) if system.tools_added.is_some());
     assert!(!request.messages.iter().any(adds_tools));

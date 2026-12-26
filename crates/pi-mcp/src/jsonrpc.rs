@@ -43,6 +43,19 @@ impl From<&str> for JsonRpcId {
     }
 }
 
+/// The client's request IDs and progress tokens are integers. Some servers echo them back as strings
+/// ("1" for 1); map those to the integer so they match, like other MCP clients do.
+pub(crate) fn normalize_own_request_id(id: JsonRpcId) -> JsonRpcId {
+    match &id {
+        JsonRpcId::String(text)
+            if text.bytes().all(|byte| byte.is_ascii_digit()) && (text == "0" || !text.starts_with('0')) =>
+        {
+            text.parse::<i64>().map(JsonRpcId::from).unwrap_or(id)
+        }
+        _ => id,
+    }
+}
+
 impl fmt::Display for JsonRpcId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Inner, content_type};
 use crate::error::{McpError, codes};
-use crate::jsonrpc::{JsonRpcId, JsonRpcMessage};
+use crate::jsonrpc::{JsonRpcId, JsonRpcMessage, normalize_own_request_id};
 use crate::transport::sse::{SseItem, SseParser};
 
 #[derive(Default)]
@@ -129,7 +129,9 @@ impl Inner {
             if let Some(response) = stream.take() {
                 let result = self
                     .consume_sse(response, &mut cursor, cancel, |message| {
-                        if matches!(message, JsonRpcMessage::Response { id, .. } if *id == request_id) {
+                        if let JsonRpcMessage::Response { id, .. } = message
+                            && normalize_own_request_id(id.clone()) == request_id
+                        {
                             answered = true;
                         }
                     })

@@ -429,7 +429,6 @@ async fn places_the_summary_at_once_when_idle_and_keeps_raw_history() {
     assert!(prompt.contains("[Assistant]: a2 ") && !prompt.contains("u3 ") && prompt.contains("## Goal"));
     assert!(prompt.ends_with("\n\nAdditional focus: focus on files"));
     assert_eq!(options.cache_retention, Some(pi_ai::CacheRetention::None));
-    assert_eq!(options.max_tokens, Some(800));
     let provider = harness.snapshot(&PROVIDER_DOC, root.id, &ctx()).await.unwrap().unwrap();
     assert_eq!(options.session_id.as_deref(), provider.get("sessionId").and_then(Json::as_str));
     assert!(options.deferred.is_none());

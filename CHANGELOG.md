@@ -2,6 +2,25 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.18] - 2026-12-25
+
+### Added
+
+- **extensions:** add authProvider footer stat ([8c8c05f](https://github.com/yannelli/pi-rust/commit/8c8c05f2718bbb44e29915747b7e4e42a75e2194))
+- **extensions:** add missing pi-ai and pi-tui exports ([fae31ee](https://github.com/yannelli/pi-rust/commit/fae31eefc9622b27ebcb25a713b791aca8391b43))
+- **extensions:** add ui.custom abort signal ([4f8d41e](https://github.com/yannelli/pi-rust/commit/4f8d41e5182534cd3f2992ec4202402abb090b7e))
+
+### Fixed
+
+- **durable:** drop compaction summary maxTokens cap (upstream 773096070) ([ffced9f](https://github.com/yannelli/pi-rust/commit/ffced9f9f47765f3fa995e51955bff2a73e828dd))
+- **mcp:** accept CR-only SSE line endings (upstream b64e6badd) ([77cb88f](https://github.com/yannelli/pi-rust/commit/77cb88f26b59a15c8313ae8fa080a4320d462c8b))
+- **mcp:** match responses echoing string ids (upstream c717e647d) ([7db1653](https://github.com/yannelli/pi-rust/commit/7db1653b60f37bfda73efebe6bbf615a2fddfd43))
+- **xtask:** compare nested settings and skip vitest config ([7fa8b3a](https://github.com/yannelli/pi-rust/commit/7fa8b3ace4d873c036ee06cd34ef38cfe05740eb))
+- **extensions:** skip registry flush on reads ([19921cf](https://github.com/yannelli/pi-rust/commit/19921cfe995e80337ff3ca329ee8f36d674222b5))
+- **usage:** end the usage hold on a new login ([e40d203](https://github.com/yannelli/pi-rust/commit/e40d2033f20d7c12cc558ef214a6f56d4f8cad68))
+- **usage:** share concurrent usage refreshes ([dca9c20](https://github.com/yannelli/pi-rust/commit/dca9c20a035e803224cda3b09251911df2559d6e))
+- **usage:** hold rate-limited usage until retry-after ([9e1206b](https://github.com/yannelli/pi-rust/commit/9e1206bebc3c5fe7df928eff7aef11212d3385ee))
+
 ## [0.13.17] - 2026-12-25
 
 ### Fixed

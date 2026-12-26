@@ -10,22 +10,10 @@ use tokio_util::sync::CancellationToken;
 use super::{CloseListener, ErrorListener, Inner, Listeners, NotificationListener, Shared};
 use crate::client::ClientState;
 use crate::error::{McpError, codes};
-use crate::jsonrpc::{JsonRpcErrorObject, JsonRpcId, JsonRpcMessage};
+use crate::jsonrpc::{JsonRpcErrorObject, JsonRpcId, JsonRpcMessage, normalize_own_request_id};
 use crate::stateless::{read_subscription_filter, subscription_id_of};
 use crate::transport::{SharedTransport, TransportEvent};
 use crate::types::ProgressNotification;
-
-/// Ids this client sends are numbers; a server may echo them as strings.
-fn normalize_own_request_id(id: JsonRpcId) -> JsonRpcId {
-    match &id {
-        JsonRpcId::String(text)
-            if text.bytes().all(|byte| byte.is_ascii_digit()) && (text == "0" || !text.starts_with('0')) =>
-        {
-            text.parse::<i64>().map(JsonRpcId::from).unwrap_or(id)
-        }
-        _ => id,
-    }
-}
 
 pub(super) async fn run(
     inner: Weak<Inner>,
@@ -186,7 +174,7 @@ impl Inner {
     fn handle_message(self: &Arc<Self>, message: JsonRpcMessage) {
         match message {
             JsonRpcMessage::Response { id, result } => {
-                let entry = self.shared().pending.remove(&id);
+                let entry = self.shared().pending.remove(&normalize_own_request_id(id.clone()));
                 match entry {
                     Some(entry) => {
                         let _ = entry.sender.send(result.map_err(McpError::from));
@@ -254,7 +242,8 @@ impl Inner {
         else {
             return;
         };
-        let entry = self.shared().pending.get(&progress.progress_token).and_then(|entry| entry.progress.clone());
+        let token = normalize_own_request_id(progress.progress_token.clone());
+        let entry = self.shared().pending.get(&token).and_then(|entry| entry.progress.clone());
         if let Some((notify, on_progress)) = entry {
             notify.notify_one();
             on_progress(&progress);

@@ -8,11 +8,9 @@ pub mod signin;
 pub mod store;
 pub mod transport;
 
-pub use auth::{McpAuthProvider, ProviderTokenAuth, ProviderTokenFn};
+pub use crate::oauth::{McpOAuthServerStore, McpOAuthSettings};
+pub use auth::{McpAuthProvider, ProviderTokenAuth, ProviderTokenFn, create_mcp_auth_provider};
 pub use connection::{ConnectionCallback, ConnectionOptions, McpServerConnection, ServerState, request_timeout};
-pub use signin::{McpOAuthSettings, McpSignInPrompt, SignInOptions, sign_in_mcp_server};
-pub use store::{
-    AuthStorageBackend, FileAuthStorageBackend, InMemoryAuthStorageBackend, McpOAuthCredentialStore,
-    McpOAuthServerStore,
-};
+pub use signin::{McpSignInPrompt, SignInOptions, sign_in_mcp_server};
+pub use store::{AuthStorageBackend, FileAuthStorageBackend, InMemoryAuthStorageBackend, McpOAuthCredentialStore};
 pub use transport::{TransportFactory, create_default_transport, default_transport_factory};
