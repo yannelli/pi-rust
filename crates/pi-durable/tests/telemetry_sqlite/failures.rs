@@ -77,5 +77,5 @@ async fn reuses_migrations_preserves_identities_across_reopen_and_merges_aggrega
     assert_ne!(rows[1]["id"], rows[0]["id"]);
     let metrics = db.rows("SELECT count, sum, min, max FROM telemetry_metrics").await;
     assert_eq!(metrics, json!([{ "count": 2, "sum": 6, "min": 2, "max": 4 }]));
-    assert_eq!(db.rows("SELECT version FROM telemetry_schema").await, json!([{ "version": 1 }]));
+    assert_eq!(db.rows("SELECT version FROM telemetry_schema").await, json!([{ "version": 2 }]));
 }

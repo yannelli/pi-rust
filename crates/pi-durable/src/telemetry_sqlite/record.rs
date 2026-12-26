@@ -11,11 +11,16 @@ use pi_telemetry::{
 };
 
 use super::encode::{self, Event, Link};
-use super::{Metric, Recorder, SpanRow, SqliteTelemetry, interval_of};
+use super::{Metric, Recorder, SpanRow, SqliteTelemetry, interval_of, micros};
 use crate::storage::sqlite::SqliteValue;
 
 const SPAN_KEY: &str = "pi-sqlite-span";
 const TRACE_KEY: &str = "pi-sqlite-trace";
+
+/// `ms` rounded to the microsecond, as span times are.
+fn microseconds(ms: f64) -> f64 {
+    (ms * 1000.0).round() / 1000.0
+}
 
 #[derive(Clone, Debug)]
 struct Identity {
@@ -198,7 +203,7 @@ impl TelemetrySpan for SqliteSpan {
     }
 
     fn add_event(&self, name: &str, attributes: SpanAttributes) {
-        let time_ms = self.recorder.clock.monotonic_ms() - self.started_tick;
+        let time_ms = microseconds(self.recorder.clock.monotonic_ms() - self.started_tick);
         self.record(|state| state.events.push(Event { name: name.to_owned(), time_ms, attributes }));
     }
 
@@ -231,8 +236,8 @@ impl TelemetrySpan for SqliteSpan {
                 SqliteValue::Text(self.identity.trace_id.clone()),
                 SqliteValue::from(self.parent_id.clone()),
                 SqliteValue::Text(self.name.clone()),
-                SqliteValue::Real(self.started_ms),
-                SqliteValue::Real(ended_ms),
+                SqliteValue::Integer(micros(self.started_ms)),
+                SqliteValue::Integer(micros(ended_ms)),
                 SqliteValue::Text(encode::attributes(&state.attributes)),
                 SqliteValue::Text(encode::events(&state.events)),
                 SqliteValue::Text(encode::links(&state.links)),
