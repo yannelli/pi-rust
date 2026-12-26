@@ -32,7 +32,8 @@ async fn aborts_the_run_and_sends_the_queued_and_typed_messages_as_one_prompt() 
         let responses = vec![FauxResponse::Hang, FauxResponse::text("answer after interrupt")];
         let ui = start(Options { responses, ..Options::default() }).await;
         ui.submit("first question").await;
-        ui.wait_until("streaming", |ui| ui.session().is_streaming()).await;
+        // A run can consume steering messages before it sends the first request.
+        ui.wait_until("first model request", |ui| ui.provider.requests().len() == 1).await;
         ui.submit("steer me").await;
         ui.wait_for("Steering: steer me").await;
         ui.wait_for("Ctrl+Enter to send now").await;
