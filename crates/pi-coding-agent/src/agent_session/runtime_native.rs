@@ -350,19 +350,19 @@ impl ModelRuntime {
         }))
     }
 
-    /// Run `filterModels` of the configured native providers that have one.
-    pub(super) async fn refresh_native_availability(&self, configured: &HashSet<String>) {
-        let providers: Vec<(String, Arc<dyn NativeProvider>)> = read(&self.native_providers)
-            .iter()
-            .filter(|(id, entry)| entry.info.filter_models && configured.contains(*id))
-            .map(|(id, entry)| (id.clone(), entry.provider.clone()))
-            .collect();
-        for (id, provider) in providers {
-            let credential = self.resolver().store().read(&id).await.ok().flatten();
-            let kept = provider.filter_models(credential).await.ok().map(|kept| kept.into_iter().collect());
-            if let Some(entry) = write(&self.native_providers).get_mut(&id) {
-                entry.available = kept;
-            }
+    /// Run `filterModels` if this configured native provider has one.
+    pub(super) async fn refresh_native_availability(&self, id: &str) {
+        let provider = read(&self.native_providers)
+            .get(id)
+            .filter(|entry| entry.info.filter_models)
+            .map(|entry| entry.provider.clone());
+        let Some(provider) = provider else { return };
+        let credential = self.resolver().store().read(id).await.ok().flatten();
+        let kept = provider.filter_models(credential).await.ok().map(|kept| kept.into_iter().collect());
+        if let Some(entry) =
+            write(&self.native_providers).get_mut(id).filter(|entry| Arc::ptr_eq(&entry.provider, &provider))
+        {
+            entry.available = kept;
         }
     }
 

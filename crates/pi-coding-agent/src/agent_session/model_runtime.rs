@@ -245,15 +245,26 @@ impl ModelRuntime {
 
     /// Recompute which providers have usable auth.
     pub async fn refresh_configured_providers(&self) {
+        self.refresh_configured_providers_until(None).await;
+    }
+
+    pub(super) async fn refresh_configured_providers_until(&self, deadline: Option<tokio::time::Instant>) {
         let providers = self.registry().providers();
-        let mut configured = HashSet::new();
-        for provider in providers {
-            if self.check_auth(&provider).await {
-                configured.insert(provider);
+        let checks = providers.into_iter().map(|provider| async move {
+            let check = async {
+                if !self.check_auth(&provider).await {
+                    return None;
+                }
+                self.refresh_native_availability(&provider).await;
+                Some(provider)
+            };
+            match deadline {
+                Some(deadline) => tokio::time::timeout_at(deadline, check).await.ok().flatten(),
+                None => check.await,
             }
-        }
-        self.refresh_native_availability(&configured).await;
-        *write(&self.configured) = configured;
+        });
+        let results = futures::future::join_all(checks).await;
+        *write(&self.configured) = results.into_iter().flatten().collect();
         let configured = self.configured_providers();
         self.registry_mut().set_configured_providers(configured);
     }

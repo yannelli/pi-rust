@@ -130,10 +130,13 @@ async fn bind_models(runner: &ExtensionRunner, hosted: &Hosted, runtime: &Arc<Mo
     if !hosted.0.select_model_runtime(runtime.clone()) {
         return Err(error("The extensions of this reload already bound a model runtime"));
     }
-    hosted.0.call_json("bindModels", Vec::new()).await?;
-    runner.call_json("sdk", vec![json!("models"), json!(hosted.group())]).await?;
-    runtime.wait_for_offline_refreshes().await;
-    Ok(())
+    runtime
+        .bind_extension_models(async {
+            hosted.0.call_json("bindModels", Vec::new()).await?;
+            runner.call_json("sdk", vec![json!("models"), json!(hosted.group())]).await?;
+            Ok(())
+        })
+        .await
 }
 
 /// The loader of a child session created without an SDK `DefaultResourceLoader`.

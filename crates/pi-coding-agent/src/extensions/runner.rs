@@ -471,6 +471,7 @@ impl ExtensionRunner {
                     () = released.cancelled() => return,
                 }
                 if let Some(runner) = weak.upgrade() {
+                    lock(&runner.watchers).remove(&id);
                     let _ = runner.call_json("abortSignal", vec![json!(id)]).await;
                 }
             });
