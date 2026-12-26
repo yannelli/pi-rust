@@ -1,6 +1,6 @@
-//! SQLite telemetry (upstream chord `telemetry-sqlite`): a buffered recorder of settled spans and ten-second metric
-//! aggregates, and a [`TelemetryStore`] over the same rows. Tables, SQL, and JSON columns match upstream, so a
-//! database written by either side can be read and extended by the other.
+//! SQLite telemetry (upstream chord `telemetry-sqlite`): a buffered recorder of settled spans (times in
+//! microseconds) and ten-second metric aggregates, and a [`TelemetryStore`] over the same rows. Tables, SQL, and JSON
+//! columns match upstream, so a database written by either side can be read and extended by the other.
 
 mod encode;
 mod record;
@@ -34,9 +34,11 @@ const UPSERT_METRIC: &str = "INSERT INTO telemetry_metrics VALUES (?, ?, ?, ?, ?
 \t\t\t\tON CONFLICT(interval_ms, series_key) DO UPDATE SET count = count + excluded.count,
 \t\t\t\tsum = sum + excluded.sum, min = min(min, excluded.min), max = max(max, excluded.max)";
 
-/// The telemetry schema history, byte-for-byte the upstream statements.
+/// The telemetry schema history, byte-for-byte the upstream statements. 1: spans with their start and end in
+/// milliseconds (`started_ms`, `ended_ms`); 2: in whole microseconds (`started_us`, `ended_us`, integers), the rows
+/// of 1 kept, their times multiplied.
 pub fn sqlite_telemetry_migrations() -> Vec<SqliteMigration> {
-    let statements = [
+    let version_1 = [
         "CREATE TABLE telemetry_spans (id TEXT PRIMARY KEY, trace_id TEXT NOT NULL, parent_id TEXT, name TEXT, started_ms REAL,
 \t\t\tended_ms REAL NOT NULL, attributes TEXT, events TEXT, links TEXT, status TEXT)",
         "CREATE INDEX telemetry_spans_ended_ms ON telemetry_spans(ended_ms)",
@@ -45,7 +47,21 @@ pub fn sqlite_telemetry_migrations() -> Vec<SqliteMigration> {
         "CREATE TABLE telemetry_metrics (interval_ms INTEGER, series_key TEXT, name TEXT, kind TEXT,
 \t\t\tunit TEXT, attributes TEXT, count INTEGER, sum REAL, min REAL, max REAL, PRIMARY KEY(interval_ms, series_key))",
     ];
-    vec![SqliteMigration { version: 1, statements: statements.map(String::from).to_vec() }]
+    let version_2 = [
+        "CREATE TABLE telemetry_spans_us (id TEXT PRIMARY KEY, trace_id TEXT NOT NULL, parent_id TEXT, name TEXT,
+\t\t\tstarted_us INTEGER, ended_us INTEGER NOT NULL, attributes TEXT, events TEXT, links TEXT, status TEXT)",
+        "INSERT INTO telemetry_spans_us SELECT id, trace_id, parent_id, name, CAST(round(started_ms * 1000) AS INTEGER),
+\t\t\tCAST(round(ended_ms * 1000) AS INTEGER), attributes, events, links, status FROM telemetry_spans",
+        "DROP TABLE telemetry_spans",
+        "ALTER TABLE telemetry_spans_us RENAME TO telemetry_spans",
+        "CREATE INDEX telemetry_spans_ended_us ON telemetry_spans(ended_us)",
+        "CREATE INDEX telemetry_spans_trace_started ON telemetry_spans(trace_id, started_us)",
+        "CREATE INDEX telemetry_spans_started_us ON telemetry_spans(started_us)",
+    ];
+    vec![
+        SqliteMigration { version: 1, statements: version_1.map(String::from).to_vec() },
+        SqliteMigration { version: 2, statements: version_2.map(String::from).to_vec() },
+    ]
 }
 
 #[derive(Clone, Default)]
@@ -126,14 +142,9 @@ fn interval_of(wall_ms: f64) -> i64 {
     ((wall_ms / INTERVAL_MS).floor() * INTERVAL_MS) as i64
 }
 
-/// A random UUID like `crypto.randomUUID()`, so span IDs of separate recorders never collide.
-fn random_uuid() -> String {
-    let mut bytes = [0u8; 16];
-    crate::util::random_bytes(&mut bytes);
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
+/// `ms` in whole microseconds, as the store keeps span times.
+fn micros(ms: f64) -> i64 {
+    (ms * 1000.0).round() as i64
 }
 
 /// Start a write at once and finish it even when the caller stops waiting, as an upstream promise does.
@@ -184,9 +195,10 @@ impl Recorder {
                     for metric in &metrics {
                         tx.run(UPSERT_METRIC, &metric.params()).await?;
                     }
-                    let cutoff = [SqliteValue::Real(clock.wall_ms() - retention)];
-                    tx.run("DELETE FROM telemetry_spans WHERE ended_ms < ?", &cutoff).await?;
-                    tx.run("DELETE FROM telemetry_metrics WHERE interval_ms < ?", &cutoff).await
+                    let cutoff = clock.wall_ms() - retention;
+                    tx.run("DELETE FROM telemetry_spans WHERE ended_us < ?", &[SqliteValue::Real(cutoff * 1000.0)])
+                        .await?;
+                    tx.run("DELETE FROM telemetry_metrics WHERE interval_ms < ?", &[SqliteValue::Real(cutoff)]).await
                 })
             }))
             .await;
@@ -229,14 +241,16 @@ fn start_timer(recorder: &Arc<Recorder>) {
 }
 
 /// Portable, buffered SQLite recorder and store (upstream `SqliteTelemetry`). Recording never runs SQL; a flush
-/// runs every second. Only settled spans are stored, and metrics aggregate count, sum, min, and max per series
-/// per ten-second interval. A write failure stops recording for good and is reported by `flush` and `close`.
+/// runs every second. Only settled spans are stored, their times in microseconds, and metrics aggregate count, sum,
+/// min, and max per series per ten-second interval. A write failure stops recording for good and is reported by
+/// `flush` and `close`.
 #[derive(Clone)]
 pub struct SqliteTelemetry {
     recorder: Arc<Recorder>,
 }
 
-/// Apply the telemetry migrations to `db` and start recording into it. The database stays owned by the caller.
+/// Apply the telemetry migrations to `db` and start recording into it. A store of an older version is migrated
+/// (version 2: span times from milliseconds to microseconds, rows kept). The database stays owned by the caller.
 pub async fn create_sqlite_telemetry(
     db: Arc<dyn SqliteDatabase>,
     options: SqliteTelemetryOptions,
@@ -246,7 +260,7 @@ pub async fn create_sqlite_telemetry(
         db,
         retention: options.retention_ms.unwrap_or(DEFAULT_RETENTION_MS),
         capacity: options.max_queued_spans.unwrap_or(DEFAULT_CAPACITY),
-        scope: random_uuid(),
+        scope: crate::util::uuidv7(),
         clock: options.clock.unwrap_or_default(),
         state: Mutex::new(State::default()),
         writer: tokio::sync::Mutex::new(()),
