@@ -115,8 +115,8 @@ class SharedHandle {
     this.workers = [];
     this.server = require("net").createServer();
     try {
-      const result = native.net.listen(request, undefined, () => {});
-      native.net.stopAccepting(result.id);
+      // Only workers accept connections on a shared listener.
+      const result = native.net.listen(request, undefined, null);
       native.net.ref(result.id, false);
       this.server._handle = result.id;
       this.address = result.address;

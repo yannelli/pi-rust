@@ -1,7 +1,10 @@
 //! Listening half of `node:net` and `node:tls`: TCP listeners with a backlog, Unix socket
 //! listeners, and Windows named pipe servers, each accepting on tokio.
 
+use std::future::poll_fn;
 use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use std::time::Duration;
 
 use rquickjs::{Ctx, Function, Value};
@@ -72,9 +75,59 @@ fn accepted(sender: &Sender, id: u64, conn: super::net::Conn, tls: Option<Tls>) 
     });
 }
 
-async fn accept_tcp(sender: Sender, id: u64, listener: tokio::net::TcpListener, tls: Option<Tls>) {
+type SharedListener = Arc<Mutex<Option<tokio::net::TcpListener>>>;
+
+pub(super) struct TcpServer {
+    listener: SharedListener,
+    task: Option<tokio::task::AbortHandle>,
+}
+
+impl TcpServer {
+    pub(super) fn socket_copy(&self) -> Option<std::io::Result<socket2::Socket>> {
+        let listener = self.listener.lock().unwrap_or_else(|poison| poison.into_inner());
+        listener.as_ref().map(|tcp| super::net::private_copy(&socket2::SockRef::from(tcp)))
+    }
+}
+
+impl Drop for TcpServer {
+    fn drop(&mut self) {
+        if let Some(task) = &self.task {
+            task.abort();
+        }
+        // Aborting only schedules cancellation. The port must be free before JS emits close.
+        self.listener.lock().unwrap_or_else(|poison| poison.into_inner()).take();
+    }
+}
+
+fn start_tcp<'js>(
+    ctx: &Ctx<'js>,
+    callback: Option<Function<'js>>,
+    listener: tokio::net::TcpListener,
+    tls: Option<Tls>,
+) -> u64 {
+    let state = state();
+    let accept = callback.is_some();
+    super::net::insert_with(ctx, callback, |id| {
+        let listener = Arc::new(Mutex::new(Some(listener)));
+        let task = accept.then(|| {
+            state.shared.tokio.spawn(accept_tcp(state.sender.clone(), id, listener.clone(), tls)).abort_handle()
+        });
+        Kind::TcpListener(TcpServer { listener, task })
+    })
+}
+
+async fn accept_tcp(sender: Sender, id: u64, listener: SharedListener, tls: Option<Tls>) {
     loop {
-        match listener.accept().await.and_then(|(stream, _)| tcp_conn(stream)) {
+        let next = poll_fn(|cx| {
+            let guard = listener.lock().unwrap_or_else(|poison| poison.into_inner());
+            match guard.as_ref() {
+                Some(tcp) => tcp.poll_accept(cx).map(Some),
+                None => Poll::Ready(None),
+            }
+        })
+        .await;
+        let Some(result) = next else { return };
+        match result.and_then(|(stream, _)| tcp_conn(stream)) {
             Ok(conn) => accepted(&sender, id, conn, tls.clone()),
             Err(error) => {
                 post(&sender, id, Event::Error(net_error(&error, "accept", None, None)));
@@ -135,17 +188,17 @@ pub(super) fn listen<'js>(
     ctx: Ctx<'js>,
     options: Value<'js>,
     tls: Value<'js>,
-    callback: Function<'js>,
+    callback: Option<Function<'js>>,
 ) -> rquickjs::Result<Value<'js>> {
     let options: ListenOptions = parse_options(&ctx, options)?;
     let tls = Tls::from_js(&ctx, tls, true)?;
     let state = state();
     let _guard = state.shared.tokio.enter();
-    let sender = state.sender.clone();
     if let Some(path) = options.path {
+        let sender = state.sender.clone();
         let listener =
             bind_pipe(&path).map_err(|error| throw(&ctx, &net_error(&error, "listen", Some(&path), None)))?;
-        let id = insert(&ctx, Kind::Listener { path: Some(path.clone()), socket: None }, Some(callback));
+        let id = insert(&ctx, Kind::PipeListener(path.clone()), callback);
         let task = state.shared.tokio.spawn(accept_pipe(sender, id, listener, path.clone(), tls));
         let _ = state.with_resource(id, |entry: &mut Entry| entry.task = Some(task.abort_handle()));
         return from_json(&ctx, &json!({ "id": id, "address": path }));
@@ -168,10 +221,7 @@ pub(super) fn listen<'js>(
     }
     let listener = bound.map_err(|error| throw(&ctx, &net_error(&error, "listen", Some(hosts[0]), Some(port))))?;
     let address = address_json(listener.local_addr().ok());
-    let socket = super::net::private_copy(&socket2::SockRef::from(&listener)).ok();
-    let id = insert(&ctx, Kind::Listener { path: None, socket }, Some(callback));
-    let task = state.shared.tokio.spawn(accept_tcp(sender, id, listener, tls));
-    let _ = state.with_resource(id, |entry: &mut Entry| entry.task = Some(task.abort_handle()));
+    let id = start_tcp(&ctx, callback, listener, tls);
     from_json(&ctx, &json!({ "id": id, "address": address }))
 }
 
@@ -200,14 +250,11 @@ pub(super) fn adopt<'js>(
 ) -> rquickjs::Result<Value<'js>> {
     let state = state();
     let _guard = state.shared.tokio.enter();
-    let copy = super::net::private_copy(&socket).ok();
     let listener = socket
         .set_nonblocking(true)
         .and_then(|()| tokio::net::TcpListener::from_std(socket.into()))
         .map_err(|error| throw(&ctx, &net_error(&error, "listen", None, None)))?;
     let address = address_json(listener.local_addr().ok());
-    let id = insert(&ctx, Kind::Listener { path: None, socket: copy }, Some(callback));
-    let task = state.shared.tokio.spawn(accept_tcp(state.sender.clone(), id, listener, None));
-    let _ = state.with_resource(id, |entry: &mut Entry| entry.task = Some(task.abort_handle()));
+    let id = start_tcp(&ctx, Some(callback), listener, None);
     from_json(&ctx, &json!({ "id": id, "address": address }))
 }

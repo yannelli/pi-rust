@@ -118,6 +118,37 @@ async fn net_matches_node() {
 }
 
 #[tokio::test]
+async fn close_releases_tcp_port_before_accept_task_runs() {
+    let (_dir, root) = tempdir();
+    // No task on this executor runs until block_on. Close must not depend on cancellation being polled.
+    let parked = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let mut config = pi_js::JsRuntimeOptions::new(&root);
+    config.tokio = Some(parked.handle().clone());
+    let runtime = pi_js::JsRuntime::new(config).unwrap();
+    let actual = run_cjs_within(
+        &runtime,
+        &root,
+        r#"
+const net = require("net");
+const mark = step => require("fs").appendFileSync(require("path").join(__dirname, "stage"), step + "\n");
+mark("listen");
+const first = net.createServer().listen(0, "127.0.0.1");
+const port = first.address().port;
+await new Promise(resolve => first.close(resolve));
+mark("rebind");
+return new Promise((resolve, reject) => {
+  const second = net.createServer().on("error", reject);
+  second.listen(port, "127.0.0.1", () => second.close(() => resolve("rebound")));
+});
+"#,
+        10,
+    )
+    .await;
+    parked.shutdown_background();
+    assert_eq!(actual, "rebound");
+}
+
+#[tokio::test]
 async fn auto_select_family_matches_node() {
     let (_dir, root) = tempdir();
     let (runtime, capture) = runtime(&root);
