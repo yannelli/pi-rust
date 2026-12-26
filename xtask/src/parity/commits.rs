@@ -63,7 +63,11 @@ fn kind(subject: &str) -> &'static str {
 }
 
 fn is_doc_or_test_file(file: &str) -> bool {
-    file.ends_with(".md") || ["/test/", "/tests/", ".test.", ".spec.", "/docs/"].iter().any(|part| file.contains(part))
+    let name = file.rsplit('/').next().unwrap_or(file);
+    // `vitest.config.ts` and the vitest setup files (`vitest.shared-setup.ts`) only configure test runs.
+    file.ends_with(".md")
+        || name.starts_with("vitest.")
+        || ["/test/", "/tests/", ".test.", ".spec.", "/docs/"].iter().any(|part| file.contains(part))
 }
 
 /// Docs, test, chore, and release commits, or commits that touch only docs and test files.
@@ -188,6 +192,19 @@ mod tests {
         assert_eq!(commits[0].subject, "feat(tui,ai): add a thing");
         assert_eq!(commits[0].files, ["packages/tui/src/a.ts", "packages/ai/src/b.ts"]);
         assert!(parse_log("").is_empty());
+    }
+
+    #[test]
+    fn vitest_config_and_setup_files_are_test_files() {
+        let commit = |files: &[&str]| Commit {
+            sha: "a".repeat(13),
+            date: "2026-11-01".into(),
+            subject: "fix(chord): close hosts".into(),
+            files: files.iter().map(|file| (*file).to_string()).collect(),
+        };
+        assert!(is_quiet(&commit(&["packages/chord/vitest.config.ts", "vitest.shared-setup.ts"])));
+        assert!(!is_quiet(&commit(&["packages/chord/vitest.config.ts", "packages/chord/src/host.ts"])));
+        assert!(!is_quiet(&commit(&["packages/chord/src/vitest-like.ts"])));
     }
 
     #[test]

@@ -40,6 +40,26 @@ pub fn ts_members(src: &str, anchors: &[&'static str]) -> Option<(&'static str, 
     })
 }
 
+/// The member names of the object literal after the first `anchor` in `src`.
+pub fn ts_object_members(src: &str, anchor: &str) -> Option<Vec<String>> {
+    let at = src.find(anchor)?;
+    Some(member_names(group_after(src, at, b'{', Lang::Ts)?))
+}
+
+/// The `key: Type.Optional(<Name>SettingsSchema)` lines of the object after `anchor`, as
+/// `(key, schema)` pairs: the nested settings objects of a TypeBox settings schema.
+pub fn nested_settings_schemas(src: &str, anchor: &str) -> Vec<(String, String)> {
+    let Some(body) = src.find(anchor).and_then(|at| group_after(src, at, b'{', Lang::Ts)) else { return Vec::new() };
+    body.lines()
+        .filter_map(|line| {
+            let (key, value) = line.trim().split_once(':')?;
+            let schema = value.trim().trim_end_matches(',').strip_prefix("Type.Optional(")?.strip_suffix(')')?;
+            let named = schema.ends_with("SettingsSchema") && schema.bytes().all(is_ident_byte);
+            (named && key.bytes().all(is_ident_byte)).then(|| (key.to_string(), schema.to_string()))
+        })
+        .collect()
+}
+
 /// The first string literal of each entry in the array assigned to `const <name>`.
 pub fn const_array_entries(src: &str, name: &str, lang: Lang) -> Option<Vec<String>> {
     let content = const_array_body(src, name, lang)?;

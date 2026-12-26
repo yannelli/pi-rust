@@ -3,7 +3,8 @@
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
-use super::parse::{const_array_entries, identifiers, long_flags, serde_fields, ts_members};
+use super::parse::{const_array_entries, identifiers, long_flags, nested_settings_schemas, serde_fields};
+use super::parse::{ts_members, ts_object_members};
 use super::report::{Item, Section};
 use super::scan::Lang;
 
@@ -103,16 +104,41 @@ pub fn settings(upstream: &Path, root: &Path) -> Section {
         let local = serde_fields(&rust, "Settings").ok_or("no `pub struct Settings` in settings/schema.rs")?;
         section.notes.push(format!("Upstream keys come from `{anchor}`."));
         let (mut keys, mut local) = (set(keys), set(local));
-        // pi-rust adds its own `terminal.*` keys, so compare that object's members too.
-        let terminal =
-            ts_members(&source, &["const TerminalSettingsSchema"]).zip(serde_fields(&rust, "TerminalSettings"));
-        if let Some(((_, upstream_terminal), local_terminal)) = terminal {
-            keys.extend(upstream_terminal.iter().map(|key| format!("terminal.{key}")));
-            local.extend(local_terminal.iter().map(|key| format!("terminal.{key}")));
-        }
-        compare(section, &keys, &local, "settings keys (top level and `terminal.*`)");
+        let nested = NestedSettings { source: &source, rust: &rust };
+        nested.add(anchor, "", &mut keys, &mut local, 0);
+        compare(section, &keys, &local, "settings keys (top level and nested objects such as `terminal.*`)");
         Ok(())
     })
+}
+
+/// The nested settings objects of upstream `settings-schema.ts` and pi-rust `settings/schema.rs`.
+struct NestedSettings<'a> {
+    source: &'a str,
+    rust: &'a str,
+}
+
+impl NestedSettings<'_> {
+    /// Adds `<key>.<member>` for each upstream `<Name>SettingsSchema` object under `anchor` whose Rust
+    /// struct `<Name>Settings` exists, then for the objects nested in it. pi-rust adds its own members
+    /// to some of them, such as `terminal.notifyOnFinish`.
+    fn add(&self, anchor: &str, prefix: &str, keys: &mut BTreeSet<String>, local: &mut BTreeSet<String>, depth: u8) {
+        if depth > 2 {
+            return;
+        }
+        for (key, schema) in nested_settings_schemas(self.source, anchor) {
+            let schema_anchor = format!("const {schema} =");
+            let struct_name = schema.trim_end_matches("Schema");
+            let (Some(upstream), Some(fields)) =
+                (ts_object_members(self.source, &schema_anchor), serde_fields(self.rust, struct_name))
+            else {
+                continue;
+            };
+            let path = format!("{prefix}{key}");
+            keys.extend(upstream.iter().map(|member| format!("{path}.{member}")));
+            local.extend(fields.iter().map(|member| format!("{path}.{member}")));
+            self.add(&schema_anchor, &format!("{path}."), keys, local, depth + 1);
+        }
+    }
 }
 
 pub fn slash_commands(upstream: &Path, root: &Path) -> Section {
