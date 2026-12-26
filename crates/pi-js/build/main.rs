@@ -26,6 +26,11 @@ fn main() {
     println!("cargo:rerun-if-changed=src/transpile/await_context.rs");
 
     let engine = Engine::new();
+    // The bootstrap is already a function expression, not a CommonJS module.
+    let bootstrap = read(&manifest.join("src/js/bootstrap.js"));
+    let bytecode = engine.compile(&bootstrap, "node:internal/bootstrap").expect("compile node:internal/bootstrap");
+    write(&out.join("bootstrap.bin"), &bytecode);
+
     let mut blob = Vec::new();
     let mut index = String::from("&[\n");
     for (name, source) in SOURCES {

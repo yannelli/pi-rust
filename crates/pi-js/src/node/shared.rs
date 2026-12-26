@@ -16,6 +16,9 @@ use crate::runtime::convert::throw;
 /// Bytes before the data: the reference count, then the size of the whole allocation.
 const HEADER: usize = 16;
 
+/// QuickJS reserves up to three alignment bytes and a four-byte length cell after the maximum.
+const GROWABLE_OVERHEAD: usize = 7;
+
 /// QuickJS's class id for SharedArrayBuffer, read once from a real one.
 static CLASS: AtomicU32 = AtomicU32::new(0);
 
@@ -63,18 +66,19 @@ unsafe extern "C" fn sab_free(_: *mut c_void, data: *mut c_void) {
 
 /// Route this runtime's SharedArrayBuffer memory through the shared allocator, and let
 /// Atomics.wait block, as Node allows on every thread. Runs before any script.
-pub(crate) fn install(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
+pub(crate) fn install<'js>(ctx: &Ctx<'js>, native: &rquickjs::Object<'js>) -> rquickjs::Result<()> {
     let functions = qjs::JSSharedArrayBufferFunctions {
         sab_alloc: Some(sab_alloc),
         sab_free: Some(sab_free),
         sab_dup: Some(sab_dup),
         sab_opaque: null_mut(),
     };
-    // SAFETY: `ctx` is live; QuickJS copies the struct.
+    // SAFETY: QuickJS copies the hooks. The view stays live while the engine reads its flags.
     unsafe {
         let runtime = qjs::JS_GetRuntime(ctx.as_raw().as_ptr());
         qjs::JS_SetSharedArrayBufferFunctions(runtime, &functions);
         qjs::JS_SetCanBlock(runtime, true);
+        super::set_fn(native, "viewFlags", |view: Value<'js>| qjs::JS_GetArrayBufferViewFlags(view.as_raw()))?;
     }
     let probe: Value = ctx.eval("new SharedArrayBuffer(1)")?;
     // SAFETY: reading the class id of a live value.
@@ -86,7 +90,7 @@ pub(crate) fn install(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
 pub(crate) struct SharedBlock {
     data: *mut c_void,
     length: usize,
-    max: usize,
+    capacity: Option<usize>,
 }
 
 // SAFETY: the memory is reference counted with atomics and never moves.
@@ -106,9 +110,8 @@ impl Drop for SharedBlock {
 }
 
 impl SharedBlock {
-    /// Take a reference to a SharedArrayBuffer's memory. `max` is its maxByteLength when it is
-    /// growable; it never exceeds what was allocated.
-    pub(crate) fn of(ctx: &Ctx<'_>, value: &Value<'_>, max: Option<usize>) -> rquickjs::Result<Self> {
+    /// Use the allocator's size rather than user-overridable JavaScript properties.
+    pub(crate) fn of(ctx: &Ctx<'_>, value: &Value<'_>) -> rquickjs::Result<Self> {
         let not_shared = || throw(ctx, &JsError::type_error("Expected a SharedArrayBuffer"));
         // SAFETY: the class check makes sure the data came from `sab_alloc`.
         unsafe {
@@ -122,19 +125,23 @@ impl SharedBlock {
             }
             let data = data.cast::<c_void>();
             let length = length as usize;
-            let max = max.unwrap_or(0).min(allocated(data));
+            let capacity = allocated(data).checked_sub(GROWABLE_OVERHEAD).filter(|&max| max >= length);
             sab_dup(null_mut(), data);
-            Ok(Self { data, length, max: if max > length { max } else { 0 } })
+            Ok(Self { data, length, capacity })
         }
     }
 
     /// A SharedArrayBuffer in this runtime over the same memory.
     pub(crate) fn adopt<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+        // SIZE_MAX tells QuickJS to read the shared length, even when the maximum is zero.
+        let (length, max) = match self.capacity {
+            Some(max) => (usize::MAX, max),
+            None => (self.length, 0),
+        };
         // SAFETY: QuickJS takes its own reference through `sab_dup`.
         unsafe {
             let raw = ctx.as_raw().as_ptr();
-            let value =
-                qjs::JS_NewArrayBuffer(raw, self.data.cast(), self.length as _, self.max as _, None, null_mut(), true);
+            let value = qjs::JS_NewArrayBuffer(raw, self.data.cast(), length as _, max as _, None, null_mut(), true);
             if qjs::JS_IsException(value) {
                 return Err(rquickjs::Error::Exception);
             }

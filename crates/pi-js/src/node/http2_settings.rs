@@ -8,6 +8,9 @@ use std::collections::VecDeque;
 const PREFACE: usize = 24;
 const HEADER: usize = 9;
 const SETTINGS: u8 = 4;
+const CONTINUATION: u8 = 9;
+const ALTSVC: u8 = 10;
+const ORIGIN: u8 = 12;
 const ACK: u8 = 1;
 
 /// What the peer sent: a SETTINGS frame as a flat list of identifiers and values, or the ACK
@@ -58,7 +61,23 @@ impl Position {
     }
 }
 
+/// Bytes and frames each way, as nghttp2 counts them for Node's Http2Session performance entry.
+#[derive(Default)]
+pub(super) struct Counts {
+    pub(super) bytes_written: u64,
+    pub(super) bytes_read: u64,
+    pub(super) frames_received: u32,
+    pub(super) frames_sent: u32,
+}
+
+/// nghttp2 reports a HEADERS frame and its CONTINUATIONs once, and skips extension frames other
+/// than the ALTSVC and ORIGIN frames Node enables.
+fn counted(kind: u8) -> bool {
+    kind < CONTINUATION || kind == ALTSVC || kind == ORIGIN
+}
+
 pub(super) struct SettingsTracker {
+    pub(super) counts: Counts,
     input: Position,
     output: Position,
     /// The payload of the peer's SETTINGS frame being read.
@@ -79,6 +98,7 @@ pub(super) struct SettingsTracker {
 impl SettingsTracker {
     pub(super) fn new(server: bool, custom: &[u32]) -> Self {
         Self {
+            counts: Counts::default(),
             input: Position::new(server),
             output: Position::new(!server),
             payload: None,
@@ -94,6 +114,7 @@ impl SettingsTracker {
     /// Read the peer's bytes: returns the bytes for h2 and the SETTINGS frames and ACKs in them.
     /// A frame header is held back until it is complete.
     pub(super) fn incoming(&mut self, mut bytes: &[u8]) -> (Vec<u8>, Vec<Seen>) {
+        self.counts.bytes_read += bytes.len() as u64;
         let mut pass = Vec::with_capacity(bytes.len());
         let mut seen = Vec::new();
         while !bytes.is_empty() {
@@ -115,6 +136,7 @@ impl SettingsTracker {
             let Some(header) = header else { break };
             let length = frame_length(&header);
             self.input.remaining = length;
+            self.counts.frames_received += u32::from(counted(header[3]));
             if header[3] == SETTINGS && header[4] & ACK != 0 && length == 0 {
                 match self.origins.pop_front() {
                     // h2 never sent this frame, so its ACK stops here.
@@ -155,6 +177,7 @@ impl SettingsTracker {
             bytes = rest;
             let Some(mut header) = header else { break };
             let length = frame_length(&header);
+            self.counts.frames_sent += u32::from(counted(header[3]));
             if header[3] == SETTINGS && header[4] & ACK != 0 {
                 self.owed = self.owed.saturating_sub(1);
             } else if header[3] == SETTINGS {
@@ -173,6 +196,7 @@ impl SettingsTracker {
                 self.frame_end(&mut out);
             }
         }
+        self.counts.bytes_written += out.len() as u64;
         out
     }
 
@@ -186,6 +210,7 @@ impl SettingsTracker {
         if self.ready() {
             for frame in self.queued.drain(..) {
                 self.origins.push_back(Origin::Session);
+                self.counts.frames_sent += 1;
                 out.extend_from_slice(&frame);
             }
         }
@@ -200,6 +225,8 @@ impl SettingsTracker {
         frame.extend_from_slice(&payload);
         if self.ready() && !self.output.in_frame() {
             self.origins.push_back(Origin::Session);
+            self.counts.frames_sent += 1;
+            self.counts.bytes_written += frame.len() as u64;
             Some(frame)
         } else {
             self.queued.push(frame);

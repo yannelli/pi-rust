@@ -1081,7 +1081,10 @@ typedef void *JSReallocArrayBufferDataFunc(JSRuntime *rt, void *opaque,
    by quickjs at all; such an ArrayBuffer can neither be resized nor
    transferred to a different length. It is required for resizable
    ArrayBuffers, except for SharedArrayBuffers: those commit their maximum size
-   upfront and therefore need 'buf' to be at least 'max_len' bytes big. */
+   upfront and therefore need 'buf' to be at least 'max_len' bytes big.
+   pi-rust: to clone a growable SharedArrayBuffer allocated by this engine,
+   pass SIZE_MAX for len and its original maximum (including zero) for max_len.
+   Only this form reads the shared length cell after the maximum bytes. */
 JS_EXTERN JSValue JS_NewArrayBuffer(JSContext *ctx, uint8_t *buf, size_t len,
                                     size_t max_len,
                                     JSReallocArrayBufferDataFunc *realloc_func,
@@ -1122,6 +1125,8 @@ JS_EXTERN JSValue JS_NewUint8Array(JSContext *ctx, uint8_t *buf, size_t len,
                                    void *opaque, bool is_shared);
 /* returns -1 if not a typed array otherwise return a JSTypedArrayEnum value */
 JS_EXTERN int JS_GetTypedArrayType(JSValueConst obj);
+/* pi-rust: V8 wire bits for tracking (1) and resizable backing (2); -1 if out of bounds. */
+JS_EXTERN int JS_GetArrayBufferViewFlags(JSValueConst obj);
 JS_EXTERN JSValue JS_NewUint8ArrayCopy(JSContext *ctx, const uint8_t *buf, size_t len);
 typedef struct {
     void *(*sab_alloc)(void *opaque, size_t size);
@@ -1130,6 +1135,16 @@ typedef struct {
     void *sab_opaque;
 } JSSharedArrayBufferFunctions;
 JS_EXTERN void JS_SetSharedArrayBufferFunctions(JSRuntime *rt, const JSSharedArrayBufferFunctions *sf);
+
+/* pi-rust: called around each GC run that allocation triggers and before an out-of-memory error
+   is thrown; a nonzero return for JS_EVENT_OUT_OF_MEMORY makes that error uncatchable */
+typedef enum JSRuntimeEvent {
+    JS_EVENT_GC_START,
+    JS_EVENT_GC_END,
+    JS_EVENT_OUT_OF_MEMORY,
+} JSRuntimeEvent;
+typedef int JSRuntimeEventHook(JSRuntime *rt, JSRuntimeEvent event, size_t malloc_size);
+JS_EXTERN void JS_SetRuntimeEventHook(JSRuntime *rt, JSRuntimeEventHook *hook, bool external_buffers);
 
 typedef enum JSPromiseStateEnum {
     // argument to JS_PromiseState() was not in fact a promise

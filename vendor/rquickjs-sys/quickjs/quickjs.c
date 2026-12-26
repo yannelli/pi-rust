@@ -412,6 +412,9 @@ struct JSRuntime {
     JSSharedArrayBufferFunctions sab_funcs;
 
     bool can_block; /* true if Atomics.wait can block */
+    /* pi-rust: embedder hook around GC runs and out-of-memory errors */
+    JSRuntimeEventHook *event_hook;
+    bool external_buffers; /* pi-rust: worker heap limits exclude array buffer data */
     uint32_t dump_flags : 24;
 
     /* Shape hash table */
@@ -959,6 +962,7 @@ typedef struct JSArrayBuffer {
     uint8_t detached;
     uint8_t immutable;
     uint8_t shared; /* if shared, the array buffer cannot be detached */
+    uint8_t shared_length; /* the backing store includes a length cell */
     uint8_t *data; /* NULL if detached */
     struct list_head array_list;
     void *opaque;
@@ -1471,6 +1475,9 @@ static void *js_array_buffer_realloc(JSRuntime *rt, void *opaque, void *ptr,
                                      size_t size);
 static JSArrayBuffer *js_get_array_buffer(JSContext *ctx, JSValueConst obj);
 static bool array_buffer_is_resizable(const JSArrayBuffer *abuf);
+/* pi-rust: the shared length of a growable SharedArrayBuffer */
+static uint32_t *js_sab_length_cell(JSArrayBuffer *abuf);
+static void array_buffer_sync_shared(JSArrayBuffer *abuf);
 static JSValue js_typed_array_constructor(JSContext *ctx,
                                           JSValueConst this_val,
                                           int argc, JSValueConst *argv,
@@ -1726,9 +1733,13 @@ static void js_trigger_gc(JSRuntime *rt, size_t size)
             printf("GC: size=%zd\n", rt->malloc_state.malloc_size);
         }
 #endif
+        if (rt->event_hook) /* pi-rust */
+            rt->event_hook(rt, JS_EVENT_GC_START, rt->malloc_state.malloc_size);
         JS_RunGC(rt);
         rt->malloc_gc_threshold = rt->malloc_state.malloc_size +
             (rt->malloc_state.malloc_size >> 1);
+        if (rt->event_hook) /* pi-rust */
+            rt->event_hook(rt, JS_EVENT_GC_END, rt->malloc_state.malloc_size);
     }
 }
 
@@ -2520,6 +2531,13 @@ void JS_SetInterruptHandler(JSRuntime *rt, JSInterruptHandler *cb, void *opaque)
 void JS_SetCanBlock(JSRuntime *rt, bool can_block)
 {
     rt->can_block = can_block;
+}
+
+/* pi-rust */
+void JS_SetRuntimeEventHook(JSRuntime *rt, JSRuntimeEventHook *hook, bool external_buffers)
+{
+    rt->event_hook = hook;
+    rt->external_buffers = external_buffers;
 }
 
 void JS_SetSharedArrayBufferFunctions(JSRuntime *rt,
@@ -9131,9 +9149,15 @@ JSValue JS_ThrowOutOfMemory(JSContext *ctx)
 {
     JSRuntime *rt = ctx->rt;
     if (!rt->in_out_of_memory) {
+        bool fatal;
         rt->in_out_of_memory = true;
+        /* The hook can raise the memory limit but must not run JavaScript. */
+        fatal = rt->event_hook &&
+            rt->event_hook(rt, JS_EVENT_OUT_OF_MEMORY, rt->malloc_state.malloc_size);
         JS_ThrowInternalError(ctx, "out of memory");
         rt->in_out_of_memory = false;
+        if (fatal) /* pi-rust */
+            JS_SetUncatchableError(ctx, rt->current_exception);
     }
     return JS_EXCEPTION;
 }
@@ -9932,6 +9956,19 @@ static int JS_AutoInitProperty(JSContext *ctx, JSObject *p, JSAtom prop,
     return 0;
 }
 
+static uint32_t fast_array_length(JSObject *p)
+{
+    if (is_typed_array(p->class_id))
+        array_buffer_sync_shared(p->u.typed_array->buffer->u.array_buffer);
+    return p->u.array.count;
+}
+
+/* A shared buffer can grow, but an in-range index stays in range. */
+static bool fast_array_has_index(JSObject *p, uint32_t idx)
+{
+    return idx < p->u.array.count || idx < fast_array_length(p);
+}
+
 static JSValue JS_GetPropertyInternal(JSContext *ctx, JSValueConst obj,
                                       JSAtom prop, JSValueConst this_obj,
                                       bool throw_ref_error)
@@ -10024,12 +10061,10 @@ static JSValue JS_GetPropertyInternal(JSContext *ctx, JSValueConst obj,
             if (p->fast_array) {
                 if (__JS_AtomIsTaggedInt(prop)) {
                     uint32_t idx = __JS_AtomToUInt32(prop);
-                    if (idx < p->u.array.count) {
-                        /* we avoid duplicating the code */
+                    if (fast_array_has_index(p, idx))
                         return JS_GetPropertyUint32(ctx, JS_MKPTR(JS_TAG_OBJECT, p), idx);
-                    } else if (is_typed_array(p->class_id)) {
+                    if (is_typed_array(p->class_id))
                         return JS_UNDEFINED;
-                    }
                 } else if (is_typed_array(p->class_id)) {
                     int ret;
                     ret = JS_AtomIsNumericIndex(ctx, prop);
@@ -10446,7 +10481,7 @@ static int __exception JS_GetOwnPropertyNamesInternal(JSContext *ctx,
     if (p->is_exotic) {
         if (p->fast_array) {
             if (flags & JS_GPN_STRING_MASK) {
-                num_keys_count += p->u.array.count;
+                num_keys_count += fast_array_length(p);
             }
         } else if (p->class_id == JS_CLASS_STRING) {
             if (flags & JS_GPN_STRING_MASK) {
@@ -10652,7 +10687,7 @@ retry:
             if (__JS_AtomIsTaggedInt(prop)) {
                 uint32_t idx;
                 idx = __JS_AtomToUInt32(prop);
-                if (idx < p->u.array.count) {
+                if (fast_array_has_index(p, idx)) {
                     if (desc) {
                         desc->flags = JS_PROP_WRITABLE | JS_PROP_ENUMERABLE |
                             JS_PROP_CONFIGURABLE;
@@ -11179,8 +11214,7 @@ static int delete_property(JSContext *ctx, JSObject *p, JSAtom atom)
     if (p->is_exotic) {
         if (p->fast_array) {
             uint32_t idx;
-            if (JS_AtomIsArrayIndex(ctx, &idx, atom) &&
-                idx < p->u.array.count) {
+            if (JS_AtomIsArrayIndex(ctx, &idx, atom) && fast_array_has_index(p, idx)) {
                 if (p->class_id == JS_CLASS_ARRAY ||
                     p->class_id == JS_CLASS_ARGUMENTS ||
                     p->class_id == JS_CLASS_MAPPED_ARGUMENTS) {
@@ -11711,6 +11745,9 @@ static int JS_SetPropertyValue(JSContext *ctx, JSValueConst this_obj,
         /* fast path for array access */
         p = JS_VALUE_GET_OBJ(this_obj);
         idx = JS_VALUE_GET_INT(prop);
+        /* pi-rust: another thread may have grown the shared memory */
+        if (is_typed_array(p->class_id) && unlikely(idx >= (uint32_t)p->u.array.count))
+            array_buffer_sync_shared(p->u.typed_array->buffer->u.array_buffer);
         switch(p->class_id) {
         case JS_CLASS_ARRAY:
             if (unlikely(idx >= (uint32_t)p->u.array.count)) {
@@ -12347,7 +12384,7 @@ int JS_DefineProperty(JSContext *ctx, JSValueConst this_obj,
             }
             idx = __JS_AtomToUInt32(prop);
             /* if the typed array is detached, p->u.array.count = 0 */
-            if (idx >= p->u.array.count) {
+            if (!fast_array_has_index(p, idx)) {
             typed_array_oob:
                 return JS_ThrowTypeErrorOrFalse(ctx, flags, "out-of-bound index in typed array");
             }
@@ -17769,7 +17806,7 @@ static JSValue build_for_in_iterator(JSContext *ctx, JSValue obj)
         }
         /* for fast arrays, we only store the number of elements */
         it->is_array = true;
-        it->array_length = p->u.array.count;
+        it->array_length = fast_array_length(p);
     } else {
     normal_case:
         if (JS_GetOwnPropertyNamesInternal(ctx, &tab_atom, &tab_atom_count, p,
@@ -65973,6 +66010,16 @@ int JS_AddIntrinsicBaseObjects(JSContext *ctx)
 
 /* Typed Arrays */
 
+/* pi-rust: allocator ownership follows the buffer through resize, transfer and detach. */
+static void *js_external_buffer_realloc(JSRuntime *rt, void *opaque, void *ptr,
+                                        size_t size)
+{
+    if (size)
+        return js_arena_realloc(rt, ptr, size);
+    js_arena_free(rt, ptr);
+    return NULL;
+}
+
 static uint8_t const typed_array_size_log2[JS_TYPED_ARRAY_COUNT] = {
     0, 0, 0, 1, 1, 2, 2,
     3, 3,                   // BigInt64Array, BigUint64Array
@@ -65991,6 +66038,11 @@ static JSValue js_array_buffer_constructor3(JSContext *ctx,
     JSValue obj;
     JSArrayBuffer *abuf = NULL;
     uint64_t sab_alloc_len;
+    bool shared_length = class_id == JS_CLASS_SHARED_ARRAY_BUFFER && max_len &&
+        (alloc_flag || len == SIZE_MAX);
+
+    if (!alloc_flag && shared_length)
+        len = 0; /* read the live length after attaching the backing store */
 
     // SABs commit their maximum size upfront and are therefore never
     // reallocated; everything else needs a way to resize the backing memory.
@@ -66026,17 +66078,34 @@ static JSValue js_array_buffer_constructor3(JSContext *ctx,
         goto fail;
     abuf->byte_length = len;
     abuf->max_byte_length = max_len ? *max_len : -1;
+    abuf->shared_length = shared_length;
     if (alloc_flag) {
         if (class_id == JS_CLASS_SHARED_ARRAY_BUFFER &&
             rt->sab_funcs.sab_alloc) {
-            // TOOD(bnoordhuis) resizing backing memory for SABs atomically
-            // is hard so we cheat and allocate |maxByteLength| bytes upfront
+            /* A constant overhead lets SharedBlock recover even a zero maximum
+               from the allocation size: three alignment bytes and a length cell. */
             sab_alloc_len = max_len ? *max_len : len;
             abuf->data = rt->sab_funcs.sab_alloc(rt->sab_funcs.sab_opaque,
-                                                 max_int(sab_alloc_len, 1));
+                                                 max_len ? sab_alloc_len + 7 : max_int(len, 1));
             if (!abuf->data)
                 goto fail;
             memset(abuf->data, 0, sab_alloc_len);
+            if (max_len) /* pi-rust: the shared length cell */
+                *js_sab_length_cell(abuf) = len;
+        } else if (class_id == JS_CLASS_SHARED_ARRAY_BUFFER && max_len) {
+            /* pi-rust: without SAB hooks *max_len is len (see above); the
+               memory still needs the shared length cell */
+            abuf->data = js_mallocz(ctx, ((len + 3) & ~3) + 4);
+            if (!abuf->data)
+                goto fail;
+            *js_sab_length_cell(abuf) = len;
+        } else if (rt->external_buffers && class_id == JS_CLASS_ARRAY_BUFFER) {
+            abuf->data = js_arena_calloc(rt, 1, max_int(len, 1));
+            if (!abuf->data) {
+                JS_ThrowOutOfMemory(ctx);
+                goto fail;
+            }
+            realloc_func = js_external_buffer_realloc;
         } else {
             /* the allocation must be done after the object creation */
             abuf->data = js_mallocz(ctx, max_int(len, 1));
@@ -66044,6 +66113,13 @@ static JSValue js_array_buffer_constructor3(JSContext *ctx,
                 goto fail;
         }
     } else {
+        if (class_id == JS_CLASS_SHARED_ARRAY_BUFFER && max_len && !buf) {
+            /* pi-rust: a growable SharedArrayBuffer reads its length cell
+               after its maximum bytes, see js_sab_length_cell() */
+            JS_ThrowInternalError(ctx, "growable SharedArrayBuffer requires "
+                                  "its memory");
+            goto fail;
+        }
         if (class_id == JS_CLASS_SHARED_ARRAY_BUFFER &&
             rt->sab_funcs.sab_dup) {
             rt->sab_funcs.sab_dup(rt->sab_funcs.sab_opaque, buf);
@@ -66065,6 +66141,8 @@ static JSValue js_array_buffer_constructor3(JSContext *ctx,
     abuf->realloc_func = realloc_func;
     if (alloc_flag && buf)
         memcpy(abuf->data, buf, len);
+    if (!alloc_flag) /* pi-rust */
+        array_buffer_sync_shared(abuf);
     JS_SetOpaqueInternal(obj, abuf);
     return obj;
  fail:
@@ -66106,8 +66184,10 @@ JSValue JS_NewArrayBuffer(JSContext *ctx, uint8_t *buf, size_t len,
         is_shared ? JS_CLASS_SHARED_ARRAY_BUFFER : JS_CLASS_ARRAY_BUFFER;
     uint64_t max_len64 = max_len, *pmax_len = NULL;
 
-    /* a zero 'max_len' means the ArrayBuffer is not resizable */
-    if (max_len > 0) {
+    /* A clone reads its length from the cell even when max_len is zero. */
+    if (is_shared && len == SIZE_MAX) {
+        pmax_len = &max_len64;
+    } else if (max_len > 0) {
         if (max_len < len)
             return JS_ThrowRangeError(ctx, "invalid max array buffer length");
         pmax_len = &max_len64;
@@ -66281,6 +66361,7 @@ static JSValue js_array_buffer_get_byteLength(JSContext *ctx,
     JSArrayBuffer *abuf = JS_GetOpaque2(ctx, this_val, class_id);
     if (!abuf)
         return JS_EXCEPTION;
+    array_buffer_sync_shared(abuf); /* pi-rust: shared SAB length */
     /* return 0 if detached */
     return js_uint32(abuf->byte_length);
 }
@@ -66383,6 +66464,7 @@ uint8_t *JS_GetArrayBuffer(JSContext *ctx, size_t *psize, JSValueConst obj)
         JS_ThrowTypeErrorDetachedArrayBuffer(ctx);
         goto fail;
     }
+    array_buffer_sync_shared(abuf);
     *psize = abuf->byte_length;
     return abuf->data;
  fail:
@@ -66393,6 +66475,31 @@ uint8_t *JS_GetArrayBuffer(JSContext *ctx, size_t *psize, JSValueConst obj)
 static bool array_buffer_is_resizable(const JSArrayBuffer *abuf)
 {
     return abuf->max_byte_length >= 0;
+}
+
+/* pi-rust: a growable SharedArrayBuffer keeps its length in a cell after its maximum bytes,
+   which every JSArrayBuffer over that memory reads, so growth in one thread shows in all */
+static uint32_t *js_sab_length_cell(JSArrayBuffer *abuf)
+{
+    return (uint32_t *)(abuf->data + (((uint32_t)abuf->max_byte_length + 3) & ~3u));
+}
+
+static void js_array_buffer_update_typed_arrays(JSArrayBuffer *abuf);
+
+static void array_buffer_sync_shared(JSArrayBuffer *abuf)
+{
+    uint32_t len;
+    if (likely(!abuf->shared_length))
+        return;
+#ifdef CONFIG_ATOMICS
+    len = atomic_load((_Atomic uint32_t *)js_sab_length_cell(abuf));
+#else
+    len = *js_sab_length_cell(abuf);
+#endif
+    if (len != (uint32_t)abuf->byte_length) {
+        abuf->byte_length = len;
+        js_array_buffer_update_typed_arrays(abuf);
+    }
 }
 
 static void js_array_buffer_update_typed_arrays(JSArrayBuffer *abuf)
@@ -66548,16 +66655,25 @@ static JSValue js_array_buffer_resize(JSContext *ctx, JSValueConst this_val,
     // SABs can only grow and we don't need to realloc because
     // js_array_buffer_constructor3 commits all memory upfront;
     // regular RABs are resizable both ways and realloc
-    if (abuf->shared) {
+    if (abuf->shared_length) {
+        /* pi-rust: grow the shared length cell, never below what another thread set */
+        uint32_t *cell = js_sab_length_cell(abuf);
+#ifdef CONFIG_ATOMICS
+        uint32_t cur = atomic_load((_Atomic uint32_t *)cell);
+        do {
+            if (len < cur)
+                goto bad_length;
+        } while (!atomic_compare_exchange_weak((_Atomic uint32_t *)cell, &cur, (uint32_t)len));
+#else
+        if (len < *cell)
+            goto bad_length;
+        *cell = len;
+#endif
+        abuf->byte_length = len;
+    } else if (abuf->shared) {
+        /* Externally supplied storage has no length cell. */
         if (len < abuf->byte_length)
             goto bad_length;
-        // Note this is off-spec; there's supposed to be a single atomic
-        // |byteLength| property that's shared across SABs but we store
-        // it per SAB instead. That means when thread A calls sab.grow(2)
-        // at time t0, and thread B calls sab.grow(1) at time t1, we don't
-        // throw a TypeError in thread B as the spec says we should,
-        // instead both threads get their own view of the backing memory,
-        // 2 bytes big in A, and 1 byte big in B
         abuf->byte_length = len;
     } else {
         // the ArrayBuffer cannot be resizable without a way to resize it,
@@ -66595,6 +66711,7 @@ static JSValue js_array_buffer_slice(JSContext *ctx,
         return JS_ThrowTypeErrorDetachedArrayBuffer(ctx);
     if (abuf->immutable)
         return JS_ThrowTypeErrorImmutableArrayBuffer(ctx);
+    array_buffer_sync_shared(abuf); /* pi-rust: shared SAB length */
     len = abuf->byte_length;
 
     if (JS_ToInt64Clamp(ctx, &start, argv[0], 0, len, len))
@@ -66728,6 +66845,7 @@ static bool typed_array_is_oob(JSObject *p)
     abuf = ta->buffer->u.array_buffer;
     if (abuf->detached)
         return true;
+    array_buffer_sync_shared(abuf); /* pi-rust: shared SAB length */
     len = abuf->byte_length;
     if (ta->offset > len)
         return true;
@@ -66768,7 +66886,7 @@ static JSValue js_typed_array_get_length(JSContext *ctx, JSValueConst this_val)
     p = get_typed_array(ctx, this_val);
     if (!p)
         return JS_EXCEPTION;
-    return js_int32(p->u.array.count);
+    return js_int32(fast_array_length(p));
 }
 
 static JSValue js_typed_array_get_buffer(JSContext *ctx, JSValueConst this_val)
@@ -68755,6 +68873,7 @@ static JSValue js_typed_array_constructor(JSContext *ctx,
                 return JS_EXCEPTION;
             if (abuf->detached)
                 return JS_ThrowTypeErrorDetachedArrayBuffer(ctx);
+            array_buffer_sync_shared(abuf); /* pi-rust: shared SAB length */
             if ((offset & ((1 << size_log2) - 1)) != 0) {
                 char buf[ATOM_GET_STR_BUF_SIZE];
                 return JS_ThrowRangeError(ctx, "start offset of %s should be a multiple of %d",
@@ -68788,7 +68907,7 @@ static JSValue js_typed_array_constructor(JSContext *ctx,
         } else {
             if (is_typed_array(p->class_id)) {
                 return js_typed_array_constructor_ta(ctx, new_target, argv[0],
-                                                     classid, p->u.array.count);
+                                                     classid, fast_array_length(p));
             } else {
                 return js_typed_array_constructor_obj(ctx, new_target, argv[0], classid);
             }
@@ -68882,6 +69001,7 @@ static JSValue js_dataview_constructor(JSContext *ctx,
     }
     if (abuf->detached)
         return JS_ThrowTypeErrorDetachedArrayBuffer(ctx);
+    array_buffer_sync_shared(abuf);
     if (offset > abuf->byte_length)
         return JS_ThrowRangeError(ctx, "Start offset %" PRIu64 " is outside the bounds of the buffer",
                                   offset);
@@ -68907,6 +69027,7 @@ static JSValue js_dataview_constructor(JSContext *ctx,
         goto fail;
     }
     // RAB could have been resized in js_create_from_ctor()
+    array_buffer_sync_shared(abuf);
     if (offset > abuf->byte_length) {
         goto out_of_bound;
     } else if (recompute_len) {
@@ -68944,6 +69065,7 @@ static bool dataview_is_oob(JSObject *p)
     abuf = ta->buffer->u.array_buffer;
     if (abuf->detached)
         return true;
+    array_buffer_sync_shared(abuf); /* pi-rust: shared SAB length */
     if (ta->offset > abuf->byte_length)
         return true;
     if (ta->track_rab)
@@ -69032,6 +69154,7 @@ static JSValue js_dataview_getValue(JSContext *ctx,
     abuf = ta->buffer->u.array_buffer;
     if (abuf->detached)
         return JS_ThrowTypeErrorDetachedArrayBuffer(ctx);
+    array_buffer_sync_shared(abuf); /* pi-rust: shared SAB length */
     // order matters: this check should come before the next one
     if ((pos + size) > ta->length)
         return JS_ThrowRangeError(ctx, "Offset is outside the bounds of the DataView");
@@ -69177,6 +69300,7 @@ static JSValue js_dataview_setValue(JSContext *ctx,
     is_swap = littleEndian ^ !is_be();
     if (abuf->detached)
         return JS_ThrowTypeErrorDetachedArrayBuffer(ctx);
+    array_buffer_sync_shared(abuf); /* pi-rust: shared SAB length */
     // order matters: this check should come before the next one
     if ((pos + size) > ta->length)
         return JS_ThrowRangeError(ctx, "Offset is outside the bounds of the DataView");
@@ -69289,6 +69413,20 @@ JSValue JS_NewUint8ArrayCopy(JSContext *ctx, const uint8_t *buf, size_t len)
     return js_new_uint8array(ctx, buffer);
 }
 
+int JS_GetArrayBufferViewFlags(JSValueConst obj)
+{
+    JSClassID id = JS_GetClassID(obj);
+    if (!is_typed_array(id) && id != JS_CLASS_DATAVIEW)
+        return 0;
+    JSObject *p = JS_VALUE_GET_OBJ(obj);
+    if (id == JS_CLASS_DATAVIEW ? dataview_is_oob(p) : typed_array_is_oob(p))
+        return -1;
+    JSTypedArray *ta = p->u.typed_array;
+    JSArrayBuffer *abuf = ta->buffer->u.array_buffer;
+    return (ta->track_rab ? 1 : 0) |
+        (!abuf->shared && array_buffer_is_resizable(abuf) ? 2 : 0);
+}
+
 int JS_GetTypedArrayType(JSValueConst obj)
 {
     JSClassID class_id = JS_GetClassID(obj);
@@ -69339,6 +69477,7 @@ static JSObject *js_atomics_get_buf(JSContext *ctx,
     }
     ta = p->u.typed_array;
     abuf = ta->buffer->u.array_buffer;
+    array_buffer_sync_shared(abuf); /* pi-rust: shared SAB length */
     if (!abuf->shared) {
         if (is_waitable == 2) {
             JS_ThrowTypeError(ctx, "not a SharedArrayBuffer TypedArray");
@@ -69683,7 +69822,35 @@ static JSValue js_atomics_wait(JSContext *ctx,
     waiter->linked = true;
     list_add_tail(&waiter->link, &js_atomics_waiter_list);
 
-    if (timeout == INT64_MAX) {
+    /* pi-rust: keep our place in the notify queue while checking for a
+       worker interruption. Never call the host with the global mutex held. */
+    if (ctx->rt->interrupt_handler && timeout > 50) {
+        const uint64_t start = js__hrtime_ns();
+        uint64_t remaining = timeout;
+        for (;;) {
+            ret = js_cond_timedwait(&waiter->cond, &js_atomics_mutex,
+                                    (remaining < 50 ? remaining : 50) * 1000000);
+            if (!waiter->linked) {
+                ret = 0;
+                break;
+            }
+            js_mutex_unlock(&js_atomics_mutex);
+            ret = __js_poll_interrupts(ctx);
+            js_mutex_lock(&js_atomics_mutex);
+            if (ret < 0) {
+                ret = -2;
+                break;
+            }
+            if (!waiter->linked)
+                break;
+            uint64_t elapsed = (js__hrtime_ns() - start) / 1000000;
+            if (elapsed >= (uint64_t)timeout) {
+                ret = -1;
+                break;
+            }
+            remaining = timeout - elapsed;
+        }
+    } else if (timeout == INT64_MAX) {
         js_cond_wait(&waiter->cond, &js_atomics_mutex);
         ret = 0;
     } else {
@@ -69693,6 +69860,8 @@ static JSValue js_atomics_wait(JSContext *ctx,
         list_del(&waiter->link);
     js_mutex_unlock(&js_atomics_mutex);
     js_cond_destroy(&waiter->cond);
+    if (ret == -2)
+        return JS_EXCEPTION;
     if (ret == -1) {
         return JS_AtomToString(ctx, JS_ATOM_timed_out);
     } else {

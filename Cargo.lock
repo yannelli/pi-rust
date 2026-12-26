@@ -2915,6 +2915,7 @@ dependencies = [
  "webpki-root-certs",
  "webpki-roots",
  "windows-sys 0.61.2",
+ "winsafe",
  "x25519-dalek",
  "x448",
  "zstd",

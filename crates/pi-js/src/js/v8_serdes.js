@@ -1,5 +1,4 @@
 // internal/v8_serdes: V8's ValueSerializer wire format (version 15), in JavaScript.
-const { Buffer } = require("buffer");
 const { invalidArgType } = require("internal/errors");
 
 const VERSION = 15;
@@ -70,7 +69,8 @@ class Serializer {
     this._length += bytes.length;
   }
   releaseBuffer() {
-    const out = Buffer.from(this._bytes.subarray(0, this._length));
+    // node:buffer loads only here: worker messages take the bytes without it.
+    const out = require("buffer").Buffer.from(this._bytes.subarray(0, this._length));
     this._length = 0;
     this._ids = new Map();
     return out;
@@ -157,15 +157,18 @@ class Serializer {
         this._tag("\\");
         return this._writeHostObject(value);
       }
-      if (!this._ids.has(value.buffer)) this._writeObject(value.buffer, "ArrayBuffer");
+      const buffer = value.buffer;
+      this.writeValue(buffer);
       this._assign(value);
-      const entry = VIEW_TAGS.find(([, Ctor]) => value instanceof Ctor);
+      const flags = buffer.resizable || buffer.growable ? native.viewFlags(value) : 0;
+      if (flags < 0) throw this._cloneError(kind === "DataView" ? "#<DataView>" : "[object Object]");
+      const entry = VIEW_TAGS.find(([, Ctor]) => Ctor.name === kind);
       if (!entry) throw this._cloneError(`#<${kind}>`);
       this._tag("V");
       this._tag(entry[0]);
       this._varint(value.byteOffset);
-      this._varint(value.byteLength);
-      this._varint(0);
+      this._varint(flags & 1 ? 0 : value.byteLength);
+      this._varint(flags);
       return;
     }
     if (kind === "Function" || kind === "AsyncFunction" || kind === "GeneratorFunction") throw this._cloneError(String(value));
@@ -193,10 +196,12 @@ class Serializer {
         return this._tag(","), this._varint(value.size);
       }
       case "ArrayBuffer": {
+        if (value.detached) throw new this._getDataCloneError("An ArrayBuffer is detached and could not be cloned.");
         const transfer = this._transfers.get(value);
         if (transfer !== undefined) return this._tag("t"), this._varint(transfer);
-        this._tag("B");
+        this._tag(value.resizable ? "~" : "B");
         this._varint(value.byteLength);
+        if (value.resizable) this._varint(value.maxByteLength);
         return this.writeRawBytes(new Uint8Array(value));
       }
       case "SharedArrayBuffer": {
