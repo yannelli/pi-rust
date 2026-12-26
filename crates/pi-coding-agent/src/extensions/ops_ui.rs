@@ -71,6 +71,14 @@ pub(crate) fn sync(runner: &ExtensionRunner, name: &str, args: &Args) -> Result<
         let trigger = pi_tui::autocomplete::default_should_trigger_file_completion(&lines, line, col);
         return Ok(HostValue::Json(json!(trigger)));
     }
+    if name == "messagePatches" {
+        runner.bindings().ui.set_message_patches(args.bool(0), args.bool(1));
+        return Ok(HostValue::Undefined);
+    }
+    if name == "refreshToolRenderers" {
+        runner.bindings().ui.refresh_tool_renderers();
+        return Ok(HostValue::Undefined);
+    }
     if name == "invalidateTool" {
         runner.bindings().ui.invalidate_tool(&args.str(0)?);
         return Ok(HostValue::Undefined);

@@ -153,17 +153,48 @@ fn autocomplete_opens_under_the_caret_box() {
 }
 
 #[test]
+fn rail_layouts_fit_metadata_and_keep_the_cursor_visible() {
+    for (layout, top, left, height) in [
+        (EditorLayout::Rail, 0, "│ ", 1),
+        (EditorLayout::Spaced { rail: true, metadata: Some("model".into()) }, 2, "│ ", 6),
+        (EditorLayout::Spaced { rail: false, metadata: Some("model".into()) }, 2, " ", 6),
+    ] {
+        let editor = boxed(layout, 3);
+        editor.set_focused(true);
+        editor.set_text("hi");
+        let lines = editor.render(20);
+        assert_eq!(lines.len(), height);
+        assert!(lines[top].contains(CURSOR_MARKER));
+        let rows = plain(&lines);
+        assert!(rows[top].starts_with(&format!("{left}hi")), "{rows:?}");
+        if height > 1 {
+            assert_eq!(rows[height - 2], format!("{left}model"));
+        }
+        editor.set_text("a long input that wraps");
+        for width in 2..30 {
+            assert!(editor.render(width).iter().all(|row| visible_width(row) <= width), "{width}");
+        }
+    }
+}
+
+#[test]
 fn clicks_place_the_cursor_after_the_gutter() {
-    for (layout, top) in [(EditorLayout::Caret(prompt(IDLE)), 1), (EditorLayout::Harbor(prompt(IDLE)), 2)] {
+    for (layout, top, left) in [
+        (EditorLayout::Caret(prompt(IDLE)), 1, 4),
+        (EditorLayout::Harbor(prompt(IDLE)), 2, 4),
+        (EditorLayout::Rail, 0, 2),
+        (EditorLayout::Spaced { rail: true, metadata: None }, 2, 2),
+        (EditorLayout::Spaced { rail: false, metadata: None }, 2, 1),
+    ] {
         let editor = boxed(layout, 0);
         editor.set_text("hello");
         editor.render(30);
         let click = TuiMouseEvent {
             kind: TuiMouseEventType::Click,
             button: TuiMouseButton::Left,
-            x: 4 + 2,
+            x: left + 2,
             y: top,
-            screen_x: 4 + 2,
+            screen_x: left + 2,
             screen_y: top,
             width: 30,
             height: 3,

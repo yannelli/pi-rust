@@ -52,6 +52,7 @@ fn models_equal(a: Option<&Model>, b: &Model) -> bool {
 }
 
 pub struct ModelSelector {
+    pub(crate) patch: super::common::SelectorPatch,
     container: Container,
     search_input: Rc<RefCell<Input>>,
     submitted: Rc<Cell<bool>>,
@@ -135,6 +136,7 @@ impl ModelSelector {
 
         let refresh_status = if options.refresh.is_some() { "Refreshing model catalogs…" } else { "" };
         let mut selector = Self {
+            patch: Default::default(),
             container,
             search_input,
             submitted,
@@ -383,7 +385,7 @@ async fn run_refresh(selector: Weak<RefCell<ModelSelector>>, refresh: ModelRefre
 
 impl Component for ModelSelector {
     fn render(&mut self, width: usize) -> Vec<String> {
-        self.container.render(width)
+        self.patch.apply(self.container.render(width), width)
     }
 
     fn handle_input(&mut self, data: &str) {
