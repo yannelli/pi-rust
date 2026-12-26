@@ -110,6 +110,7 @@ fn fg_style(color: ThemeColor) -> pi_tui::components::StyleFn {
 /// A user message: Markdown on the user message background.
 pub struct UserMessageComponent {
     markdown: Markdown,
+    meta: Option<MessageMeta>,
     pad: usize,
     style: ChatStyle,
     /// The prefixed lines marked as one OSC 133 zone, and whether they carry the prefix.
@@ -137,7 +138,7 @@ impl UserMessageComponent {
                 MarkdownMessageType::User,
                 false,
                 options.transformers.clone(),
-                meta,
+                meta.clone(),
             )),
             ..MarkdownOptions::default()
         };
@@ -145,12 +146,20 @@ impl UserMessageComponent {
             Markdown::new(text, options.output_pad, 1, options.markdown_theme.clone(), Some(style), markdown_options);
         Self {
             markdown,
+            meta,
             pad: options.output_pad,
             style: options.chat_style.clone(),
             zone: ChunkMemo::default(),
             zone_prefixed: false,
             row_cache: RowCache::default(),
         }
+    }
+
+    pub(in crate::interactive) fn extension_row(&self) -> serde_json::Value {
+        serde_json::json!({
+            "kind": "user", "text": self.markdown.text(), "pad": self.pad,
+            "messageId": self.meta.as_ref().map(|m| &m.id), "timestamp": self.meta.as_ref().map(|m| &m.timestamp)
+        })
     }
 
     pub fn set_chat_style(&mut self, style: ChatStyle) {
@@ -275,6 +284,14 @@ impl AssistantMessageComponent {
     pub fn set_output_pad(&mut self, padding: usize) {
         self.options.output_pad = padding;
         self.rebuild();
+    }
+
+    pub(in crate::interactive) fn extension_row(&self) -> serde_json::Value {
+        serde_json::json!({
+            "kind": "assistant", "displayText": self.display_text, "message": self.last_message, "streaming": self.is_streaming,
+            "hide": self.hide_thinking_block, "label": self.hidden_thinking_label, "pad": self.options.output_pad,
+            "messageId": self.meta.as_ref().map(|m| &m.id), "timestamp": self.meta.as_ref().map(|m| &m.timestamp)
+        })
     }
 
     /// The message last drawn.
