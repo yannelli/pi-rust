@@ -55,6 +55,12 @@ pub async fn start_acp(command: Option<&str>) -> Ui {
     start_with_entry(agent_entry(command)).await
 }
 
+pub async fn start_with_steering() -> Ui {
+    let mut entry = agent_entry(None);
+    entry["env"]["FAKE_ACP_CONFIG"] = json!("steering");
+    start_with_entry(entry).await
+}
+
 pub async fn start_with_read() -> Ui {
     let mut entry = agent_entry(None);
     entry["piTools"] = json!(["read"]);

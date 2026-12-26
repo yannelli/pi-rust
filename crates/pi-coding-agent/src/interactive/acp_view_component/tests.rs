@@ -43,6 +43,8 @@ fn enter_opens_menu_and_runs_items() {
     let _keys = setup();
     let (mut browser, calls) = browser();
     browser.handle_input(keys::ENTER);
+    let narrow = render_text(&mut browser, 40);
+    assert!(narrow.contains("Login status") && narrow.contains("Log out"), "{narrow}");
     let text = render_text(&mut browser, 120);
     for label in [
         "Log in",

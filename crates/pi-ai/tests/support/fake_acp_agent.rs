@@ -284,9 +284,13 @@ impl Agent {
                             json!({"id": "term", "name": "Terminal login", "type": "terminal", "args": ["--login"]}),
                         );
                     }
-                    json!({"protocolVersion": 1, "authMethods": methods, "agentCapabilities": {"loadSession": true,
+                    let mut reply = json!({"protocolVersion": 1, "authMethods": methods, "agentCapabilities": {"loadSession": true,
                         "mcpCapabilities": {"http": true},
-                        "promptCapabilities": {"image": true, "embeddedContext": true}}})
+                        "promptCapabilities": {"image": true, "embeddedContext": true}}});
+                    if self.variant == "steering" {
+                        reply["agentCapabilities"]["_meta"] = json!({"kiro":{"extensionMethods":["_session/steer"]}});
+                    }
+                    reply
                 }
                 "authenticate" => json!({}),
                 "session/new" | "session/load" => {
@@ -326,6 +330,10 @@ impl Agent {
                 "session/set_model" => {
                     self.model = params["modelId"].as_str().unwrap_or_default().to_string();
                     json!({})
+                }
+                "session/prompt" if self.variant == "steering" && self.turns == 0 => {
+                    self.steering_turn(id);
+                    continue;
                 }
                 "session/prompt" => {
                     self.cancelled = false;

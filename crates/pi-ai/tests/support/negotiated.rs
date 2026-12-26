@@ -1,7 +1,17 @@
 //! Newer ACP controls. Never starts a provider or accesses a real account.
-use super::{Agent, chunk, update};
+use super::{Agent, chunk, send, update};
 use serde_json::{Value, json};
 impl Agent {
+    pub(super) fn steering_turn(&mut self, prompt: Value) {
+        self.turns += 1;
+        chunk("agent_message_chunk", "Ready for steering");
+        let steer: Value = serde_json::from_str(&self.lines.next().unwrap().unwrap()).unwrap();
+        assert_eq!(steer["method"], "_session/steer");
+        assert_eq!(steer["params"], json!({"sessionId":"s1", "message":"use blue"}));
+        send(&json!({"jsonrpc":"2.0","id":prompt,"result":{"stopReason":"end_turn"}}));
+        send(&json!({"jsonrpc":"2.0","id":steer["id"],"result":{"queued":true,"messageId":"steer-1"}}));
+    }
+
     pub(super) fn negotiated(&mut self, method: &str, params: &Value) -> Option<Value> {
         Some(match method {
             "initialize" => {
