@@ -1,0 +1,813 @@
+{
+	"node": "v22.22.2",
+	"icu": "78.2",
+	"patterns": {
+		"lists": {
+			"en": "A and B|A, B, C, and D / A & B|A, B, C, & D / A, B|A, B, C, D / A or B|A, B, C, or D / A or B|A, B, C, or D / A or B|A, B, C, or D / A, B|A, B, C, D / A, B|A, B, C, D / A B|A B C D",
+			"en-GB": "A and B|A, B, C and D / A and B|A, B, C and D / A, B|A, B, C, D / A or B|A, B, C or D / A or B|A, B, C or D / A or B|A, B, C or D / A, B|A, B, C, D / A, B|A, B, C, D / A B|A B C D",
+			"en-IN": "A and B|A, B, C and D / A and B|A, B, C and D / A, B|A, B, C, and D / A or B|A, B, C or D / A or B|A, B, C or D / A or B|A, B, C or D / A, B|A, B, C, D / A, B|A, B, C, D / A B|A B C D",
+			"en-AU": "A and B|A, B, C and D / A and B|A, B, C and D / A, B|A, B, C, D / A or B|A, B, C or D / A or B|A, B, C or D / A or B|A, B, C or D / A, B|A, B, C, D / A, B|A, B, C, D / A B|A B C D",
+			"en-150": "A and B|A, B, C and D / A and B|A, B, C and D / A, B|A, B, C, D / A or B|A, B, C or D / A or B|A, B, C or D / A or B|A, B, C or D / A, B|A, B, C, D / A, B|A, B, C, D / A B|A B C D",
+			"en-US-u-va-posix": "A and B|A, B, C, and D / A & B|A, B, C, & D / A, B|A, B, C, D / A or B|A, B, C, or D / A or B|A, B, C, or D / A or B|A, B, C, or D / A, B|A, B, C, D / A, B|A, B, C, D / A B|A B C D",
+			"de": "A und B|A, B, C und D / A und B|A, B, C und D / A und B|A, B, C und D / A oder B|A, B, C oder D / A oder B|A, B, C oder D / A oder B|A, B, C oder D / A, B|A, B, C und D / A, B|A, B, C und D / A, B|A, B, C und D",
+			"de-CH": "A und B|A, B, C und D / A und B|A, B, C und D / A und B|A, B, C und D / A oder B|A, B, C oder D / A oder B|A, B, C oder D / A oder B|A, B, C oder D / A, B|A, B, C und D / A, B|A, B, C und D / A, B|A, B, C und D",
+			"de-AT-u-co-phonebk": "A und B|A, B, C und D / A und B|A, B, C und D / A und B|A, B, C und D / A oder B|A, B, C oder D / A oder B|A, B, C oder D / A oder B|A, B, C oder D / A, B|A, B, C und D / A, B|A, B, C und D / A, B|A, B, C und D",
+			"fr": "A et B|A, B, C et D / A et B|A, B, C et D / A, B|A, B, C, D / A ou B|A, B, C ou D / A ou B|A, B, C ou D / A ou B|A, B, C ou D / A et B|A, B, C et D / A et B|A, B, C et D / A B|A B C D",
+			"fr-CA": "A et B|A, B, C et D / A et B|A, B, C et D / A, B|A, B, C, D / A ou B|A, B, C ou D / A ou B|A, B, C ou D / A ou B|A, B, C ou D / A et B|A, B, C et D / A et B|A, B, C et D / A B|A B C D",
+			"es": "A y B|A, B, C y D / A y B|A, B, C y D / A y B|A, B, C y D / A o B|A, B, C o D / A o B|A, B, C o D / A o B|A, B, C o D / A y B|A, B, C y D / A y B|A, B, C, D / A B|A B C D",
+			"es-MX": "A y B|A, B, C y D / A y B|A, B, C y D / A y B|A, B, C y D / A o B|A, B, C o D / A o B|A, B, C o D / A o B|A, B, C o D / A y B|A, B, C y D / A y B|A, B, C, D / A B|A B C D",
+			"es-419": "A y B|A, B, C y D / A y B|A, B, C y D / A y B|A, B, C y D / A o B|A, B, C o D / A o B|A, B, C o D / A o B|A, B, C o D / A y B|A, B, C y D / A y B|A, B, C, D / A B|A B C D",
+			"es-US": "A y B|A, B, C y D / A y B|A, B, C y D / A y B|A, B, C y D / A o B|A, B, C o D / A o B|A, B, C o D / A o B|A, B, C o D / A y B|A, B, C y D / A y B|A, B, C y D / A B|A B C D",
+			"it": "A e B|A, B, C e D / A e B|A, B, C e D / A e B|A, B, C e D / A o B|A, B, C o D / A o B|A, B, C o D / A o B|A, B, C o D / A e B|A, B, C e D / A e B|A, B, C e D / A B|A B C D",
+			"pt": "A e B|A, B, C e D / A e B|A, B, C e D / A, B|A, B, C, D / A ou B|A, B, C ou D / A ou B|A, B, C ou D / A ou B|A, B, C ou D / A e B|A, B, C e D / A e B|A, B, C e D / A B|A B C D",
+			"pt-PT": "A e B|A, B, C e D / A e B|A, B, C e D / A, B|A, B, C, D / A ou B|A, B, C ou D / A ou B|A, B, C ou D / A ou B|A, B, C ou D / A e B|A, B, C e D / A e B|A, B, C e D / A e B|A, B, C e D",
+			"pt-AO": "A e B|A, B, C e D / A e B|A, B, C e D / A, B|A, B, C, D / A ou B|A, B, C ou D / A ou B|A, B, C ou D / A ou B|A, B, C ou D / A e B|A, B, C e D / A e B|A, B, C e D / A e B|A, B, C e D",
+			"nl": "A en B|A, B, C en D / A & B|A, B, C & D / A, B|A, B, C, D / A of B|A, B, C of D / A of B|A, B, C of D / A of B|A, B, C of D / A en B|A, B, C en D / A, B|A, B, C, D / A, B|A, B, C, D",
+			"sv": "A och B|A, B, C och D / A och B|A, B, C och D / A, B|A, B, C, D / A eller B|A, B, C eller D / A eller B|A, B, C eller D / A eller B|A, B, C eller D / A, B|A, B, C, D / A, B|A, B, C, D / A B|A B C D",
+			"da": "A og B|A, B, C og D / A og B|A, B, C og D / A og B|A, B, C og D / A eller B|A, B, C eller D / A el. B|A, B, C el. D / A el. B|A, B, C el. D / A og B|A, B, C og D / A og B|A, B, C og D / A og B|A, B, C og D",
+			"nb": "A og B|A, B, C og D / A og B|A, B, C og D / A og B|A, B, C og D / A eller B|A, B, C eller D / A eller B|A, B, C eller D / A eller B|A, B, C eller D / A og B|A, B, C og D / A, B|A, B, C, D / A, B|A, B, C, D",
+			"nn": "A og B|A, B, C og D / A og B|A, B, C og D / A og B|A, B, C og D / A eller B|A, B, C eller D / A eller B|A, B, C eller D / A eller B|A, B, C eller D / A, B|A, B, C, D / A, B|A, B, C, D / A B|A B C D",
+			"no": "A og B|A, B, C og D / A og B|A, B, C og D / A og B|A, B, C og D / A eller B|A, B, C eller D / A eller B|A, B, C eller D / A eller B|A, B, C eller D / A og B|A, B, C og D / A, B|A, B, C, D / A, B|A, B, C, D",
+			"fi": "A ja B|A, B, C ja D / A ja B|A, B, C ja D / A ja B|A, B, C ja D / A tai B|A, B, C tai D / A tai B|A, B, C tai D / A tai B|A, B, C tai D / A ja B|A, B, C ja D / A, B|A, B, C, D / A B|A B C D",
+			"is": "A og B|A, B, C og D / A og B|A, B, C og D / A, B|A, B, C, D / A eða B|A, B, C eða D / A eða B|A, B, C eða D / A eða B|A, B, C eða D / A og B|A, B, C og D / A og B|A, B, C og D / A og B|A B C og D",
+			"pl": "A i B|A, B, C i D / A i B|A, B, C i D / A i B|A, B, C i D / A lub B|A, B, C lub D / A lub B|A, B, C lub D / A lub B|A, B, C lub D / A i B|A, B, C i D / A i B|A, B, C i D / A i B|A, B, C i D",
+			"cs": "A a B|A, B, C a D / A a B|A, B, C a D / A, B|A, B, C, D / A nebo B|A, B, C nebo D / A nebo B|A, B, C nebo D / A nebo B|A, B, C nebo D / A a B|A, B, C a D / A, B|A, B, C a D / A B|A B C D",
+			"sk": "A a B|A, B, C a D / A a B|A, B, C a D / A a B|A, B, C a D / A alebo B|A, B, C alebo D / A alebo B|A, B, C alebo D / A alebo B|A, B, C alebo D / A, B|A, B, C, D / A, B|A, B, C, D / A, B|A, B, C, D",
+			"sl": "A in B|A, B, C in D / A in B|A, B, C in D / A in B|A, B, C in D / A ali B|A, B, C ali D / A ali B|A, B, C ali D / A ali B|A, B, C ali D / A in B|A, B, C in D / A in B|A, B, C in D / A in B|A, B, C in D",
+			"hr": "A i B|A, B, C i D / A i B|A, B, C i D / A i B|A, B, C i D / A ili B|A, B, C ili D / A ili B|A, B, C ili D / A ili B|A, B, C ili D / A i B|A, B, C i D / A i B|A, B, C i D / A B|A B C D",
+			"sr": "A и B|A, B, C и D / A и B|A, B, C и D / A и B|A, B, C и D / A или B|A, B, C или D / A или B|A, B, C или D / A или B|A, B, C или D / A и B|A, B, C и D / A и B|A, B, C и D / A и B|A, B, C и D",
+			"sr-Latn": "A i B|A, B, C i D / A i B|A, B, C i D / A i B|A, B, C i D / A ili B|A, B, C ili D / A ili B|A, B, C ili D / A ili B|A, B, C ili D / A i B|A, B, C i D / A i B|A, B, C i D / A i B|A, B, C i D",
+			"sr-ME": "A i B|A, B, C i D / A i B|A, B, C i D / A i B|A, B, C i D / A ili B|A, B, C ili D / A ili B|A, B, C ili D / A ili B|A, B, C ili D / A i B|A, B, C i D / A i B|A, B, C i D / A i B|A, B, C i D",
+			"bs-Cyrl": "A и B|A, B, C и D / A и B|A, B, C и D / A и B|A, B, C и D / A or B|A, B, C, or D / A or B|A, B, C, or D / A or B|A, B, C, or D / A и B|A, B, C и D / A и B|A, B, C и D / A и B|A, B, C и D",
+			"ru": "A и B|A, B, C и D / A и B|A, B, C и D / A, B|A, B, C, D / A или B|A, B, C или D / A или B|A, B, C или D / A или B|A, B, C или D / A B|A B C D / A B|A B C D / A B|A B C D",
+			"uk": "A і B|A, B, C і D / A і B|A, B, C і D / A, B|A, B, C, D / A або B|A, B, C або D / A або B|A, B, C або D / A або B|A, B, C або D / A і B|A, B, C і D / A і B|A, B, C і D / A і B|A, B, C і D",
+			"be": "A і B|A, B, C і D / A і B|A, B, C і D / A і B|A, B, C і D / A ці B|A, B, C ці D / A ці B|A, B, C ці D / A ці B|A, B, C ці D / A B|A B C D / A B|A B C D / A B|A B C D",
+			"bg": "A и B|A, B, C и D / A и B|A, B, C и D / A, B|A, B, C и D / A или B|A, B, C или D / A или B|A, B, C или D / A или B|A, B, C или D / A и B|A, B, C и D / A и B|A, B, C, D / A и B|A, B, C, D",
+			"mk": "A и B|A, B, C и D / A и B|A, B, C и D / A и B|A, B, C и D / A или B|A, B, C или D / A или B|A, B, C или D / A или B|A, B, C или D / A и B|A, B, C и D / A и B|A, B, C и D / A и B|A, B, C и D",
+			"el": "A και B|A, B, C και D / A και B|A, B, C και D / A, B|A, B, C, D / A ή B|A, B, C ή D / A ή B|A, B, C ή D / A ή B|A, B, C ή D / A, B|A, B, C, D / A, B|A, B, C, D / A B|A B C D",
+			"tr": "A ve B|A, B, C ve D / A ve B|A, B, C ve D / A, B|A, B, C, D / A veya B|A, B, C veya D / A veya B|A, B, C veya D / A veya B|A, B, C veya D / A B|A B C D / A B|A B C D / A B|A B C D",
+			"az": "A və B|A, B, C və D / A və B|A, B, C və D / A, B|A, B, C, D / A yaxud B|A, B, C, yaxud D / A, yaxud B|A, B, C, yaxud D / A, yaxud B|A, B, C, yaxud D / A, B|A, B, C, D / A, B|A, B, C, D / A, B|A, B, C, D",
+			"kk": "A және B|A, B, C, D / A және B|A, B, C, D / A және B|A, B, C, D / A не B|A, B, C, не болмаса D / A не B|A, B, C, не болмаса D / A не B|A, B, C, не болмаса D / A B|A B C D / A B|A B C D / A B|A B C D",
+			"ka": "A და B|A, B, C და D / A და B|A, B, C და D / A და B|A, B, C და D / A ან B|A, B, C ან D / A ან B|A, B, C ან D / A ან B|A, B, C ან D / A, B|A, B, C, D / A, B|A, B, C, D / A, B|A, B, C, D",
+			"hy": "A և B|A, B, C և D / A և B|A, B, C և D / A, B|A, B, C, D / A կամ B|A, B, C կամ D / A կամ B|A, B, C կամ D / A կամ B|A, B, C կամ D / A և B|A, B, C և D / A և B|A B C և D / A B|A B C D",
+			"he": "A ו-B|A, B, C ו-D / A ו-B|A, B, C ו-D / A ו-B|A, B, C ו-D / A או B|A, B, C או D / A או B|A, B, C או D / A או B|A, B, C או D / A, B|A, B, C ו-D / A, B|A, B, C, D / A B|A B C D",
+			"iw": "A ו-B|A, B, C ו-D / A ו-B|A, B, C ו-D / A ו-B|A, B, C ו-D / A או B|A, B, C או D / A או B|A, B, C או D / A או B|A, B, C או D / A, B|A, B, C ו-D / A, B|A, B, C, D / A B|A B C D",
+			"ar": "A وB|A وB وC وD / A وB|A وB وC وD / A وB|A وB وC وD / A أو B|A أو B أو C أو D / A أو B|A أو B أو C أو D / A أو B|A أو B أو C أو D / A وB|A، وB، وC، وD / A وB|A، وB، وC، وD / A وB|A وB وC وD",
+			"fa": "A و B|A،‏ B،‏ C، و D / A و B|A،‏ B،‏ C، و D / A،‏ B|A،‏ B،‏ C،‏ D / A یا B|A،‏ B،‏ C، یا D / A یا B|A،‏ B،‏ C، یا D / A یا B|A،‏ B،‏ C، یا D / A و B|A،‏ B،‏ C، و D / A،‏ B|A،‏ B،‏ C، و D / A B|A B C D",
+			"ur": "A اور B|A، B، C، اور D / A اور B|A، B، C، اور D / A، B|A، B، C، D / A یا B|A، B، C، یا D / A یا B|A، B، C، یا D / A یا B|A، B، C، یا D / A، B|A, B, C، اور D / A اور B|A، B، C، اور D / A اور B|A، B، C، اور D",
+			"hi": "A और B|A, B, C, और D / A और B|A, B, C और D / A और B|A, B, C और D / A या B|A, B, C या D / A या B|A, B, C या D / A या B|A, B, C या D / A और B|A, B, C, और D / A, B|A, B, C, D / A B|A, B, C D",
+			"bn": "A এবং B|A, B, C এবং D / A এবং B|A, B, C এবং D / A, B|A, B, C, D / A বা B|A, B, C, বা D / A বা B|A, B, C, বা D / A বা B|A, B, C, বা D / A, B|A, B, C, D / A, B|A, B, C, D / A, B|A, B, C, D",
+			"ta": "A மற்றும் B|A, B, C மற்றும் D / A மற்றும் B|A, B, C மற்றும் D / A மற்றும் B|A, B, C மற்றும் D / A அல்லது B|A, B, C அல்லது D / A அல்லது B|A, B, C அல்லது D / A அல்லது B|A, B, C அல்லது D / A, B|A, B, C, D / A, B|A, B, C, D / A B|A B C D",
+			"te": "A మరియు B|A, B, C మరియు D / A మరియు B|A, B, C మరియు D / A, B|A, B, C, D / A లేదా B|A, B, C లేదా D / A లేదా B|A, B, C లేదా D / A లేదా B|A, B, C లేదా D / A, B|A, B, C, D / A, B|A, B, C, D / A, B|A, B, C, D",
+			"th": "AและB|A B C และD / AและB|A B C และD / AและB|A B C และD / A หรือ B|A, B, C หรือ D / AหรือB|A, B, C หรือ D / AหรือB|A, B, C หรือ D / A และ B|A B C และ D / A B|A B C และ D / A B|A B C D",
+			"vi": "A và B|A, B, C và D / A và B|A, B, C và D / A, B|A, B, C, D / A hoặc B|A, B, C hoặc D / A hoặc B|A, B, C hoặc D / A hoặc B|A, B, C hoặc D / A, B|A, B, C, D / A, B|A, B, C, D / A B|A B C D",
+			"id": "A dan B|A, B, C, dan D / A dan B|A, B, C, dan D / A, B|A, B, C, D / A atau B|A, B, C, atau D / A atau B|A, B, C, atau D / A atau B|A, B, C, atau D / A, B|A, B, C, D / A, B|A, B, C, D / A, B|A, B, C, D",
+			"ms": "A dan B|A, B, C dan D / A dan B|A, B, C dan D / A, B|A, B, C, D / A atau B|A, B, C, atau D / A atau B|A, B, C, atau D / A atau B|A, B, C, atau D / A, B|A, B, C, D / A dan B|A, B, C dan D / A B|A B C D",
+			"ja": "A、B|A、B、C、D / A、B|A、B、C、D / A、B|A、B、C、D / AまたはB|A、B、C、またはD / AまたはB|A、B、C、またはD / AまたはB|A、B、C、またはD / A B|A B C D / A B|A B C D / AB|ABCD",
+			"zh": "A和B|A、B、C和D / A和B|A、B、C和D / A、B|A、B、C、D / A或B|A、B、C或D / A或B|A、B、C或D / A或B|A、B、C或D / AB|ABCD / AB|ABCD / AB|ABCD",
+			"zh-Hant": "A和B|A、B、C和D / A和B|A、B、C和D / A、B|A、B、C和D / A或B|A、B、C或D / A或B|A、B、C或D / A或B|A、B、C或D / A B|A B C D / A B|A B C D / AB|ABCD",
+			"zh-TW": "A和B|A、B、C和D / A和B|A、B、C和D / A、B|A、B、C和D / A或B|A、B、C或D / A或B|A、B、C或D / A或B|A、B、C或D / A B|A B C D / A B|A B C D / AB|ABCD",
+			"zh-HK": "A及B|A、B、C及D / A及B|A、B、C及D / A及B|A、B、C及D / A或B|A、B、C或D / A或B|A、B、C或D / A或B|A、B、C或D / A B|A B C D / A B|A B C D / AB|ABCD",
+			"yue": "A同B|A、B、C同D / A同B|A、B、C同D / A同B|A、B、C同D / A 或 B|A、B、C 或 D / A 或 B|A、B、C 或 D / A 或 B|A、B、C 或 D / A B|A B C D / A B|A B C D / AB|ABCD",
+			"ko": "A 및 B|A, B, C 및 D / A 및 B|A, B, C 및 D / A 및 B|A, B, C 및 D / A 또는 B|A, B, C 또는 D / A 또는 B|A, B, C 또는 D / A 또는 B|A, B, C 또는 D / A B|A B C D / A B|A B C D / A B|A B C D",
+			"mn": "A, B|A, B, C, D / A, B|A, B, C, D / A, B|A, B, C, D / A эсвэл B|A, B, C, D зэргийн аль нэг / A эсвэл B|A, B, C, D зэргийн аль нэг / A эсвэл B|A, B, C, D зэргийн аль нэг / A B|A B C D / A B|A B C D / A B|A B C D",
+			"my": "Aနှင့် B|A - B - Cနှင့် D / Aနှင့် B|A - B - Cနှင့် D / Aနှင့် B|A - B - Cနှင့် D / A သို့မဟုတ် B|A - B - C သို့မဟုတ် D / A သို့မဟုတ် B|A - B - C သို့မဟုတ် D / A သို့မဟုတ် B|A - B - C သို့မဟုတ် D / Aနှင့် B|A- B- Cနှင့် D / Aနှင့် B|A - B - Cနှင့် D / Aနှင့် B|A B Cနှင့် D",
+			"km": "A និង​B|A, B, C និង D / A និង B|A, B, C និង D / A, B|A, B, C, D / A ឬ B|A, B, C ឬ D / A ឬ B|A, B, C ឬ D / A ឬ B|A, B, C ឬ D / A B|A B C D / A B|A B C D / A B|A B C D",
+			"lo": "A ແລະ B|A, B, C, D / A ແລະ B|A, B, C ແລະ D / A ແລະ B|A, B, C, D / A ຫຼື B|A, B, C ຫຼື D / A ຫຼື B|A, B, C ຫຼື D / A ຫຼື B|A, B, C ຫຼື D / A, B|A, B, C, D / A, B|A, B, C, D / A B|A B C D",
+			"am": "A እና B|A፣ B፣ C እና D / A እና B|A፣ B፣ C እና D / A እና B|A፣ B፣ C እና D / A ወይም B|A፣ B፣ C ወይም D / A ወይም B|A፣ B፣ C ወይም D / A ወይም B|A፣ B፣ C ወይም D / A እና B|A፣ B፣ C እና D / A እና B|A፣ B፣ C እና D / A እና B|A፣ B፣ C እና D",
+			"sw": "A na B|A, B, C na D / A na B|A, B, C na D / A, B|A, B, C na D / A au B|A, B, C au D / A au B|A, B, C, au D / A au B|A, B, C, au D / A na B|A, B, C na D / A na B|A, B, C na D / A na B|A, B, C na D",
+			"zu": "A ne-B|A, B, C, ne-D / A ne-B|A, B, C, ne-D / A, B|A, B, C, D / A or B|A, B, C, or D / A or B|A, B, C, or D / A or B|A, B, C, or D / A, B|A, B, C, D / A, B|A, B, C, D / A, B|A, B, C D",
+			"yo": "A àtiB|A, B, C, D / A àtiB|A, B, C àti D / A àtiB|A, B, C àti D / A tàbí B|A, B, C, tabi D / A tàbí B|A, B, C, tabi D / A tàbí B|A, B, C, tabi D / A àtiB|A, B, C, D / A àtiB|A, B, C, D / A àtiB|A B C D",
+			"ha": "A da B|A, B, C, da D / A da B|A, B, C, da D / A da B|A, B, C, da D / A ko B|A, B, C ko D / A ko B|A, B, C ko D / A ko B|A, B, C ko D / A, B|A, B, C, D / A, B|A, B, C, D / A, B|A, B, C, D",
+			"ga": "A agus B|A, B, C agus D / A agus B|A, B, C agus D / A, B|A, B, C, D / A nó B|A, B, C nó D / A nó B|A, B, C nó D / A nó B|A, B, C nó D / A agus B|A, B, C agus D / A, B|A, B, C, D / A B|A B C D",
+			"cy": "A a(c) B|A, B, C, a(c) D / A a(c) B|A, B, C, a(c) D / A, B|A, B, C, D / A neu B|A, B, C neu D / A neu B|A, B, C neu D / A neu B|A, B, C neu D / A, B|A, B, C, D / A, B|A, B, C, D / A, B|A, B, C, D",
+			"eu": "A eta B|A, B, C eta D / A eta B|A, B, C eta D / A, B|A, B, C, D / A edo B|A, B, C edo D / A edo B|A, B, C edo D / A edo B|A, B, C edo D / A eta B|A, B, C eta D / A eta B|A, B, C eta D / A eta B|A, B, C eta D",
+			"ca": "A i B|A, B, C i D / A i B|A, B, C i D / A i B|A, B, C i D / A o B|A, B, C o D / A o B|A, B, C o D / A o B|A, B, C o D / A i B|A, B, C i D / A i B|A, B, C i D / A i B|A, B, C i D",
+			"gl": "A e B|A, B, C e D / A e B|A, B, C e D / A e B|A, B, C e D / A ou B|A, B, C ou D / A ou B|A, B, C ou D / A ou B|A, B, C ou D / A e B|A, B, C e D / A, B|A, B, C, D / A, B|A, B, C, D",
+			"lt": "A ir B|A, B, C ir D / A ir B|A, B, C ir D / A ir B|A, B, C ir D / A ar B|A, B, C ar D / A ar B|A, B, C ar D / A ar B|A, B, C ar D / A ir B|A B C ir D / A B|A B C D / A B|A B C D",
+			"lv": "A un B|A, B, C un D / A un B|A, B, C un D / A un B|A, B, C un D / A vai B|A, B, C vai D / A vai B|A, B, C vai D / A vai B|A, B, C vai D / A un B|A, B, C un D / A un B|A, B, C un D / A B|A B C D",
+			"et": "A ja B|A, B, C ja D / A ja B|A, B, C ja D / A, B|A, B, C, D / A või B|A, B, C või D / A või B|A, B, C või D / A või B|A, B, C või D / A, B|A, B, C, D / A, B|A, B, C, D / A B|A B C D",
+			"hu": "A és B|A, B, C és D / A és B|A, B, C és D / A és B|A, B, C és D / A vagy B|A, B, C vagy D / A vagy B|A, B, C vagy D / A vagy B|A, B, C vagy D / A és B|A, B, C és D / A és B|A, B, C és D / A és B|A, B, C és D",
+			"ro": "A și B|A, B, C și D / A și B|A, B, C și D / A, B|A, B, C, D / A sau B|A, B, C sau D / A sau B|A, B, C sau D / A sau B|A, B, C sau D / A și B|A, B, C, D / A, B|A, B, C, D / A, B|A, B, C, D",
+			"sq": "A dhe B|A, B, C dhe D / A dhe B|A, B, C dhe D / A dhe B|A, B, C dhe D / A ose B|A, B, C ose D / A ose B|A, B, C ose D / A ose B|A, B, C ose D / A e B|A, B, C e D / A e B|A, B, C e D / A e B|A, B, C e D",
+			"af": "A en B|A, B, C en D / A en B|A, B, C en D / A en B|A, B, C, D / A of B|A, B, C of D / A of B|A, B, C of D / A of B|A, B, C of D / A, B|A, B, C, D / A, B|A, B, C, D / A B|A B C D",
+			"fil": "A at B|A, B, C, at D / A at B|A, B, C, at D / A, B|A, B, C, D / A o B|A, B, C, o D / A o B|A, B, C, o D / A o B|A, B, C, o D / A, B|A, B, C, D / A, B|A, B, C, D / A B|A B C D",
+			"ps": "A او B|A، B، C، او D / A او B|A، B، C، او D / A، B|A، B، C، او D / A or B|A, B, C, یا D / A or B|A, B, C, یا D / A or B|A, B, C, یا D / A او B|A, B, C, D / A و B|A, B, C, D / A B|A B C D",
+			"ne": "A र B|A, B, C र D / A र B|A, B, C र D / A, B|A, B, C, D / A वा B|A, B, C, वा D / A वा B|A, B, C, वा D / A वा B|A, B, C, वा D / A, B|A, B, C, D / A B|A, B, C, D / A B|A B C D",
+			"si": "A සහ B|A, B, C, සහ D / A සහ B|A, B, C, සහ D / A සහ B|A, B, C, සහ D / A හෝ B|A, B, C, හෝ D / A හෝ B|A, B, C, හෝ D / A හෝ B|A, B, C, හෝ D / A සහ B|A, B, C, සහ D / A සහ B|A, B, C, සහ D / A සහ B|A, B, C, සහ D",
+			"ff-Adlm": "A 𞤫 B|A⹁ B⹁ C⹁ 𞤫 D / A & B|A⹁ B⹁ C⹁ & D / A⹁ B|A⹁ B⹁ C⹁ D / A 𞤥𞤢𞥄𞤯𞤵𞤲 B|A⹁ B⹁ C⹁ 𞤥𞤢𞥄𞤯𞤵𞤲 D / A 𞤥𞤢𞥄𞤯𞤵𞤲 B|A⹁ B⹁ C⹁ 𞤥𞤢𞥄𞤯𞤵𞤲 D / A 𞤥𞤢𞥄𞤯𞤵𞤲 B|A⹁ B⹁ C⹁ 𞤥𞤢𞥄𞤯𞤵𞤲 D / A 𞤫 B|A⹁ B, C 𞤫 D / A 𞤫 B|A⹁ B, C, D / A B|A B C D",
+			"ks-Deva": "A ति B|A, B, C, ति D / A ति B|A, B, C, ति D / A ति B|A, B, C, ति D / A or B|A, B, C, or D / A or B|A, B, C, or D / A or B|A, B, C, or D / A ति B|A, B, C, ति D / A ति B|A, B, C, ति D / A ति B|A, B, C, ति D",
+			"pa-Arab": "A, B|A, B, C, D / A, B|A, B, C, D / A, B|A, B, C, D / A or B|A, B, C, or D / A or B|A, B, C, or D / A or B|A, B, C, or D / A, B|A, B, C, D / A, B|A, B, C, D / A, B|A, B, C, D",
+			"uz-Cyrl": "A, B|A, B, C, D / A, B|A, B, C, D / A, B|A, B, C, D / A or B|A, B, C, or D / A or B|A, B, C, or D / A or B|A, B, C, or D / A, B|A, B, C, D / A, B|A, B, C, D / A, B|A, B, C, D",
+			"vai": "A and B|A, B, C, and D / A & B|A, B, C, & D / A, B|A, B, C, D / A or B|A, B, C, or D / A or B|A, B, C, or D / A or B|A, B, C, or D / A, B|A, B, C, D / A, B|A, B, C, D / A B|A B C D",
+			"ii": "AꌋꆀB|A、B、CꌋꆀD / AꌋꆀB|A、B、CꌋꆀD / AꌋꆀB|A、B、CꌋꆀD / AꅀB|A、B、CꅀD / AꅀB|A、B、CꅀD / AꅀB|A、B、CꅀD / AꌋꆀB|A、B、CꌋꆀD / AꌋꆀB|A、B、CꌋꆀD / AꌋꆀB|A、B、CꌋꆀD",
+			"chr": "A ᎠᎴ B|A, B, C, ᎠᎴ D / A & B|A, B, C, & D / A, B|A, B, C, & D / A ᎠᎴᏱᎩ B|A, B, C, ᎠᎴᏱᎩ D / A ᎠᎴᏱᎩ B|A, B, C, ᎠᎴᏱᎩ D / A ᎠᎴᏱᎩ B|A, B, C, ᎠᎴᏱᎩ D / A, B|A, B, C, D / A, B|A, B, C, D / A B|A B C D",
+			"haw": "A and B|A, B, C, and D / A & B|A, B, C, & D / A, B|A, B, C, D / A or B|A, B, C, or D / A or B|A, B, C, or D / A or B|A, B, C, or D / A, B|A, B, C, D / A, B|A, B, C, D / A B|A B C D",
+			"ceb": "A ug B|A, B, C, ug D / A ug B|A, B, C, ug D / A, B|A, B, C, D / A o B|A, B, C, o D / A o B|A, B, C, o D / A o B|A, B, C, o D / A, B|A, B, C, D / A, B|A, B, C, D / A B|A B C D",
+			"kok-Latn": "A ani B|A, B, C, ani D / A & B|A, B, C, & D / A & B|A, B, C, & D / A vo B|A, B, C, vo D / A vo B|A, B, C, vo D / A vo B|A, B, C, vo D / A ani B|A, B, C, ani D / A ani B|A, B, C, ani D / A B|A B C D",
+			"sat": "A and B|A, B, C, and D / A & B|A, B, C, & D / A, B|A, B, C, D / A or B|A, B, C, or D / A or B|A, B, C, or D / A or B|A, B, C, or D / A, B|A, B, C, D / A, B|A, B, C, D / A B|A B C D"
+		},
+		"parts": [
+			[
+				{
+					"type": "literal",
+					"value": ", "
+				},
+				{
+					"type": "element",
+					"value": "b"
+				},
+				{
+					"type": "literal",
+					"value": " und "
+				}
+			],
+			[
+				{
+					"type": "element",
+					"value": "a"
+				},
+				{
+					"type": "literal",
+					"value": ",  und "
+				},
+				{
+					"type": "element",
+					"value": "c"
+				}
+			],
+			[
+				{
+					"type": "element",
+					"value": "a"
+				},
+				{
+					"type": "element",
+					"value": "b"
+				},
+				{
+					"type": "element",
+					"value": "c"
+				}
+			],
+			[
+				{
+					"type": "element",
+					"value": "a"
+				},
+				{
+					"type": "literal",
+					"value": " أو "
+				},
+				{
+					"type": "element",
+					"value": "b"
+				},
+				{
+					"type": "literal",
+					"value": " أو "
+				},
+				{
+					"type": "element",
+					"value": "c"
+				},
+				{
+					"type": "literal",
+					"value": " أو "
+				},
+				{
+					"type": "element",
+					"value": "d"
+				}
+			],
+			[
+				{
+					"type": "element",
+					"value": "a"
+				},
+				{
+					"type": "literal",
+					"value": " "
+				},
+				{
+					"type": "element",
+					"value": "b"
+				},
+				{
+					"type": "literal",
+					"value": " และ"
+				},
+				{
+					"type": "element",
+					"value": "c"
+				}
+			],
+			[
+				{
+					"type": "element",
+					"value": "x"
+				}
+			]
+		],
+		"empty": ""
+	},
+	"contextual": {
+		"spanish": {
+			"conjunction long": "a e iglesia / a, b e iglesia | a e Iglesia / a, b e Iglesia | a y hielo / a, b y hielo | a y Hiato / a, b y Hiato | a e hi / a, b e hi | a y hie / a, b y hie | a y ostra / a, b y ostra | a y Oso / a, b y Oso | a y 8 / a, b y 8 | a y 80 / a, b y 80 | a y 11 / a, b y 11 | a y 11 de / a, b y 11 de | a y 110 / a, b y 110 | a y horno / a, b y horno | a y Hotel / a, b y Hotel | a y y / a, b y y",
+			"conjunction short": "a e iglesia / a, b e iglesia | a e Iglesia / a, b e Iglesia | a y hielo / a, b y hielo | a y Hiato / a, b y Hiato | a e hi / a, b e hi | a y hie / a, b y hie | a y ostra / a, b y ostra | a y Oso / a, b y Oso | a y 8 / a, b y 8 | a y 80 / a, b y 80 | a y 11 / a, b y 11 | a y 11 de / a, b y 11 de | a y 110 / a, b y 110 | a y horno / a, b y horno | a y Hotel / a, b y Hotel | a y y / a, b y y",
+			"conjunction narrow": "a e iglesia / a, b e iglesia | a e Iglesia / a, b e Iglesia | a y hielo / a, b y hielo | a y Hiato / a, b y Hiato | a e hi / a, b e hi | a y hie / a, b y hie | a y ostra / a, b y ostra | a y Oso / a, b y Oso | a y 8 / a, b y 8 | a y 80 / a, b y 80 | a y 11 / a, b y 11 | a y 11 de / a, b y 11 de | a y 110 / a, b y 110 | a y horno / a, b y horno | a y Hotel / a, b y Hotel | a y y / a, b y y",
+			"disjunction long": "a o iglesia / a, b o iglesia | a o Iglesia / a, b o Iglesia | a o hielo / a, b o hielo | a o Hiato / a, b o Hiato | a o hi / a, b o hi | a o hie / a, b o hie | a u ostra / a, b u ostra | a u Oso / a, b u Oso | a u 8 / a, b u 8 | a u 80 / a, b u 80 | a u 11 / a, b u 11 | a u 11 de / a, b u 11 de | a o 110 / a, b o 110 | a u horno / a, b u horno | a u Hotel / a, b u Hotel | a o y / a, b o y",
+			"disjunction short": "a o iglesia / a, b o iglesia | a o Iglesia / a, b o Iglesia | a o hielo / a, b o hielo | a o Hiato / a, b o Hiato | a o hi / a, b o hi | a o hie / a, b o hie | a u ostra / a, b u ostra | a u Oso / a, b u Oso | a u 8 / a, b u 8 | a u 80 / a, b u 80 | a u 11 / a, b u 11 | a u 11 de / a, b u 11 de | a o 110 / a, b o 110 | a u horno / a, b u horno | a u Hotel / a, b u Hotel | a o y / a, b o y",
+			"disjunction narrow": "a o iglesia / a, b o iglesia | a o Iglesia / a, b o Iglesia | a o hielo / a, b o hielo | a o Hiato / a, b o Hiato | a o hi / a, b o hi | a o hie / a, b o hie | a u ostra / a, b u ostra | a u Oso / a, b u Oso | a u 8 / a, b u 8 | a u 80 / a, b u 80 | a u 11 / a, b u 11 | a u 11 de / a, b u 11 de | a o 110 / a, b o 110 | a u horno / a, b u horno | a u Hotel / a, b u Hotel | a o y / a, b o y",
+			"unit long": "a e iglesia / a, b e iglesia | a e Iglesia / a, b e Iglesia | a y hielo / a, b y hielo | a y Hiato / a, b y Hiato | a e hi / a, b e hi | a y hie / a, b y hie | a y ostra / a, b y ostra | a y Oso / a, b y Oso | a y 8 / a, b y 8 | a y 80 / a, b y 80 | a y 11 / a, b y 11 | a y 11 de / a, b y 11 de | a y 110 / a, b y 110 | a y horno / a, b y horno | a y Hotel / a, b y Hotel | a y y / a, b y y",
+			"unit short": "a e iglesia / a, b, iglesia | a e Iglesia / a, b, Iglesia | a y hielo / a, b, hielo | a y Hiato / a, b, Hiato | a e hi / a, b, hi | a y hie / a, b, hie | a y ostra / a, b, ostra | a y Oso / a, b, Oso | a y 8 / a, b, 8 | a y 80 / a, b, 80 | a y 11 / a, b, 11 | a y 11 de / a, b, 11 de | a y 110 / a, b, 110 | a y horno / a, b, horno | a y Hotel / a, b, Hotel | a y y / a, b, y",
+			"unit narrow": "a iglesia / a b iglesia | a Iglesia / a b Iglesia | a hielo / a b hielo | a Hiato / a b Hiato | a hi / a b hi | a hie / a b hie | a ostra / a b ostra | a Oso / a b Oso | a 8 / a b 8 | a 80 / a b 80 | a 11 / a b 11 | a 11 de / a b 11 de | a 110 / a b 110 | a horno / a b horno | a Hotel / a b Hotel | a y / a b y"
+		},
+		"spanishParts": [
+			{
+				"type": "element",
+				"value": "a"
+			},
+			{
+				"type": "literal",
+				"value": ", "
+			},
+			{
+				"type": "element",
+				"value": "b"
+			},
+			{
+				"type": "literal",
+				"value": " u "
+			},
+			{
+				"type": "element",
+				"value": "ostra"
+			}
+		],
+		"spanishFirst": "iglesia y b",
+		"hebrew": [
+			"א וב",
+			"א ו-b",
+			"א ו-1",
+			"א ו",
+			"א ו- ",
+			"א וְ",
+			"א ויִ",
+			"א ו-𐤀",
+			"א ובx",
+			"א ו-xב"
+		],
+		"hebrewEnd": "א, ב ו-c",
+		"hebrewParts": [
+			{
+				"type": "element",
+				"value": "א"
+			},
+			{
+				"type": "literal",
+				"value": " ו-"
+			},
+			{
+				"type": "element",
+				"value": "c"
+			}
+		],
+		"hebrewOr": "א או c"
+	},
+	"resolution": {
+		"resolved": {
+			"lookup": [
+				"en-US",
+				"en",
+				"en-GB",
+				"de-CH",
+				"de-DE",
+				"en-US-u-va-posix",
+				"en-u-va-posix",
+				"en-US-u-va-posix",
+				"en-u-va-posix",
+				"en-u-va-posix",
+				"sr-Latn-ME",
+				"sr-Cyrl-BA",
+				"zh-Hant-MO",
+				"zh-Hans-HK",
+				"zh-CN",
+				"zh-TW",
+				"zh-SG",
+				"pa-PK",
+				"uz-AF",
+				"az",
+				"he",
+				"id",
+				"yi",
+				"ro",
+				"sr-Latn",
+				"fil",
+				"no",
+				"RangeError: Incorrect locale information provided",
+				"nb",
+				"fil",
+				"en-US",
+				"RangeError: Incorrect locale information provided",
+				"RangeError: Incorrect locale information provided",
+				"RangeError: Incorrect locale information provided",
+				"RangeError: Incorrect locale information provided",
+				"ja",
+				"hy",
+				"en-US",
+				"ru-RU",
+				"en",
+				"RangeError: Incorrect locale information provided",
+				"RangeError: Invalid language tag: en-a-bc-u-ca-x",
+				"es-ES",
+				"en",
+				"de",
+				"en-US",
+				"en-US",
+				"zh",
+				"yue-Hans",
+				"ks-Arab-IN",
+				"ff",
+				"kok-Latn-IN"
+			],
+			"best fit": [
+				"en-US",
+				"en",
+				"en-GB",
+				"de-CH",
+				"de-DE",
+				"en-US-u-va-posix",
+				"en-u-va-posix",
+				"en-US-u-va-posix",
+				"en-u-va-posix",
+				"en-u-va-posix",
+				"sr-Latn-ME",
+				"sr-Cyrl-BA",
+				"zh-Hant-MO",
+				"zh-Hans-HK",
+				"zh-CN",
+				"zh-TW",
+				"zh-SG",
+				"pa-PK",
+				"uz-AF",
+				"az",
+				"he",
+				"id",
+				"yi",
+				"ro",
+				"sr-Latn",
+				"fil",
+				"no",
+				"RangeError: Incorrect locale information provided",
+				"nb",
+				"fil",
+				"en-US",
+				"RangeError: Incorrect locale information provided",
+				"RangeError: Incorrect locale information provided",
+				"RangeError: Incorrect locale information provided",
+				"RangeError: Incorrect locale information provided",
+				"ja",
+				"hy",
+				"en-US",
+				"ru-RU",
+				"en",
+				"RangeError: Incorrect locale information provided",
+				"RangeError: Invalid language tag: en-a-bc-u-ca-x",
+				"es-ES",
+				"en",
+				"de",
+				"en-US",
+				"en-US",
+				"zh",
+				"yue-Hans",
+				"ks-Arab-IN",
+				"ff",
+				"kok-Latn-IN"
+			]
+		},
+		"lists": [
+			"fr-CA",
+			"ja-JP",
+			{
+				"locale": "de",
+				"type": "unit",
+				"style": "narrow"
+			}
+		],
+		"supported": [
+			[
+				"fr-CA",
+				"de-u-ca-buddhist",
+				"en-US",
+				"en-US-u-va-posix",
+				"he"
+			],
+			[
+				"sr-Latn-ME"
+			],
+			[],
+			[]
+		]
+	},
+	"errors": [
+		"TypeError: Constructor Intl.ListFormat requires 'new'",
+		"TypeError: invalid_argument",
+		"TypeError: invalid_argument",
+		"RangeError: Value foo out of range for Intl.ListFormat options property type",
+		"RangeError: Value foo out of range for Intl.ListFormat options property style",
+		"RangeError: Value foo out of range for Intl.ListFormat options property localeMatcher",
+		"TypeError: Cannot convert a Symbol value to a string",
+		"{\"locale\":\"en\",\"type\":\"unit\",\"style\":\"long\"}",
+		"{\"locale\":\"en-US\",\"type\":\"conjunction\",\"style\":\"long\"}",
+		"TypeError: Language ID should be string or object.",
+		"TypeError: Language ID should be string or object.",
+		"TypeError: Cannot convert undefined or null to object",
+		"RangeError: Incorrect locale information provided",
+		"RangeError: Incorrect locale information provided",
+		"RangeError: Invalid language tag: de-1996-1996",
+		"RangeError: Invalid language tag: en-u-ca-gregory-u-nu-latn",
+		"TypeError: Intl.ListFormat.supportedLocalesOf called on null or undefined",
+		"RangeError: Value x out of range for Intl.ListFormat.supportedLocalesOf options property localeMatcher",
+		"[0,\"ListFormat\",1,1,1,0]",
+		"[\"constructor\",\"resolvedOptions\",\"format\",\"formatToParts\"]",
+		"\"[object Intl.ListFormat]\"",
+		"{\"value\":\"Intl.ListFormat\",\"writable\":false,\"enumerable\":false,\"configurable\":true}",
+		"{\"value\":{},\"writable\":false,\"enumerable\":false,\"configurable\":false}",
+		"[true,true,false,true]",
+		"{\"writable\":true,\"enumerable\":false,\"configurable\":true}",
+		"[\"locale\",\"type\",\"style\"]",
+		"\"a, b, and c\"",
+		"\"a and b\"",
+		"TypeError: Iterable yielded undefined which is not a string",
+		"TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator))",
+		"TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator))",
+		"TypeError: Result of the Symbol.iterator method is not an object",
+		"TypeError: undefined is not a function",
+		"TypeError: Iterator result 5 is not an object",
+		"\"\"",
+		"Error: value",
+		"TypeError: Iterable yielded 1 which is not a string",
+		"[\"return\"]",
+		"TypeError: Iterable yielded 1 which is not a string",
+		"[\"a and b\",[\"Symbol(Symbol.iterator)\",\"length\",\"0\",\"length\",\"1\",\"length\"]]",
+		"\"x\"",
+		"\"a! and b!\"",
+		"[\"TypeError: Iterable yielded 1 which is not a string\",[\"return\"]]",
+		"Error: getter",
+		"\"x\"",
+		"TypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator))",
+		"TypeError: number 0 is not iterable (cannot read property Symbol(Symbol.iterator))",
+		"TypeError: boolean true is not iterable (cannot read property Symbol(Symbol.iterator))",
+		"TypeError: bigint is not iterable (cannot read property Symbol(Symbol.iterator))",
+		"TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator))",
+		"TypeError: symbol is not iterable (cannot read property Symbol(Symbol.iterator))",
+		"TypeError: object null is not iterable (cannot read property Symbol(Symbol.iterator))",
+		"\"\"",
+		"TypeError: number 1.5 is not iterable (cannot read property Symbol(Symbol.iterator))",
+		"TypeError: Iterable yielded 5 which is not a string",
+		"TypeError: Iterable yielded 0 which is not a string",
+		"TypeError: Iterable yielded 1.5 which is not a string",
+		"TypeError: Iterable yielded 10 which is not a string",
+		"TypeError: Iterable yielded true which is not a string",
+		"TypeError: Iterable yielded undefined which is not a string",
+		"TypeError: Iterable yielded null which is not a string",
+		"TypeError: Iterable yielded Symbol(q) which is not a string",
+		"TypeError: Iterable yielded #<Object> which is not a string",
+		"TypeError: Iterable yielded [object Array] which is not a string",
+		"TypeError: Iterable yielded #<Custom> which is not a string",
+		"TypeError: Iterable yielded [object Object] which is not a string",
+		"TypeError: Iterable yielded [object Date] which is not a string",
+		"TypeError: Iterable yielded Error: m which is not a string",
+		"TypeError: Iterable yielded TypeError which is not a string",
+		"TypeError: Iterable yielded [object RegExp] which is not a string",
+		"TypeError: Iterable yielded #<Map> which is not a string",
+		"TypeError: Iterable yielded [object String] which is not a string",
+		"TypeError: Iterable yielded [object Symbol] which is not a string",
+		"TypeError: Iterable yielded #<Object> which is not a string",
+		"TypeError: Iterable yielded #<Object> which is not a string",
+		"TypeError: Iterable yielded #<Promise> which is not a string",
+		"TypeError: Iterable yielded [object Uint8Array] which is not a string",
+		"TypeError: Iterable yielded #<Object> which is not a string",
+		"TypeError: Iterable yielded #<Object> which is not a string",
+		"TypeError: Iterable yielded [object Object] which is not a string",
+		"TypeError: Iterable yielded [object Object] which is not a string",
+		"TypeError: Iterable yielded #<Custom> which is not a string",
+		"TypeError: Iterable yielded #<Object> which is not a string",
+		"TypeError: Iterable yielded function named(a) { return a; } which is not a string",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver 5",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver 0",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver 1.5",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver 10",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver true",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver undefined",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver null",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver Symbol(q)",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver #<Object>",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver [object Array]",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver #<Custom>",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver [object Object]",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver [object Date]",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver Error: m",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver TypeError",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver [object RegExp]",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver #<Map>",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver [object String]",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver [object Symbol]",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver #<Object>",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver #<Object>",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver #<Promise>",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver [object Uint8Array]",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver #<Object>",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver #<Object>",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver [object Object]",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver [object Object]",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver #<Custom>",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver #<Object>",
+		"TypeError: Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver function named(a) { return a; }",
+		"[true,\"a und b\",true]"
+	],
+	"defaultLocale": [
+		[
+			{
+				"LANG": "de_DE.UTF-8"
+			},
+			[
+				"de-DE",
+				"A, B und C",
+				"A oder B"
+			]
+		],
+		[
+			{
+				"LANG": "C"
+			},
+			[
+				"en-US",
+				"A, B, and C",
+				"A or B"
+			]
+		],
+		[
+			{
+				"LANG": "C.UTF-8"
+			},
+			[
+				"en-US",
+				"A, B, and C",
+				"A or B"
+			]
+		],
+		[
+			{
+				"LANG": "POSIX"
+			},
+			[
+				"en-US",
+				"A, B, and C",
+				"A or B"
+			]
+		],
+		[
+			{
+				"LANG": ""
+			},
+			[
+				"und",
+				"A, B, C",
+				"A or B"
+			]
+		],
+		[
+			{},
+			[
+				"en-US",
+				"A, B, and C",
+				"A or B"
+			]
+		],
+		[
+			{
+				"LC_ALL": "fr_FR.UTF-8",
+				"LANG": "de_DE"
+			},
+			[
+				"fr-FR",
+				"A, B et C",
+				"A ou B"
+			]
+		],
+		[
+			{
+				"LC_MESSAGES": "es_ES",
+				"LANG": "de_DE"
+			},
+			[
+				"es-ES",
+				"A, B y C",
+				"A o B"
+			]
+		],
+		[
+			{
+				"LC_ALL": "",
+				"LANG": "de_DE"
+			},
+			[
+				"und",
+				"A, B, C",
+				"A or B"
+			]
+		],
+		[
+			{
+				"LC_CTYPE": "fr_FR"
+			},
+			[
+				"en-US",
+				"A, B, and C",
+				"A or B"
+			]
+		],
+		[
+			{
+				"LANG": "sr_RS@latin"
+			},
+			[
+				"sr-RS-latin",
+				"A, B и C",
+				"A или B"
+			]
+		],
+		[
+			{
+				"LANG": "zh_TW.Big5"
+			},
+			[
+				"zh-TW",
+				"A、B和C",
+				"A或B"
+			]
+		],
+		[
+			{
+				"LANG": "zh_Hant"
+			},
+			[
+				"zh-Hant",
+				"A、B和C",
+				"A或B"
+			]
+		],
+		[
+			{
+				"LANG": "pt_FR"
+			},
+			[
+				"pt-FR",
+				"A, B e C",
+				"A ou B"
+			]
+		],
+		[
+			{
+				"LANG": "es_JP"
+			},
+			[
+				"es-JP",
+				"A, B y C",
+				"A o B"
+			]
+		],
+		[
+			{
+				"LANG": "pa_PK"
+			},
+			[
+				"pa-PK",
+				"A, B, C",
+				"A or B"
+			]
+		],
+		[
+			{
+				"LANG": "zh@guoyu_no"
+			},
+			[
+				"cmn-x-lvariant-no",
+				"A、B和C",
+				"A或B"
+			]
+		],
+		[
+			{
+				"LANG": "iw_IL"
+			},
+			[
+				"he-IL",
+				"A, B ו-C",
+				"A או B"
+			]
+		],
+		[
+			{
+				"LANG": "nn_NO@nynorsk"
+			},
+			[
+				"nn-NO-x-lvariant-ny",
+				"A, B og C",
+				"A eller B"
+			]
+		],
+		[
+			{
+				"LANG": "en_US_POSIX"
+			},
+			[
+				"en-US",
+				"A, B, and C",
+				"A or B"
+			]
+		],
+		[
+			{
+				"LANG": "ja_JP.eucJP@calendar=japanese"
+			},
+			[
+				"ja-JP",
+				"A、B、C",
+				"AまたはB"
+			]
+		],
+		[
+			{
+				"LANG": "i-klingon"
+			},
+			[
+				"tlh",
+				"A, B, C",
+				"A or B"
+			]
+		],
+		[
+			{
+				"LANG": "de-u-co-phonebk-x-1"
+			},
+			[
+				"de",
+				"A, B und C",
+				"A oder B"
+			]
+		],
+		[
+			{
+				"LANG": "en_US@va=posix"
+			},
+			[
+				"en-US",
+				"A, B, and C",
+				"A or B"
+			]
+		],
+		[
+			{
+				"LANG": "es_ES_8"
+			},
+			[
+				"es-ES-x-lvariant-8",
+				"A, B y C",
+				"A o B"
+			]
+		],
+		[
+			{
+				"LANG": "yue_CN"
+			},
+			[
+				"yue-CN",
+				"A、B同C",
+				"A 或 B"
+			]
+		],
+		[
+			{
+				"LANG": "ca_ES@valencia"
+			},
+			[
+				"ca-ES-valencia",
+				"A, B i C",
+				"A o B"
+			]
+		],
+		[
+			{
+				"LANG": "en-a-b"
+			},
+			[
+				"en",
+				"A, B, and C",
+				"A or B"
+			]
+		]
+	]
+}

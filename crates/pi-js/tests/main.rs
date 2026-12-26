@@ -8,6 +8,8 @@ mod extension_fixture;
 mod fetch;
 mod fetch_body;
 mod host_bridge;
+mod intl_list_format;
+mod intl_locales;
 mod modules;
 mod modules_cjs;
 mod modules_cjs_errors;

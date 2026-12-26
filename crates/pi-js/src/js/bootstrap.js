@@ -3,6 +3,8 @@
   "use strict";
   const internal = Object.create(null);
   internal.config = config;
+  // ICU reads the locale before an extension can change process.env.
+  internal.localeEnv = { LC_ALL: config.env.LC_ALL, LC_MESSAGES: config.env.LC_MESSAGES, LANG: config.env.LANG };
   Object.defineProperty(globalThis, "__pi_internal", { value: internal, enumerable: false, configurable: false, writable: false });
 
   // Async context. The frame lives in Rust, which resets it after each job and callback;
@@ -688,7 +690,17 @@
     defineLazy("Intl", () => loadBuiltin("internal/intl"));
     // Node formats numbers for `toLocaleString` with Intl.NumberFormat; QuickJS adds no grouping.
     const numberValueOf = Number.prototype.valueOf;
+    const compare = String.prototype.localeCompare;
     const methods = {
+      localeCompare(other) {
+        if (this === null || this === undefined) throw new TypeError("String.prototype.localeCompare called on null or undefined");
+        if (arguments[1] === undefined) return compare.call(this, other);
+        // Coerce both inputs before reading the locale list, once each.
+        const left = `${this}`;
+        const right = `${other}`;
+        loadBuiltin("internal/intl_locale").canonicalizeLocaleList(arguments[1]);
+        return compare.call(left, right);
+      },
       toLocaleString() {
         let value;
         try {
@@ -699,6 +711,11 @@
         return new Intl.NumberFormat(arguments[0], arguments[1]).format(value);
       },
     };
+    Object.defineProperty(String.prototype, "localeCompare", {
+      value: methods.localeCompare,
+      writable: true,
+      configurable: true,
+    });
     Object.defineProperty(Number.prototype, "toLocaleString", {
       value: methods.toLocaleString,
       writable: true,
