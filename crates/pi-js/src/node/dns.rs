@@ -1,6 +1,7 @@
 //! System address lookups and DNS record queries for `node:dns`.
 
 mod config;
+mod getaddrinfo;
 mod hosts;
 mod hosts_address;
 mod hosts_path;
@@ -9,9 +10,8 @@ mod system;
 mod wire;
 
 use std::cell::RefCell;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::rc::Rc;
-use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -48,24 +48,25 @@ fn dns_error(code: &str, syscall: &str, hostname: &str) -> JsError {
         .with_data("hostname", hostname)
 }
 
-fn lookup(host: String) -> Result<Vec<(String, u8)>, JsError> {
-    let found = (host.as_str(), 0).to_socket_addrs().map_err(|error| {
-        let text = error.to_string().to_lowercase();
-        let (code, errno) = if text.contains("temporary") || text.contains("try again") {
-            ("EAI_AGAIN", -3001)
-        } else {
-            ("ENOTFOUND", -3008)
-        };
-        dns_error(code, "getaddrinfo", &host).with_data("errno", errno)
-    })?;
-    let mut list: Vec<(String, u8)> = Vec::new();
-    for address in found {
-        let entry = (address.ip().to_string(), if address.is_ipv4() { 4 } else { 6 });
-        if !list.contains(&entry) {
-            list.push(entry);
+/// `[error, addresses]` for JavaScript: the error is a libuv name or a negative errno, and the
+/// addresses are in the order getaddrinfo returned them. `host` comes from
+/// `getaddrinfo::ascii_host`.
+fn lookup(host: &str, family: u8, flags: i32) -> Json {
+    match getaddrinfo::lookup(host, family, flags) {
+        Ok(found) => {
+            let list: Vec<String> = found.into_iter().map(getaddrinfo::format_ip).collect();
+            json!([null, list])
         }
+        Err(failure) => json!([failure_json(failure), null]),
     }
-    Ok(list)
+}
+
+fn failure_json(failure: getaddrinfo::Failure) -> Json {
+    match failure {
+        getaddrinfo::Failure::Uv(name) => json!(name),
+        #[cfg(unix)]
+        getaddrinfo::Failure::Errno(errno) => json!(-errno),
+    }
 }
 
 fn servers_json(servers: &[SocketAddr]) -> Vec<String> {
@@ -170,35 +171,36 @@ async fn reverse_query(
     Err("ENOTFOUND")
 }
 
-fn local_result<'js>(ctx: &Ctx<'js>, result: Result<Json, &'static str>) -> rquickjs::Result<Value<'js>> {
-    match result {
-        Ok(value) => from_json(ctx, &value),
-        Err(code) => code.into_js(ctx),
-    }
-}
-
 pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     let object = Object::new(ctx.clone())?;
-    set_fn(&object, "lookup", |ctx: Ctx<'js>, host: String| {
-        let work = async move {
-            tokio::task::spawn_blocking(move || lookup(host)).await.map_err(|error| JsError::new(error.to_string()))?
+    // A name libuv rejects fails before any work is queued, so Node reports it on the next tick.
+    set_fn(&object, "lookup", |ctx: Ctx<'js>, host: String, family: u8, flags: i32| -> rquickjs::Result<Value<'js>> {
+        let host = match getaddrinfo::ascii_host(&host) {
+            Ok(host) => host,
+            Err(failure) => return from_json(&ctx, &failure_json(failure)),
         };
-        spawn_op(&ctx, work, |ctx, list| {
-            from_json(ctx, &json!(list)).map_err(|error| crate::runtime::convert::caught(ctx, error))
-        })
+        let work = async move {
+            tokio::task::spawn_blocking(move || lookup(&host, family, flags))
+                .await
+                .map_err(|error| JsError::new(error.to_string()))
+        };
+        let promise = spawn_op(&ctx, work, |ctx, result| from_json(ctx, &result).map_err(|error| caught(ctx, error)))?;
+        Ok(promise.into_value())
     })?;
     set_fn(&object, "lookupService", |ctx: Ctx<'js>, address: String, port: u16| {
-        let ip = IpAddr::from_str(&address).map_err(|_| throw(&ctx, &JsError::type_error("Invalid IP address")))?;
+        let ip = ip_address(&address).ok_or_else(|| throw(&ctx, &JsError::type_error("Invalid IP address")))?;
         let work = async move {
-            let _ = ("localhost", 0).to_socket_addrs();
-            let found = tokio::task::spawn_blocking(move || super::sys::name_info(SocketAddr::new(ip, port))).await;
+            let found = tokio::task::spawn_blocking(move || getaddrinfo::name_info(SocketAddr::new(ip, port))).await;
             let found = found.map_err(|error| JsError::new(error.to_string()))?;
-            found.map_err(|code| dns_error(code, "getnameinfo", &address))
+            Ok(match found {
+                Ok((host, service)) => json!([null, host, service]),
+                Err(failure) => json!([failure_json(failure), null, null]),
+            })
         };
-        spawn_op(&ctx, work, |ctx, pair| {
-            from_json(ctx, &json!(pair)).map_err(|error| crate::runtime::convert::caught(ctx, error))
-        })
+        spawn_op(&ctx, work, |ctx, result| from_json(ctx, &result).map_err(|error| caught(ctx, error)))
     })?;
+    set_fn(&object, "canonicalIp", |text: String| getaddrinfo::canonical_ip(&text))?;
+    set_fn(&object, "ipv6Bytes", |text: String| getaddrinfo::ipv6_bytes(&text))?;
     set_fn(&object, "createChannel", create_channel)?;
     Ok(object)
 }
@@ -280,9 +282,6 @@ fn create_channel<'js>(
                 Step::Missed => return "ENOTFOUND".into_js(&ctx),
                 Step::Query(question, rest) => (question, lookups[rest..].contains(&Lookup::Files)),
             };
-            if let Some(answer) = question.local_answer(false) {
-                return local_result(&ctx, answer);
-            }
             let work = async move {
                 let names = reverse_query(&resolver, hosts, ip, &question, check_hosts, local, cancel).await;
                 names.map_err(|code| dns_error(code, "getHostByAddr", &host))
@@ -296,9 +295,6 @@ fn create_channel<'js>(
             Ok(question) => question,
             Err(code) => return code.into_js(&ctx),
         };
-        if let Some(answer) = question.local_answer(ttl) {
-            return local_result(&ctx, answer);
-        }
         let work = async move {
             let found = resolver.resolve_question(&question, ttl, local, cancel).await;
             found.map_err(|code| dns_error(code, &syscall, &host))

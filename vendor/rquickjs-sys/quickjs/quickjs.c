@@ -334,6 +334,23 @@ typedef struct JSClass {
     const JSClassExoticMethods *exotic;
 } JSClass;
 
+typedef enum {
+    JS_WEAK_REF_KIND_MAP,
+    JS_WEAK_REF_KIND_THROW_SITE,
+    JS_WEAK_REF_KIND_WEAK_REF,
+    JS_WEAK_REF_KIND_FINALIZATION_REGISTRY_ENTRY,
+} JSWeakRefKindEnum;
+
+typedef struct JSWeakRefRecord {
+    JSWeakRefKindEnum kind;
+    struct JSWeakRefRecord *next_weak_ref;
+    union {
+        struct JSMapRecord *map_record;
+        struct JSWeakRefData *weak_ref_data;
+        struct JSFinRecEntry *fin_rec_entry;
+    } u;
+} JSWeakRefRecord;
+
 struct JSRuntime {
     JSMallocFunctions mf;
     JSMallocState malloc_state;
@@ -370,6 +387,25 @@ struct JSRuntime {
     uintptr_t stack_limit; /* lower stack limit */
 
     JSValue current_exception;
+    JSValue async_frame; /* pi's AsyncLocalStorage Map or undefined */
+    JSValue rejection_slot; /* private data property read by the host tracker */
+    /* where the last exception to reach a bytecode frame was raised, which
+       js_std_cmd(7) reads so that an embedder can print an uncaught error
+       with its source line as V8 does */
+    JSValue throw_site_value;
+    JSWeakRefRecord throw_site_ref;
+    /* Borrow the bytecode until it is freed, then keep only the location. */
+    struct JSFunctionBytecode *throw_site_func;
+    uint32_t throw_site_pc;
+    JSAtom throw_site_filename;
+    int throw_site_line, throw_site_column;
+    /* true from JS_Throw until the exception reaches a bytecode frame */
+    bool throw_site_pending;
+    /* true when the next throw may rethrow the recorded exception, which
+       then keeps its site: from a finally block, a using declaration or
+       an iterator closed on the way out */
+    bool throw_site_keep;
+    bool terminating; /* permanent exit, unlike a VM timeout */
     /* true if inside an out of memory error, to avoid recursing */
     bool in_out_of_memory;
     /* true if inside build_backtrace, to avoid recursing */
@@ -634,22 +670,6 @@ typedef union JSFloat64Union {
     uint64_t u64;
     uint32_t u32[2];
 } JSFloat64Union;
-
-typedef enum {
-    JS_WEAK_REF_KIND_MAP,
-    JS_WEAK_REF_KIND_WEAK_REF,
-    JS_WEAK_REF_KIND_FINALIZATION_REGISTRY_ENTRY,
-} JSWeakRefKindEnum;
-
-typedef struct JSWeakRefRecord {
-    JSWeakRefKindEnum kind;
-    struct JSWeakRefRecord *next_weak_ref;
-    union {
-        struct JSMapRecord *map_record;
-        struct JSWeakRefData *weak_ref_data;
-        struct JSFinRecEntry *fin_rec_entry;
-    } u;
-} JSWeakRefRecord;
 
 typedef struct JSMapRecord {
     int ref_count; /* used during enumeration to avoid freeing the record */
@@ -1471,6 +1491,8 @@ static int JS_CreateProperty(JSContext *ctx, JSObject *p,
                              int flags);
 static int js_string_memcmp(JSString *p1, JSString *p2, int len);
 static void reset_weak_ref(JSRuntime *rt, JSWeakRefRecord **first_weak_ref);
+static JSWeakRefRecord **get_first_weak_ref(JSValueConst key);
+static void clear_throw_site(JSRuntime *rt);
 static bool is_valid_weakref_target(JSValueConst val);
 static void insert_weakref_record(JSValueConst target,
                                   struct JSWeakRefRecord *wr);
@@ -2439,6 +2461,10 @@ JSRuntime *JS_NewRuntime2(const JSMallocFunctions *mf, void *opaque)
     JS_UpdateStackTop(rt);
 
     rt->current_exception = JS_UNINITIALIZED;
+    rt->async_frame = JS_UNDEFINED;
+    rt->rejection_slot = JS_UNDEFINED;
+    rt->throw_site_value = JS_UNINITIALIZED;
+    rt->throw_site_ref.kind = JS_WEAK_REF_KIND_THROW_SITE;
 
     return rt;
  fail:
@@ -2615,7 +2641,12 @@ int JS_ExecutePendingJob(JSRuntime *rt, JSContext **pctx)
     e = list_entry(rt->job_list.next, JSJobEntry, link);
     list_del(&e->link);
     ctx = e->ctx;
+    /* A nested job pump must restore the caller's frame, even on throw. */
+    JSValue previous_frame = rt->async_frame;
+    rt->async_frame = JS_UNDEFINED;
     res = e->job_func(e->ctx, e->argc, vc(e->argv));
+    JS_FreeValueRT(rt, rt->async_frame);
+    rt->async_frame = previous_frame;
     for(i = 0; i < e->argc; i++)
         JS_FreeValue(ctx, e->argv[i]);
     if (JS_IsException(res))
@@ -2720,6 +2751,9 @@ void JS_FreeRuntime(JSRuntime *rt)
 
     rt->in_free = true;
     JS_FreeValueRT(rt, rt->current_exception);
+    JS_FreeValueRT(rt, rt->async_frame);
+    JS_FreeValueRT(rt, rt->rejection_slot);
+    clear_throw_site(rt);
 
     list_for_each_safe(el, el1, &rt->job_list) {
         JSJobEntry *e = list_entry(el, JSJobEntry, link);
@@ -8081,6 +8115,7 @@ JSValue JS_Throw(JSContext *ctx, JSValue obj)
     JSRuntime *rt = ctx->rt;
     JS_FreeValue(ctx, rt->current_exception);
     rt->current_exception = obj;
+    rt->throw_site_pending = true;
     return JS_EXCEPTION;
 }
 
@@ -8204,6 +8239,48 @@ static int find_line_num(JSContext *ctx, JSFunctionBytecode *b,
 fail:
     /* should never happen */
     return b->line_num;
+}
+
+/* A caught exception must not keep its object graph or realm alive. */
+static void clear_throw_site(JSRuntime *rt)
+{
+    if (is_valid_weakref_target(rt->throw_site_value)) {
+        JSWeakRefRecord **link = get_first_weak_ref(rt->throw_site_value);
+        while (*link != &rt->throw_site_ref)
+            link = &(*link)->next_weak_ref;
+        *link = rt->throw_site_ref.next_weak_ref;
+    } else {
+        JS_FreeValueRT(rt, rt->throw_site_value);
+    }
+    rt->throw_site_value = JS_UNINITIALIZED;
+    rt->throw_site_func = NULL;
+    JS_FreeAtomRT(rt, rt->throw_site_filename);
+    rt->throw_site_filename = JS_ATOM_NULL;
+}
+
+/* Remember where an exception was raised: the first bytecode frame it
+   reaches after JS_Throw, at the instruction that raised it or at the call
+   that returned it. A rethrow by a finally block keeps the site, as in V8. */
+static void js_record_throw_site(JSContext *ctx, JSFunctionBytecode *b,
+                                 const uint8_t *pc)
+{
+    JSRuntime *rt = ctx->rt;
+
+    rt->throw_site_pending = false;
+    if (rt->throw_site_keep) {
+        rt->throw_site_keep = false;
+        if (js_same_value(ctx, rt->current_exception, rt->throw_site_value))
+            return;
+    }
+    clear_throw_site(rt);
+    if (is_valid_weakref_target(rt->current_exception)) {
+        rt->throw_site_value = rt->current_exception;
+        insert_weakref_record(rt->throw_site_value, &rt->throw_site_ref);
+    } else {
+        rt->throw_site_value = js_dup(rt->current_exception);
+    }
+    rt->throw_site_func = b;
+    rt->throw_site_pc = pc > b->byte_code_buf ? pc - b->byte_code_buf - 1 : 0;
 }
 
 /* in order to avoid executing arbitrary code during the stack trace
@@ -9557,6 +9634,11 @@ static void JS_ThrowInterrupted(JSContext *ctx)
 static no_inline __exception int __js_poll_interrupts(JSContext *ctx)
 {
     JSRuntime *rt = ctx->rt;
+    if (unlikely(rt->terminating)) {
+        ctx->interrupt_counter = 0;
+        JS_Throw(ctx, JS_NULL);
+        return -1;
+    }
     ctx->interrupt_counter = JS_INTERRUPT_COUNTER_INIT;
     if (rt->interrupt_handler) {
         if (rt->interrupt_handler(rt, rt->interrupt_opaque)) {
@@ -18167,6 +18249,7 @@ static int JS_IteratorClose(JSContext *ctx, JSValueConst enum_obj,
  done:
     if (is_exception_pending) {
         JS_Throw(ctx, ex_obj);
+        ctx->rt->throw_site_keep = true;
     }
     return res;
 }
@@ -19144,6 +19227,11 @@ static void dump_single_byte_code(JSContext *ctx, const uint8_t *pc,
 static void print_func_name(JSFunctionBytecode *b);
 #endif
 
+static bool js_exception_is_uncatchable(JSRuntime *rt)
+{
+    return rt->terminating || JS_IsUncatchableError(rt->current_exception);
+}
+
 static bool needs_backtrace(JSValue exc)
 {
     return can_store_error_stack(exc) || can_add_backtrace(exc);
@@ -19226,8 +19314,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
         not_a_function:
             return JS_ThrowTypeErrorNotAFunction(caller_ctx, func_obj);
         }
-        return call_func(caller_ctx, func_obj, this_obj, argc,
-                         argv, flags);
+        ret_val = call_func(caller_ctx, func_obj, this_obj, argc, argv, flags);
+        /* A builtin such as Promise can consume an executor's exception. */
+        if (unlikely(rt->terminating)) {
+            JS_FreeValue(caller_ctx, ret_val);
+            return JS_Throw(caller_ctx, JS_NULL);
+        }
+        return ret_val;
     }
     b = p->u.func.function_bytecode;
 
@@ -22038,8 +22131,16 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
         }
     }
  exception:
+    if (unlikely(rt->terminating))
+        goto unwind;
+    if (rt->throw_site_pending)
+        js_record_throw_site(ctx, b, pc);
+    /* only quickjs-libc reads error_back_trace (js_std_cmd 2), to print an
+       uncaught value that is not an error: without it, building one for
+       each throw would take about half the time of the throw, and call
+       Error.prepareStackTrace for values V8 does not call it for */
     if (needs_backtrace(rt->current_exception)
-    || JS_IsUndefined(ctx->error_back_trace)) {
+    || (rt->libc_opaque && JS_IsUndefined(ctx->error_back_trace))) {
         sf->cur_pc = pc;
         build_backtrace(ctx, rt->current_exception, JS_UNDEFINED,
                         NULL, 0, 0, 0);
@@ -22056,6 +22157,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     sp--;
                     JS_IteratorClose(ctx, sp[-1], true);
                 } else {
+                    /* the handlers of finally blocks and using declarations
+                       rethrow the exception */
+                    rt->throw_site_keep = b->byte_code_buf[pos] == OP_gosub ||
+                        b->byte_code_buf[pos] == OP_dispose_scope;
                     *sp++ = rt->current_exception;
                     rt->current_exception = JS_UNINITIALIZED;
                     JS_FreeValueRT(rt, ctx->error_back_trace);
@@ -22066,6 +22171,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             }
         }
     }
+ unwind:
     ret_val = JS_EXCEPTION;
     /* the local variables are freed by the caller in the generator
        case. Hence the label 'done' should never be reached in a
@@ -22625,7 +22731,7 @@ static bool js_async_function_resume(JSContext *ctx, JSAsyncFunctionData *s)
     func_ret = async_func_resume(ctx, &s->func_state);
     if (JS_IsException(func_ret)) {
     fail:
-        if (unlikely(JS_IsUncatchableError(ctx->rt->current_exception))) {
+        if (unlikely(js_exception_is_uncatchable(ctx->rt))) {
             is_success = false;
         } else {
             JSValue error = JS_GetException(ctx);
@@ -22634,7 +22740,7 @@ static bool js_async_function_resume(JSContext *ctx, JSAsyncFunctionData *s)
             JS_FreeValue(ctx, error);
         resolved:
             if (unlikely(JS_IsException(ret2))) {
-                if (JS_IsUncatchableError(ctx->rt->current_exception)) {
+                if (js_exception_is_uncatchable(ctx->rt)) {
                     is_success = false;
                 } else {
                     abort(); /* BUG */
@@ -32559,6 +32665,8 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
     bool is_wrapper = false;
     /* V8 positions a call at its callee if that is an identifier */
     bool at_start = true, ident_callee = false;
+    /* V8 places a construct call at its new keyword */
+    int new_line_num = 0, new_col_num = 0;
 
     expr_text_init(&text);
     call_type = FUNC_CALL_NORMAL;
@@ -32835,6 +32943,8 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
         }
         break;
     case TOK_NEW:
+        new_line_num = s->token.line_num;
+        new_col_num = s->token.ptr - s->token.line_start + 1;
         if (next_token(s))
             return -1;
         if (s->token.val == '.') {
@@ -32871,6 +32981,7 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
                 if (emit_call_site(s, &text) ||
                     js_v8_add_root_call(s, size, expr_start, true))
                     return -1;
+                emit_source_loc_at(s, new_line_num, new_col_num);
                 emit_op(s, OP_call_constructor);
                 emit_u16(s, 0);
                 expr_text_init(&text);
@@ -33246,6 +33357,7 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
                         if (emit_call_callee_site(s, &text, expr_start,
                                                   callee_end, true))
                             return -1;
+                        emit_source_loc_at(s, new_line_num, new_col_num);
                         emit_op(s, OP_apply);
                         emit_u16(s, 1);
                     } else {
@@ -33298,6 +33410,7 @@ static __exception int js_parse_postfix_expr(JSParseState *s, int parse_flags)
                         if (emit_call_callee_site(s, &text, expr_start,
                                                   callee_end, true))
                             return -1;
+                        emit_source_loc_at(s, new_line_num, new_col_num);
                         emit_op(s, OP_call_constructor);
                         emit_u16(s, arg_count);
                     } else {
@@ -35368,17 +35481,23 @@ static __exception int js_parse_statement_or_decl(JSParseState *s,
             goto fail;
         break;
     case TOK_THROW:
-        kw = s->token.ptr;
-        if (next_token(s))
-            goto fail;
-        if (s->got_lf) {
-            js_parse_error(s, "Illegal newline after throw");
-            goto fail;
+        {
+            int throw_line_num = s->token.line_num;
+            int throw_col_num = s->token.ptr - s->token.line_start + 1;
+
+            kw = s->token.ptr;
+            if (next_token(s))
+                goto fail;
+            if (s->got_lf) {
+                js_parse_error(s, "Illegal newline after throw");
+                goto fail;
+            }
+            emit_source_loc(s);
+            js_v8_top_begin(s, &top, JS_V8_TOP_KEYWORD, kw);
+            if (js_parse_expr(s) || js_v8_top_end(s, &top))
+                goto fail;
+            emit_source_loc_at(s, throw_line_num, throw_col_num);
         }
-        emit_source_loc(s);
-        js_v8_top_begin(s, &top, JS_V8_TOP_KEYWORD, kw);
-        if (js_parse_expr(s) || js_v8_top_end(s, &top))
-            goto fail;
         emit_op(s, OP_throw);
         if (js_parse_expect_semi(s))
             goto fail;
@@ -44328,6 +44447,14 @@ static void free_function_bytecode(JSRuntime *rt, JSFunctionBytecode *b)
 {
     int i;
 
+    if (unlikely(rt->throw_site_func == b)) {
+        rt->throw_site_func = NULL;
+        if (b->filename && !JS_IsUninitialized(rt->throw_site_value)) {
+            rt->throw_site_filename = JS_DupAtomRT(rt, b->filename);
+            rt->throw_site_line = find_line_num(b->realm, b, rt->throw_site_pc,
+                                                &rt->throw_site_column);
+        }
+    }
     if (b->byte_code_buf)
         free_bytecode_atoms(rt, b->byte_code_buf, b->byte_code_len, true);
 
@@ -63115,7 +63242,20 @@ typedef struct JSPromiseData {
     struct list_head promise_reactions[2];
     bool is_handled;
     JSValue promise_result;
+    JSObject *creation_frame;
 } JSPromiseData;
+
+static JSObject *js_capture_frame(JSRuntime *rt)
+{
+    if (JS_IsUndefined(rt->async_frame))
+        return NULL;
+    return JS_VALUE_GET_OBJ(js_dup(rt->async_frame));
+}
+
+static JSValue js_frame_value(JSObject *frame)
+{
+    return frame ? JS_MKPTR(JS_TAG_OBJECT, frame) : JS_UNDEFINED;
+}
 
 typedef struct JSPromiseFunctionDataResolved {
     int ref_count;
@@ -63131,6 +63271,7 @@ typedef struct JSPromiseReactionData {
     struct list_head link; /* not used in promise_reaction_job */
     JSValue resolving_funcs[2];
     JSValue handler;
+    JSObject *frame;
 } JSPromiseReactionData;
 
 JSPromiseStateEnum JS_PromiseState(JSContext *ctx, JSValueConst promise)
@@ -63157,8 +63298,19 @@ static void call_promise_rejection_tracker(JSContext *ctx, JSValueConst promise,
     JSRuntime *rt = ctx->rt;
     if (s && s->promise_state == JS_PROMISE_REJECTED && !s->is_handled &&
         rt->host_promise_rejection_tracker) {
+        JSProperty *slot = NULL;
+        JSValue previous = JS_UNDEFINED;
+        /* Calling a JS getter can overflow the stack after the rejection
+           has already settled. Expose the frame only for this callback. */
+        if (!is_handled && !JS_IsUndefined(rt->rejection_slot)) {
+            find_own_property(&slot, JS_VALUE_GET_OBJ(rt->rejection_slot), JS_ATOM_value);
+            previous = slot->u.value;
+            slot->u.value = js_dup(rt->async_frame);
+        }
         rt->host_promise_rejection_tracker(ctx, promise, s->promise_result,
                                            is_handled, rt->host_promise_rejection_tracker_opaque);
+        if (slot)
+            set_value(ctx, &slot->u.value, previous);
     }
 }
 
@@ -63198,6 +63350,7 @@ static void promise_reaction_data_free(JSRuntime *rt,
     JS_FreeValueRT(rt, rd->resolving_funcs[0]);
     JS_FreeValueRT(rt, rd->resolving_funcs[1]);
     JS_FreeValueRT(rt, rd->handler);
+    JS_FreeValueRT(rt, js_frame_value(rd->frame));
     js_free_rt(rt, rd);
 }
 
@@ -63219,7 +63372,8 @@ static JSValue promise_reaction_job(JSContext *ctx, int argc,
     JSValueConst arg;
     bool is_reject;
 
-    assert(argc == 5);
+    assert(argc == 6);
+    ctx->rt->async_frame = js_dup(argv[5]);
     handler = argv[2];
     is_reject = JS_ToBool(ctx, argv[3]);
     arg = argv[4];
@@ -63237,7 +63391,7 @@ static JSValue promise_reaction_job(JSContext *ctx, int argc,
     }
     is_reject = JS_IsException(res);
     if (is_reject) {
-        if (unlikely(JS_IsUncatchableError(ctx->rt->current_exception)))
+        if (unlikely(js_exception_is_uncatchable(ctx->rt)))
             return JS_EXCEPTION;
         res = JS_GetException(ctx);
     }
@@ -63275,7 +63429,7 @@ static void fulfill_or_reject_promise(JSContext *ctx, JSValueConst promise,
     JSPromiseData *s = JS_GetOpaque(promise, JS_CLASS_PROMISE);
     struct list_head *el, *el1;
     JSPromiseReactionData *rd;
-    JSValueConst args[5];
+    JSValueConst args[6];
 
     if (!s || s->promise_state != JS_PROMISE_PENDING)
         return; /* should never happen */
@@ -63301,7 +63455,8 @@ static void fulfill_or_reject_promise(JSContext *ctx, JSValueConst promise,
         args[2] = rd->handler;
         args[3] = js_bool(is_reject);
         args[4] = value;
-        JS_EnqueueJob(ctx, promise_reaction_job, 5, args);
+        args[5] = js_frame_value(rd->frame);
+        JS_EnqueueJob(ctx, promise_reaction_job, 6, args);
         list_del(&rd->link);
         promise_reaction_data_free(ctx->rt, rd);
     }
@@ -63326,6 +63481,8 @@ static JSValue js_promise_resolve_thenable_job(JSContext *ctx,
     promise = argv[0];
     thenable = argv[1];
     then = argv[2];
+    JSPromiseData *s = JS_GetOpaque(promise, JS_CLASS_PROMISE);
+    ctx->rt->async_frame = js_dup(js_frame_value(s->creation_frame));
     if (js_create_resolving_functions(ctx, args, promise) < 0)
         return JS_EXCEPTION;
     rt = ctx->rt;
@@ -63491,6 +63648,7 @@ static void js_promise_finalizer(JSRuntime *rt, JSValueConst val)
         }
     }
     JS_FreeValueRT(rt, s->promise_result);
+    JS_FreeValueRT(rt, js_frame_value(s->creation_frame));
     js_free_rt(rt, s);
 }
 
@@ -63510,9 +63668,11 @@ static void js_promise_mark(JSRuntime *rt, JSValueConst val,
             JS_MarkValue(rt, rd->resolving_funcs[0], mark_func);
             JS_MarkValue(rt, rd->resolving_funcs[1], mark_func);
             JS_MarkValue(rt, rd->handler, mark_func);
+            JS_MarkValue(rt, js_frame_value(rd->frame), mark_func);
         }
     }
     JS_MarkValue(rt, s->promise_result, mark_func);
+    JS_MarkValue(rt, js_frame_value(s->creation_frame), mark_func);
 }
 
 /* Create a new promise object with resolving functions. Returns the promise
@@ -63533,6 +63693,7 @@ static JSValue js_promise_new(JSContext *ctx, JSValueConst new_target,
         return JS_EXCEPTION;
     }
     s->promise_state = JS_PROMISE_PENDING;
+    s->creation_frame = js_capture_frame(ctx->rt);
     s->is_handled = false;
     init_list_head(&s->promise_reactions[0]);
     init_list_head(&s->promise_reactions[1]);
@@ -64108,6 +64269,7 @@ static __exception int perform_promise_then(JSContext *ctx,
         if (!JS_IsFunction(ctx, handler))
             handler = JS_UNDEFINED;
         rd->handler = js_dup(handler);
+        rd->frame = js_capture_frame(ctx->rt);
         rd_array[i] = rd;
     }
 
@@ -64115,7 +64277,7 @@ static __exception int perform_promise_then(JSContext *ctx,
         for(i = 0; i < 2; i++)
             list_add_tail(&rd_array[i]->link, &s->promise_reactions[i]);
     } else {
-        JSValueConst args[5];
+        JSValueConst args[6];
         call_promise_rejection_tracker(ctx, promise, true);
         i = s->promise_state - JS_PROMISE_FULFILLED;
         rd = rd_array[i];
@@ -64124,7 +64286,8 @@ static __exception int perform_promise_then(JSContext *ctx,
         args[2] = rd->handler;
         args[3] = js_bool(i);
         args[4] = s->promise_result;
-        JS_EnqueueJob(ctx, promise_reaction_job, 5, args);
+        args[5] = js_frame_value(rd->frame);
+        JS_EnqueueJob(ctx, promise_reaction_job, 6, args);
         for(i = 0; i < 2; i++)
             promise_reaction_data_free(ctx->rt, rd_array[i]);
     }
@@ -64510,6 +64673,56 @@ static JSClassShortDef const js_async_class_def[] = {
     { JS_ATOM_AsyncDisposableStack, js_disposable_stack_finalizer, js_disposable_stack_mark }, /* JS_CLASS_ASYNC_DISPOSABLE_STACK */
 };
 
+static JSValue js_async_frame(JSContext *ctx, JSValueConst this_val,
+                              int argc, JSValueConst *argv, int magic)
+{
+    JSPromiseData *s;
+    switch (magic) {
+    case 0:
+        return js_dup(ctx->rt->async_frame);
+    case 1:
+        if (!JS_IsUndefined(argv[0]) && !JS_IsObject(argv[0]))
+            return JS_ThrowTypeError(ctx, "invalid async context frame");
+        set_value(ctx, &ctx->rt->async_frame, js_dup(argv[0]));
+        return JS_UNDEFINED;
+    default:
+        s = JS_GetOpaque2(ctx, argv[0], JS_CLASS_PROMISE);
+        if (!s)
+            return JS_EXCEPTION;
+        return js_dup(js_frame_value(s->creation_frame));
+    }
+}
+
+/* Only the host's first realm needs the bridge. pi takes it off the
+   global object before running the bootstrap or any user code. */
+static int js_install_async_context(JSContext *ctx)
+{
+    static const JSCFunctionListEntry funcs[] = {
+        JS_CFUNC_MAGIC_DEF("get", 0, js_async_frame, 0),
+        JS_CFUNC_MAGIC_DEF("set", 1, js_async_frame, 1),
+        JS_CFUNC_MAGIC_DEF("createdIn", 1, js_async_frame, 2),
+    };
+    JSValue bridge = JS_NewObjectProto(ctx, JS_NULL);
+    if (JS_IsException(bridge))
+        return -1;
+    JSValue slot = JS_NewObjectProto(ctx, JS_NULL);
+    if (JS_IsException(slot) ||
+        JS_DefinePropertyValue(ctx, slot, JS_ATOM_value, JS_UNDEFINED, 0) < 0 ||
+        JS_PreventExtensions(ctx, slot) < 0) {
+        JS_FreeValue(ctx, slot);
+        JS_FreeValue(ctx, bridge);
+        return -1;
+    }
+    ctx->rt->rejection_slot = slot;
+    if (JS_DefinePropertyValueStr(ctx, bridge, "rejectionSlot", js_dup(slot), JS_PROP_CONFIGURABLE) < 0 ||
+        JS_SetPropertyFunctionList(ctx, bridge, funcs, countof(funcs))) {
+        JS_FreeValue(ctx, bridge);
+        return -1;
+    }
+    return JS_DefinePropertyValueStr(ctx, ctx->global_obj, "__pi_async_context",
+                                     bridge, JS_PROP_CONFIGURABLE);
+}
+
 int JS_AddIntrinsicPromise(JSContext *ctx)
 {
     JSRuntime *rt = ctx->rt;
@@ -64526,6 +64739,8 @@ int JS_AddIntrinsicPromise(JSContext *ctx)
         rt->class_array[JS_CLASS_ASYNC_FUNCTION_RESOLVE].call = js_async_function_resolve_call;
         rt->class_array[JS_CLASS_ASYNC_FUNCTION_REJECT].call = js_async_function_resolve_call;
         rt->class_array[JS_CLASS_ASYNC_GENERATOR_FUNCTION].call = js_async_generator_function_call;
+        if (rt->host_promise_rejection_tracker && js_install_async_context(ctx) < 0)
+            return -1;
     }
 
     /* Promise */
@@ -71175,6 +71390,10 @@ static void reset_weak_ref(JSRuntime *rt, JSWeakRefRecord **first_weak_ref)
             list_del(&mr->link);
             s->record_count--;
             break;
+        case JS_WEAK_REF_KIND_THROW_SITE:
+            rt->throw_site_value = JS_UNINITIALIZED;
+            rt->throw_site_func = NULL;
+            break;
         case JS_WEAK_REF_KIND_WEAK_REF:
             wrd = wr->u.weak_ref_data;
             wrd->target = JS_UNDEFINED;
@@ -71198,6 +71417,8 @@ static void reset_weak_ref(JSRuntime *rt, JSWeakRefRecord **first_weak_ref)
             JS_FreeValueRT(rt, mr->value);
             js_free_rt(rt, mr);
             break;
+        case JS_WEAK_REF_KIND_THROW_SITE:
+            continue; /* embedded in JSRuntime */
         case JS_WEAK_REF_KIND_WEAK_REF:
             wrd = wr->u.weak_ref_data;
             JS_SetOpaqueInternal(wrd->obj, &js_weakref_sentinel);
@@ -72735,6 +72956,50 @@ uintptr_t js_std_cmd(int cmd, ...) {
     case 6: // GetInterruptOpaque
         rt = va_arg(ap, JSRuntime *);
         rv = (uintptr_t)rt->interrupt_opaque;
+        break;
+    case 7: // GetThrowSite
+        {
+            JSValueConst *exception;
+            JSValue *filename;
+            int *line, *col;
+
+            ctx = va_arg(ap, JSContext *);
+            exception = va_arg(ap, JSValueConst *);
+            filename = va_arg(ap, JSValue *);
+            line = va_arg(ap, int *);
+            col = va_arg(ap, int *);
+            rt = ctx->rt;
+            if (!JS_IsUninitialized(rt->throw_site_value) &&
+                js_same_value(ctx, *exception, rt->throw_site_value)) {
+                JSFunctionBytecode *b = rt->throw_site_func;
+                JSAtom file = b ? b->filename : rt->throw_site_filename;
+                if (file) {
+                    if (b) {
+                        *line = find_line_num(ctx, b, rt->throw_site_pc, col);
+                    } else {
+                        *line = rt->throw_site_line;
+                        *col = rt->throw_site_column;
+                    }
+                    *filename = JS_AtomToString(ctx, file);
+                    rv = 1;
+                }
+            }
+        }
+        break;
+    case 8: // TerminateExecution
+        {
+            struct list_head *el;
+
+            ctx = va_arg(ap, JSContext *);
+            rt = ctx->rt;
+            rt->terminating = true;
+            list_for_each(el, &rt->context_list) {
+                JSContext *realm = list_entry(el, JSContext, link);
+                realm->interrupt_counter = 0;
+            }
+            /* Constructing an Error would invoke user stack hooks. */
+            JS_Throw(ctx, JS_NULL);
+        }
         break;
     default:
         rv = -1;

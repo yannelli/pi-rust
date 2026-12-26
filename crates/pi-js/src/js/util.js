@@ -4,25 +4,49 @@ const { isDeepStrictEqual } = require("internal/deep_equal");
 const errors = require("internal/errors");
 
 const kCustomPromisify = Symbol.for("nodejs.util.promisify.custom");
+const kCustomPromisifyArgs = internal.customPromisifyArgs;
+const FunctionPrototype = Function.prototype;
+// Node's descriptor for the util.promisify.custom a promisified function has on itself, made once:
+// without a prototype, defining it reads only its own fields, so no other code runs while it is filled.
+const selfDescriptor = { __proto__: null, value: undefined, enumerable: false, writable: false, configurable: true };
 
 function promisify(original) {
-  if (typeof original !== "function") throw new TypeError('The "original" argument must be of type function');
+  if (typeof original !== "function") errors.validate.function(original, "original");
   if (original[kCustomPromisify]) {
     const custom = original[kCustomPromisify];
-    if (typeof custom !== "function") throw new TypeError("util.promisify.custom must be a function");
-    return Object.defineProperty(custom, kCustomPromisify, { value: custom, configurable: true });
+    errors.validate.function(custom, "util.promisify.custom");
+    selfDescriptor.value = custom;
+    try {
+      return Object.defineProperty(custom, kCustomPromisify, selfDescriptor);
+    } finally {
+      selfDescriptor.value = undefined;
+    }
   }
-  function promisified(...args) {
+  // Names for the callback's values, e.g. ["bytesRead", "buffer"] for fs.read.
+  const argumentNames = original[kCustomPromisifyArgs];
+  function fn(...args) {
     return new Promise((resolve, reject) => {
-      Reflect.apply(original, this, [...args, (error, ...values) => {
-        if (error) reject(error);
-        else resolve(values.length > 1 ? values : values[0]);
-      }]);
+      args.push((error, ...values) => {
+        if (error) return reject(error);
+        if (argumentNames !== undefined && values.length > 1) {
+          const result = {};
+          for (let i = 0; i < argumentNames.length; i++) result[argumentNames[i]] = values[i];
+          resolve(result);
+        } else {
+          resolve(values[0]);
+        }
+      });
+      if (types.isPromise(Reflect.apply(original, this, args))) {
+        process.emitWarning("Calling promisify on a function that returns a Promise is likely a mistake.", "DeprecationWarning", "DEP0174");
+      }
     });
   }
-  Object.setPrototypeOf(promisified, Object.getPrototypeOf(original));
-  Object.defineProperty(promisified, kCustomPromisify, { value: promisified, configurable: true });
-  return Object.defineProperties(promisified, Object.getOwnPropertyDescriptors(original));
+  const proto = Object.getPrototypeOf(original);
+  if (proto !== FunctionPrototype) Object.setPrototypeOf(fn, proto);
+  selfDescriptor.value = fn;
+  Object.defineProperty(fn, kCustomPromisify, selfDescriptor);
+  selfDescriptor.value = undefined;
+  return Object.defineProperties(fn, Object.getOwnPropertyDescriptors(original));
 }
 promisify.custom = kCustomPromisify;
 

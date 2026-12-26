@@ -52,22 +52,18 @@ function connected(socket) {
   if (socket[kPerfConnect] && hasObserver("net")) stopPerf(socket, kPerfConnect);
 }
 
-function dnsStart(name, detail) {
+function dnsStart(name, detail, context = {}) {
   if (!hasObserver("dns")) return undefined;
-  const context = {};
   startPerf(context, kPerfDns, { type: "dns", name, detail });
   return context;
 }
 
-function dnsLookup(hostname, { family, hints, order }) {
-  return dnsStart("lookup", { hostname, family, hints, verbatim: order === "verbatim", order });
+function dnsLookup(req, { family, hints, order }) {
+  dnsStart("lookup", { hostname: req.hostname, family, hints, verbatim: order === "verbatim", order }, req);
 }
 
-// Node reports the result after the callback runs.
 function dnsStop(context, detail) {
-  queueMicrotask(() => {
-    if (hasObserver("dns")) stopPerf(context, kPerfDns, { detail });
-  });
+  if (context[kPerfDns] && hasObserver("dns")) stopPerf(context, kPerfDns, { detail });
 }
 
 module.exports = {

@@ -62,6 +62,14 @@ impl Registered {
     fn map(&self) -> Option<&PositionMap> {
         self.transpiled.as_ref()?.map.as_ref()
     }
+
+    fn original(&self, line: u32, column: u32) -> Option<SourcePosition> {
+        let column = if line == 1 { column.saturating_sub(self.first_line_offset).max(1) } else { column };
+        match self.map() {
+            Some(map) => map.original(line, column),
+            None => Some(SourcePosition { line, column }),
+        }
+    }
 }
 
 thread_local! {
@@ -100,15 +108,19 @@ fn remap_frame(line: &str, registry: &HashMap<String, Registered>) -> String {
     let Some(entry) = registry.get(file) else {
         return line.to_string();
     };
-    let column = if line_number == 1 { column.saturating_sub(entry.first_line_offset).max(1) } else { column };
-    let position = match entry.map() {
-        Some(map) => map.original(line_number, column),
-        None => Some(SourcePosition { line: line_number, column }),
-    };
-    match position {
+    match entry.original(line_number, column) {
         Some(position) => format!("{head}{file}:{}:{}{tail}", position.line, position.column),
         None => line.to_string(),
     }
+}
+
+/// The position in the file as written of a QuickJS position in `file`; the same position for a
+/// file the loader did not register.
+pub(crate) fn original_position(file: &str, line: u32, column: u32) -> Option<SourcePosition> {
+    REGISTRY.with(|registry| match registry.borrow().get(file) {
+        Some(entry) => entry.original(line, column),
+        None => Some(SourcePosition { line, column }),
+    })
 }
 
 fn split_location(location: &str) -> Option<(&str, u32, u32)> {

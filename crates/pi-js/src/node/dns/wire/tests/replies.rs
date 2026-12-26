@@ -60,20 +60,24 @@ fn replies_to_other_queries_are_unrelated() {
     assert_eq!(answer_bytes(&packet(&upper, RESPONSE, [&a_answer(), &[], &[]])), resolved(true));
 }
 
+// Node 22 takes a reply without the QR flag (the `noqr` case in node_dns_owned/special.js).
 #[test]
-fn only_responses_with_a_known_opcode_can_answer_a_query() {
-    assert_eq!(answer_bytes(&with_additional(0x0100, &[])), Ok(Reply::Unrelated));
+fn known_opcodes_answer_with_or_without_the_response_flag() {
+    assert_eq!(answer_bytes(&with_additional(0x0100, &[])), resolved(true));
     assert_eq!(answer_bytes(&with_additional(0x8980, &[])), resolved(true));
     assert_eq!(answer_bytes(&with_additional(0x9980, &[])), Err("EBADRESP"));
 }
 
+// Node 22 fails the attempt on any datagram it cannot parse (node_dns_owned/datagrams.js) and
+// ignores a well-formed reply with another ID (`wrongid` in special.js).
 #[test]
-fn udp_ignores_datagrams_without_the_id_before_parsing() {
+fn udp_fails_on_a_datagram_that_does_not_parse_whatever_its_id() {
     let mut wrong_id = question().encode(ID ^ 1);
     wrong_id[2] = 0x81;
+    assert_eq!(question().answer(ID, &wrong_id, false), Ok(Reply::Unrelated));
     wrong_id[7] = 1;
     for bytes in [&[0x12][..], &[1, 2, 3], &wrong_id[..5], &wrong_id, &[0x34, 0x12, 0x81, 0x80, 0, 1, 0, 0, 0, 0, 0]] {
-        assert_eq!(question().answer(ID, bytes, false), Ok(Reply::Unrelated), "{bytes:02x?}");
+        assert_eq!(question().answer(ID, bytes, false), Err("EBADRESP"), "{bytes:02x?}");
     }
     assert_eq!(question().answer(ID, &ID.to_be_bytes(), false), Err("EBADRESP"));
     assert_eq!(question().answer(ID, &question().encode(ID)[..5], false), Err("EBADRESP"));

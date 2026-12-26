@@ -362,7 +362,7 @@ mod tests {
         let mut options = JsRuntimeOptions::new(dir.path());
         options.tokio = Some(tokio::runtime::Handle::current());
         let runtime = JsRuntime::new(options).unwrap();
-        runtime.post(|_| state().worker_before_exit.set(true)).unwrap();
+        runtime.post(|_| state().emit_before_exit.set(true)).unwrap();
 
         // Delay the controller's idle request until the first batch has already yielded.
         let script = r#"
@@ -379,7 +379,6 @@ process.on("beforeExit", () => {
   seen.push(n);
   if (n === 1000) port1.ref();
 });
-__pi_internal.workerBeforeExit = () => process.emit("beforeExit");
 new Promise(resolve => __pi_internal.onIdle(resolve))
 "#;
         let stage = dir.path().join("stage");

@@ -3,6 +3,7 @@
 pub(crate) mod convert;
 mod event_loop;
 mod handle;
+mod rejections;
 pub(crate) mod scope;
 mod spin;
 pub(crate) mod state;
@@ -42,6 +43,10 @@ pub enum OutputStream {
 /// Where `console`, `process.stdout`, and `process.stderr` write.
 pub trait OutputSink: Send + Sync {
     fn write(&self, stream: OutputStream, bytes: &[u8]);
+    /// Startup diagnostics bypass worker stderr streams, including those of ancestor workers.
+    fn write_process_stderr(&self, bytes: &[u8]) {
+        self.write(OutputStream::Stderr, bytes);
+    }
     fn is_tty(&self, _stream: OutputStream) -> bool {
         false
     }
@@ -313,6 +318,23 @@ pub fn stdin_is_tty() -> bool {
 
 /// Hand an uncaught value to `process` listeners, then to the configured callback.
 pub(crate) fn report_value<'js>(ctx: &Ctx<'js>, kind: UncaughtKind, value: Value<'js>) {
+    report(ctx, kind, value, Value::new_undefined(ctx.clone()), 0, None);
+}
+
+/// An unhandled rejection, which 'unhandledRejection' listeners receive with its promise.
+fn report_rejection<'js>(ctx: &Ctx<'js>, promise: Value<'js>, reason: Value<'js>, id: u64, frame: Option<Value<'js>>) {
+    report(ctx, UncaughtKind::Rejection, reason, promise, id, frame);
+}
+
+fn report<'js>(
+    ctx: &Ctx<'js>,
+    kind: UncaughtKind,
+    value: Value<'js>,
+    promise: Value<'js>,
+    id: u64,
+    frame: Option<Value<'js>>,
+) {
+    // The error process.exit throws to end the runtime is not an uncaught error.
     if state().is_stopping() {
         return;
     }
@@ -323,7 +345,7 @@ pub(crate) fn report_value<'js>(ctx: &Ctx<'js>, kind: UncaughtKind, value: Value
     let handled = state()
         .internal(ctx)
         .and_then(|internal| internal.get::<_, Function>("handleUncaught"))
-        .and_then(|handler| handler.call::<_, bool>((name, value.clone())));
+        .and_then(|handler| handler.call::<_, bool>((name, value.clone(), promise, id, frame)));
     if state().is_stopping() {
         if matches!(handled, Err(rquickjs::Error::Exception)) {
             ctx.catch();
@@ -352,6 +374,7 @@ pub(crate) fn report_error(ctx: &Ctx<'_>, kind: UncaughtKind, error: rquickjs::E
 
 fn deliver(kind: UncaughtKind, error: &JsError) {
     let state = state();
+    // Formatting the thrown value can run a getter that calls process.exit().
     if state.is_stopping() {
         return;
     }

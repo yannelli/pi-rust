@@ -36,7 +36,7 @@ impl Default for Config {
 const DEFAULT_LOOKUPS: [Lookup; 2] = [Lookup::Files, Lookup::Dns];
 
 /// A full snapshot of the system settings. It runs system utilities on macOS and Windows, so call
-/// it off the JavaScript thread. No discovered server leaves `servers` empty.
+/// it off the JavaScript thread. With no discovered server, c-ares uses 127.0.0.1.
 pub(super) fn system() -> Config {
     finish(platform(), std::env::var_os("RES_OPTIONS").map(|text| text.to_string_lossy().into_owned()))
 }
@@ -46,6 +46,9 @@ fn finish(mut config: Config, res_options: Option<String>) -> Config {
         set_options(&mut config, &options);
     }
     config.servers.retain(|server| !blocked(server.ip()));
+    if config.servers.is_empty() {
+        config.servers.push(SocketAddr::from(([127, 0, 0, 1], 53)));
+    }
     config
 }
 
@@ -302,9 +305,10 @@ mod tests {
     }
 
     #[test]
-    fn no_discovered_server_stays_empty_and_a_configured_local_server_stays() {
+    // c-ares 1.34 `init_by_defaults` adds 127.0.0.1 when the system names no server.
+    fn no_discovered_server_falls_back_to_loopback_and_a_configured_local_server_stays() {
         let config = finish(Config::default(), Some("timeout:5".into()));
-        assert_eq!((config.servers, config.timeout), (vec![], Duration::from_secs(5)));
+        assert_eq!((config.servers, config.timeout), (vec!["127.0.0.1:53".parse().unwrap()], Duration::from_secs(5)));
         let local = parse_resolv_conf("nameserver 127.0.0.1\nnameserver fec0::1\n");
         assert_eq!(finish(local, None).servers, ["127.0.0.1:53".parse().unwrap()]);
     }

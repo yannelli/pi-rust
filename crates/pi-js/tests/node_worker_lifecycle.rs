@@ -4,6 +4,64 @@ use crate::common::*;
 use serde_json::json;
 
 #[tokio::test]
+async fn workers_stop_when_an_exception_handler_throws() {
+    let (_dir, root) = tempdir();
+    let (runtime, capture) = runtime(&root);
+    let actual = run_cjs_within(
+        &runtime,
+        &root,
+        r#"
+const { Worker } = require("node:worker_threads");
+const out = [];
+for (const [handler, trigger] of [
+  ["capture", "tick"], ["monitor", "sync"], ["listener", "promise"],
+  ["handled", "sync"], ["rejection", "promise"], ["wrapped", "primitive"]
+]) {
+  require("fs").appendFileSync(require("path").join(__dirname, "stage"), handler + "\n");
+  const worker = new Worker(`
+    const { parentPort, workerData: [handler, trigger] } = require("node:worker_threads");
+    process.on("exit", code => parentPort.postMessage("exit:" + code));
+    const fail = () => { throw new Error("handler"); };
+    if (handler === "capture") process.setUncaughtExceptionCaptureCallback(fail);
+    if (handler === "monitor") process.on("uncaughtExceptionMonitor", fail);
+    if (handler === "wrapped") process.on("uncaughtExceptionMonitor", e => parentPort.postMessage(e.code));
+    if (handler === "listener") process.on("uncaughtException", fail);
+    if (handler === "rejection") process.on("unhandledRejection", fail);
+    if (handler === "handled") process.setUncaughtExceptionCaptureCallback(e => parentPort.postMessage(e.message));
+    setImmediate(() => parentPort.postMessage("continued"));
+    const error = new Error("original");
+    if (trigger === "tick") process.nextTick(() => { throw error; });
+    if (trigger === "promise") Promise.reject(error);
+    if (trigger === "primitive") Promise.reject("bad");
+    if (trigger === "sync") throw error;
+  `, { eval: true, workerData: [handler, trigger] });
+  const seen = [];
+  worker.on("message", m => seen.push(m));
+  worker.on("error", e => seen.push(e.code ? [e instanceof Error, e.name, e.code] : "error:" + e.message));
+  seen.push(await new Promise(resolve => worker.once("exit", resolve)));
+  out.push(seen);
+}
+return out;
+"#,
+        20,
+    )
+    .await;
+    // Node 22.22.2.
+    assert_eq!(
+        actual,
+        json!([
+            ["error:handler", 1],
+            ["error:handler", 1],
+            ["error:handler", 1],
+            ["original", "continued", "exit:0", 0],
+            ["exit:1", "error:handler", 1],
+            ["ERR_UNHANDLED_REJECTION", "exit:1", [true, "UnhandledPromiseRejection", "ERR_UNHANDLED_REJECTION"], 1]
+        ])
+    );
+    assert!(capture.uncaught.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn workers_wait_for_referenced_work() {
     let (_dir, root) = tempdir();
     let (runtime, _capture) = runtime(&root);

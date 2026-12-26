@@ -6,6 +6,7 @@
 #[path = "../src/transpile/await_context.rs"]
 mod await_context;
 mod sources;
+mod wrapper;
 
 use std::ffi::{CStr, CString};
 use std::fmt::Write as _;
@@ -38,8 +39,7 @@ fn main() {
             Source::File(file) => read(&manifest.join("src/js").join(file)),
             Source::Inline(text) => (*text).to_string(),
         };
-        // Must stay the wrapper `node/builtins.rs` documents: stack traces count columns in it.
-        let wrapped = format!("(function (module, exports, require, native, internal) {{ \"use strict\"; {text}\n}})");
+        let wrapped = format!("{}{text}{}", wrapper::PREFIX, wrapper::SUFFIX);
         let wrapped = instrument_awaits(&wrapped).unwrap_or(wrapped);
         let filename = if name.contains(':') { (*name).to_string() } else { format!("node:{name}") };
         let bytecode = engine.compile(&wrapped, &filename).unwrap_or_else(|error| panic!("{filename}: {error}"));

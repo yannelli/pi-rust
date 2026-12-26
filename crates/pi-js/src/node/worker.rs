@@ -38,7 +38,7 @@ struct WorkerEntry {
     referenced: bool,
     handle: Slot,
     terminated: Arc<AtomicBool>,
-    /// Set once the worker's runtime exists; Node settles the limits it reports while creating it.
+    /// The worker has finished initialization and can run the entry point.
     started: Arc<AtomicBool>,
 }
 
@@ -116,11 +116,20 @@ struct WorkerOutput {
     parent: Sender,
     id: u64,
     sink: Arc<dyn OutputSink>,
+    started: Arc<AtomicBool>,
 }
 
 impl OutputSink for WorkerOutput {
     fn write(&self, stream: OutputStream, bytes: &[u8]) {
-        post(&self.parent, self.id, Event::Output(stream, bytes.to_vec()));
+        if stream == OutputStream::Stderr && !self.started.load(Ordering::SeqCst) {
+            self.write_process_stderr(bytes);
+        } else {
+            post(&self.parent, self.id, Event::Output(stream, bytes.to_vec()));
+        }
+    }
+
+    fn write_process_stderr(&self, bytes: &[u8]) {
+        self.sink.write_process_stderr(bytes);
     }
 
     /// A worker's children inherit the process's descriptors in Node, whatever the worker's streams.
@@ -149,21 +158,30 @@ fn run_worker(options: JsRuntimeOptions, thread: WorkerThread) {
     let flag = limited.then(|| out_of_memory.clone());
     let setup = runtime.post(move |scope| {
         ports.claim();
-        state().worker_before_exit.set(true);
+        state().emit_before_exit.set(true);
         if limited || young_bytes > 0 {
             heap_events::limit_worker(scope.ctx(), young_bytes, flag);
         }
     });
     *slot.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(runtime.handle());
-    started.store(true, Ordering::SeqCst);
     let result = if let Err(error) = setup {
         Err(error)
     } else if stop.load(Ordering::SeqCst) {
         Err(JsError::new("terminated"))
     } else {
-        post(&parent, id, Event::Online);
+        let sender = parent.clone();
         futures::executor::block_on(async {
-            runtime.eval(init).await?;
+            runtime
+                .with(move |scope| {
+                    let start = scope
+                        .eval_script(&init, "<eval>")?
+                        .into_function()
+                        .ok_or_else(|| JsError::type_error("workerStart is not a function"))?;
+                    started.store(true, Ordering::SeqCst);
+                    post(&sender, id, Event::Online);
+                    start.call::<_, ()>(()).map_err(|error| scope.caught(error))
+                })
+                .await?;
             runtime.idle().await?;
             runtime.eval("process.exit(); void 0").await.map(|_| ())
         })
@@ -199,10 +217,11 @@ fn spawn<'js>(ctx: Ctx<'js>, options: Value<'js>, callback: Function<'js>) -> rq
     options.memory_limit = spawn.memory_limit;
     options.max_stack_size = spawn.stack_size;
     let parent = state.sender.clone();
-    options.output = Arc::new(WorkerOutput { parent: parent.clone(), id, sink: shared.output.clone() });
+    let started = Arc::new(AtomicBool::new(false));
+    options.output =
+        Arc::new(WorkerOutput { parent: parent.clone(), id, sink: shared.output.clone(), started: started.clone() });
     let slot: Slot = Arc::default();
     let terminated = Arc::new(AtomicBool::new(false));
-    let started = Arc::new(AtomicBool::new(false));
     let thread = WorkerThread {
         init: spawn.init,
         ports: StartupPorts::take(spawn.ports),
@@ -263,6 +282,7 @@ fn resource_limits(raw: Vec<f64>) -> Vec<Vec<f64>> {
 
 pub(super) fn natives(object: &Object<'_>) -> rquickjs::Result<()> {
     set_fn(object, "nextThreadId", || THREAD_IDS.fetch_add(1, Ordering::Relaxed))?;
+    set_fn(object, "options", crate::runner::worker_options)?;
     set_fn(object, "spawn", spawn)?;
     set_fn(object, "terminate", terminate)?;
     set_fn(object, "ref", set_ref)?;
