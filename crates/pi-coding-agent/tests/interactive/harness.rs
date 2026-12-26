@@ -113,9 +113,9 @@ pub async fn start_before_ready(options: Options) -> Ui {
         ..AppOptions::default()
     };
     let manager = SessionManager::create(&cwd, Some(&agent_dir.join("sessions")));
+    KeybindingsManager::create(&agent_dir).install();
     let runtime = crate::offline_guard::app_runtime(app, manager).await;
     crate::offline_guard::assert_faux_model(runtime.session().model().as_ref(), &api);
-    KeybindingsManager::create(&agent_dir).install();
     let terminal = VirtualTerminal::shared(100, 30);
     let interactive = InteractiveOptions {
         terminal: Some(terminal.clone()),
@@ -180,6 +180,16 @@ impl Ui {
     pub async fn send(&self, keys: &str) {
         self.terminal.borrow().send_input(keys);
         self.settle(60).await;
+    }
+
+    pub async fn undo(&self) {
+        let key = match pi_tui::get_keybindings().get_keys("tui.editor.undo")[0].as_str() {
+            "ctrl+z" => "\x1a",
+            "alt+z" => "\x1bz",
+            "ctrl+-" => "\x1f",
+            other => panic!("unexpected undo binding: {other}"),
+        };
+        self.send(key).await;
     }
 
     /// Types `text` and presses Enter.

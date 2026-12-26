@@ -536,6 +536,10 @@ async fn start(raw: Vec<String>) -> anyhow::Result<i32> {
         && migrations.deprecation_warnings.is_empty()
         && !startup_benchmark_enabled();
     let mut startup = InteractiveStartup::default();
+    if mode == AppMode::Interactive {
+        // The trust pass can load extensions that cache the app keybindings.
+        pi_coding_agent::keybindings::KeybindingsManager::create(&agent_dir).install();
+    }
     if interactive {
         let session_cwd = session_manager.cwd().to_path_buf();
         let local = tokio::task::LocalSet::new();

@@ -106,6 +106,8 @@ pub struct InteractiveOptions {
 
 /// Run the interactive mode for `runtime` until the user quits: installs the keybindings of
 /// `keybindings.json` and runs the UI in a `LocalSet`.
-pub async fn run_interactive(runtime: Arc<AgentSessionRuntime>, options: InteractiveOptions) -> anyhow::Result<()> {
+pub async fn run_interactive(runtime: Arc<AgentSessionRuntime>, mut options: InteractiveOptions) -> anyhow::Result<()> {
+    let agent_dir = options.agent_dir.get_or_insert_with(crate::config::agent_dir);
+    crate::keybindings::KeybindingsManager::create(agent_dir).install();
     InteractiveStartup::default().run(runtime, options).await
 }

@@ -68,7 +68,6 @@ impl InteractiveStartup {
                 settings.await
             } => settings,
         };
-        crate::keybindings::KeybindingsManager::create(&agent_dir).install();
         crate::signals::install_dead_terminal_exit();
         super::layout::apply_capability_overrides(&settings);
         let terminal = Rc::new(RefCell::new(ProcessTerminal::new()));
@@ -88,11 +87,6 @@ impl InteractiveStartup {
 
     /// Run the session on the same terminal and editor, without restarting input.
     pub async fn run(mut self, runtime: Arc<AgentSessionRuntime>, options: InteractiveOptions) -> anyhow::Result<()> {
-        let agent_dir = options.agent_dir.clone().unwrap_or_else(crate::config::agent_dir);
-        if self.prompt.is_none() {
-            crate::keybindings::KeybindingsManager::create(&agent_dir).install();
-        }
-        let options = InteractiveOptions { agent_dir: Some(agent_dir), ..options };
         let timing = if self.prompt.is_some() && std::io::stderr().is_terminal() {
             crate::diagnostics::timings::timer().format()
         } else {

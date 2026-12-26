@@ -69,7 +69,7 @@ export default function (pi) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn replacement_editor_keeps_pastes_undo_and_the_visible_command() {
     local(async {
-        let follow_up = if cfg!(windows) { "\x11" } else { "\x1b[13;3u" };
+        let follow_up = if pi_coding_agent::keybindings::use_windows_keybindings() { "\x11" } else { "\x1b[13;3u" };
         for (payload, submit) in [("🚀".repeat(501), follow_up), ("line\n".repeat(11), "\x1b[13;5u")] {
             let ui = start_before_ready(Options {
                 files: vec![(".pi/extensions/swap.ts", SWAP_EDITOR)],
@@ -87,7 +87,7 @@ async fn replacement_editor_keeps_pastes_undo_and_the_visible_command() {
             ui.wait_for("Replacement editor").await;
             ui.send("\r").await;
             ui.wait_for("Startup is still in progress").await;
-            ui.send("\x1b[45;5u").await;
+            ui.undo().await;
             ui.send("MID").await;
             ui.wait_for("🌙MIDX").await;
             ui.send(submit).await;
@@ -124,7 +124,7 @@ async fn undo_restores_a_paste_deleted_before_editor_replacement() {
         ui.wait_until("empty editor", |ui| !ui.screen().contains("paste #1")).await;
         std::fs::write(ui.cwd().join("swap"), "").unwrap();
         ui.wait_for("Replacement editor").await;
-        ui.send("\x1b[45;5u").await;
+        ui.undo().await;
         ui.wait_until("restored paste", |ui| ui.screen().contains("paste #1")).await;
         std::fs::write(ui.cwd().join("release"), "").unwrap();
         ui.wait_until("editor ready", |ui| ui.mode.is_ready()).await;
