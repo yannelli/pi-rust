@@ -19,7 +19,7 @@ pub use cli::{InitialModelOptions, InitialModelResult, ResolveCliModelResult, fi
 pub const DEFAULT_MODEL_PER_PROVIDER: &[(&str, &str)] = &[
     ("amazon-bedrock", "us.anthropic.claude-opus-4-6-v1"),
     ("ant-ling", "Ring-2.6-1T"),
-    ("anthropic", "claude-opus-4-8"),
+    ("anthropic", "claude-opus-5-5"),
     ("openai", "gpt-6.2-sol"),
     ("azure", "gpt-6.2-sol"),
     ("openai-codex", "gpt-6.2-sol"),
