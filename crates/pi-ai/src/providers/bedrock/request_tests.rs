@@ -114,6 +114,55 @@ fn result(id: &str, content: Vec<ContentBlock>, is_error: bool) -> Message {
     })
 }
 
+/// A tool turn whose assistant message reasoned before calling `read`.
+fn reasoning_tool_turn(model: &str) -> Context {
+    let mut arguments = serde_json::Map::new();
+    arguments.insert("path".into(), json!("a.txt"));
+    let thinking =
+        ContentBlock::Thinking { thinking: "I should read it.".into(), thinking_signature: None, redacted: false };
+    let call =
+        ContentBlock::ToolCall(ToolCall { id: "tool-1".into(), name: "read".into(), arguments, ..Default::default() });
+    let read_result = Message::ToolResult(ToolResultMessage {
+        tool_call_id: "tool-1".into(),
+        tool_name: "read".into(),
+        content: vec![ContentBlock::text("hello")],
+        ..Default::default()
+    });
+    let messages = vec![Message::user("Read the file"), assistant(vec![thinking, call], model), read_result];
+    Context { messages, ..Context::default() }
+}
+
+fn replayed_assistant_content(model: &Model) -> Value {
+    let options = StreamOptions { cache_retention: Some(CacheRetention::None), ..Default::default() };
+    let body = build_body(model, &reasoning_tool_turn(&model.id), &options, None).unwrap();
+    body["messages"][1]["content"].clone()
+}
+
+#[test]
+fn sends_earlier_reasoning_back_by_default() {
+    let nova = Model { name: "Nova Lite".into(), ..bedrock_model("amazon.nova-lite-v1:0", "") };
+    assert_eq!(
+        replayed_assistant_content(&nova),
+        json!([
+            {"reasoningContent": {"reasoningText": {"text": "I should read it."}}},
+            {"toolUse": {"toolUseId": "tool-1", "name": "read", "input": {"path": "a.txt"}}},
+        ])
+    );
+}
+
+// The upstream catalog sets this flag for the Kimi K3 family; the bundled catalog gets it on regeneration.
+#[test]
+fn drops_earlier_reasoning_when_compat_disables_reasoning_replay() {
+    for id in ["global.moonshotai.kimi-k3", "us.moonshotai.kimi-k3.1"] {
+        let kimi = Model { compat: Some(json!({"supportsReasoningReplay": false})), ..bedrock_model(id, "") };
+        assert_eq!(
+            replayed_assistant_content(&kimi),
+            json!([{"toolUse": {"toolUseId": "tool-1", "name": "read", "input": {"path": "a.txt"}}}]),
+            "{id}"
+        );
+    }
+}
+
 #[test]
 fn converts_messages_with_placeholders_grouped_results_and_replay() {
     let id = "us.anthropic.claude-opus-4-8";

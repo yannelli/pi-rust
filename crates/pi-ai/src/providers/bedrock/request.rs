@@ -277,9 +277,11 @@ fn tool_result(result: &ToolResultMessage, blocks: &[ContentBlock]) -> Result<Va
 }
 
 fn convert_assistant(model: &Model, content: &[ContentBlock]) -> Vec<Value> {
+    let replays_reasoning = compat_bool(model, "supportsReasoningReplay") != Some(false);
     let mut blocks = Vec::new();
     for block in content {
         match block {
+            ContentBlock::Thinking { .. } if !replays_reasoning => {}
             ContentBlock::Text { text, .. } => blocks.extend(non_blank_text(text)),
             ContentBlock::ToolCall(call) => blocks.push(json!({"toolUse": {
                 "toolUseId": call.id, "name": call.name, "input": sanitize_document(&Value::Object(call.arguments.clone())),
