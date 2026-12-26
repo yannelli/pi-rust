@@ -100,12 +100,12 @@ impl PackageManager {
         // A package whose extensions are all disabled adds no commands.
         if let PackageSource::Filtered(filter) = package {
             let mut resources = ResourceAccumulator::default();
-            let metadata = PathMetadata {
+            let mut metadata = PathMetadata {
                 base_dir: Some(root.clone()),
                 package_root: Some(root.clone()),
                 ..PathMetadata::new(source, SourceScope::User, SourceOrigin::Package)
             };
-            collect_package_resources(&mut resources, &root, Some(filter), &metadata);
+            collect_package_resources(&mut resources, &root, Some(filter), &mut metadata);
             if !resources.into_resolved().extensions.iter().any(|resource| resource.enabled) {
                 return Vec::new();
             }

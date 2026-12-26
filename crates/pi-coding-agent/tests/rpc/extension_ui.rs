@@ -35,6 +35,7 @@ impl RpcExtensionHost for Host {
             scope: SourceScope::User,
             origin: SourceOrigin::TopLevel,
             base_dir: None,
+            changelog_path: None,
         };
         vec![RpcSlashCommand {
             name: "deploy".into(),

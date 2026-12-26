@@ -523,6 +523,9 @@ pub struct Settings {
     pub schema: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_changelog_version: Option<String>,
+    /// Last seen changelog version per extension package, keyed by `get_source_package_key`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extension_changelog_versions: Option<BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_provider: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

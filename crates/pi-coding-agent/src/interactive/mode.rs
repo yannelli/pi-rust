@@ -24,6 +24,7 @@ use super::layout::{Layout, ModeThemeHost, apply_capability_overrides, create_tu
 use super::selector::SelectorSlot;
 use super::status::ProgramStatusReporter;
 use crate::agent_session::{AgentSession, AgentSessionRuntime};
+use crate::platform::changelog::ExtensionChangelogUpdate;
 use crate::settings::SettingsManager;
 use crate::settings::schema::TuiMode;
 use crate::theme::{InteractiveThemeController, ThemeControllerOptions, get_editor_theme};
@@ -63,6 +64,7 @@ pub(super) struct ModeState {
     pub last_sigint: Option<Instant>,
     pub last_escape: Option<Instant>,
     pub changelog_markdown: Option<String>,
+    pub extension_changelog_updates: Vec<ExtensionChangelogUpdate>,
     pub startup_notices_shown: bool,
     pub last_status: Option<LastStatus>,
     pub streaming_component: Option<Rc<RefCell<AssistantMessageComponent>>>,
@@ -103,6 +105,7 @@ impl ModeState {
             last_sigint: None,
             last_escape: None,
             changelog_markdown: None,
+            extension_changelog_updates: Vec::new(),
             startup_notices_shown: false,
             last_status: None,
             streaming_component: None,

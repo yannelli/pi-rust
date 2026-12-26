@@ -144,6 +144,7 @@ fn resource_themes_report_invalid_files_as_warnings() {
             scope: Default::default(),
             origin: Default::default(),
             base_dir: None,
+            changelog_path: None,
         },
     };
     let truecolor = Some(pi_tui::colors::TerminalColorMode::Truecolor);
