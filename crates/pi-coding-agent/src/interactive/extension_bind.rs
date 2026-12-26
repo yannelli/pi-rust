@@ -21,6 +21,7 @@ use crate::extension_ui::ExtensionMode;
 use crate::extensions::{ExtensionBindings, ExtensionError, ExtensionRunner, ToolRenderRequest, ToolRendererInfo};
 use crate::markdown_transform::MarkdownTransformer;
 use crate::messages::CustomMessage;
+use crate::platform::process::NextProgram;
 use crate::resources::SourceInfo;
 use crate::theme::{ThemeColor, theme};
 
@@ -137,9 +138,9 @@ impl InteractiveMode {
             ui: self.extension_ui(),
             mode: ExtensionMode::Tui,
             runtime: Some(Arc::downgrade(&self.runtime)),
-            shutdown: Some(Arc::new(move || {
+            shutdown: Some(Arc::new(move |next| {
                 if let Some(bridge) = shutdown.upgrade() {
-                    bridge.call(|mode| mode.request_extension_shutdown());
+                    bridge.call(move |mode| mode.request_extension_shutdown(next));
                 }
             })),
             abort: Some(Arc::new(move || {
@@ -196,7 +197,8 @@ impl InteractiveMode {
     }
 
     /// `ctx.shutdown()`: quit now when idle, else once the agent settles.
-    fn request_extension_shutdown(&self) {
+    fn request_extension_shutdown(&self, next: Option<NextProgram>) {
+        self.extensions_state().shutdown_next = next;
         if self.session().is_streaming() {
             self.extensions_state().shutdown_requested = true;
         } else {

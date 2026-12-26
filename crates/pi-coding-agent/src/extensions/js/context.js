@@ -262,7 +262,7 @@ export function createContext(runner, target = 0) {
 		},
 		abort: () => read("ctx.abort"),
 		hasPendingMessages: () => Boolean(read("ctx.hasPendingMessages")),
-		shutdown: () => read("ctx.shutdown"),
+		shutdown: (options) => read("ctx.shutdown", options?.then ?? null),
 		getContextUsage: () => read("ctx.contextUsage"),
 		getContextBreakdown: () => read("ctx.contextBreakdown"),
 		compact: (options) => {

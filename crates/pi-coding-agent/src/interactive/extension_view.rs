@@ -84,6 +84,8 @@ pub(super) struct ExtensionUiState {
     pub working_indicator: Option<LoaderIndicatorOptions>,
     pub tool_invalidators: HashMap<String, Rc<dyn Fn()>>,
     pub shutdown_requested: bool,
+    /// The program `ctx.shutdown({ then })` starts in place of pi.
+    pub shutdown_next: Option<crate::platform::process::NextProgram>,
     /// Overlays of `custom()` calls whose `onHandle` received a handle, by overlay id.
     pub overlays: HashMap<u64, pi_tui::OverlayHandle>,
     /// Open `custom()` overlays and the function that removes each, in opening order. Reset

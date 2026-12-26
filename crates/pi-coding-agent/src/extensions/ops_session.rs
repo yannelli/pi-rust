@@ -341,7 +341,8 @@ fn action(runner: &ExtensionRunner, session: &Arc<AgentSession>, name: &str, arg
     }
 }
 
-fn context(runner: &ExtensionRunner, session: &Arc<AgentSession>, name: &str, target: u64) -> Result<Value, JsError> {
+fn context(runner: &ExtensionRunner, session: &Arc<AgentSession>, name: &str, args: &Args) -> Result<Value, JsError> {
+    let target = args.u64(0);
     let runner = runner.target_runner(target);
     Ok(match name {
         "assertActive" if runner.is_stale() => {
@@ -369,8 +370,13 @@ fn context(runner: &ExtensionRunner, session: &Arc<AgentSession>, name: &str, ta
         }
         "hasPendingMessages" => json!(session.pending_message_count() > 0),
         "shutdown" => {
+            let then = args.json(1);
+            let next = (!then.is_null())
+                .then(|| serde_json::from_value(then))
+                .transpose()
+                .map_err(|err| error(format!("ctx.shutdown: invalid then: {err}")))?;
             if let Some(shutdown) = runner.bindings().shutdown {
-                shutdown();
+                shutdown(next);
             }
             Value::Null
         }
@@ -425,7 +431,7 @@ pub(crate) fn sync(runner: &ExtensionRunner, op: &str, args: &Args) -> Result<Ho
             let target = args.u64(0);
             let session = runner.target_session(target)?;
             match group {
-                "ctx" => context(runner, &session, name, target)?,
+                "ctx" => context(runner, &session, name, args)?,
                 "session" => read_session(&session, &args.str(1)?, args)?,
                 "models" if name == "contextProvider" => {
                     // A withSession context can outlive its worker. Provider callbacks and the

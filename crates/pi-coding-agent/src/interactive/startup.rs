@@ -358,7 +358,10 @@ impl InteractiveMode {
             mode.terminal.borrow_mut().drain_input(Duration::from_millis(1000), Duration::from_millis(50));
             mode.stop(None);
             mode.dispose_runtime_bounded().await;
-            if mode.uses_process_terminal
+            let next = mode.extensions_state().shutdown_next.take();
+            if let Some(next) = next {
+                crate::platform::process::set_next(next);
+            } else if mode.uses_process_terminal
                 && let Some(command) = super::util::resume_command(&mode.session(), &mode.agent_dir)
             {
                 let label = theme().fg(ThemeColor::Dim, "To resume this session:");

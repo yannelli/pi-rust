@@ -563,3 +563,31 @@ async fn a_shared_side_panel_keeps_its_share_when_the_terminal_resizes() {
     })
     .await;
 }
+
+const HAND_OVER: &str = r#"export default function (pi) {
+	pi.registerCommand("bad-hand-over", { handler: (_args, ctx) => ctx.shutdown({ then: { args: [] } }) });
+	pi.registerCommand("hand-over", {
+		handler: (_args, ctx) => ctx.shutdown({ then: { command: "next-program", args: ["--flag"], env: { KEY: "value" } } }),
+	});
+}
+"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_with_then_leaves_the_program_for_the_end_of_the_process() {
+    use pi_coding_agent::platform::process::{NextProgram, take_next};
+    local(async {
+        let ui = start(Options { files: vec![(".pi/extensions/hand-over.ts", HAND_OVER)], ..Options::default() }).await;
+        ui.submit("/bad-hand-over").await;
+        ui.wait_for("ctx.shutdown: invalid then").await;
+        assert!(!ui.mode.is_exited());
+        ui.submit("/hand-over").await;
+        ui.wait_until("exit", |ui| ui.mode.is_exited()).await;
+        let expected = NextProgram {
+            command: "next-program".into(),
+            args: vec!["--flag".into()],
+            env: [("KEY".to_string(), "value".to_string())].into(),
+        };
+        assert_eq!(take_next(), Some(expected));
+    })
+    .await;
+}

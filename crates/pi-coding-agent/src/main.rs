@@ -713,6 +713,11 @@ fn main() {
         };
         // `exit` runs no destructors, so a TUI that was never stopped needs its terminal modes reset here.
         pi_tui::restore_terminals_on_exit();
+        if code == 0
+            && let Some(next) = pi_coding_agent::platform::process::take_next()
+        {
+            pi_coding_agent::signals::exit_into(&next);
+        }
         pi_coding_agent::signals::exit_process(code);
     });
     // The driver exits the process itself; reaching here means it panicked.

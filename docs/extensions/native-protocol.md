@@ -142,6 +142,7 @@ Params:
 - `contextEvents`: see [Events](#events).
 - `compactionInstructions`: a `session_before_compact` result can have `customInstructions`. See [Events](#events).
 - `cli`: pi runs the `pi.cli` entries of a package. See [Shell commands](#shell-commands).
+- `shutdown.then`: `ctx.shutdown` can start another program in place of pi. See [Handing over the terminal](#handing-over-the-terminal).
 
 Older hosts send no `features`. Treat a missing list as empty.
 
@@ -612,6 +613,21 @@ The part ids:
   - `-32603` when the server fails the request; if the MCP JSON-RPC error includes `data`, pi forwards it unchanged in `error.data`
 - Upstream pi has no such method. pi-rust 0.12.1 and older answer `-32601`.
 - In JavaScript and TypeScript extensions, `pi.callMcpTool(server, tool, args?, { timeout?, signal? })` returns the same object. Its errors have the code as `error.code` and optional MCP error data as `error.data`.
+
+### Handing over the terminal
+
+`ctx.shutdown({ then })` quits pi and starts another program on its terminal (pi-rust only). `then` is `{ command, args?, env? }`. A native extension calls it with `pi.call`:
+
+```json
+{"target": "ctx", "method": "shutdown", "args": [{"then": {"command": "/usr/bin/less", "args": ["notes.md"]}}]}
+```
+
+1. pi quits as with `ctx.shutdown()`: at once when idle, else after the run. The `session_shutdown` handlers run, and pi restores the terminal.
+2. On Unix the program replaces the pi process. On Windows pi waits for it and returns its exit code.
+
+The program gets the environment of pi with `env` added. pi does not print the resume hint. After an error or a stop signal, pi does not start the program. Only interactive mode has a terminal to hand over; the other modes ignore `then`.
+
+In JavaScript extensions, `ctx.shutdown({ then })` works the same way.
 
 ### Providers
 
