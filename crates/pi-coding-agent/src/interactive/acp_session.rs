@@ -1,5 +1,4 @@
-//! Opens the ACP agent session of the current model before the first prompt, so `/model`, `/thinking`, and
-//! `/acp mode` see the models, settings, and thinking levels the agent advertises. The first prompt reuses it.
+//! Opens ACP sessions for saved conversations and interactive controls. A prompt reuses an open session.
 
 use std::time::Duration;
 
@@ -189,7 +188,21 @@ impl InteractiveMode {
         confirmed
     }
 
-    /// Opens the current ACP model's session without a prompt: after the extensions are bound, and after a model switch.
+    /// Fresh ACP sessions wait for a prompt or control. Opening one here would leave an unused
+    /// conversation on the agent if the next command is /resume.
+    pub(super) fn resume_acp_session(&self) {
+        let session = self.session();
+        let Some(model) = session.model() else { return };
+        if is_antigravity(&model)
+            || (is_registered_acp(&model)
+                && crate::acp_client::host::saved_session(&self.agent_dir, &model.provider, &session.session_id())
+                    .is_some())
+        {
+            self.open_current_acp_session();
+        }
+    }
+
+    /// Opens the selected ACP model after a model switch or resume.
     pub(super) fn open_current_acp_session(&self) {
         if self.current_model_is_acp() {
             self.spawn(|mode| async move {

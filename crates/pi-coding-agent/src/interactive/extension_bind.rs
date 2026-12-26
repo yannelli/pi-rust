@@ -180,7 +180,7 @@ impl InteractiveMode {
         self.setup_extension_shortcuts();
         self.state.borrow_mut().ready = true;
         self.request_render();
-        self.open_current_acp_session();
+        self.resume_acp_session();
     }
 
     /// The handler is there even without shortcuts, because an extension may register one later.
