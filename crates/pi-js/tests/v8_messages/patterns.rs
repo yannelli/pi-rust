@@ -1,6 +1,31 @@
 use super::{assert_same_keys, errors_of, json};
 
 #[tokio::test]
+async fn repeated_pattern_names_survive_bytecode_packing() {
+    let result = errors_of(
+        r##"
+const obj = { first: [], second: null, third: [] };
+await t("array", () => { const { first: [], third: [], second: [] } = obj; });
+await t("computed", () => { const { [1]: {}, [2]: {} } = obj; });
+await t("mixed", () => { const { first: [], second: {}, third: [] } = obj; });
+await t("middle", () => { const { first: [], [2]: {}, third: [] } = obj; });
+await t("unnamed", () => { let x; for ({first:{},second:{}} of [obj]) {} });
+"##,
+    )
+    .await;
+    assert_same_keys(
+        &result,
+        &json!({
+            "array": "TypeError: Cannot destructure property 'Symbol(Symbol.iterator)' of 'obj' as it is null.",
+            "computed": "TypeError: Cannot destructure 'obj' as it is undefined.",
+            "mixed": "TypeError: Cannot destructure property 'second' of 'obj' as it is null.",
+            "middle": "TypeError: Cannot destructure 'obj' as it is undefined.",
+            "unnamed": "TypeError: Cannot read properties of null"
+        }),
+    );
+}
+
+#[tokio::test]
 async fn names_nested_patterns_and_default_parameters() {
     let result = errors_of(
         r##"const obj = { first: {}, second: null }, key = "second";
