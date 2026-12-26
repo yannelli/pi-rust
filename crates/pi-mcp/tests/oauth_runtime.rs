@@ -9,10 +9,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::oauth_server::{Browser, BrowserPrompt, OAuthMcpServer, OAuthServerOptions, start_oauth_mcp_server};
-use pi_mcp::oauth::{LoopbackCallbackFactory, McpOAuthState, McpOAuthStateStore, OAuthTokens};
+use pi_mcp::oauth::{LoopbackCallbackFactory, McpOAuthState, OAuthTokens};
 use pi_mcp::runtime::{
     AuthStorageBackend, ConnectionOptions, InMemoryAuthStorageBackend, McpAuthProvider, McpOAuthCredentialStore,
-    McpOAuthServerStore, McpOAuthSettings, McpServerConnection, ServerState, SignInOptions, sign_in_mcp_server,
+    McpOAuthServerStore, McpOAuthSettings, McpServerConnection, ServerState, SignInOptions, create_mcp_auth_provider,
+    sign_in_mcp_server,
 };
 use pi_mcp::{AuthProvider, McpServerEntry, RequestOptions, UnauthorizedContext};
 use reqwest::header::HeaderMap;
@@ -20,7 +21,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
-async fn sign_in(server: &OAuthMcpServer, store: Arc<McpOAuthServerStore>) {
+async fn sign_in(server: &OAuthMcpServer, store: Arc<dyn McpOAuthServerStore>) {
     sign_in_mcp_server(SignInOptions {
         server_name: "test".into(),
         server_url: Url::parse(&server.url).unwrap(),
@@ -41,10 +42,10 @@ fn process(
     server: &OAuthMcpServer,
     backend: &Arc<InMemoryAuthStorageBackend>,
     lock_dir: &Path,
-) -> (Arc<McpOAuthServerStore>, Arc<McpAuthProvider>) {
+) -> (Arc<dyn McpOAuthServerStore>, Arc<McpAuthProvider>) {
     let credentials = McpOAuthCredentialStore::with_backend(backend.clone(), Some(lock_dir.into()));
     let store = credentials.for_server("test", &server.url);
-    let provider = McpAuthProvider::new(
+    let provider = create_mcp_auth_provider(
         Url::parse(&server.url).unwrap(),
         store.clone(),
         Arc::new(|| Ok(McpOAuthSettings::default())),
@@ -122,7 +123,7 @@ fn legacy_backend() -> Arc<InMemoryAuthStorageBackend> {
     Arc::new(InMemoryAuthStorageBackend::with_content(content.to_string()))
 }
 
-async fn access_token(store: &McpOAuthServerStore) -> Option<String> {
+async fn access_token(store: &Arc<dyn McpOAuthServerStore>) -> Option<String> {
     store.load().await.unwrap().and_then(|state| state.tokens).map(|tokens| tokens.access_token)
 }
 

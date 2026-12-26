@@ -83,6 +83,12 @@ pub struct OAuthFlowOptions {
     /// Go straight to the authorization redirect instead of refreshing, for example when the server
     /// asks for scopes the grant lacks (a refresh keeps the old scope).
     pub skip_refresh: bool,
+    /// Only refresh the stored tokens: return `Redirect` instead of registering a client or preparing an
+    /// authorization request, so a pending authorization (its `state` and PKCE verifier) stays usable.
+    pub refresh_only: bool,
+    /// With `authorization_code`: the redirect URI the authorization request used. The exchange fails before
+    /// sending the code when the flow would send another one (RFC 6749 section 4.1.3 requires the same).
+    pub authorization_redirect_url: Option<String>,
 }
 
 impl OAuthFlowOptions {
@@ -97,6 +103,8 @@ impl OAuthFlowOptions {
             http,
             skip_issuer_validation: false,
             skip_refresh: false,
+            refresh_only: false,
+            authorization_redirect_url: None,
         }
     }
 }
@@ -169,9 +177,17 @@ async fn discover(
     Ok(discovered)
 }
 
+/// What a flow used, for deciding what to invalidate after it failed.
+#[derive(Default)]
+struct FlowUse {
+    /// `client_id` of the stored client the flow used; `None` when none was stored.
+    stored_client_id: Option<String>,
+}
+
 async fn run_flow(
     provider: &dyn OAuthClientProvider,
     options: &OAuthFlowOptions,
+    used: &mut FlowUse,
 ) -> Result<OAuthFlowResult, OAuthError> {
     let metadata_url = match &options.authorization_server_metadata_url {
         Some(url) => Some(secure_endpoint(url.as_str())?),
@@ -188,6 +204,7 @@ async fn run_flow(
         })
         .or_else(|| non_empty(provider.client_metadata().scope));
     let stored = provider.client_information().await?;
+    used.stored_client_id = stored.as_ref().map(|client| client.client_id.clone());
     let document = match stored {
         Some(_) => None,
         None => provider.client_metadata_document(metadata)?,
@@ -198,12 +215,29 @@ async fn run_flow(
             return Err(OAuthError::other("Invalid OAuth client metadata URL"));
         }
     }
+    // The document's redirect URI may differ from the provider's, for example by a server-specific path.
+    let redirect_url =
+        document.as_ref().map_or_else(|| provider.redirect_url(), |document| document.redirect_url.clone());
+    // Checked first: another redirect URI also explains a client that is missing for the exchange.
+    if options.authorization_code.is_some()
+        && let Some(authorization_redirect_url) = &options.authorization_redirect_url
+        && redirect_url != *authorization_redirect_url
+    {
+        return Err(OAuthError::other(format!(
+            "The code exchange would use the redirect URI {redirect_url}, but the authorization request used {authorization_redirect_url}"
+        )));
+    }
     let client = match (stored, &document) {
         (Some(stored), _) => stored,
         (None, Some(document)) => OAuthClientInformation::new(document.url.clone()),
         (None, None) => {
+            if options.refresh_only {
+                return Ok(OAuthFlowResult::Redirect);
+            }
             if options.authorization_code.is_some() {
-                return Err(OAuthError::other("OAuth client information is missing during code exchange"));
+                return Err(OAuthError::other(
+                    "OAuth client information is missing during code exchange: the authorization request's client was removed, or the client settings changed",
+                ));
             }
             if !provider.can_save_client_information() {
                 return Err(OAuthError::other("OAuth client information cannot be persisted"));
@@ -214,9 +248,6 @@ async fn run_flow(
             client
         }
     };
-    // The document's redirect URI may differ from the provider's, for example by a server-specific path.
-    let redirect_url =
-        document.as_ref().map_or_else(|| provider.redirect_url(), |document| document.redirect_url.clone());
     let token_request =
         TokenRequest { metadata, client_information: &client, resource: resource.as_deref(), http: &options.http };
     if let Some(code) = &options.authorization_code {
@@ -256,6 +287,9 @@ async fn run_flow(
             }
         }
     }
+    if options.refresh_only {
+        return Ok(OAuthFlowResult::Redirect);
+    }
     let state = provider.state().await?;
     let request = AuthorizationRequest {
         metadata,
@@ -276,14 +310,26 @@ pub async fn authorize_mcp(
     provider: &dyn OAuthClientProvider,
     options: &OAuthFlowOptions,
 ) -> Result<OAuthFlowResult, OAuthError> {
-    match run_flow(provider, options).await {
+    let mut used = FlowUse::default();
+    match run_flow(provider, options, &mut used).await {
         Err(error) if matches!(error.code(), Some("invalid_client" | "unauthorized_client")) => {
-            provider.invalidate_credentials(InvalidateKind::All).await?;
-            run_flow(provider, options).await
+            // A refresh keeps a pending authorization's `state` and verifier: they are the user's sign-in. A
+            // client stored meanwhile (by a sign-in that completed) is not the one the server rejected, so it stays.
+            if options.refresh_only {
+                let current = provider.client_information().await?.map(|client| client.client_id);
+                if current == used.stored_client_id {
+                    for kind in [InvalidateKind::Client, InvalidateKind::Tokens, InvalidateKind::Discovery] {
+                        provider.invalidate_credentials(kind).await?;
+                    }
+                }
+            } else {
+                provider.invalidate_credentials(InvalidateKind::All).await?;
+            }
+            run_flow(provider, options, &mut FlowUse::default()).await
         }
         Err(error) if error.code() == Some("invalid_grant") => {
             provider.invalidate_credentials(InvalidateKind::Tokens).await?;
-            run_flow(provider, options).await
+            run_flow(provider, options, &mut FlowUse::default()).await
         }
         result => result,
     }
