@@ -446,16 +446,35 @@ impl AgentSession {
         Ok(PromptDisposition::Queued)
     }
 
+    /// A queued user message with its images resized as an idle prompt's, and the hints appended to its
+    /// text (upstream `_normalizeQueuedMessageImages`), with that text when there are hints. Upstream
+    /// resizes when the message is delivered, as its resize waits; here it does not, so the message is
+    /// resized when it is queued.
+    fn queued_user_message(&self, text: &str, images: &[ContentBlock]) -> (Message, Option<String>) {
+        if images.is_empty() {
+            return (user_message(text, Vec::new()), None);
+        }
+        let (images, hints) = self.normalize_prompt_images(images);
+        if hints.is_empty() {
+            return (user_message(text, images), None);
+        }
+        let hinted = format!("{text}\n\n{}", hints.join("\n"));
+        (user_message(&hinted, images), Some(hinted))
+    }
+
     fn queue_message(&self, text: &str, images: Vec<ContentBlock>, behavior: StreamingBehavior, from_extension: bool) {
+        let (message, hinted) = self.queued_user_message(text, &images);
         {
             let mut state = lock(&self.state);
+            if let Some(hinted) = hinted {
+                state.queued_image_hints.push((hinted, text.to_string()));
+            }
             match behavior {
                 StreamingBehavior::Steer => state.steering.push(text.to_string()),
                 StreamingBehavior::FollowUp => state.follow_up.push(text.to_string()),
             }
         }
         self.emit_queue_update();
-        let message = user_message(text, images);
         if from_extension {
             self.note_extension_prompt(&message);
         }
@@ -474,11 +493,14 @@ impl AgentSession {
         behavior: StreamingBehavior,
         from_extension: bool,
     ) -> bool {
-        let message = user_message(text, images.to_vec());
+        let (message, hinted) = self.queued_user_message(text, images);
         {
             let mut state = lock(&self.state);
             if !state.run_active || state.abort_requested {
                 return false;
+            }
+            if let Some(hinted) = hinted {
+                state.queued_image_hints.push((hinted, text.to_string()));
             }
             match behavior {
                 StreamingBehavior::Steer => {
@@ -503,6 +525,7 @@ impl AgentSession {
     pub fn clear_queue(&self) -> (Vec<String>, Vec<String>) {
         let cleared = {
             let mut state = lock(&self.state);
+            state.queued_image_hints.clear();
             (std::mem::take(&mut state.steering), std::mem::take(&mut state.follow_up))
         };
         self.agent.remove_queued(|message| matches!(message, Message::User(_)));

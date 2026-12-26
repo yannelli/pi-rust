@@ -60,10 +60,14 @@ impl AgentSession {
 
     /// Remove a delivered steering or follow-up message from its display queue.
     fn dequeue_user_text(&self, content: &UserContent) {
-        let text = content_text(content);
+        let mut text = content_text(content);
         let changed = {
             let mut state = lock(&self.state);
             state.overflow_recovery_attempted = false;
+            // The queues show a message's text without the hints its images added.
+            if let Some(index) = state.queued_image_hints.iter().position(|(hinted, _)| *hinted == text) {
+                text = state.queued_image_hints.remove(index).1;
+            }
             if text.is_empty() {
                 false
             } else if let Some(index) = state.steering.iter().position(|queued| *queued == text) {

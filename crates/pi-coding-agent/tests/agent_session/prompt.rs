@@ -160,6 +160,83 @@ async fn preserves_images_and_rejects_prompts_while_streaming() {
     assert_eq!(h.session.pending_message_count(), 0);
 }
 
+/// A solid gray RGB PNG of the given size, base64 encoded.
+fn gray_png(width: u32, height: u32) -> String {
+    use base64::Engine;
+    let image = image::RgbImage::from_pixel(width, height, image::Rgb([0x80; 3]));
+    let mut png = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    base64::engine::general_purpose::STANDARD.encode(png.into_inner())
+}
+
+// Upstream #11738: queued messages skipped the image resize idle prompts get.
+#[tokio::test]
+async fn resizes_images_in_steering_follow_up_and_streaming_prompt_messages() {
+    let h = harness(Options {
+        responses: vec![
+            FauxResponse::text("x".repeat(400)),
+            FauxResponse::text("second"),
+            FauxResponse::text("third"),
+            FauxResponse::text("fourth"),
+        ],
+        delay: Some(Duration::from_millis(2)),
+        ..Options::default()
+    })
+    .await;
+    let data = gray_png(1200, 9000);
+    let image = ContentBlock::Image { data: data.clone(), mime_type: "image/png".into() };
+    let session = h.session.clone();
+    let running = tokio::spawn(async move { session.prompt("idle", Vec::new()).await });
+    wait_until(|| h.session.is_streaming() && !h.events_of("message_update").is_empty()).await;
+    h.session.steer("steer", vec![image.clone()]).await.unwrap();
+    h.session.follow_up("follow up", vec![image.clone()]).await.unwrap();
+    let queued = PromptOptions {
+        images: vec![image],
+        streaming_behavior: Some(StreamingBehavior::FollowUp),
+        ..PromptOptions::default()
+    };
+    assert_eq!(h.session.prompt_with("streaming prompt", queued).await.unwrap(), PromptDisposition::Queued);
+    running.await.unwrap().unwrap();
+    wait_until(|| !h.session.is_streaming() && h.requests().len() >= 4).await;
+
+    let entries = h.entries();
+    for prompt in ["steer", "follow up", "streaming prompt"] {
+        let content = entries
+            .iter()
+            .filter(|entry| entry["type"] == "message" && entry["message"]["role"] == "user")
+            .map(|entry| entry["message"]["content"].as_array().unwrap())
+            .find(|content| content[0]["text"].as_str().unwrap().split('\n').next() == Some(prompt))
+            .unwrap_or_else(|| panic!("no user message {prompt:?}"));
+        let images: Vec<_> = content.iter().filter(|block| block["type"] == "image").collect();
+        assert_eq!(images.len(), 1, "{prompt}");
+        assert!(images[0]["data"] != data.as_str(), "{prompt} saved the original image");
+        let text = content[0]["text"].as_str().unwrap();
+        assert!(text.contains("original 1200x9000, displayed at 267x2000"), "{text}");
+    }
+    let sent: Vec<String> = h
+        .requests()
+        .iter()
+        .flat_map(|context| context.messages.clone())
+        .filter_map(|message| match message {
+            Message::User(user) => Some(user.content),
+            _ => None,
+        })
+        .flat_map(|content| match content {
+            pi_ai::UserContent::Blocks(blocks) => blocks,
+            pi_ai::UserContent::Text(_) => Vec::new(),
+        })
+        .filter_map(|block| match block {
+            ContentBlock::Image { data, .. } => Some(data),
+            _ => None,
+        })
+        .collect();
+    assert!(!sent.is_empty());
+    assert!(!sent.contains(&data), "a request sent the original image");
+    assert_eq!(h.session.pending_message_count(), 0);
+    let updates = h.events_of("queue_update");
+    assert_eq!(updates.last().unwrap(), &json!({"type": "queue_update", "steering": [], "followUp": []}));
+}
+
 #[tokio::test]
 async fn delivers_follow_ups_after_the_run_and_aborts_cleanly() {
     let h = harness(Options {
