@@ -2,6 +2,13 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.28] - 2026-12-26
+
+### Fixed
+
+- **acp:** restore Kiro v3 turns ([d8bd8a8](https://github.com/yannelli/pi-rust/commit/d8bd8a8820b5dade07f1b93c982319c79f619e31))
+- **acp:** bound workspace scans ([9108ca8](https://github.com/yannelli/pi-rust/commit/9108ca89abb10c90dda9d071c77c4800cbad4db9))
+
 ## [0.13.27] - 2026-12-26
 
 ### Added
