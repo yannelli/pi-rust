@@ -132,7 +132,7 @@ impl Input {
         self.last_action = Some(LastAction::Yank);
     }
 
-    fn push_undo(&mut self) {
+    pub(super) fn push_undo(&mut self) {
         self.undo_stack.push(&InputState { value: self.value.clone(), cursor: self.cursor });
     }
 

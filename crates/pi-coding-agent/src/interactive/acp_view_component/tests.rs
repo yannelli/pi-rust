@@ -179,6 +179,7 @@ fn validation_retains_input_for_empty_command_duplicate_id_and_bad_environment()
     assert!(calls.is_empty());
     browser.handle_input("agent-cli");
     browser.handle_input("\x1b[Z");
+    browser.handle_input("\x01");
     browser.handle_input("\x0b");
     browser.handle_input("kiro");
     browser.handle_input("\x13");
@@ -216,6 +217,7 @@ fn invalid_id_and_shell_words_stay_in_form() {
     let (mut browser, calls) = browser();
     add_form(&mut browser, "My Agent", "agent-cli");
     browser.handle_input("\x1b[Z");
+    browser.handle_input("\x01");
     browser.handle_input("\x0b");
     browser.handle_input("Bad_ID");
     browser.handle_input("\x13");

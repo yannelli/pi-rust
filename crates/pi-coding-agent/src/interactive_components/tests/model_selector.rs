@@ -122,6 +122,34 @@ fn moves_by_one_page_with_remapped_selection_page_keys() {
     assert_eq!(selected.get(), ["model-01"]);
 }
 
+// #12676
+#[test]
+fn continues_the_search_term_from_model_term_when_typing() {
+    let _kb = setup();
+    let models = vec![model("faux", "alpha-1", ""), model("faux", "alpha-2", ""), model("faux", "beta-1", "")];
+    let selected = Calls::new();
+    let on_select = selected.recorder();
+    let options = ModelSelectorOptions { initial_search_input: Some("alpha".into()), ..Default::default() };
+    let harness = Harness::new_shared(120, 30, |tui| {
+        let mut on_select = on_select;
+        ModelSelector::new(
+            tui,
+            None,
+            source(models.clone()),
+            Vec::new(),
+            move |model: &Model| on_select(model.id.clone()),
+            || {},
+            options,
+        )
+    });
+
+    harness.send_all(&["-", "2"]);
+    assert_eq!(harness.component.borrow().search_input().borrow().get_value(), "alpha-2");
+
+    harness.send(keys::ENTER);
+    assert_eq!(selected.get(), ["alpha-2"]);
+}
+
 #[test]
 fn uses_the_configured_save_binding() {
     let _kb = setup_with(&[("app.models.save", "ctrl+r")]);
