@@ -26,6 +26,7 @@ use crate::interactive_components::{ExternalEditorResult, edit_in_external_edito
 #[derive(Default)]
 pub(super) struct UiMirror {
     pub editor_text: Mutex<String>,
+    pub editor_event_pending: AtomicBool,
     pub tools_expanded: AtomicBool,
     pub fullscreen: AtomicBool,
     pub size: Mutex<(u16, u16)>,
@@ -472,6 +473,7 @@ impl ExtensionUi for TuiExtensionUi {
         }
         let (kind, value) = (kind.to_string(), value.map(str::to_string));
         self.run(move |mode| mode.handle_custom_editor_event(&kind, value));
+        self.mirror.editor_event_pending.store(true, Ordering::Release);
     }
 
     fn editor_actions(&self) -> Vec<String> {

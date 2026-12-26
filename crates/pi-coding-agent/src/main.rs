@@ -24,7 +24,7 @@ use pi_coding_agent::extension_ui::ExtensionMode;
 use pi_coding_agent::extensions::rpc::ExtensionRpcHost;
 use pi_coding_agent::files::process_cli_file_args;
 use pi_coding_agent::interactive::startup_ui::startup_project_trust;
-use pi_coding_agent::interactive::{InteractiveOptions, run_interactive};
+use pi_coding_agent::interactive::{InteractiveOptions, InteractiveStartup};
 use pi_coding_agent::interactive_components::first_time_setup::should_run_first_time_setup;
 use pi_coding_agent::mcp_cli::run_mcp_cli;
 use pi_coding_agent::output_schema::OutputSchema;
@@ -531,11 +531,20 @@ async fn start(raw: Vec<String>) -> anyhow::Result<i32> {
     let mut trust_diagnostics = Vec::new();
     let home = pi_coding_agent::config::home_dir();
     let auto_trust_cwd = auto_trust_on_reload_cwd(session_manager.cwd(), args.project_trust_override, &home);
+    let early_editor = interactive
+        && std::io::stdout().is_terminal()
+        && migrations.deprecation_warnings.is_empty()
+        && !startup_benchmark_enabled();
+    let mut startup = InteractiveStartup::default();
+    if mode == AppMode::Interactive {
+        // The trust pass can load extensions that cache the app keybindings.
+        pi_coding_agent::keybindings::KeybindingsManager::create(&agent_dir).install();
+    }
     if interactive {
         let session_cwd = session_manager.cwd().to_path_buf();
         let local = tokio::task::LocalSet::new();
-        let (trusted, diagnostics, pass) =
-            local.run_until(startup_project_trust(&options, &session_cwd, settings)).await;
+        let trust = local.run_until(startup_project_trust(&options, &session_cwd, settings));
+        let (trusted, diagnostics, pass) = if early_editor { startup.capture_output(trust).await } else { trust.await };
         trust_diagnostics = diagnostics;
         options.startup_trust_pass = TrustPassSlot::new(pass);
         if let Some(trusted) = trusted {
@@ -543,24 +552,33 @@ async fn start(raw: Vec<String>) -> anyhow::Result<i32> {
         }
     }
     time("createRuntime");
-    let runtime = create_app_runtime(options, session_manager).await?;
-    time("createAgentSessionRuntime");
+    let (runtime, files, stdin_content) = if early_editor {
+        let Some((runtime, files)) =
+            startup.create_runtime(options, session_manager, args.tui_mode, args.file_args, &cwd).await?
+        else {
+            return Ok(0);
+        };
+        (runtime, files, None)
+    } else {
+        let runtime = create_app_runtime(options, session_manager).await?;
+        time("createAgentSessionRuntime");
+        let mut stdin_content = None;
+        if mode != AppMode::Rpc && !std::io::stdin().is_terminal() {
+            let mut piped = String::new();
+            std::io::stdin().read_to_string(&mut piped)?;
+            stdin_content = Some(piped.trim().to_string()).filter(|text| !text.is_empty());
+            if stdin_content.is_some() && mode == AppMode::Interactive {
+                mode = AppMode::Print;
+            }
+        }
+        time("readPipedStdin");
+        (runtime, process_cli_file_args(&args.file_args, &cwd)?, stdin_content)
+    };
     {
         let session = runtime.session();
         crash_context.set_session_file(session.session_file().as_deref());
         configure_http_from_settings(session.settings());
     }
-    let mut stdin_content = None;
-    if mode != AppMode::Rpc && !std::io::stdin().is_terminal() {
-        let mut piped = String::new();
-        std::io::stdin().read_to_string(&mut piped)?;
-        stdin_content = Some(piped.trim().to_string()).filter(|text| !text.is_empty());
-        if stdin_content.is_some() && mode == AppMode::Interactive {
-            mode = AppMode::Print;
-        }
-    }
-    time("readPipedStdin");
-    let files = process_cli_file_args(&args.file_args, &cwd)?;
     time("prepareInitialMessage");
     let mut parts: Vec<String> = stdin_content.into_iter().collect();
     if !files.text.is_empty() {
@@ -580,6 +598,9 @@ async fn start(raw: Vec<String>) -> anyhow::Result<i32> {
     let runtime_diagnostics: Vec<RuntimeDiagnostic> =
         runtime.diagnostics().into_iter().filter(|diagnostic| !startup_diagnostics.contains(diagnostic)).collect();
     let has_errors = runtime_diagnostics.iter().any(|diagnostic| diagnostic.level == DiagnosticLevel::Error);
+    if has_errors {
+        drop(std::mem::take(&mut startup));
+    }
     if mode != AppMode::Interactive || has_errors {
         report(&startup_diagnostics);
         report(&runtime_diagnostics);
@@ -643,8 +664,7 @@ async fn start(raw: Vec<String>) -> anyhow::Result<i32> {
                 run_startup_benchmark(Arc::new(runtime), options).await?;
                 return Ok(0);
             }
-            print_timings();
-            if let Err(error) = run_interactive(Arc::new(runtime), options).await {
+            if let Err(error) = startup.run(Arc::new(runtime), options).await {
                 if error.is::<pi_coding_agent::interactive::FatalErrorReported>() {
                     return Ok(1);
                 }

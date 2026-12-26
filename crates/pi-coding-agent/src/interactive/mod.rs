@@ -49,6 +49,7 @@ mod settings;
 mod share;
 mod shutdown;
 mod startup;
+mod startup_editor;
 pub mod startup_ui;
 mod status;
 mod tmux;
@@ -68,6 +69,7 @@ pub use autocomplete::BUILTIN_SLASH_COMMANDS;
 pub use hotkeys::hotkeys_markdown;
 pub use mode::InteractiveMode;
 pub use shutdown::FatalErrorReported;
+pub use startup_editor::InteractiveStartup;
 
 use crate::agent_session::{AgentSessionRuntime, RuntimeDiagnostic};
 use crate::settings::schema::TuiMode;
@@ -104,15 +106,8 @@ pub struct InteractiveOptions {
 
 /// Run the interactive mode for `runtime` until the user quits: installs the keybindings of
 /// `keybindings.json` and runs the UI in a `LocalSet`.
-pub async fn run_interactive(runtime: Arc<AgentSessionRuntime>, options: InteractiveOptions) -> anyhow::Result<()> {
-    let agent_dir = options.agent_dir.clone().unwrap_or_else(crate::config::agent_dir);
-    crate::keybindings::KeybindingsManager::create(&agent_dir).install();
-    let options = InteractiveOptions { agent_dir: Some(agent_dir), ..options };
-    let local = tokio::task::LocalSet::new();
-    local
-        .run_until(async move {
-            let mode = InteractiveMode::new(runtime, options);
-            mode.run().await
-        })
-        .await
+pub async fn run_interactive(runtime: Arc<AgentSessionRuntime>, mut options: InteractiveOptions) -> anyhow::Result<()> {
+    let agent_dir = options.agent_dir.get_or_insert_with(crate::config::agent_dir);
+    crate::keybindings::KeybindingsManager::create(agent_dir).install();
+    InteractiveStartup::default().run(runtime, options).await
 }

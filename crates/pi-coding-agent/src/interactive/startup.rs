@@ -53,7 +53,9 @@ impl InteractiveMode {
         }
         let tui = self.tui();
         tui.set_focus(Some(self.selector.editor()));
-        tui.start();
+        if !std::mem::take(&mut self.state.borrow_mut().startup_editor_active) {
+            tui.start();
+        }
         self.state.borrow_mut().initialized = true;
         self.report_program_status();
         pi_tui::components::image::set_image_transcoder(Some(std::sync::Arc::new(|data: &str, mime: &str| {
@@ -141,7 +143,12 @@ impl InteractiveMode {
             let text = crate::interactive_components::format_key_display_text(&keys.join("/"));
             theme().fg(ThemeColor::Muted, &format!(" ({text} to cycle)"))
         };
-        println!("{}", theme().fg(ThemeColor::Dim, &format!("Model scope: {}{hint}", list.join(", "))));
+        let scope = theme().fg(ThemeColor::Dim, &format!("Model scope: {}{hint}", list.join(", ")));
+        if self.state.borrow().startup_editor_active {
+            self.add_to_chat(component(Text::new(&scope, 0, 0)));
+        } else {
+            println!("{scope}");
+        }
     }
 
     fn build_header(&self) {
@@ -427,6 +434,9 @@ impl InteractiveMode {
         self.bridge.unsubscribe();
         if !std::mem::replace(&mut self.state.borrow_mut().initialized, false) {
             return;
+        }
+        if !self.is_ready() && exit_output.is_none() {
+            return super::startup_editor::stop_startup(&self.tui());
         }
         let exit_output = exit_output.unwrap_or_else(|| self.settings().fullscreen_exit_output());
         let fullscreen = self.tui().is_viewport();

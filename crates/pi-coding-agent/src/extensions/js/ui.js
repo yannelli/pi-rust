@@ -1,7 +1,7 @@
 // `ctx.ui` (upstream `ExtensionUIContext`). Dialogs and plain calls go to the Rust `ExtensionUi`
 // of the session `target`; component factories stay here and Rust creates their components by id
 // when the TUI shows them (`createComponent`).
-import { KeybindingsManager, setKeybindings, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
+import { Editor, KeybindingsManager, setKeybindings, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { call, callAsync, invokeCallback, optional, registerCallback, releaseCallback, signalFor, signalId } from "./bridge.js";
 import { currentTheme, getEditorTheme, themeByName } from "./theme.js";
 
@@ -88,7 +88,7 @@ function attachEditor(editor, target) {
 	if (!editor) return editor;
 	const send = (kind, value) => call("ui.editorEvent", target, kind, value ?? null);
 	editor.onSubmit = (text) => send("submit", text);
-	editor.onChange = (text) => send("change", text);
+	editor.onChange = (text) => send("change", editor.getExpandedText?.() ?? text);
 	editor.setAutocompleteProvider?.(baseAutocomplete(target));
 	if (editor.actionHandlers instanceof Map) {
 		editor.onEscape ??= () => send("escape");
@@ -100,6 +100,33 @@ function attachEditor(editor, target) {
 		}
 	}
 	return editor;
+}
+
+// Only the bundled Editor shares the native editor's snapshot format. Other
+// components receive plain text with the paste markers already expanded.
+export function getEditorDraft(editor) {
+	if (!(editor instanceof Editor)) return null;
+	const frame = ({ state, pastes, pasteCounter }) => ({ ...state, pastes: [...pastes], pasteCounter });
+	return { current: frame(editor), undo: editor.undoStack.stack.map(frame) };
+}
+
+export function setEditorDraft(editor, text, draft) {
+	if (!draft || !(editor instanceof Editor)) {
+		editor.setText(text);
+		return;
+	}
+	const { current, undo } = draft;
+	const raw = current.lines.join("\n");
+	editor.setText(raw);
+	if (editor.getText() !== raw) return;
+	editor.pastes = new Map(current.pastes);
+	editor.pasteCounter = current.pasteCounter;
+	editor.state.cursorLine = current.cursorLine;
+	editor.setCursorCol(current.cursorCol);
+	editor.undoStack.clear();
+	for (const { pastes, pasteCounter, ...state } of undo) {
+		editor.undoStack.push({ state, pastes: new Map(pastes), pasteCounter });
+	}
 }
 
 function footerData(target) {

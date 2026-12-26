@@ -113,29 +113,36 @@ pub const SIGTERM_EXIT_CODE: i32 = 143;
 pub const SIGHUP_EXIT_CODE: i32 = 129;
 pub const SIGINT_EXIT_CODE: i32 = 130;
 
+/// Subscribe before the terminal goes raw, even if the first poll comes after the first frame.
 /// Wait for SIGTERM (143) or SIGHUP (129). Never resolves when the handlers cannot be installed.
 #[cfg(unix)]
-pub async fn termination_signal() -> i32 {
+pub fn termination_signal() -> impl Future<Output = i32> {
     use tokio::signal::unix::{SignalKind, signal};
-    let (Ok(mut term), Ok(mut hangup)) = (signal(SignalKind::terminate()), signal(SignalKind::hangup())) else {
-        return std::future::pending().await;
-    };
-    tokio::select! {
-        _ = term.recv() => SIGTERM_EXIT_CODE,
-        _ = hangup.recv() => SIGHUP_EXIT_CODE,
+    let signals = (signal(SignalKind::terminate()), signal(SignalKind::hangup()));
+    async move {
+        let (Ok(mut term), Ok(mut hangup)) = signals else {
+            return std::future::pending().await;
+        };
+        tokio::select! {
+            _ = term.recv() => SIGTERM_EXIT_CODE,
+            _ = hangup.recv() => SIGHUP_EXIT_CODE,
+        }
     }
 }
 
 /// Wait for Ctrl+Break or the console window closing, the Windows counterparts of SIGTERM.
 #[cfg(windows)]
-pub async fn termination_signal() -> i32 {
+pub fn termination_signal() -> impl Future<Output = i32> {
     use tokio::signal::windows::{ctrl_break, ctrl_close};
-    let (Ok(mut brk), Ok(mut close)) = (ctrl_break(), ctrl_close()) else {
-        return std::future::pending().await;
-    };
-    tokio::select! {
-        _ = brk.recv() => SIGTERM_EXIT_CODE,
-        _ = close.recv() => SIGHUP_EXIT_CODE,
+    let signals = (ctrl_break(), ctrl_close());
+    async move {
+        let (Ok(mut brk), Ok(mut close)) = signals else {
+            return std::future::pending().await;
+        };
+        tokio::select! {
+            _ = brk.recv() => SIGTERM_EXIT_CODE,
+            _ = close.recv() => SIGHUP_EXIT_CODE,
+        }
     }
 }
 

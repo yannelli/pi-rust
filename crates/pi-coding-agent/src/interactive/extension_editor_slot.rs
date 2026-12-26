@@ -27,11 +27,22 @@ impl InteractiveMode {
 
     /// The text of the editor shown now.
     pub(super) fn current_editor_text(&self) -> String {
-        let custom = self.state.borrow().extensions.editor.clone();
-        match custom.and_then(|editor| call_js(&editor, "getText", Vec::new())) {
+        let Some(editor) = self.state.borrow().extensions.editor.clone() else {
+            return self.editor.get_expanded_text();
+        };
+        match call_js(&editor, "getExpandedText", Vec::new()).or_else(|| call_js(&editor, "getText", Vec::new())) {
             Some(Value::String(text)) => text,
-            _ => self.editor.get_text(),
+            _ => String::new(),
         }
+    }
+
+    fn custom_editor_draft(&self) -> Result<Value, String> {
+        let state = self.state.borrow();
+        let (Some(editor), Some(host)) = (&state.extensions.editor, &state.extensions.editor_host) else {
+            return Ok(Value::Null);
+        };
+        let args = vec![pi_js::HostValue::Ref(editor.borrow().js().clone())];
+        host.blocking_call_method("getEditorDraft", args).map(pi_js::HostValue::into_json).map_err(|e| e.message)
     }
 
     /// Whether the editor shown now has its completion list open or loading, which an editor that replaces it opens again.
@@ -82,15 +93,31 @@ impl InteractiveMode {
         }
         let Some(factory) = factory else {
             let (text, completing) = (self.current_editor_text(), self.current_editor_completes());
+            let draft = match self.custom_editor_draft() {
+                Ok(value) if !value.is_null() => Some(value),
+                Ok(_) => None,
+                Err(error) => {
+                    self.show_error(&error);
+                    None
+                }
+            };
             let restored = {
                 let mut state = self.extensions_state();
                 state.bump("editor");
+                state.editor_host = None;
                 if let Some(old) = state.editor.take() {
                     dispose(&old);
                 }
                 state.default_editor.clone()
             };
-            self.editor.set_text(&text);
+            if let Some(draft) = draft {
+                if !serde_json::from_value(draft).is_ok_and(|draft| self.editor.editor().restore_draft(draft)) {
+                    self.show_error("Could not restore the editor position");
+                    self.editor.set_text(&text);
+                }
+            } else if self.editor.get_expanded_text() != text {
+                self.editor.set_text(&text);
+            }
             if let Some(default) = restored {
                 self.mount_editor(default);
             }
@@ -101,11 +128,38 @@ impl InteractiveMode {
         };
         let settings = self.settings();
         let (padding, visible) = (settings.editor_padding_x(), settings.autocomplete_max_visible());
+        let host = match factory.host() {
+            Ok(host) => host,
+            Err(error) => return self.show_error(&error),
+        };
+        let startup = !self.is_ready();
         self.build_component("editor".into(), factory, move |mode, js| {
             // Read now, not before the factory ran, so keys typed meanwhile are kept.
             let (text, completing) = (mode.current_editor_text(), mode.current_editor_completes());
+            let draft = if mode.has_custom_editor() {
+                match mode.custom_editor_draft() {
+                    Ok(draft) => draft,
+                    Err(error) => {
+                        js.dispose();
+                        return mode.show_error(&error);
+                    }
+                }
+            } else if startup || !text.is_empty() {
+                json!(mode.editor.editor().draft(startup))
+            } else {
+                Value::Null
+            };
+            let args = vec![pi_js::HostValue::Ref(js.js().clone()), json!(text).into(), draft.into()];
+            if let Err(error) = host.blocking_call_method("setEditorDraft", args) {
+                js.dispose();
+                return mode.show_error(&error.message);
+            }
+            if !mode.has_custom_editor() {
+                mode.editor.editor().discard_draft();
+            }
+            mode.extensions_state().editor_host = Some(host);
+            mode.extensions_state().mirror.set_editor_text(&text);
             let editor = Rc::new(RefCell::new(js));
-            call_js(&editor, "setText", vec![json!(text)]);
             call_js(&editor, "setPaddingX", vec![json!(padding)]);
             call_js(&editor, "setAutocompleteMaxVisible", vec![json!(visible)]);
             if let Some(old) = mode.extensions_state().editor.replace(editor.clone()) {
@@ -156,6 +210,10 @@ impl InteractiveMode {
     /// An event of the custom editor, handled as the default editor would.
     pub(super) fn handle_custom_editor_event(&self, kind: &str, value: Option<String>) {
         match kind {
+            "submit" if !self.is_ready() => {
+                self.set_extension_editor_text(value.as_deref().unwrap_or_default());
+                self.show_startup_pending();
+            }
             "submit" => {
                 self.editor.set_text("");
                 self.handle_submit(value.as_deref().unwrap_or_default());
