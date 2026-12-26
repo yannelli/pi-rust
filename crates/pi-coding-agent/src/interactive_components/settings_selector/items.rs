@@ -231,6 +231,13 @@ pub(super) fn build_items(config: &SettingsConfig, supports_images: bool, submen
             &["off", "final", "streaming"],
         ),
         item(
+            "show-link-urls",
+            "Show link URLs",
+            "Print link targets after link text, also when the terminal makes links clickable",
+            bool_str(config.show_link_urls),
+            BOOL,
+        ),
+        item(
             "cache-miss-notices",
             "Cache miss notices",
             "Show transcript notices for cache costs and provider recovery diagnostics",
@@ -386,6 +393,7 @@ pub(super) fn dispatch_change(callbacks: &mut SettingsCallbacks, id: &str, value
         "cache-warming-mode" => parse_enum(value).into_iter().for_each(&mut callbacks.on_cache_warming_mode_change),
         "hide-thinking" => (callbacks.on_hide_thinking_block_change)(flag),
         "mermaid-rendering" => parse_enum(value).into_iter().for_each(&mut callbacks.on_mermaid_rendering_mode_change),
+        "show-link-urls" => (callbacks.on_show_link_urls_change)(flag),
         "cache-miss-notices" => (callbacks.on_show_cache_miss_notices_change)(flag),
         "collapse-changelog" => (callbacks.on_collapse_changelog_change)(flag),
         "quiet-startup" => {

@@ -39,7 +39,8 @@ const MEMBERS = [
 	"getEnabledModels", "getDefaultTools", "setEnabledModels", "getDoubleEscapeAction", "setDoubleEscapeAction",
 	"getTreeFilterMode", "setTreeFilterMode", "getShowHardwareCursor", "setShowHardwareCursor", "getEditorPaddingX",
 	"setEditorPaddingX", "getOutputPad", "setOutputPad", "getAutocompleteMaxVisible", "setAutocompleteMaxVisible",
-	"getCodeBlockIndent", "getMermaidRenderingMode", "setMermaidRenderingMode", "getWarnings", "setWarnings",
+	"getCodeBlockIndent", "getMermaidRenderingMode", "setMermaidRenderingMode", "getShowLinkUrls", "setShowLinkUrls",
+	"getWarnings", "setWarnings",
 ];
 
 /** JSON for Rust that keeps `undefined` and non-finite numbers as sentinel objects. */

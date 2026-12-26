@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::token::{ListToken, Token};
-use super::{DefaultTextStyle, Markdown, MarkdownTheme, strip_html_comments};
+use super::{DefaultTextStyle, Markdown, MarkdownTheme, default_link_url, strip_html_comments};
 use crate::latex::{RenderLatexOptions, render_latex, render_latex_with};
 use crate::terminal_image::{get_capabilities, hyperlink};
 use crate::utils::{js_trim, visible_width, wrap_text_with_ansi};
@@ -271,16 +271,26 @@ impl Markdown {
                 }
                 Token::Link { href, text, tokens, image: false, .. } => {
                     let link_text = self.render_inline_tokens(tokens, Some(&context));
-                    let styled = (self.theme.link)(&(self.theme.underline)(&link_text));
-                    if get_capabilities().hyperlinks {
-                        // OSC 8 links show only the text; the URL is not printed.
-                        result.push_str(&hyperlink(&styled, href));
-                    } else {
-                        let compared = href.strip_prefix("mailto:").unwrap_or(href);
-                        result.push_str(&styled);
-                        if text != href && text != compared {
-                            result.push_str(&(self.theme.link_url)(&format!(" ({href})")));
+                    let url = match &self.theme.resolve_link {
+                        Some(resolve) => resolve(href),
+                        None => default_link_url(href),
+                    };
+                    let clickable = url.is_some() && get_capabilities().hyperlinks;
+                    // Print the target unless the link is clickable or the text already shows it
+                    // (autolinked emails use text "foo@bar.com" with href "mailto:foo@bar.com").
+                    let show_target = (!clickable || self.theme.show_link_urls)
+                        && text != href
+                        && href.strip_prefix("mailto:") != Some(text.as_str());
+                    match url {
+                        // Link styling would promise a click that leads nowhere.
+                        None => result.push_str(&link_text),
+                        Some(url) => {
+                            let styled = (self.theme.link)(&(self.theme.underline)(&link_text));
+                            result.push_str(&if clickable { hyperlink(&styled, &url) } else { styled });
                         }
+                    }
+                    if show_target {
+                        result.push_str(&(self.theme.link_url)(&format!(" ({href})")));
                     }
                     result.push_str(prefix);
                 }

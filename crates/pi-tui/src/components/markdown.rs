@@ -32,6 +32,16 @@ pub type HighlightCodeFn = Rc<dyn Fn(&str, Option<&str>) -> Vec<String>>;
 /// Source transform hook: Markdown and the exact width available for content to new Markdown.
 pub type MarkdownTransformFn = Rc<dyn Fn(&str, usize) -> String>;
 
+/// Link hook: a link href to the URL a terminal can open, or `None` when the link points nowhere.
+pub type ResolveLinkFn = Rc<dyn Fn(&str) -> Option<String>>;
+
+/// The href when a terminal can open it (http, https, mailto and file URLs). Relative paths and
+/// placeholders need a resolver that knows the base.
+pub fn default_link_url(href: &str) -> Option<String> {
+    let scheme = href.split_once(':').map(|(scheme, _)| scheme.to_ascii_lowercase());
+    matches!(scheme.as_deref(), Some("http" | "https" | "mailto" | "file")).then(|| href.to_string())
+}
+
 /// Styling of Markdown elements. Each function wraps text in ANSI codes.
 #[derive(Clone)]
 pub struct MarkdownTheme {
@@ -53,6 +63,11 @@ pub struct MarkdownTheme {
     pub highlight_code: Option<HighlightCodeFn>,
     /// Prefix of each rendered code block line (default two spaces).
     pub code_block_indent: Option<String>,
+    /// URL a terminal can open for a link href; links it maps to `None` render as plain text
+    /// (default [`default_link_url`]).
+    pub resolve_link: Option<ResolveLinkFn>,
+    /// Print link targets after the link text also when the terminal makes links clickable.
+    pub show_link_urls: bool,
 }
 
 /// Text styling applied to all Markdown content unless formatting overrides it.

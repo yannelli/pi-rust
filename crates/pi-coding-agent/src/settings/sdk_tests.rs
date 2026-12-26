@@ -162,3 +162,17 @@ fn startup_diagnostics_keep_schema_warnings_apart() {
     assert_eq!(diagnostics.len(), 1);
     assert!(diagnostics[0].message.contains("\"tuiMode\""), "{diagnostics:?}");
 }
+
+#[test]
+fn show_link_urls_reads_markdown_and_creates_it_on_set() {
+    let kept = shared(json!({"markdown": {"mermaid": "off"}}));
+    assert_eq!(call(&kept.manager, "getShowLinkUrls", &[]), json!(false));
+    call(&kept.manager, "setShowLinkUrls", &[json!(true)]);
+    assert_eq!(call(&kept.manager, "getShowLinkUrls", &[]), json!(true));
+    assert!(kept.manager.show_link_urls());
+    assert_eq!(call(&kept.manager, "getMermaidRenderingMode", &[]), json!("off"), "the markdown object is kept");
+
+    let empty = shared(json!({}));
+    call(&empty.manager, "setShowLinkUrls", &[json!(true)]);
+    assert_eq!(empty.manager.settings().markdown.and_then(|markdown| markdown.show_link_urls), Some(true));
+}
