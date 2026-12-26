@@ -3,7 +3,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::*;
 use crate::platform::test_http::{TestReply, TestServer, client};
-use crate::update::{GITHUB_REPO, ReleaseSource};
+use crate::update::{GITHUB_REPO, ReleaseSource, SELF_UPDATE_PACKAGE_NAME};
 
 fn options(server: &TestServer, dir: &Path, cargo_home: &Path) -> SelfUpdateOptions {
     let executable = dir.join("pi");
@@ -17,6 +17,8 @@ fn options(server: &TestServer, dir: &Path, cargo_home: &Path) -> SelfUpdateOpti
         cargo_home: Some(cargo_home.to_path_buf()),
         home: dir.to_path_buf(),
         cancel: CancellationToken::new(),
+        configured_command: None,
+        version_path: None,
     }
 }
 
@@ -50,7 +52,11 @@ async fn self_update_reports_up_to_date_installs_and_refuses_cargo_installs() {
         lines[1],
         format!("pi was installed with cargo. Update it with: {}", crate::update::CARGO_UPDATE_COMMAND)
     );
-    assert!(lines[2].starts_with("Installed at: "));
+    assert_eq!(
+        lines[2],
+        "To make `pi update` run your own update command, set PI_SELF_UPDATE_COMMAND or the selfUpdateCommand setting."
+    );
+    assert!(lines[3].starts_with("Installed at: "));
     assert_eq!(server.requests().len(), 1, "cargo installs never ask GitHub");
 }
 
@@ -61,6 +67,143 @@ async fn self_update_reports_unreachable_release_servers() {
     let (code, _, err) = run(&options(&server, dir.path(), &dir.path().join("cargo"))).await;
     assert_eq!(code, 1);
     assert!(err.starts_with("Error: Could not determine latest pi version"), "{err}");
+}
+
+/// A release server whose latest release is `tag`, with no assets: a configured command never
+/// downloads the release archive.
+async fn latest_release_server(tag: &'static str) -> TestServer {
+    TestServer::start(move |request| match request.path() {
+        "/repos/yannelli/pi-rust/releases/latest" => {
+            TestReply::json(&json!({"tag_name": tag, "prerelease": false, "body": "Read me", "assets": []}))
+        }
+        _ => TestReply::status(404, "{}"),
+    })
+    .await
+}
+
+#[cfg(unix)]
+fn write_script(path: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(path, format!("#!/bin/sh\n{body}")).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// An update command that records its arguments and exits with `exit_code`, and a `bin`
+/// directory whose `pi` prints `pi_version`.
+#[cfg(unix)]
+fn prepare_self_update_command(dir: &Path, pi_version: &str, exit_code: i32) -> (String, PathBuf, PathBuf) {
+    let bin = dir.join("self-update-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let record = dir.join("self-update-record.txt");
+    let script = dir.join("self-update.sh");
+    write_script(&script, &format!("printf '%s\\n' \"$@\" > '{}'\nexit {exit_code}\n", record.display()));
+    write_script(&bin.join("pi"), &format!("echo {pi_version}\n"));
+    (script.display().to_string(), record, bin)
+}
+
+#[cfg(unix)]
+fn recorded(record: &Path) -> Vec<String> {
+    std::fs::read_to_string(record).unwrap().lines().map(String::from).collect()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn runs_the_configured_command_instead_of_the_release_update_and_refused_installs() {
+    let server = latest_release_server("v1.1.0").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (script, record, bin) = prepare_self_update_command(dir.path(), "1.1.0", 0);
+    let cargo_home = dir.path().join("cargo");
+    std::fs::create_dir_all(cargo_home.join("bin")).unwrap();
+    let mut options = options(&server, &cargo_home.join("bin"), &cargo_home);
+    options.configured_command =
+        Some([script.as_str(), "upgrade", "{installSpec}", "{version}"].map(String::from).to_vec());
+    options.version_path = Some(bin.into_os_string());
+
+    let (code, out, err) = run(&options).await;
+    assert_eq!(recorded(&record), ["upgrade", "pi-coding-agent@1.1.0", "1.1.0"]);
+    // Like mise, the command leaves this installation untouched; the pi on PATH reports the new version.
+    assert_eq!(
+        (code, out, err),
+        (
+            0,
+            format!(
+                "Updating pi with {script} upgrade pi-coding-agent@1.1.0 1.1.0...\nUpdated pi from 1.0.0 to 1.1.0\n"
+            ),
+            String::new()
+        )
+    );
+    assert_eq!(server.requests().len(), 1, "the release archive is never downloaded");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn runs_the_configured_command_only_when_a_newer_release_exists() {
+    let dir = tempfile::tempdir().unwrap();
+    let (script, record, bin) = prepare_self_update_command(dir.path(), "1.1.0", 0);
+    let current = latest_release_server("v1.0.0").await;
+    let mut options = options(&current, dir.path(), &dir.path().join("cargo"));
+    options.configured_command = Some(vec![script, "{packageName}".into()]);
+    options.version_path = Some(bin.into_os_string());
+    assert_eq!(run(&options).await, (0, "pi is already up to date (v1.0.0)\n".into(), String::new()));
+    assert!(!record.exists());
+
+    let newer = latest_release_server("v1.1.0").await;
+    options.source.api_url = newer.url.clone();
+    let (code, out, _) = run(&options).await;
+    assert_eq!((code, out.ends_with("Updated pi from 1.0.0 to 1.1.0\n")), (0, true), "{out}");
+    assert_eq!(recorded(&record), [SELF_UPDATE_PACKAGE_NAME]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn counts_an_in_place_update_when_the_installed_executable_reports_the_new_version() {
+    let server = latest_release_server("v1.1.0").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (script, _, bin) = prepare_self_update_command(dir.path(), "1.0.0", 0);
+    let mut options = options(&server, dir.path(), &dir.path().join("cargo"));
+    write_script(&options.executable, "echo 1.1.0\n");
+    options.configured_command = Some(vec![script]);
+    options.version_path = Some(bin.into_os_string());
+    let (code, out, _) = run(&options).await;
+    assert_eq!((code, out.ends_with("Updated pi from 1.0.0 to 1.1.0\n")), (0, true), "{out}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn warns_when_the_pi_on_path_does_not_report_the_new_version() {
+    let server = latest_release_server("v1.1.0").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (script, _, bin) = prepare_self_update_command(dir.path(), "1.0.0", 0);
+    let mut options = options(&server, dir.path(), &dir.path().join("cargo"));
+    options.configured_command = Some(vec![script.clone(), "upgrade".into()]);
+    options.version_path = Some(bin.into_os_string());
+    let (code, out, err) = run(&options).await;
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(out.ends_with(&format!("Ran {script} upgrade, but `pi --version` reports 1.0.0, not 1.1.0.\n")), "{out}");
+    assert!(!out.contains("Updated pi from"), "{out}");
+
+    let empty = dir.path().join("empty-bin");
+    std::fs::create_dir_all(&empty).unwrap();
+    options.version_path = Some(empty.into_os_string());
+    let (_, out, _) = run(&options).await;
+    assert!(
+        out.ends_with(&format!("Ran {script} upgrade, but `pi --version` reports no version, not 1.1.0.\n")),
+        "{out}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn fails_when_the_configured_self_update_command_fails() {
+    let server = latest_release_server("v1.1.0").await;
+    let dir = tempfile::tempdir().unwrap();
+    let (script, _, bin) = prepare_self_update_command(dir.path(), "1.0.0", 23);
+    let mut options = options(&server, dir.path(), &dir.path().join("cargo"));
+    options.configured_command = Some(vec![script.clone(), "upgrade".into()]);
+    options.version_path = Some(bin.into_os_string());
+    let (code, out, err) = run(&options).await;
+    assert_eq!((code, err), (1, format!("Error: {script} upgrade exited with code 23\n")));
+    assert!(!out.contains("Ran "), "{out}");
 }
 
 #[test]
