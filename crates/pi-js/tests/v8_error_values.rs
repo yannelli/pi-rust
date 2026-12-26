@@ -41,6 +41,10 @@ expect("primitive", () => { value[key] = 0; }, "Cannot create property '" + key 
 expect("in", () => key in value, "Cannot use 'in' operator to search for '" + key + "' in " + value);
 expect("prototype", () => Object.create(value), "Object prototype may only be an Object or null: " + value);
 expect("bigint", () => BigInt(value), "Cannot convert " + value + " to a BigInt", "SyntaxError");
+for (const s of ["x".repeat(1000), "a".repeat(999) + "🤖", value.repeat(7), "x".repeat(2_000_000)]) {
+  const display = s.length > 1000 ? s.slice(0, 1000) + "…" : s;
+  expect("bigint" + s.length, () => BigInt(s), "Cannot convert " + display + " to a BigInt", "SyntaxError");
+}
 expect("flags", () => RegExp("", value), "Invalid flags supplied to RegExp constructor '" + value + "'", "SyntaxError");
 expect("name", () => eval(word), word + " is not defined", "ReferenceError");
 expect("tdz", () => eval("let " + word + "=" + word), "Cannot access '" + word + "' before initialization", "ReferenceError");
@@ -87,7 +91,7 @@ return { failures, cases, calls, coercions };
     )
     .await;
     // Node 22.22.2.
-    assert_eq!(result, json!({"failures": {}, "cases": 38, "calls": 0, "coercions": 6}));
+    assert_eq!(result, json!({"failures": {}, "cases": 42, "calls": 0, "coercions": 6}));
 }
 
 #[tokio::test]

@@ -13,6 +13,56 @@ async fn iteration_errors_name_values_like_v8() {
 }
 
 #[tokio::test]
+async fn constructors_close_iterators_only_after_a_successful_step() {
+    let main = r##"
+const results = {};
+for (const mode of ["null", "get", "next", "done", "value", "bad", "add"]) {
+  const trace = [];
+  for (const consume of [
+    it => Array.from(it, () => { throw 1; }), it => Uint8Array.from(it),
+    it => new Set(it), it => new WeakSet(it), it => new Map(it), it => new WeakMap(it),
+    it => Object.fromEntries(it),
+  ]) {
+    let reads = 0, closes = 0, i = 0;
+    const it = {
+      length: 0,
+      get [Symbol.iterator]() { reads++; return mode === "null" ? null : () => it; },
+      get next() {
+        if (mode === "get") throw 1;
+        return () => {
+          if (mode === "next") throw 1;
+          if (mode === "bad") return 1;
+          return {
+            get done() { if (mode === "done") throw 1; return i++ > 0; },
+            get value() { if (mode === "value") throw 1; return 1; }
+          };
+        };
+      },
+      return() { closes++; return {}; }
+    };
+    let status = "ok";
+    try { consume(it); } catch { status = "err"; }
+    trace.push([reads, closes, status].join(""));
+  }
+  results[mode] = trace.join(" ");
+}
+export const result = results;
+"##;
+    let result = import_result(&[("main.mjs", main)]).await;
+    // Node 22.22.2: iterator getter reads, return calls and completion status.
+    let expected = serde_json::json!({
+            "null": "10ok 10ok 10err 10err 10err 10err 10err",
+            "get": "10err 10err 10err 10err 10err 10err 10err",
+            "next": "10err 10err 10err 10err 10err 10err 11err",
+            "done": "10err 10err 10err 10err 10err 10err 11err",
+            "value": "10err 10err 10err 10err 10err 10err 11err",
+            "bad": "10err 10err 10err 10err 10err 10err 11err",
+            "add": "11err 10ok 10ok 11err 11err 11err 11err"
+    });
+    assert_same_keys(&result, &expected);
+}
+
+#[tokio::test]
 async fn spread_gets_the_iterator_once_and_does_not_close_a_failed_step() {
     let main = r##"
 const out = {};

@@ -16060,8 +16060,21 @@ static JSValue JS_StringToBigIntErr(JSContext *ctx, JSValue val)
 
     res = JS_StringToBigInt(ctx, js_dup(val));
     if (JS_VALUE_IS_NAN(res)) {
-        js_throw_description(ctx, JS_SYNTAX_ERROR, "Cannot convert %v to a BigInt", val);
-        res = JS_EXCEPTION;
+        /* V8 clips only the input to this diagnostic, in UTF-16 units. */
+        if (string_rope_get_len(val) > 1000) {
+            StringBuffer b;
+            res = JS_EXCEPTION;
+            if (!string_buffer_init(ctx, &b, 1028)) {
+                string_buffer_puts8(&b, "Cannot convert ");
+                for (int i = 0; i < 1000; i++)
+                    string_buffer_putc16(&b, string_rope_get(val, i));
+                string_buffer_putc16(&b, 0x2026);
+                string_buffer_puts8(&b, " to a BigInt");
+                res = js_throw_message_buffer(&b, JS_SYNTAX_ERROR);
+            }
+        } else {
+            res = js_throw_description(ctx, JS_SYNTAX_ERROR, "Cannot convert %v to a BigInt", val);
+        }
     }
     JS_FreeValue(ctx, val);
     return res;
@@ -25609,6 +25622,8 @@ static void expr_text_value(JSParseState *s, JSExprText *t, JSValueConst val)
 #define CALL_SITE_RANGE_MAX 1024
 #define CALL_SITE_NAME_MAX 4096
 #define CALL_SITE_TEXT_MAX (UINT32_MAX / 2)
+/* The upper bit is free until js_pack_call_sites resolves shared names. */
+#define CALL_SITE_SHARED (UINT32_C(1) << 31)
 
 static void expr_text_range(JSParseState *s, JSExprText *t,
                             const uint8_t *start, const uint8_t *end,
@@ -26148,16 +26163,36 @@ static int js_v8_defer_pattern(JSParseState *s, int slot, JSAtom key, bool array
 static int js_v8_name_nested_patterns(JSParseState *s, size_t mark,
                                       const JSExprText *subject)
 {
-    DynBuf *sites = &s->cur_func->v8->patterns;
+    JSFunctionDef *fd = s->cur_func;
+    DynBuf *sites = &fd->v8->patterns, *names = fd->call_site_text;
+    uint32_t shared[2] = { JS_CALL_SITE_NO_NAME, JS_CALL_SITE_NO_NAME };
     size_t i;
 
     for (i = mark; i < sites->size; i += sizeof(JSV8NestedPattern)) {
         const JSV8NestedPattern *site = (const JSV8NestedPattern *)(sites->buf + i);
         JSExprText text;
+        uint32_t start = names->size;
+        bool reuse = (sites->size - mark > sizeof(*site)) &&
+            (site->array || !subject || site->key == JS_ATOM_NULL);
+
+        if (dbuf_error(&fd->byte_code) || start >= CALL_SITE_TEXT_MAX)
+            break;
+        if (site->array && !subject)
+            continue;
+        if (reuse) {
+            if (shared[site->array] != JS_CALL_SITE_NO_NAME) {
+                put_u32(fd->byte_code.buf + site->slot, shared[site->array]);
+                continue;
+            }
+            /* Reserve the packed offset before the name. A skipped or
+               optimized-out site need not be the first one packed. */
+            if (dbuf_put_u32(names, JS_CALL_SITE_NO_NAME)) {
+                JS_ThrowOutOfMemory(s->ctx);
+                return -1;
+            }
+        }
         expr_text_init(&text);
         if (site->array) {
-            if (!subject)
-                continue;
             expr_text_puts(&text, "\x06");
             if (subject->len > 0)
                 expr_text_append(&text, subject);
@@ -26179,6 +26214,10 @@ static int js_v8_name_nested_patterns(JSParseState *s, size_t mark,
             }
             if (set_destructuring_site_name(s, site->slot, '{', mode, &text, subject))
                 return -1;
+        }
+        if (reuse && names->size > start + sizeof(uint32_t)) {
+            shared[site->array] = start | CALL_SITE_SHARED;
+            put_u32(fd->byte_code.buf + site->slot, shared[site->array]);
         }
     }
     sites->size = mark;
@@ -42424,8 +42463,19 @@ static void js_pack_call_sites(JSFunctionDef *s)
     int i;
 
     for (i = 0; i < s->call_site_count; i++) {
-        len = strlen(text + s->call_sites[i].name) + 1;
-        memcpy(names + names_len, text + s->call_sites[i].name, len);
+        uint32_t offset = s->call_sites[i].name;
+        if (offset & CALL_SITE_SHARED) {
+            uint8_t *slot = s->call_site_text->buf + (offset & ~CALL_SITE_SHARED);
+            uint32_t packed = get_u32(slot);
+            if (packed != JS_CALL_SITE_NO_NAME) {
+                s->call_sites[i].name = packed;
+                continue;
+            }
+            put_u32(slot, names_len);
+            offset = (offset & ~CALL_SITE_SHARED) + sizeof(uint32_t);
+        }
+        len = strlen(text + offset) + 1;
+        memcpy(names + names_len, text + offset, len);
         s->call_sites[i].name = names_len;
         names_len += len;
     }
@@ -45721,8 +45771,11 @@ static int JS_WriteFunctionTag(BCWriterState *s, JSValueConst obj)
         bc_put_leb128(s, b->call_site_count);
         if (b->call_site_count) {
             const char *names = (const char *)(b->call_sites + b->call_site_count);
-            const JSCallSite *last = &b->call_sites[b->call_site_count - 1];
-            uint32_t names_len = last->name + strlen(names + last->name) + 1;
+            /* The last site may reuse an earlier name. */
+            uint32_t last = 0;
+            for (i = 0; i < b->call_site_count; i++)
+                last = max_uint32(last, b->call_sites[i].name);
+            uint32_t names_len = last + strlen(names + last) + 1;
             bc_put_leb128(s, names_len);
             for(i = 0; i < b->call_site_count; i++) {
                 bc_put_leb128(s, b->call_sites[i].pc);
@@ -49113,10 +49166,9 @@ static JSValue js_object_fromEntries(JSContext *ctx, JSValueConst this_val,
     JS_FreeValue(ctx, iter);
     return obj;
  fail:
-    if (JS_IsObject(iter)) {
-        /* close the iterator object, preserving pending exception */
+    /* Node 22 closes after a failed step, but not while getting next. */
+    if (JS_IsObject(iter) && !JS_IsException(next_method))
         JS_IteratorClose(ctx, iter, true);
-    }
     JS_FreeValue(ctx, next_method);
     JS_FreeValue(ctx, iter);
     JS_FreeValue(ctx, obj);
@@ -50114,26 +50166,31 @@ static JSValue js_array_from(JSContext *ctx, JSValueConst this_val,
     iter = JS_GetProperty(ctx, items, JS_ATOM_Symbol_iterator);
     if (JS_IsException(iter))
         goto exception;
-    if (!JS_IsUndefined(iter)) {
+    if (!JS_IsUndefined(iter) && !JS_IsNull(iter)) {
         if (!JS_IsFunction(ctx, iter)) {
             JS_FreeValue(ctx, iter);
             JS_ThrowTypeError(ctx, "%%Array%%.from requires that the property of the first argument, items[Symbol.iterator], when exists, be a function");
             goto exception;
         }
-        JS_FreeValue(ctx, iter);
         if (JS_IsConstructor(ctx, this_val))
             r = JS_CallConstructor(ctx, this_val, 0, NULL);
         else
             r = JS_NewArray(ctx);
-        if (JS_IsException(r))
+        if (JS_IsException(r)) {
+            JS_FreeValue(ctx, iter);
             goto exception;
-        stack[0] = js_dup(items);
-        if (js_for_of_start(ctx, &stack[1], false))
+        }
+        stack[0] = JS_GetIterator2(ctx, items, iter);
+        JS_FreeValue(ctx, iter);
+        if (JS_IsException(stack[0]))
+            goto exception;
+        stack[1] = JS_GetProperty(ctx, stack[0], JS_ATOM_next);
+        if (JS_IsException(stack[1]))
             goto exception;
         for (k = 0;; k++) {
             v = JS_IteratorNext(ctx, stack[0], stack[1], 0, NULL, &done);
             if (JS_IsException(v))
-                goto exception_close;
+                goto exception;
             if (done)
                 break;
             if (mapping) {
@@ -60467,7 +60524,7 @@ static JSValue js_map_constructor(JSContext *ctx, JSValueConst new_target,
                 ret = JS_Call(ctx, adder, obj, 1, vc(&item));
                 if (JS_IsException(ret)) {
                     JS_FreeValue(ctx, item);
-                    goto fail;
+                    goto close;
                 }
             } else {
                 JSValue key, value;
@@ -60492,7 +60549,7 @@ static JSValue js_map_constructor(JSContext *ctx, JSValueConst new_target,
                     JS_FreeValue(ctx, item);
                     JS_FreeValue(ctx, key);
                     JS_FreeValue(ctx, value);
-                    goto fail;
+                    goto close;
                 }
                 JS_FreeValue(ctx, key);
                 JS_FreeValue(ctx, value);
@@ -60505,11 +60562,10 @@ static JSValue js_map_constructor(JSContext *ctx, JSValueConst new_target,
         JS_FreeValue(ctx, adder);
     }
     return obj;
+ close:
+    /* Only failures processing an already yielded item close the iterator. */
+    JS_IteratorClose(ctx, iter, true);
  fail:
-    if (JS_IsObject(iter)) {
-        /* close the iterator object, preserving pending exception */
-        JS_IteratorClose(ctx, iter, true);
-    }
     JS_FreeValue(ctx, next_method);
     JS_FreeValue(ctx, iter);
     JS_FreeValue(ctx, adder);
@@ -67622,11 +67678,11 @@ static JSValue js_typed_array_from(JSContext *ctx, JSValueConst this_val,
             goto exception;
         stack[1] = JS_GetProperty(ctx, stack[0], JS_ATOM_next);
         if (JS_IsException(stack[1]))
-            goto exception_close;
+            goto exception;
         for (k = 0;; k++) {
             v = JS_IteratorNext(ctx, stack[0], stack[1], 0, NULL, &done);
             if (JS_IsException(v))
-                goto exception_close;
+                goto exception;
             if (done)
                 break;
             if (JS_DefinePropertyValueInt64(ctx, arr, k, v, JS_PROP_C_W_E | JS_PROP_THROW) < 0)
