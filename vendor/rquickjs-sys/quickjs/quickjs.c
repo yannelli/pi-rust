@@ -415,6 +415,8 @@ struct JSRuntime {
     /* pi-rust: embedder hook around GC runs and out-of-memory errors */
     JSRuntimeEventHook *event_hook;
     bool external_buffers; /* pi-rust: worker heap limits exclude array buffer data */
+    size_t external_bytes;
+    size_t external_low; /* minimum live backing store size since the last GC */
     uint32_t dump_flags : 24;
 
     /* Shape hash table */
@@ -1718,6 +1720,17 @@ JSValue JS_DupValueRT(JSRuntime *rt, JSValueConst v)
     return js_dup(v);
 }
 
+static void js_run_auto_gc(JSRuntime *rt)
+{
+    if (rt->event_hook)
+        rt->event_hook(rt, JS_EVENT_GC_START, rt->malloc_state.malloc_size);
+    JS_RunGC(rt);
+    rt->malloc_gc_threshold = rt->malloc_state.malloc_size +
+        (rt->malloc_state.malloc_size >> 1);
+    if (rt->event_hook)
+        rt->event_hook(rt, JS_EVENT_GC_END, rt->malloc_state.malloc_size);
+}
+
 static void js_trigger_gc(JSRuntime *rt, size_t size)
 {
     bool force_gc;
@@ -1733,13 +1746,7 @@ static void js_trigger_gc(JSRuntime *rt, size_t size)
             printf("GC: size=%zd\n", rt->malloc_state.malloc_size);
         }
 #endif
-        if (rt->event_hook) /* pi-rust */
-            rt->event_hook(rt, JS_EVENT_GC_START, rt->malloc_state.malloc_size);
-        JS_RunGC(rt);
-        rt->malloc_gc_threshold = rt->malloc_state.malloc_size +
-            (rt->malloc_state.malloc_size >> 1);
-        if (rt->event_hook) /* pi-rust */
-            rt->event_hook(rt, JS_EVENT_GC_END, rt->malloc_state.malloc_size);
+        js_run_auto_gc(rt);
     }
 }
 
@@ -7548,6 +7555,7 @@ void JS_RunGC(JSRuntime *rt)
 
     /* free the GC objects in a cycle */
     gc_free_cycles(rt);
+    rt->external_low = rt->external_bytes;
 }
 
 /* Return false if not an object or if the object has already been
@@ -66254,14 +66262,42 @@ int JS_AddIntrinsicBaseObjects(JSContext *ctx)
 
 /* Typed Arrays */
 
-/* pi-rust: allocator ownership follows the buffer through resize, transfer and detach. */
+/* Backing stores can be held by unreachable cycles. Collect on net growth,
+   independently of the worker's JS heap limit, before growing another store. */
+static void js_check_external_pressure(JSRuntime *rt)
+{
+    size_t growth = rt->external_bytes - rt->external_low;
+    if (growth >= 16 * 1024 * 1024 && growth >= rt->external_low / 2)
+        js_run_auto_gc(rt);
+}
+
+/* Allocator ownership follows the buffer through resize, transfer and detach. */
 static void *js_external_buffer_realloc(JSRuntime *rt, void *opaque, void *ptr,
                                         size_t size)
 {
-    if (size)
-        return js_arena_realloc(rt, ptr, size);
-    js_arena_free(rt, ptr);
-    return NULL;
+    size_t old = js_arena_usable_size(rt, ptr);
+    void *data = NULL;
+    if (size) {
+        if (size > old)
+            js_check_external_pressure(rt);
+        data = js_arena_realloc(rt, ptr, size);
+        if (!data)
+            return NULL;
+    } else {
+        js_arena_free(rt, ptr);
+    }
+    assert(rt->external_bytes >= old);
+    rt->external_bytes = rt->external_bytes - old + js_arena_usable_size(rt, data);
+    if (rt->external_low > rt->external_bytes)
+        rt->external_low = rt->external_bytes;
+    return data;
+}
+
+static JSValue js_buffer_alloc_error(JSContext *ctx, JSReallocArrayBufferDataFunc *realloc_func)
+{
+    if (realloc_func == js_external_buffer_realloc)
+        return JS_ThrowRangeError(ctx, "Array buffer allocation failed");
+    return JS_ThrowOutOfMemory(ctx);
 }
 
 static uint8_t const typed_array_size_log2[JS_TYPED_ARRAY_COUNT] = {
@@ -66344,12 +66380,14 @@ static JSValue js_array_buffer_constructor3(JSContext *ctx,
                 goto fail;
             *js_sab_length_cell(abuf) = len;
         } else if (rt->external_buffers && class_id == JS_CLASS_ARRAY_BUFFER) {
+            js_check_external_pressure(rt);
+            realloc_func = js_external_buffer_realloc;
             abuf->data = js_arena_calloc(rt, 1, max_int(len, 1));
             if (!abuf->data) {
-                JS_ThrowOutOfMemory(ctx);
+                js_buffer_alloc_error(ctx, realloc_func);
                 goto fail;
             }
-            realloc_func = js_external_buffer_realloc;
+            rt->external_bytes += js_arena_usable_size(rt, abuf->data);
         } else {
             /* the allocation must be done after the object creation */
             abuf->data = js_mallocz(ctx, max_int(len, 1));
@@ -66846,7 +66884,7 @@ static JSValue js_array_buffer_transfer(JSContext *ctx, JSValueConst this_val,
             return JS_ThrowRangeError(ctx, "invalid array buffer length");
         new_bs = realloc_func(ctx->rt, opaque, bs, new_len);
         if (!new_bs)
-            return JS_ThrowOutOfMemory(ctx);
+            return js_buffer_alloc_error(ctx, realloc_func);
         bs = new_bs;
         if (new_len > old_len)
             memset(bs + old_len, 0, new_len - old_len);
@@ -66862,6 +66900,8 @@ static JSValue js_array_buffer_transfer(JSContext *ctx, JSValueConst this_val,
                                        JS_CLASS_ARRAY_BUFFER, bs,
                                        realloc_func, opaque,
                                        /*alloc_flag*/false);
+    if (JS_IsException(ret) && realloc_func)
+        realloc_func(ctx->rt, opaque, bs, 0);
 fini:
     if (magic == JS_ARRAY_BUFFER_TRANSFER_TO_IMMUTABLE) {
         if (JS_IsException(ret))
@@ -66926,7 +66966,7 @@ static JSValue js_array_buffer_resize(JSContext *ctx, JSValueConst this_val,
         data = abuf->realloc_func(ctx->rt, abuf->opaque, abuf->data,
                                   max_int(len, 1));
         if (!data)
-            return JS_ThrowOutOfMemory(ctx);
+            return js_buffer_alloc_error(ctx, abuf->realloc_func);
         if (len > abuf->byte_length)
             memset(&data[abuf->byte_length], 0, len - abuf->byte_length);
         abuf->byte_length = len;

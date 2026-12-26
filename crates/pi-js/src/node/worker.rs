@@ -212,7 +212,7 @@ fn spawn<'js>(ctx: Ctx<'js>, options: Value<'js>, callback: Function<'js>) -> rq
         stop: terminated.clone(),
         started: started.clone(),
         limited: spawn.memory_limit.is_some(),
-        young_bytes: spawn.young_bytes,
+        young_bytes: worker_limits::gc_interval(spawn.young_bytes),
     };
     std::thread::Builder::new()
         .name(format!("pi-js-worker-{id}"))

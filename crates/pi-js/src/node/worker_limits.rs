@@ -17,6 +17,12 @@ const POINTER_MULTIPLIER: u64 = 2;
 #[cfg(not(all(target_pointer_width = "64", not(target_os = "android"))))]
 const POINTER_MULTIPLIER: u64 = 1;
 const HEAP_LIMIT_MULTIPLIER: u64 = POINTER_MULTIPLIER;
+const MIN_SEMI_SPACE: u64 = 512 * KB * POINTER_MULTIPLIER;
+
+/// Keep the requested limit visible even when V8 would use its minimum semi-space.
+pub(super) fn gc_interval(bytes: usize) -> usize {
+    if bytes == 0 { 0 } else { bytes.max(MIN_SEMI_SPACE as usize) }
+}
 
 /// Indexes into the limits array, in Node's order.
 pub(crate) const YOUNG: usize = 0;
@@ -32,7 +38,7 @@ fn round_up(value: u64, to: u64) -> u64 {
 fn young_from_old(old: u64) -> u64 {
     let low_memory = old <= 128 * MB * HEAP_LIMIT_MULTIPLIER;
     let ratio = if low_memory { 256 } else { 128 } * HEAP_LIMIT_MULTIPLIER / POINTER_MULTIPLIER;
-    let semi_space = (old / ratio).clamp(512 * KB * POINTER_MULTIPLIER, 8 * MB * POINTER_MULTIPLIER);
+    let semi_space = (old / ratio).clamp(MIN_SEMI_SPACE, 8 * MB * POINTER_MULTIPLIER);
     round_up(semi_space, PAGE) * 3
 }
 
@@ -121,6 +127,13 @@ pub(crate) fn effective(requested: [f64; 4]) -> [f64; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_young_generation_keeps_minimum_gc_interval() {
+        assert_eq!(gc_interval(0), 0);
+        assert_eq!(gc_interval(349), (512 * KB * POINTER_MULTIPLIER) as usize);
+        assert_eq!(gc_interval(4 << 20), 4 << 20);
+    }
 
     #[test]
     fn v8_default_heap_sizes() {
