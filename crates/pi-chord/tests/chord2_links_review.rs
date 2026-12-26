@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use chord2_support::net::*;
 use chord2_support::*;
+use pi_chord::context::{AbortController, AbortSignal};
 use pi_chord::host2::link::{CloseHandler, FrameHandler, parse_frame};
 use pi_chord::host2::object::{Adapter, Member};
 use pi_chord::host2::types::{EventListener, ValueListener};
@@ -78,7 +79,6 @@ fn hold_frame(id: u64, name: &str) -> Frame {
 
 #[derive(Clone)]
 struct Worker {
-    #[allow(dead_code)]
     host: Host,
     link: Arc<WatchedLink>,
 }
@@ -246,6 +246,17 @@ async fn until_worker_link(server: &Host, check: impl Fn(&ConnectionInfo) -> boo
     panic!("condition not reached");
 }
 
+/// Aborts after `ms` (upstream's `AbortSignal.timeout`).
+fn timeout_signal(ms: u64) -> AbortSignal {
+    let controller = AbortController::new();
+    let signal = controller.signal();
+    tokio::spawn(async move {
+        sleep_ms(ms).await;
+        controller.abort(None);
+    });
+    signal
+}
+
 fn hold(host: &Host, name: &str) -> pi_chord::host2::Ref {
     host.hold(&review_counter(), json!({"name": name}), GetOptions::default()).unwrap()
 }
@@ -357,6 +368,32 @@ async fn a_release_while_the_route_resolves_settles_waiting_calls_and_forwards_n
     gate.open(Json::Null);
     sleep_ms(10).await;
     assert!(!c.sent_to_worker().iter().any(|frame| matches!(frame, Frame::Hold(_))));
+}
+
+#[tokio::test]
+async fn a_release_while_the_route_resolves_still_admits_the_resolved_worker_its_references_upstream_go_live() {
+    let _serial = serial().await;
+    let main = VariantDef::new().method("ping", method(None, string()));
+    let host = host_named("server").unwrap();
+    let def = RemoteDef { version: 1, input: object(&[]), host, variants: vec![("main".into(), main)] };
+    let feed = remote("t.feed", &def).unwrap();
+    let c = Cluster::new();
+    let factory = |_: &Json, _: &Json, _: &mut Declare| {
+        Ok(Implementation::variant("main").method("ping", |_, _| ready(Ok(json!("pong")))))
+    };
+    c.server.serve(&feed, factory, ServeOptions::default()).unwrap();
+    let gate = c.gate_resolves();
+    let raw = c.raw(json!({"guest": "g"}));
+    raw.send(hold_frame(1, "a"));
+    sleep_ms(5).await;
+    // The client goes away while the worker starts: the route still hands over the worker it spawned.
+    raw.send(Frame::Release { id: 1 });
+    gate.open(Json::Null);
+    until(|| c.workers.lock().unwrap().contains_key("session:S1")).await;
+    let worker = c.workers.lock().unwrap()["session:S1"].host.clone();
+    let options = GetOptions { signal: Some(timeout_signal(500)), ..GetOptions::default() };
+    let feed = worker.get(&feed, json!({}), options).await.unwrap();
+    assert_eq!(call(&feed, "ping", Json::Null).await.unwrap(), json!("pong"));
 }
 
 #[tokio::test]
