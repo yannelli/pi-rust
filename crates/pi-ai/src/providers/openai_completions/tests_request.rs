@@ -18,6 +18,15 @@ fn gpt_4o_mini() -> Model {
     plain_catalog("openai", "gpt-4o-mini")
 }
 
+/// Upstream's `localOpenAICompletionsModel`.
+fn local_vllm() -> Model {
+    let mut model = test_model(super::test_support::API, "local-vllm", "http://localhost:8000/v1");
+    model.input = vec!["text".into()];
+    model.max_tokens = 8192;
+    model.context_window = 128_000;
+    model
+}
+
 fn with_tools(text: &str, names: &[&str]) -> Context {
     Context { tools: names.iter().map(|name| tool(name)).collect(), ..user_context(text) }
 }
@@ -125,20 +134,53 @@ async fn zai_tool_stream_needs_tools() {
     assert!(capture(&model, &user_context("hi"), options()).await.get("tool_stream").is_none());
 }
 
+fn first_instruction_role(body: Value) -> String {
+    body["messages"][0]["role"].as_str().unwrap().to_string()
+}
+
+fn instruction_context() -> Context {
+    Context { system_prompt: Some("Follow instructions.".into()), ..user_context("Hi") }
+}
+
 #[tokio::test]
-async fn instruction_role_depends_on_developer_support() {
-    let context = Context { system_prompt: Some("Follow instructions.".into()), ..Context::default() };
-    let first_role = |body: Value| body["messages"][0]["role"].as_str().unwrap().to_string();
-    let deepseek = capture(&catalog("openrouter", "deepseek/deepseek-v4-pro"), &context, options()).await;
-    assert_eq!(first_role(deepseek), "system");
-    for (provider, id) in [("openrouter", "openai/gpt-5.2-codex"), ("openrouter", "anthropic/claude-fable-5.1:batch")] {
-        assert_eq!(first_role(capture(&catalog(provider, id), &context, options()).await), "developer", "{id}");
+async fn keeps_developer_messages_for_openai_reasoning_model_instructions() {
+    let body = capture(&plain_catalog("openai", "gpt-5.5"), &instruction_context(), options()).await;
+    assert_eq!(first_instruction_role(body), "developer");
+}
+
+#[tokio::test]
+async fn uses_system_messages_for_reasoning_model_instructions_on_other_openai_compatible_hosts() {
+    // #10741: Groq's Qwen chat template rejects the developer role.
+    let context = instruction_context();
+    let custom_host = Model { id: "qwen3.8-27b".into(), name: "Qwen3.8 27B".into(), ..local_vllm() };
+    let azure_base_url = "https://my-resource.openai.azure.com/openai/v1";
+    // The built-in model has no baseUrl; it is resolved from AZURE_* variables at runtime.
+    let azure_deepseek = Model { base_url: azure_base_url.into(), ..catalog("azure", "deepseek-v4-pro") };
+    let azure_host = Model {
+        id: "gpt-5.5".into(),
+        name: "GPT-5.5".into(),
+        provider: "my-azure".into(),
+        base_url: azure_base_url.into(),
+        ..local_vllm()
+    };
+    let models = [
+        catalog("groq", "qwen/qwen3.8-27b"),
+        custom_host,
+        catalog("openrouter", "deepseek/deepseek-v4-pro"),
+        catalog("openrouter", "openai/gpt-5.2-codex"),
+        catalog("openrouter", "anthropic/claude-fable-5.1:batch"),
+        azure_deepseek,
+        azure_host,
+    ];
+    for model in models {
+        assert_eq!((model.api.as_str(), model.reasoning), (super::test_support::API, true), "{}", model.id);
+        let body = capture(&model, &context, options()).await;
+        assert_eq!(first_instruction_role(body), "system", "{}/{}", model.provider, model.id);
     }
-    assert_eq!(first_role(capture(&plain_catalog("openai", "gpt-5.5"), &context, options()).await), "developer");
     let cloudflare = Model { provider: "cloudflare-ai-gateway".into(), reasoning: true, ..custom_model(None) };
     let body =
         capture(&cloudflare, &context, StreamOptions { reasoning: Some(ThinkingLevel::High), ..options() }).await;
-    assert_eq!(first_role(body.clone()), "system");
+    assert_eq!(first_instruction_role(body.clone()), "system");
     assert!(body.get("store").is_none() && body.get("reasoning_effort").is_none());
     assert!(body.get("max_tokens").is_some() && body.get("max_completion_tokens").is_none());
 }
