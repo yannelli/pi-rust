@@ -220,16 +220,23 @@ function waitForDrain(writable) {
 }
 
 async function pump(iterable, writable, end) {
+  const resume = internal.captureForAwait();
   for await (const chunk of iterable) {
+    resume?.();
     if (writable.destroyed) return;
     if (!writable.write(chunk)) await waitForDrain(writable);
   }
+  resume?.();
   if (end) writable.end();
 }
 
 async function drain(iterable) {
   let last;
-  for await (const item of iterable) last = item;
+  const resume = internal.captureForAwait();
+  for await (const item of iterable) {
+    resume?.();
+    last = item;
+  }
   return last;
 }
 

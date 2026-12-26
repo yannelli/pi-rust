@@ -5,9 +5,10 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
+use std::time::Instant;
 
 use rquickjs::{Ctx, Function, Object, Persistent, Value};
 
@@ -24,6 +25,7 @@ pub(crate) type Task = Box<dyn for<'js> FnOnce(&Ctx<'js>) + Send>;
 
 pub(crate) enum Message {
     Task(Task),
+    Port(u64),
     /// A `JsRef` was dropped on some thread.
     Release(u64),
     /// Reply once nothing keeps the event loop busy.
@@ -40,6 +42,7 @@ pub(crate) struct Shared {
     pub resolver: ModuleResolver,
     pub prefetch: crate::modules::prefetch::Prefetch,
     pub interrupt: Arc<AtomicBool>,
+    pub terminating: AtomicBool,
     /// When a `vm` timeout ends, for the interrupt handler; 0 when none is set.
     pub vm_deadline: Arc<std::sync::atomic::AtomicU64>,
     pub alive: AtomicBool,
@@ -50,6 +53,58 @@ pub(crate) struct Shared {
     pub http: crate::node::fetch::Clients,
     /// Module sources registered by path; they load as if the files existed.
     pub source_files: RwLock<HashMap<String, Arc<str>>>,
+    pub loop_times: LoopTimes,
+}
+
+/// The start of the process clock behind `process.hrtime` and `performance.now`.
+pub(crate) fn clock_start() -> Instant {
+    static START: OnceLock<Instant> = OnceLock::new();
+    *START.get_or_init(Instant::now)
+}
+
+/// When the event loop started (nanoseconds on the process clock, 0 before it starts) and how
+/// long it has waited for work, for `eventLoopUtilization` in this thread and in a worker's parent.
+#[derive(Default)]
+pub(crate) struct LoopTimes {
+    start: AtomicU64,
+    idle: AtomicU64,
+}
+
+impl LoopTimes {
+    pub fn start(&self) {
+        let nanos = u64::try_from(clock_start().elapsed().as_nanos()).unwrap_or(u64::MAX);
+        self.start.store(nanos.max(1), Ordering::Relaxed);
+    }
+
+    // One writer. Store elapsed idle time while active and the complement of elapsed
+    // active time while idle, so another thread can sample an unfinished wait atomically.
+    pub fn transition(&self, at: Instant) {
+        let elapsed = self.elapsed(at);
+        let previous = self.idle.load(Ordering::Relaxed);
+        let next =
+            if previous >> 63 == 0 { !elapsed.saturating_sub(previous) } else { elapsed.saturating_sub(!previous) };
+        self.idle.store(next, Ordering::Release);
+    }
+
+    fn elapsed(&self, at: Instant) -> u64 {
+        let nanos = at.saturating_duration_since(clock_start()).as_nanos() as u64;
+        nanos.saturating_sub(self.start.load(Ordering::Relaxed))
+    }
+
+    /// Both durations use the same instant, including when the parent samples a sleeping worker.
+    pub fn millis(&self) -> [f64; 2] {
+        if self.start.load(Ordering::Relaxed) == 0 {
+            return [0.0; 2];
+        }
+        loop {
+            let sample = self.idle.load(Ordering::Acquire);
+            let elapsed = self.elapsed(Instant::now());
+            if sample == self.idle.load(Ordering::Acquire) {
+                let idle = if sample >> 63 == 0 { sample } else { elapsed.saturating_sub(!sample) };
+                return [idle as f64 / 1e6, elapsed.saturating_sub(idle) as f64 / 1e6];
+            }
+        }
+    }
 }
 
 pub(crate) struct PendingPromise {
@@ -74,6 +129,8 @@ pub(crate) struct LoopState {
     pub last_start: RefCell<Option<tokio::sync::oneshot::Receiver<()>>>,
     pub timers: RefCell<Timers>,
     pub immediates: RefCell<VecDeque<(u64, Persistent<Function<'static>>)>>,
+    pub closing: RefCell<Vec<Persistent<Function<'static>>>>,
+    pub worker_before_exit: Cell<bool>,
     pub rejections: RefCell<Vec<(Persistent<Value<'static>>, Persistent<Value<'static>>)>>,
     /// The bootstrap's internal API object (`__pi_internal`).
     pub internal: RefCell<Option<Persistent<Object<'static>>>>,
@@ -86,10 +143,6 @@ pub(crate) struct LoopState {
     /// JavaScript asked to run `internal.runIdle` the next time the loop has no work.
     pub idle_hooks: Cell<bool>,
     pub cwd: RefCell<PathBuf>,
-    /// When the event loop started and how long it has waited for work, for
-    /// `performance.eventLoopUtilization`.
-    pub loop_start: Cell<Option<std::time::Instant>>,
-    pub idle_time: Cell<std::time::Duration>,
     /// `module.register` added resolve or load hooks.
     pub module_hooks: Cell<bool>,
     /// The current async context frame (AsyncLocalStorage values); `None` is the empty frame.
@@ -115,6 +168,8 @@ impl LoopState {
             last_start: RefCell::default(),
             timers: RefCell::default(),
             immediates: RefCell::default(),
+            closing: RefCell::default(),
+            worker_before_exit: Cell::new(false),
             rejections: RefCell::default(),
             internal: RefCell::default(),
             inline_sources: RefCell::default(),
@@ -123,8 +178,6 @@ impl LoopState {
             ticks_pending: Cell::new(false),
             idle_hooks: Cell::new(false),
             cwd: RefCell::new(cwd),
-            loop_start: Cell::new(None),
-            idle_time: Cell::new(std::time::Duration::ZERO),
             module_hooks: Cell::new(false),
             async_frame: RefCell::default(),
         });
@@ -134,16 +187,23 @@ impl LoopState {
 
     /// Drop every persistent value; required before the QuickJS runtime is freed.
     pub fn release_all(&self) {
+        crate::node::ports::close_owned();
         self.refs.borrow_mut().clear();
         self.promises.borrow_mut().clear();
         self.callbacks.borrow_mut().clear();
         self.resources.borrow_mut().clear();
         self.timers.borrow_mut().clear();
         self.immediates.borrow_mut().clear();
+        self.closing.borrow_mut().clear();
         self.rejections.borrow_mut().clear();
         self.internal.borrow_mut().take();
         self.async_frame.borrow_mut().take();
         STATE.with(|slot| slot.borrow_mut().take());
+    }
+
+    pub(super) fn is_stopping(&self) -> bool {
+        // A parent's terminate request can interrupt JS before we receive Shutdown.
+        self.shutting_down.get() || self.shared.terminating.load(Ordering::SeqCst)
     }
 
     pub fn next_id(&self) -> u64 {

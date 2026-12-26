@@ -40,6 +40,11 @@
     const frame = asyncContext.get();
     return frame === undefined ? fn : bindFrame(fn, frame);
   };
+  // The source rewrite handles explicit awaits, not the implicit await of iterator.next().
+  internal.captureForAwait = function captureForAwait() {
+    const frame = contextUsed ? asyncContext.get() : undefined;
+    return frame === undefined ? undefined : () => asyncContext.set(frame);
+  };
   Object.defineProperty(Promise.prototype, "then", {
     value: function then(onFulfilled, onRejected) {
       const frame = contextUsed ? asyncContext.get() : undefined;
@@ -660,15 +665,18 @@
   const lazyGlobals = {
     buffer: ["Buffer", "Blob", "File", "atob", "btoa"],
     url: ["URL", "URLSearchParams"],
-    "internal/web": ["EventTarget", "Event", "CustomEvent", "AbortController", "AbortSignal", "DOMException",
-      "TextEncoder", "TextDecoder"],
+    "internal/event_target": ["EventTarget"],
+    "internal/web": ["Event", "CustomEvent", "AbortController", "AbortSignal", "DOMException", "TextEncoder", "TextDecoder"],
     "internal/worker_ports": ["MessageChannel", "MessagePort", "BroadcastChannel", "MessageEvent", "structuredClone"],
     "internal/fetch": ["fetch", "Headers", "Request", "Response", "FormData"],
     "stream/web": ["ReadableStream", "ReadableStreamDefaultReader", "ReadableStreamDefaultController", "WritableStream",
       "WritableStreamDefaultWriter", "WritableStreamDefaultController", "TransformStream", "TransformStreamDefaultController",
       "ByteLengthQueuingStrategy", "CountQueuingStrategy", "TextEncoderStream", "TextDecoderStream", "CompressionStream",
       "DecompressionStream", "ReadableStreamBYOBReader", "ReadableByteStreamController", "ReadableStreamBYOBRequest"],
-    perf_hooks: ["performance", "PerformanceObserver"],
+    // `performance` (also read by every Event for its timeStamp) loads without observers or the timeline.
+    "internal/perf_timing": ["performance", "Performance", "PerformanceEntry", "PerformanceMark", "PerformanceMeasure"],
+    "internal/perf_observe": ["PerformanceObserver", "PerformanceObserverEntryList"],
+    "internal/perf_resource": ["PerformanceResourceTiming"],
     "internal/webcrypto": ["Crypto", "CryptoKey", "SubtleCrypto"],
   };
   for (const [module, names] of Object.entries(lazyGlobals)) {

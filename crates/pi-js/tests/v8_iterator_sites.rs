@@ -12,6 +12,135 @@ async fn iteration_errors_name_values_like_v8() {
     assert_same_keys(&result, &expected);
 }
 
+#[tokio::test]
+async fn constructors_close_iterators_only_after_a_successful_step() {
+    let main = r##"
+const results = {};
+for (const mode of ["null", "get", "next", "done", "value", "bad", "add"]) {
+  const trace = [];
+  for (const consume of [
+    it => Array.from(it, () => { throw 1; }), it => Uint8Array.from(it),
+    it => new Set(it), it => new WeakSet(it), it => new Map(it), it => new WeakMap(it),
+    it => Object.fromEntries(it),
+  ]) {
+    let reads = 0, closes = 0, i = 0;
+    const it = {
+      length: 0,
+      get [Symbol.iterator]() { reads++; return mode === "null" ? null : () => it; },
+      get next() {
+        if (mode === "get") throw 1;
+        return () => {
+          if (mode === "next") throw 1;
+          if (mode === "bad") return 1;
+          return {
+            get done() { if (mode === "done") throw 1; return i++ > 0; },
+            get value() { if (mode === "value") throw 1; return 1; }
+          };
+        };
+      },
+      return() { closes++; return {}; }
+    };
+    let status = "ok";
+    try { consume(it); } catch { status = "err"; }
+    trace.push([reads, closes, status].join(""));
+  }
+  results[mode] = trace.join(" ");
+}
+export const result = results;
+"##;
+    let result = import_result(&[("main.mjs", main)]).await;
+    // Node 22.22.2: iterator getter reads, return calls and completion status.
+    let expected = serde_json::json!({
+            "null": "10ok 10ok 10err 10err 10err 10err 10err",
+            "get": "10err 10err 10err 10err 10err 10err 10err",
+            "next": "10err 10err 10err 10err 10err 10err 11err",
+            "done": "10err 10err 10err 10err 10err 10err 11err",
+            "value": "10err 10err 10err 10err 10err 10err 11err",
+            "bad": "10err 10err 10err 10err 10err 10err 11err",
+            "add": "11err 10ok 10ok 11err 11err 11err 11err"
+    });
+    assert_same_keys(&result, &expected);
+}
+
+#[tokio::test]
+async fn spread_gets_the_iterator_once_and_does_not_close_a_failed_step() {
+    let main = r##"
+const out = {};
+const record = (key, run) => {
+  try { run(); out[key] = "no error"; } catch (error) { out[key] = error.message; }
+};
+const it = { [Symbol.iterator]() { return { next: 1 }; } };
+function f() {}
+record("literal", () => [...{ [Symbol.iterator]() { return {}; } }]);
+record("array", () => [...it]);
+record("call", () => Math.max(...it));
+record("new", () => new f(...it));
+record("eval", () => eval(...it));
+class Base { constructor() {} }
+class Child extends Base {
+  constructor() { super(...it); f(...[], 1); }
+}
+record("super", () => new Child());
+record("trailing", () => f(0, ...it,));
+record("nbsp", () => eval("f(...5,\u00a0)"));
+record("lineSeparator", () => eval("f(...it,\u2028)"));
+record("bom", () => eval("f(...null,\ufeff)"));
+record("middle", () => f(...it, 1));
+record("multiple", () => f(...[], ...it));
+record("middleNull", () => f(...null, 1));
+record("multipleNumber", () => f(...[], ...5));
+const trace = [];
+for (const step of ["get", "step", "value", "done", "ok"]) {
+  const xs = { get [Symbol.iterator]() {
+    trace.push("iterator");
+    return () => ({
+      get next() {
+        trace.push("next");
+        if (step === "get") throw Error("get");
+        return () => {
+          if (step === "step") throw Error("step");
+          if (step === "value") return { get value() { throw Error("value"); } };
+          if (step === "done") return { get done() { throw Error("done"); } };
+          return { done: true };
+        };
+      },
+      return() { trace.push("return"); return {}; }
+    });
+  } };
+  record(step, () => [...xs]);
+}
+out.trace = trace.join(" ");
+export const result = out;
+"##;
+    let actual = import_result(&[("main.mjs", main)]).await;
+    // Node 22.22.2.
+    assert_same_keys(
+        &actual,
+        &serde_json::json!({
+            "literal": "{(intermediate value)} is not iterable",
+            "array": "it is not iterable",
+            "call": "Math.max is not a function",
+            "new": "f is not a function",
+            "eval": "eval is not a function",
+        "super": "super is not a function",
+            "trailing": "f is not a function",
+        "nbsp": "Spread syntax requires ...iterable[Symbol.iterator] to be a function",
+        "lineSeparator": "f is not a function",
+        "bom": "null is not iterable (cannot read property null)",
+            "middle": "number 1 is not a function",
+            "multiple": "number 1 is not a function",
+            "middleNull": "object null is not iterable (cannot read property Symbol(Symbol.iterator))",
+            "multipleNumber": "number 5 is not iterable (cannot read property Symbol(Symbol.iterator))",
+            "get": "get",
+            "step": "step",
+            "value": "value",
+            "done": "done",
+            "ok": "no error",
+            "trace": "iterator next iterator next iterator next iterator next iterator next"
+        }),
+    );
+}
+
 const CASES: &str = r##"Object.assign(globalThis, { a: 1, b: 2, n: null, o: {}, f: () => 1, g: undefined, big: 5n });
 const sync = {
   forOfAnd: "for (const x of a && b) ;", forOfComma: "for (const x of (a, b)) ;", forOfCall: "for (const x of f()) ;",

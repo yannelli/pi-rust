@@ -48,7 +48,18 @@ fn tmpdir() -> String {
     if trimmed.is_empty() || trimmed.ends_with(':') { dir } else { trimmed.to_string() }
 }
 
+#[cfg(windows)]
+pub(crate) fn total_memory() -> f64 {
+    winsafe::GlobalMemoryStatusEx().map_or(0.0, |status| status.ullTotalPhys as f64)
+}
+
+#[cfg(windows)]
+fn free_memory() -> f64 {
+    winsafe::GlobalMemoryStatusEx().map_or(0.0, |status| status.ullAvailPhys as f64)
+}
+
 /// A `/proc/meminfo` field in bytes.
+#[cfg(not(windows))]
 fn meminfo(field: &str) -> Option<f64> {
     let text = std::fs::read_to_string("/proc/meminfo").ok()?;
     let line = text.lines().find(|line| line.starts_with(field))?;
@@ -56,12 +67,14 @@ fn meminfo(field: &str) -> Option<f64> {
     Some(kb * 1024.0)
 }
 
-fn total_memory() -> f64 {
+#[cfg(not(windows))]
+pub(crate) fn total_memory() -> f64 {
     meminfo("MemTotal:")
         .or_else(|| command_output("sysctl", &["-n", "hw.memsize"]).and_then(|text| text.parse().ok()))
         .unwrap_or(0.0)
 }
 
+#[cfg(not(windows))]
 fn free_memory() -> f64 {
     if let Some(bytes) = meminfo("MemAvailable:") {
         return bytes;
@@ -236,9 +249,11 @@ mod tests {
         assert!(!tmpdir().ends_with('/') || tmpdir() == "/");
         assert_eq!(loadavg().len(), 3);
         assert!(!cpus().is_empty());
-        if cfg!(target_os = "linux") {
+        if cfg!(any(target_os = "linux", windows)) {
             assert!(total_memory() > 0.0);
             assert!(free_memory() > 0.0);
+        }
+        if cfg!(target_os = "linux") {
             assert!(uptime() > 0.0);
             assert_eq!(os_type(), "Linux");
         }

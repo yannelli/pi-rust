@@ -199,7 +199,9 @@ impl JsRuntime {
             files: Default::default(),
             http: Default::default(),
             source_files: Default::default(),
+            loop_times: Default::default(),
             interrupt: Arc::new(AtomicBool::new(false)),
+            terminating: AtomicBool::new(false),
             vm_deadline: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             alive: AtomicBool::new(false),
             config: RuntimeConfig {
@@ -223,7 +225,8 @@ impl JsRuntime {
         let thread_sender = sender.clone();
         let thread = std::thread::Builder::new()
             .name(options.name.clone())
-            .stack_size(THREAD_STACK_BYTES)
+            // Keep native headroom for Rust callbacks even above the default JS stack limit.
+            .stack_size(THREAD_STACK_BYTES.max(options.max_stack_size.saturating_add(4 * 1024 * 1024)))
             .spawn(move || thread_main(thread_shared, thread_sender, receiver, setup, ready_sender))?;
         crate::node::prime_system_dns();
         stdin_is_tty();
@@ -310,6 +313,9 @@ pub fn stdin_is_tty() -> bool {
 
 /// Hand an uncaught value to `process` listeners, then to the configured callback.
 pub(crate) fn report_value<'js>(ctx: &Ctx<'js>, kind: UncaughtKind, value: Value<'js>) {
+    if state().is_stopping() {
+        return;
+    }
     let name = match kind {
         UncaughtKind::Exception => "uncaughtException",
         UncaughtKind::Rejection => "unhandledRejection",
@@ -318,6 +324,12 @@ pub(crate) fn report_value<'js>(ctx: &Ctx<'js>, kind: UncaughtKind, value: Value
         .internal(ctx)
         .and_then(|internal| internal.get::<_, Function>("handleUncaught"))
         .and_then(|handler| handler.call::<_, bool>((name, value.clone())));
+    if state().is_stopping() {
+        if matches!(handled, Err(rquickjs::Error::Exception)) {
+            ctx.catch();
+        }
+        return;
+    }
     match handled {
         Ok(true) => {}
         Ok(false) => deliver(kind, &error_from_value(ctx, value)),
@@ -340,6 +352,9 @@ pub(crate) fn report_error(ctx: &Ctx<'_>, kind: UncaughtKind, error: rquickjs::E
 
 fn deliver(kind: UncaughtKind, error: &JsError) {
     let state = state();
+    if state.is_stopping() {
+        return;
+    }
     match &state.shared.config.on_uncaught {
         Some(callback) => callback(kind, error),
         None => {

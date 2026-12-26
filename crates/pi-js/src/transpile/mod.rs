@@ -183,16 +183,6 @@ fn transform_options(options: &TranspileOptions) -> TransformOptions {
     transform
 }
 
-/// A built-in module's wrapped source with its awaits instrumented for async context.
-pub(crate) fn instrument_script(source: &str) -> Option<String> {
-    if !source.contains("await") {
-        return None;
-    }
-    let allocator = Allocator::default();
-    let parsed = parse(&allocator, source, SourceType::cjs());
-    await_context::instrument(source, &parsed.program)
-}
-
 fn mentions_cjs_globals(source: &str) -> bool {
     source.contains("require") || source.contains("__dirname") || source.contains("__filename")
 }

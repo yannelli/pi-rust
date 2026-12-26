@@ -1,7 +1,6 @@
 //! Natives for output, `pi:host`, timers, and `process`.
 
 use std::path::PathBuf;
-use std::sync::OnceLock;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -19,8 +18,7 @@ use crate::runtime::state::state;
 pub(crate) const NODE_VERSION: &str = "22.12.0";
 
 fn started() -> Instant {
-    static START: OnceLock<Instant> = OnceLock::new();
-    *START.get_or_init(Instant::now)
+    crate::runtime::state::clock_start()
 }
 
 fn stream(name: &str) -> OutputStream {
@@ -149,11 +147,7 @@ fn process<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     })?;
     set_fn(&process, "rss", resident_memory)?;
     set_fn(&process, "abort", abort)?;
-    set_fn(&process, "loopTimes", || {
-        let state = state();
-        let start = state.loop_start.get().map_or(0.0, |start| start.duration_since(started()).as_secs_f64() * 1000.0);
-        vec![start, state.idle_time.get().as_secs_f64() * 1000.0]
-    })?;
+    set_fn(&process, "loopTimes", || state().shared.loop_times.millis().to_vec())?;
     set_fn(&process, "uid", |name: String| user_id(&name))?;
     Ok(process)
 }

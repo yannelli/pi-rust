@@ -402,11 +402,19 @@ Readable.prototype.iterator = function iterator(options) {
 };
 Readable.prototype.toArray = async function toArray() {
   const items = [];
-  for await (const item of this) items.push(item);
+  const resume = internal.captureForAwait();
+  for await (const item of this) {
+    resume?.();
+    items.push(item);
+  }
   return items;
 };
 Readable.prototype.forEach = async function forEach(fn) {
-  for await (const item of this) await fn(item);
+  const resume = internal.captureForAwait();
+  for await (const item of this) {
+    resume?.();
+    await fn(item);
+  }
 };
 
 Object.defineProperty(Readable.prototype, "readable", {

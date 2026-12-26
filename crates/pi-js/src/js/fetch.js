@@ -4,6 +4,16 @@ const { ReadableStream } = require("stream/web");
 const { Headers, FormData, BodyMixin, kBody, extractBody } = require("internal/fetch_body");
 const nativeFetch = native.fetch;
 
+const hrtime = native.process.hrtime;
+
+// undici's resource timing: [url, start, requestStart, responseStart, end, encodedBodySize,
+// decodedBodySize], times from hrtime, and 0 for the times and sizes of a fetch that failed before
+// a response. internal/fetch_timing makes the entry once the timeline loads.
+function markTiming(times) {
+  const pending = (internal.pendingResourceTimings ??= []);
+  if (pending.push(times) === 251 || internal.perfTimelineLoaded) require("internal/fetch_timing").flush(pending);
+}
+
 const kMeta = Symbol("kMeta");
 const METHODS = ["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH"];
 const REDIRECT_STATUSES = [301, 302, 303, 307, 308];
@@ -206,6 +216,7 @@ async function sendBody(id, request, fail) {
 }
 
 async function fetch(input, init = undefined) {
+  const start = hrtime();
   const request = new Request(input, init);
   const signal = request.signal;
   if (signal.aborted) throw abortReason(signal);
@@ -227,6 +238,9 @@ async function fetch(input, init = undefined) {
     let id = null;
     let headReceived = false;
     let finished = false;
+    let requestStart;
+    let responseStart;
+    let decoded = 0;
     const onabort = () => {
       if (id !== null) nativeFetch.abort(id);
       const reason = abortReason(signal);
@@ -246,16 +260,21 @@ async function fetch(input, init = undefined) {
       if (kind === "end" || kind === "error" || kind === "terminated") finished = true;
       if (kind === "head") {
         headReceived = true;
+        responseStart = hrtime();
         resolve(networkResponse(value, request, stream));
       } else if (kind === "chunk") {
+        decoded += value.byteLength;
         if (controller.desiredSize !== null) controller.enqueue(value);
       } else if (kind === "end") {
         signal.removeEventListener("abort", onabort);
         if (controller.desiredSize !== null) controller.close();
+        // As in Node, the entry comes a turn of the event loop after the body ends.
+        setImmediate(markTiming, [request.url, start, requestStart, responseStart, hrtime(), value, decoded]);
       } else if (kind === "error") {
         signal.removeEventListener("abort", onabort);
         if (headReceived) controller.error(value);
         else reject(value);
+        if (!headReceived && !signal.aborted) queueMicrotask(() => markTiming([request.url, start, 0, 0, hrtime(), 0, 0]));
       } else if (kind === "terminated") {
         signal.removeEventListener("abort", onabort);
         controller.error(new TypeError("terminated", { cause: value }));
@@ -263,6 +282,7 @@ async function fetch(input, init = undefined) {
     };
     const nativeRequest = { url: request.url, method: request.method, headers: [...headers], redirect: request.redirect, streamBody: streamed };
     id = nativeFetch.start(nativeRequest, body, onEvent);
+    requestStart = hrtime();
     if (streamed) {
       sendBody(id, request, (error) => {
         if (finished) return;

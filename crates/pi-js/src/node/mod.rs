@@ -16,6 +16,7 @@ mod fs_meta;
 mod fs_ops;
 mod fs_output;
 mod handles;
+mod heap_events;
 mod http;
 mod http2;
 mod http2_settings;
@@ -30,7 +31,7 @@ mod net_server;
 mod os;
 mod os_cpus;
 mod pipe;
-mod ports;
+pub(crate) mod ports;
 mod shared;
 mod sqlite;
 mod sqlite_fn;
@@ -45,22 +46,20 @@ mod wasm;
 mod wasm_objects;
 mod watch;
 mod worker;
+mod worker_limits;
 mod x509;
 mod zlib;
 
-use rquickjs::context::EvalOptions;
 use rquickjs::{Ctx, Function, Object, Persistent};
 
 use crate::runtime::state::state;
 
 pub(crate) use dns::prime_system_dns;
 
-const BOOTSTRAP: &str = include_str!("../js/bootstrap.js");
-
 /// Install natives, run the bootstrap, and keep its internal API object.
 pub(crate) fn install(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
-    shared::install(ctx)?;
     let native = Object::new(ctx.clone())?;
+    shared::install(ctx, &native)?;
     native.set("modules", crate::modules::cjs::natives(ctx)?)?;
     native.set("builtins", builtins::natives(ctx)?)?;
     native.set("encoding", encoding::natives(ctx)?)?;
@@ -80,15 +79,13 @@ pub(crate) fn install(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
     native.set("http2", http2::natives(ctx)?)?;
     native.set("vm", vm::natives(ctx)?)?;
     native.set("worker", ports::natives(ctx)?)?;
+    native.set("perf", heap_events::natives(ctx)?)?;
     native.set("sqlite", sqlite::natives(ctx)?)?;
     native.set("wasm", wasm::natives(ctx)?)?;
     native.set("asyncContext", context::natives(ctx)?)?;
     core::install(ctx, &native)?;
     let config = core::config(ctx)?;
-    let mut options = EvalOptions::default();
-    options.strict = false;
-    options.filename = Some("node:internal/bootstrap".into());
-    let bootstrap: Function = ctx.eval_with_options(BOOTSTRAP, options)?;
+    let bootstrap = builtins::bootstrap(ctx)?;
     let internal: Object = bootstrap.call((native, config))?;
     *state().internal.borrow_mut() = Some(Persistent::save(ctx, internal));
     Ok(())
