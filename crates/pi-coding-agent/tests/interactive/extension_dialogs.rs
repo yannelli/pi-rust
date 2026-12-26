@@ -220,7 +220,7 @@ async fn an_open_dialog_stays_visible_when_the_editor_component_is_replaced() {
 }
 
 /// Whether the latest program status report is `blocked` with `kind` and `message`.
-fn reports_blocked(ui: &Ui, expected: Option<(BlockedKind, &str)>) -> bool {
+pub(crate) fn reports_blocked(ui: &Ui, expected: Option<(BlockedKind, &str)>) -> bool {
     let Some(last) = ui.program_statuses().pop() else { return expected.is_none() };
     match expected {
         Some((kind, message)) => {

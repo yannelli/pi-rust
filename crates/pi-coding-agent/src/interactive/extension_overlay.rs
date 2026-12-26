@@ -43,13 +43,33 @@ fn custom_overlay_options(options: Option<&Value>, js: &JsComponent) -> OverlayO
 }
 
 impl InteractiveMode {
-    /// `ctx.ui.custom()`: show the component until it calls `done`, then answer `sender`. A
-    /// factory that fails rejects the call.
+    /// `ctx.ui.custom()`: show the component until it calls `done` or its signal aborts, then
+    /// answer `sender`. A factory that fails rejects the call.
     pub(super) fn show_extension_custom(&self, request: CustomRequest, sender: oneshot::Sender<Result<Value, String>>) {
         let saved_text = self.current_editor_text();
         self.spawn(move |mode| async move {
-            let CustomRequest { factory, overlay, overlay_options: options, done, handle_key, blocked } = request;
-            let js = match factory.create_async().await {
+            let CustomRequest { factory, overlay, overlay_options: options, done, handle_key, blocked, cancel } =
+                request;
+            if cancel.is_cancelled() {
+                let _ = sender.send(Ok(Value::Null));
+                return;
+            }
+            let creating = factory.create_async();
+            tokio::pin!(creating);
+            let created = tokio::select! {
+                biased;
+                () = cancel.cancelled() => None,
+                created = &mut creating => Some(created),
+            };
+            let Some(created) = created else {
+                let _ = sender.send(Ok(Value::Null));
+                // The factory still runs; what it builds is never shown.
+                if let Ok(js) = creating.await {
+                    js.dispose();
+                }
+                return;
+            };
+            let js = match created {
                 Ok(js) => Rc::new(RefCell::new(js)),
                 Err(error) => {
                     let _ = sender.send(Err(error));
@@ -71,7 +91,11 @@ impl InteractiveMode {
                 mode.mount_view_blocked(view, blocked)
             };
             mode.request_render();
-            let result = done.await.unwrap_or(Value::Null);
+            let result = tokio::select! {
+                biased;
+                result = done => result.unwrap_or(Value::Null),
+                () = cancel.cancelled() => Value::Null,
+            };
             close();
             mode.unregister_extension_overlay(overlay_id);
             if !overlay {

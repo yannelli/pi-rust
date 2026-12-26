@@ -240,6 +240,7 @@ pub(crate) async fn custom(runner: &ExtensionRunner, target: u64, id: u64, optio
         done,
         handle_key: options["handleKey"].as_u64(),
         blocked: blocked_status(&options["blocked"]),
+        cancel: runner.token(options["signal"].as_u64()),
     };
     let result = runner.target_ui(target).custom(request).await;
     lock(&runner.custom_done).remove(&id);

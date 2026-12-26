@@ -6,6 +6,7 @@ mod components;
 mod components_b;
 mod components_c;
 mod context;
+mod custom_abort;
 mod dialogs;
 mod diff;
 mod extension_dialogs;

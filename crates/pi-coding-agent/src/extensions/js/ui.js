@@ -170,6 +170,7 @@ export function createUiContext(target, prompt) {
 						overlayOptions: overlay,
 						handleKey,
 						blocked: options?.blocked ?? null,
+						signal: signalId(options?.signal),
 					});
 					if (handleKey !== undefined) releaseCallback(handleKey);
 					return optional(result);
