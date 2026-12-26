@@ -428,12 +428,17 @@ fn convert_assistant(
                 let call_id = parts.next().unwrap_or_default();
                 let custom = options.grammar_tool_input_properties.get(&call.name);
                 let prefix = if custom.is_some() { "ctc_" } else { "fc_" };
+                // OpenAI returns tool calls with status "completed". Without it a full resend after a
+                // Codex WebSocket continuation no longer matches, and GPT-6.2 drops the reasoning that
+                // follows (`prefix_mismatch`, #12367). Failed messages with unfinished calls are not replayed.
                 let mut item = match custom {
                     Some(property) => {
                         let input = grammar_tool_input(&call.name, &call.arguments, property)?;
-                        json!({"type": "custom_tool_call", "call_id": call_id, "name": call.name, "input": input})
+                        json!({"type": "custom_tool_call", "call_id": call_id, "name": call.name, "status": "completed", "input": input})
                     }
-                    None => json!({"type": "function_call", "call_id": call_id, "name": call.name}),
+                    None => {
+                        json!({"type": "function_call", "call_id": call_id, "name": call.name, "status": "completed"})
+                    }
                 };
                 if let Some(item_id) = parts.next().filter(|id| id.starts_with(prefix) && !different_model) {
                     item["id"] = json!(item_id);
