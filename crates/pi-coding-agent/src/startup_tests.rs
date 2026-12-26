@@ -3,7 +3,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::*;
 use crate::platform::test_http::{TestReply, TestServer, client};
-use crate::update::{GITHUB_REPO, ReleaseSource, SELF_UPDATE_PACKAGE_NAME};
+#[cfg(unix)]
+use crate::update::SELF_UPDATE_PACKAGE_NAME;
+use crate::update::{GITHUB_REPO, ReleaseSource};
 
 fn options(server: &TestServer, dir: &Path, cargo_home: &Path) -> SelfUpdateOptions {
     let executable = dir.join("pi");
@@ -71,6 +73,7 @@ async fn self_update_reports_unreachable_release_servers() {
 
 /// A release server whose latest release is `tag`, with no assets: a configured command never
 /// downloads the release archive.
+#[cfg(unix)]
 async fn latest_release_server(tag: &'static str) -> TestServer {
     TestServer::start(move |request| match request.path() {
         "/repos/yannelli/pi-rust/releases/latest" => {
