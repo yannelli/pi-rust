@@ -366,8 +366,10 @@ async fn aborting_a_tool_call_cancels_the_request() {
     eventually(|| !h.events_of("tool_execution_update").is_empty()).await;
     h.session.abort().await;
     let _ = run.await.unwrap();
+    // The child's own error can come after `ABORT_GRACE`, when the result already is an abort error.
+    eventually(|| entry_data(&h, "native-cancelled") == Some(json!({"toolCallId": "c1"}))).await;
     let ends = texts(&h, "tool_execution_end");
-    assert!(ends.iter().any(|end| end.contains("cancelled by host")), "{ends:?}");
+    assert!(ends.iter().any(|end| end.contains(r#""isError":true"#)), "{ends:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
