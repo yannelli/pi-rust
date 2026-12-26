@@ -86,7 +86,7 @@ pub(crate) fn build_params(
     if let Some(system) = context.system_prompt.as_deref().filter(|system| !system.is_empty()) {
         config.insert("systemInstruction".into(), json!(system));
     }
-    let strict = supports_strict_tool_sampling(&model.id);
+    let strict = supports_strict_tool_sampling(model);
     if !context.tools.is_empty() {
         let mode = function_calling_mode(&context.tools, options.tool_choice.as_deref(), strict)?;
         if let Some(tools) = convert_tools(&context.tools, false, strict)? {

@@ -2,20 +2,28 @@
 
 use serde_json::{Map, Value, json};
 
-use crate::providers::common::{sanitize_id, take_chars, transform_messages};
+use crate::providers::common::{compat_bool, sanitize_id, take_chars, transform_messages};
 use crate::providers::constrained_sampling::{json_schema_tool_parameters, resolve_json_schema_strict_sampling};
 use crate::types::{AssistantMessage, ContentBlock, Context, Message, Model, Tool, ToolResultMessage, UserContent};
 
 const JSON_SCHEMA_META_KEYS: [&str; 8] =
     ["$schema", "$id", "$anchor", "$dynamicAnchor", "$vocabulary", "$comment", "$defs", "definitions"];
 
-/// `N` in `gemini-N...` or `gemini-live-N...`.
-fn gemini_major_version(model_id: &str) -> Option<u32> {
+/// `N` in the first `gemini-N` or `gemini-live-N` of the id. Unanchored like
+/// `uses_thinking_level`: some hosts prefix the id, e.g. `randomprefix-gemini-4-argon` (#12321).
+pub(super) fn gemini_major_version(model_id: &str) -> Option<u32> {
     let id = model_id.to_lowercase();
-    let rest = id.strip_prefix("gemini-")?;
-    let rest = rest.strip_prefix("live-").unwrap_or(rest);
-    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    digits.parse().ok()
+    let digits = |rest: &str| -> Option<String> {
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        (!digits.is_empty()).then_some(digits)
+    };
+    id.match_indices("gemini")
+        .find_map(|(start, matched)| {
+            let rest = &id[start + matched.len()..];
+            rest.strip_prefix("-live-").and_then(digits).or_else(|| rest.strip_prefix('-').and_then(digits))
+        })?
+        .parse()
+        .ok()
 }
 
 /// Models behind Google APIs that need explicit ids on function calls and responses.
@@ -30,8 +38,11 @@ fn supports_multimodal_function_response(model_id: &str) -> bool {
 }
 
 /// Gemini 3+ enforces required function parameters in validated tool-calling modes.
-pub(crate) fn supports_strict_tool_sampling(model_id: &str) -> bool {
-    gemini_major_version(model_id).is_some_and(|major| major >= 3)
+/// `compat.supportsStrictMode` overrides the model id detection, e.g. for Gemini models served
+/// under ids without the version.
+pub(crate) fn supports_strict_tool_sampling(model: &Model) -> bool {
+    compat_bool(model, "supportsStrictMode")
+        .unwrap_or_else(|| gemini_major_version(&model.id).is_some_and(|major| major >= 3))
 }
 
 /// Thought signatures are base64 (`TYPE_BYTES`); the proto3 JSON mapping also accepts URL-safe

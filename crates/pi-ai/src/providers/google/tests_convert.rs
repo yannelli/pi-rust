@@ -94,9 +94,14 @@ fn gemini3_keeps_tool_call_ids_and_only_valid_same_model_signatures() {
     let converted = contents(&gemini2, history(&other, None));
     assert!(model_turn(&converted)["parts"][0]["functionCall"].get("id").is_none());
     assert!(converted[2]["parts"][0]["functionResponse"].get("id").is_none());
-    for (expected, id) in
-        [(false, "gemini-2.5-flash"), (true, "gemini-3.6-flash"), (true, "claude-sonnet-4-5"), (true, "gpt-oss-120b")]
-    {
+    for (expected, id) in [
+        (false, "gemini-2.5-flash"),
+        (true, "gemini-3.6-flash"),
+        (true, "randomprefix-gemini-4-argon"), // #12321
+        (false, "vendor-gemini-2.5-flash"),
+        (true, "claude-sonnet-4-5"),
+        (true, "gpt-oss-120b"),
+    ] {
         assert_eq!(requires_tool_call_id(id), expected, "{id}");
     }
 }
@@ -140,6 +145,20 @@ fn image_tool_results_nest_for_gemini3_and_split_for_older_models() {
     let response = &converted[2]["parts"][1]["functionResponse"];
     assert_eq!(response["response"], json!({"output": "(see attached image)"}));
     assert!(response["parts"][0]["inlineData"].is_object());
+}
+
+// https://github.com/earendil-works/pi/issues/12321
+#[test]
+fn nests_image_tool_results_for_prefixed_gemini3_ids() {
+    let target = model("google-generative-ai", "google", "randomprefix-gemini-4-argon", true);
+    let history = vec![
+        assistant(&target, vec![call("call_a", None), call("call_img", None)]),
+        result("call_a", vec![ContentBlock::text("alpha text")]),
+        result("call_img", vec![ContentBlock::Image { data: "abc".into(), mime_type: "image/png".into() }]),
+    ];
+    let converted = contents(&target, history);
+    assert_eq!(converted.len(), 3);
+    assert!(converted[2]["parts"][1]["functionResponse"]["parts"][0]["inlineData"].is_object());
 }
 
 #[test]
@@ -195,12 +214,66 @@ fn tool_declarations_strip_meta_keys_only_for_openapi_parameters() {
 fn strict_tools_use_validated_mode_on_gemini3() {
     let mut tool = Tool::new("test_tool", "A test tool", json!({"type": "object", "properties": {}}));
     tool.constrained_sampling = Some(json!({"type": "json_schema", "strict": "require"}));
-    assert!(supports_strict_tool_sampling("gemini-3.1-pro-preview"));
-    assert!(!supports_strict_tool_sampling("gemini-2.5-pro"));
+    let google = |id: &str| model("google-generative-ai", "test-google", id, false);
+    assert!(supports_strict_tool_sampling(&google("gemini-3.1-pro-preview")));
+    assert!(!supports_strict_tool_sampling(&google("gemini-2.5-pro")));
     assert_eq!(function_calling_mode(std::slice::from_ref(&tool), None, true), Ok(Some("VALIDATED")));
     assert_eq!(function_calling_mode(std::slice::from_ref(&tool), Some("none"), true), Ok(Some("NONE")));
     let error = function_calling_mode(&[tool], None, false).unwrap_err();
     assert!(error.contains("Tool \"test_tool\" requires JSON-schema constrained sampling"));
+}
+
+fn with_compat(model: Model, compat: Value) -> Model {
+    Model { compat: Some(compat), ..model }
+}
+
+// #12321
+#[test]
+fn detects_prefixed_gemini3_ids_and_lets_compat_supports_strict_mode_override_the_detection() {
+    let google = |id: &str| model("google-generative-ai", "test-google", id, false);
+    assert!(supports_strict_tool_sampling(&google("randomprefix-gemini-4-argon")));
+    assert!(!supports_strict_tool_sampling(&google("vendor-gemini-2.5-pro")));
+    assert!(!supports_strict_tool_sampling(&google("argon-latest")));
+    assert!(supports_strict_tool_sampling(&with_compat(google("argon-latest"), json!({"supportsStrictMode": true}))));
+    let pinned_off = with_compat(google("gemini-3.1-pro-preview"), json!({"supportsStrictMode": false}));
+    assert!(!supports_strict_tool_sampling(&pinned_off));
+}
+
+/// Streams one strict-preferring tool through the model's Google adapter and returns the
+/// function-calling mode it sent. The payload hook cancels the request, so nothing leaves the process.
+async fn captured_function_calling_mode(model: &Model) -> Value {
+    let mut tool = Tool::new("test_tool", "A test tool", json!({"type": "object", "properties": {}}));
+    tool.constrained_sampling = Some(json!({"type": "json_schema", "strict": "prefer"}));
+    let context = Context { messages: vec![Message::user("Hi")], tools: vec![tool], ..Context::default() };
+    let captured: std::sync::Arc<std::sync::Mutex<Option<Value>>> = Default::default();
+    let slot = captured.clone();
+    let mut options = StreamOptions { api_key: Some("test".into()), ..StreamOptions::default() };
+    let cancel = options.cancel.clone();
+    options.on_payload = Some(crate::registry::payload_hook(move |payload, _| {
+        *slot.lock().unwrap() = Some(payload.clone());
+        cancel.cancel();
+        None
+    }));
+    let model = Model { base_url: "http://127.0.0.1:9".into(), ..model.clone() };
+    let provider: &dyn crate::registry::ApiProvider = match model.api.as_str() {
+        "google-vertex" => &crate::providers::google_vertex::GoogleVertex,
+        _ => &super::GoogleGenerativeAI,
+    };
+    crate::registry::ApiProvider::stream(provider, &model, &context, options).result(&model).await;
+    let payload = captured.lock().unwrap().take().expect("payload captured");
+    payload["config"]["toolConfig"]["functionCallingConfig"]["mode"].clone()
+}
+
+// #12321
+#[tokio::test]
+async fn sends_validated_for_prefixed_gemini3_ids_and_for_compat_supports_strict_mode() {
+    for (api, provider) in [("google-generative-ai", "test-google"), ("google-vertex", "test-vertex")] {
+        let make = |id: &str| model(api, provider, id, false);
+        assert_eq!(captured_function_calling_mode(&make("randomprefix-gemini-4-argon")).await, "VALIDATED", "{api}");
+        assert_eq!(captured_function_calling_mode(&make("argon-latest")).await, Value::Null, "{api}");
+        let strict = with_compat(make("argon-latest"), json!({"supportsStrictMode": true}));
+        assert_eq!(captured_function_calling_mode(&strict).await, "VALIDATED", "{api}");
+    }
 }
 
 fn mapped(id: &str, entries: &[(&str, Option<&str>)]) -> Model {
