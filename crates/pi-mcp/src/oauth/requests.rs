@@ -26,6 +26,12 @@ pub fn secure_endpoint(value: &str) -> Result<Url, OAuthError> {
     Ok(url)
 }
 
+/// The client for token and registration requests. reqwest re-sends the body on a 307 or 308
+/// redirect, to any host and over plain HTTP, so these requests never follow one.
+fn credentials_client() -> reqwest::Client {
+    pi_ai::http::no_redirect_client()
+}
+
 /// `new URL(path, base)` for an absolute path.
 fn endpoint(base: &str, path: &str) -> Result<Url, OAuthError> {
     Url::parse(base)
@@ -170,7 +176,7 @@ async fn token_request(
     }
     let information = options.client_information;
     let supported = options.metadata.and_then(|metadata| metadata.token_endpoint_auth_methods_supported.clone());
-    let mut request = options.http.client.post(url).header("accept", "application/json");
+    let mut request = credentials_client().post(url).header("accept", "application/json");
     match select_client_auth_method(information, &supported.unwrap_or_default()) {
         ClientAuthMethod::Basic => {
             let secret = information.client_secret.as_deref().unwrap_or_default();
@@ -225,8 +231,7 @@ pub async fn register_client(
     if let Some(scope) = scope.filter(|scope| !scope.is_empty()) {
         body["scope"] = json!(scope);
     }
-    let request = http
-        .client
+    let request = credentials_client()
         .post(url)
         .header("accept", "application/json")
         .header("content-type", "application/json")
