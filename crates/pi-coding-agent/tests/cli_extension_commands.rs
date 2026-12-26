@@ -65,11 +65,14 @@ fn a_flag_gets_the_options_then_the_messages() {
 fn version_and_help_stay_with_pi_beside_a_flag() {
     let root = root();
     let version = stdout(&run_pi(root.path(), &["--version"]));
+    assert!(!version.trim().is_empty());
     let output = run_pi(root.path(), &["--bg", "--version"]);
     assert_eq!((output.status.code(), stdout(&output)), (Some(0), version));
     let output = run_pi(root.path(), &["--bg", "--help"]);
     assert_eq!(output.status.code(), Some(0));
     assert!(stdout(&output).contains("Extension Commands:"));
+    let output = run_pi(root.path(), &["--bg", "--", "--help"]);
+    assert_eq!(output.status.code(), Some(7), "a message after `--` still reaches the program");
 }
 
 #[test]
