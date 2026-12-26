@@ -18,6 +18,9 @@ use crate::utils::{is_js_whitespace, is_whitespace_char, js_trim};
 /// Debounce for symbol completions (`@`, `#`, provider triggers) while typing.
 const SYMBOL_DEBOUNCE: Duration = Duration::from_millis(20);
 
+/// How long an aborted request can hold up the next one.
+const ABORT_GRACE: Duration = Duration::from_millis(250);
+
 /// Wrappers that may open a token in prose, like `(@src` or `` `@src ``.
 const TOKEN_WRAPPERS: [char; 5] = ['(', '[', '{', '<', '`'];
 
@@ -253,6 +256,10 @@ impl EditorCore {
         }
         if let Some(controller) = self.autocomplete_abort.take() {
             controller.abort();
+            // The next request waits for this one, so one that never ends stopped completions for good.
+            if let Some(latch) = self.autocomplete_latch.clone() {
+                ui_loop::set_timeout(ABORT_GRACE, move || latch.set());
+            }
         }
     }
 

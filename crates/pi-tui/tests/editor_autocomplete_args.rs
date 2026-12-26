@@ -3,6 +3,7 @@
 
 use crate::editor_common;
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -333,5 +334,85 @@ fn tab_completes_the_arguments_a_command_offers() {
     assert!(!editor.is_showing_autocomplete(), "Enter opens the selector right after the name completes");
     editor.handle_input("\t");
     flush();
+    assert!(popup(&editor).contains("beta"), "{}", popup(&editor));
+}
+
+/// Answers `/model ` with its arguments after `delay`; without one, never.
+struct LateProvider {
+    inner: Rc<dyn AutocompleteProvider>,
+    delay: Option<Duration>,
+    /// How many calls are late, from the first one on.
+    late: Cell<usize>,
+}
+
+impl AutocompleteProvider for LateProvider {
+    fn get_suggestions(
+        &self,
+        lines: &[String],
+        line: usize,
+        col: usize,
+        options: SuggestionOptions,
+    ) -> SuggestionsFuture {
+        let answer = self.inner.get_suggestions(lines, line, col, options);
+        if self.late.get() == 0 {
+            return answer;
+        }
+        self.late.set(self.late.get() - 1);
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        match self.delay {
+            Some(delay) => {
+                ui_loop::set_timeout(delay, move || {
+                    let _ = tx.send(());
+                });
+            }
+            None => std::mem::forget(tx),
+        }
+        Box::pin(async move {
+            let _ = rx.await;
+            answer.await
+        })
+    }
+
+    fn apply_completion(
+        &self,
+        lines: &[String],
+        line: usize,
+        col: usize,
+        item: &AutocompleteItem,
+        prefix: &str,
+    ) -> CompletionResult {
+        self.inner.apply_completion(lines, line, col, item, prefix)
+    }
+}
+
+#[test]
+fn a_command_typed_before_the_first_answer_lists_its_arguments() {
+    let editor = editor();
+    let delay = Some(Duration::from_millis(200));
+    editor.set_autocomplete_provider(Rc::new(LateProvider {
+        inner: models(&["alpha", "beta"]),
+        delay,
+        late: Cell::new(usize::MAX),
+    }));
+    type_text(&editor, "/model");
+    ui_loop::run_for(Duration::from_millis(100)).unwrap();
+    assert!(!editor.is_showing_autocomplete());
+    type_text(&editor, " ");
+    ui_loop::run_for(Duration::from_millis(500)).unwrap();
+    assert!(popup(&editor).contains("beta"), "{}", popup(&editor));
+}
+
+#[test]
+fn a_request_that_never_ends_does_not_stop_the_next() {
+    let editor = editor();
+    editor.set_autocomplete_provider(Rc::new(LateProvider {
+        inner: models(&["alpha", "beta"]),
+        delay: None,
+        late: Cell::new(1),
+    }));
+    type_text(&editor, "/");
+    flush();
+    type_text(&editor, "model ");
+    ui_loop::run_for(Duration::from_millis(400)).unwrap();
     assert!(popup(&editor).contains("beta"), "{}", popup(&editor));
 }
