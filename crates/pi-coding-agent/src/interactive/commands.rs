@@ -8,6 +8,7 @@ use super::selector::SelectorSpec;
 use super::shutdown::joined;
 use crate::agent_session::SessionImportFileNotFound;
 use crate::interactive_components::DynamicBorder;
+use crate::interactive_components::settings_selector::SettingsMenu;
 use crate::platform::changelog::{changelog_command_markdown, embedded_changelog_entries};
 use crate::session::branching::MissingSessionCwd;
 use crate::theme::{ThemeColor, theme};
@@ -42,7 +43,10 @@ impl InteractiveMode {
         let clear = || self.editor.set_text("");
         if text == "/settings" {
             clear();
-            self.show_settings_selector();
+            self.show_settings_selector(SettingsMenu::Standard);
+        } else if text == "/experimental" {
+            clear();
+            self.show_settings_selector(SettingsMenu::Experimental);
         } else if text == "/extensions" {
             clear();
             self.handle_extensions_command();
