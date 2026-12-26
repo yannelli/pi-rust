@@ -26,6 +26,8 @@ pub struct SelfUpdateRequest {
     pub package_dir: PathBuf,
     /// The global `npmCommand` setting, used by npm-managed installs.
     pub npm_command: Option<Vec<String>>,
+    /// The global `selfUpdateCommand` setting; project settings cannot inject a command.
+    pub self_update_command: Option<Vec<String>>,
 }
 
 /// Self-update; prints its own progress and returns the exit code.

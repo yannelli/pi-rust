@@ -497,6 +497,9 @@ pub struct Settings {
     pub shell_command_prefix: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub npm_command: Option<Vec<String>>,
+    /// Global only. Argv `pi update` runs to update pi itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub self_update_command: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collapse_changelog: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -621,6 +624,7 @@ pub const PI_SETTINGS_KEYS: &[&str] = &[
     "defaultProjectTrust",
     "shellCommandPrefix",
     "npmCommand",
+    "selfUpdateCommand",
     "collapseChangelog",
     "enableInstallTelemetry",
     "providerIdentity",

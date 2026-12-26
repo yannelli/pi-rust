@@ -67,6 +67,8 @@ fn options(server: &TestServer, executable: &Path, current: &str) -> SelfUpdateO
         cargo_home: Some(executable.parent().unwrap().join("cargo")),
         home: executable.parent().unwrap().to_path_buf(),
         cancel: CancellationToken::new(),
+        configured_command: None,
+        version_path: None,
     }
 }
 
@@ -254,4 +256,61 @@ fn windows_style_replacement_moves_the_running_binary_aside() {
     replace_by_rename(&executable, b"renamed").unwrap();
     assert_eq!(std::fs::read(&executable).unwrap(), b"renamed");
     assert_eq!(detect_install_method(&executable, None, dir.path()), InstallMethod::Release);
+}
+
+fn strings(values: &[&str]) -> Vec<String> {
+    values.iter().map(|value| value.to_string()).collect()
+}
+
+#[test]
+fn prefers_pi_self_update_command_over_the_setting_and_splits_it_on_whitespace() {
+    let setting = strings(&["mise", "upgrade"]);
+    assert_eq!(
+        configured_self_update_argv(Some("  nub   upgrade {installSpec} "), Some(&setting)),
+        Some(strings(&["nub", "upgrade", "{installSpec}"]))
+    );
+}
+
+#[test]
+fn uses_the_setting_when_pi_self_update_command_is_unset_or_blank() {
+    let setting = strings(&["mise", "upgrade", "npm:{packageName}"]);
+    assert_eq!(configured_self_update_argv(Some(" "), Some(&setting)), Some(setting.clone()));
+    assert_eq!(configured_self_update_argv(None, Some(&setting)), Some(setting));
+    assert_eq!(configured_self_update_argv(Some(" "), Some(&[])), None);
+    assert_eq!(configured_self_update_argv(Some(" "), None), None);
+}
+
+#[test]
+fn fills_placeholders_in_every_argument() {
+    let argv = strings(&[
+        "wrapper",
+        "install",
+        "{installSpec}",
+        "--name={packageName}",
+        "--version",
+        "{version}",
+        "{unknown}",
+    ]);
+    let command = make_configured_self_update_command(&argv, "@earendil-works/pi-coding-agent", "1.2.3");
+    assert_eq!(
+        command,
+        SelfUpdateCommand {
+            command: "wrapper".into(),
+            args: strings(&[
+                "install",
+                "@earendil-works/pi-coding-agent@1.2.3",
+                "--name=@earendil-works/pi-coding-agent",
+                "--version",
+                "1.2.3",
+                "{unknown}",
+            ]),
+            display: "wrapper install @earendil-works/pi-coding-agent@1.2.3 --name=@earendil-works/pi-coding-agent --version 1.2.3 {unknown}".into(),
+        }
+    );
+    let spaced = make_configured_self_update_command(&strings(&["my tool", "{version}{{version}}"]), "pkg", "2.0.0");
+    assert_eq!(spaced.display, "\"my tool\" 2.0.0{2.0.0}");
+    assert_eq!(
+        make_configured_self_update_command(&strings(&["up", "{installSpec}"]), SELF_UPDATE_PACKAGE_NAME, "2.0.0").args,
+        ["pi-coding-agent@2.0.0"]
+    );
 }
