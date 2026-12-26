@@ -253,6 +253,16 @@ fn file_url(path: &Path) -> String {
 }
 
 #[test]
+fn keeps_a_file_urls_drive_in_its_forms() {
+    let dir = tempfile::tempdir().unwrap();
+    let spellings: Vec<String> = read_candidates("file:///C:/notes/10%20AM.txt", dir.path())
+        .into_iter()
+        .map(|candidate| candidate.spelling)
+        .collect();
+    assert_eq!(spellings[..2], ["file:///C:/notes/10%20AM.txt", "file:///C:/notes/10%E2%80%AFAM.txt"]);
+}
+
+#[test]
 fn varies_a_file_urls_decoded_path_the_url_as_given_first() {
     let dir = tempfile::tempdir().unwrap();
     let url = file_url(&dir.path().join("caf\u{00e9} 10 AM.txt"));
@@ -737,6 +747,56 @@ async fn reports_a_probe_that_failed_on_the_spelling_it_failed_on_never_as_a_mis
     assert_eq!(error.to_string(), format!("Could not check {}: disk offline", plain.display()));
 }
 
+/// `path` as a file URL, every name percent-encoded as Node's `pathToFileURL` does for `%`, `\\`, tab and `#`.
+fn encoded_file_url(path: &Path) -> String {
+    let names: Vec<String> = path
+        .to_str()
+        .unwrap()
+        .split('/')
+        .map(|name| {
+            name.bytes()
+                .map(|byte| match byte {
+                    b'%' | b'\\' | b'\t' | b'#' | b' ' | b'?' => format!("%{byte:02X}"),
+                    byte if byte.is_ascii() => (byte as char).to_string(),
+                    byte => format!("%{byte:02X}"),
+                })
+                .collect()
+        })
+        .collect();
+    format!("file://{}", names.join("/"))
+}
+
+// A file URL's forms are written back name by name, percent-encoded: a `%`, `\`, tab or `#` in a name stays in it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_file_urls_spellings_round_trip_editing_only_the_plain_space_spelling() {
+    for (given, wrong) in [
+        ("Q%20A\u{3000}B.md", "Q A\u{3000}B.md"),
+        ("Q\\A\u{3000}B.md", "Q/A\u{3000}B.md"),
+        ("Q\tA\u{3000}B.md", "QA\u{3000}B.md"),
+        ("Q#A\u{3000}B.md", "Q/A\u{3000}B.md"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let expected = dir.path().join(given.replace('\u{3000}', " "));
+        let sibling = dir.path().join(wrong);
+        std::fs::create_dir_all(sibling.parent().unwrap()).unwrap();
+        std::fs::write(&expected, "before").unwrap();
+        std::fs::write(&sibling, "before").unwrap();
+        run("edit", dir.path(), edit_args(&encoded_file_url(&dir.path().join(given)))).await.unwrap();
+        assert_eq!([read_to_string(&expected), read_to_string(&sibling)], ["after", "before"], "{given:?}");
+    }
+}
+
+#[tokio::test]
+async fn edits_a_name_with_a_percent_sign_through_its_own_url() {
+    for name in ["100%.md", "100%\u{3000}done.md"] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(name), "before").unwrap();
+        run("edit", dir.path(), edit_args(&encoded_file_url(&dir.path().join(name)))).await.unwrap();
+        assert_eq!(read_to_string(&dir.path().join(name)), "after", "{name:?}");
+    }
+}
+
 #[tokio::test]
 async fn reads_a_macos_screenshot_through_a_file_url_typed_with_a_plain_space() {
     let dir = tempfile::tempdir().unwrap();
@@ -749,10 +809,11 @@ async fn reads_a_macos_screenshot_through_a_file_url_typed_with_a_plain_space() 
 // Upstream aborts right after the call; a Rust call runs nothing before it is polled, so the token is cancelled
 // before it.
 #[tokio::test]
-async fn asks_nothing_more_once_aborted_with_a_single_spelling() {
+async fn asks_nothing_more_once_aborted_with_a_single_spelling_read_ls_find_grep() {
     let dir = tempfile::tempdir().unwrap();
     let probes = Arc::new(Probes::default());
     for (name, args) in [
+        ("read", json!({ "path": "file.md" })),
         ("ls", json!({ "path": "." })),
         ("find", json!({ "pattern": "*.txt", "path": "." })),
         ("grep", json!({ "pattern": "needle", "path": "." })),

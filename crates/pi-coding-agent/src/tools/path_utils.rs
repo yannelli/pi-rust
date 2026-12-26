@@ -105,34 +105,67 @@ pub fn read_candidates(input: &str, cwd: &Path) -> Vec<PathCandidate> {
     candidates
 }
 
-/// `input`'s spellings in the order tried, the path as written first.
+/// `input`'s spellings in the order tried, the path as written first; a file URL as given, then its forms.
 fn spellings(input: &str) -> Vec<String> {
-    if !input.starts_with("file://") {
-        return forms(input);
+    if input.starts_with("file://") {
+        return std::iter::once(input.to_string()).chain(url_forms(input)).collect();
     }
-    let Some((url, decoded)) =
-        url::Url::parse(input).ok().and_then(|url| decode_uri_component(url.path()).map(|decoded| (url, decoded)))
-    else {
-        // Malformed: varied as written; placing it reports what is wrong, as before.
-        return forms(input);
-    };
-    let mut spellings = vec![input.to_string()];
-    spellings.extend(forms(&decoded).into_iter().map(|path| {
-        let mut varied = url.clone();
-        varied.set_path(&path);
-        varied.to_string()
-    }));
-    spellings
+    forms(input)
 }
 
-/// `path`'s variants, then those of `path` with its Unicode spaces as plain ones.
+/// How many spellings [`forms`] gives every path.
+const FORMS: usize = 10;
+
+/// The changed spellings of file URL `href`: the forms of its decoded path, name by name, each name written back
+/// percent-encoded, so its `%`, `\`, `?`, `#`, tab or an encoded `/` stays part of it, and the host and a drive
+/// (`C:`) stay as they are. None for a malformed URL, which placing reports as before.
+fn url_forms(href: &str) -> Vec<String> {
+    let Ok(url) = url::Url::parse(href) else {
+        return Vec::new();
+    };
+    let names: Option<Vec<Vec<String>>> =
+        url.path().split('/').map(|name| decode_uri_component(name).map(|name| forms(&name))).collect();
+    let Some(names) = names else {
+        return Vec::new();
+    };
+    let mut changed: Vec<String> = Vec::new();
+    for form in 1..FORMS {
+        if names.iter().all(|name| name[form] == name[0]) {
+            continue;
+        }
+        let mut varied = url.clone();
+        let path: Vec<String> =
+            names.iter().map(|name| encode_uri_component(&name[form]).replace("%3A", ":")).collect();
+        varied.set_path(&path.join("/"));
+        let varied = varied.to_string();
+        if !changed.contains(&varied) {
+            changed.push(varied);
+        }
+    }
+    changed
+}
+
+/// `path`'s variants, then those of `path` with its Unicode spaces as plain ones: always [`FORMS`] of them, in that
+/// order (repeats included), so a file URL's names are varied alike, form by form. Callers drop the repeats.
 fn forms(path: &str) -> Vec<String> {
     let spaced: String = path.chars().map(|c| if is_unicode_space(c) { ' ' } else { c }).collect();
     let mut forms = variants(path);
-    if spaced != path {
-        forms.extend(variants(&spaced));
-    }
+    forms.extend(variants(&spaced));
     forms
+}
+
+/// `text` percent-encoded as JavaScript's `encodeURIComponent` does: everything but ASCII letters, digits and
+/// `-_.!~*'()`.
+fn encode_uri_component(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 /// `text` percent-decoded as JavaScript's `decodeURIComponent` does: `None` for a `%` without two hex digits after
@@ -303,6 +336,7 @@ where
         let probe = |candidate| async { local_entry(candidate).await.map(|entry| entry.map(|_| Probed::Entry)) };
         find_existing(candidates, probe, cancel).await?
     };
+    check_aborted(cancel)?;
     let candidate = match lookup {
         PathLookup::Failed { candidate, error } => return Ok(FileLookup::Failed { candidate, error }),
         PathLookup::Missing { candidate, absence } => {
