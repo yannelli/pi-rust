@@ -161,7 +161,7 @@ fn virtual_source(shared: &Shared, name: &str) -> Result<String, JsError> {
     if name == "pi:host" {
         return Ok(PI_HOST_SOURCE.into());
     }
-    let module = shared.virtual_modules.read().unwrap_or_else(|poison| poison.into_inner()).get(name).cloned();
+    let module = shared.modules.virtual_modules.read().unwrap_or_else(|poison| poison.into_inner()).get(name).cloned();
     match module {
         Some(VirtualModule::Source(source)) => Ok(source),
         Some(VirtualModule::Json(value)) => Ok(json_module(&value)),

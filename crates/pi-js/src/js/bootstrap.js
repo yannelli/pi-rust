@@ -2,6 +2,8 @@
 (function bootstrap(native, config) {
   "use strict";
   const internal = Object.create(null);
+  native.modules.installImportHook = globalThis.__pi_install_import_hook;
+  delete globalThis.__pi_install_import_hook;
   internal.config = config;
   // ICU reads the locale before an extension can change process.env.
   internal.localeEnv = { LC_ALL: config.env.LC_ALL, LC_MESSAGES: config.env.LC_MESSAGES, LANG: config.env.LANG };
@@ -261,12 +263,15 @@
     else compiled.fn.call(module.exports, module.exports, makeRequire(module), module, filename, module.path);
   }
   builtinHandler[kBuiltinHandler] = true;
-  Module.prototype._compile = function _compile(content, filename) {
+  function compileCommonJs(module, content, filename, require) {
     const compiled = native.modules.compile(filename, String(content));
     if (compiled.format !== "cjs") {
       throw Object.assign(new Error(`require() of ES Module ${filename} not supported.`), { code: "ERR_REQUIRE_ESM" });
     }
-    return compiled.fn.call(this.exports, this.exports, makeRequire(this), this, filename, path.dirname(filename));
+    return compiled.fn.call(module.exports, module.exports, require, module, filename, path.dirname(filename));
+  }
+  Module.prototype._compile = function _compile(content, filename) {
+    return compileCommonJs(this, content, filename, makeRequire(this));
   };
 
   // How many require() calls of ES modules are loading or running theirs, during which an
@@ -360,12 +365,19 @@
   internal.requireFile = requireFile;
 
   internal.resolveUrl = function resolveUrl(specifier, parentPath) {
-    if (internal.hookResolve && native.modules.hooksEnabled()) {
-      const key = internal.hookResolve(String(specifier), parentPath);
-      return path.isAbsolute(key) ? loadBuiltin("url").pathToFileURL(key).href : key;
+    const name = String(specifier);
+    try {
+      if (internal.hookResolveSync) return internal.hookResolveSync(name, parentPath);
+      const parentURL = path.isAbsolute(parentPath) ? loadBuiltin("url").pathToFileURL(parentPath).href : parentPath;
+      const result = loadBuiltin("internal/module_default").resolve(name, { parentURL }, true);
+      return result.url.startsWith("pi:virtual/") ? decodeURIComponent(result.url.slice(11)) : result.url;
+    } catch (error) {
+      // import.meta.resolve returns the URL even when a file can't be imported.
+      if ((error?.code === "ERR_MODULE_NOT_FOUND" || error?.code === "ERR_UNSUPPORTED_DIR_IMPORT") && error.url) {
+        return error.url;
+      }
+      throw error;
     }
-    const resolved = native.modules.resolve(String(specifier), parentPath, "import");
-    return resolved.kind === "file" ? loadBuiltin("url").pathToFileURL(resolved.key).href : resolved.key;
   };
 
   // Facades re-export an object's keys so ES modules can import built-ins, JSON, and values.
@@ -386,7 +398,7 @@
   }
   internal.builtinFacade = (name) => facadeSource(name.includes(":") ? name : "node:" + name, loadBuiltin(name));
   internal.virtualFacade = (key) => facadeSource(key, virtualValue(key));
-  internal.valueFacade = (key, value) => facadeSource(key, value);
+  internal.valueFacade = (key, value, type) => facadeSource(type == null ? key : JSON.stringify([key, type]), value);
 
   // A CommonJS file imported as an ES module, as Node's createCJSModuleWrap: the exports are the
   // names a scan of the file and of the CommonJS files it re-exports finds, and the file runs when
@@ -432,6 +444,21 @@
     bindings["module.exports"] = exports;
     return bindings;
   }
+  // A nullish CommonJS load result uses the regular require path. Supplied
+  // source gets the ESM loader's require, including for nested CommonJS files.
+  function requireSupplied(filename, source, parent, format) {
+    if (source === undefined || moduleCache[filename]) return requireFile(filename, parent);
+    return requireWith((module, file) => {
+      if (format === "json") {
+        module.exports = JSON.parse(source.charCodeAt(0) === 0xfeff ? source.slice(1) : source);
+        return;
+      }
+      if (!internal.hookRequire) return module._compile(source, file);
+      const require = internal.hookRequire(module, makeRequire(module), requireSupplied);
+      compileCommonJs(module, source, file, require);
+    }, filename, parent);
+  }
+
   // `specifier` and `importer` name the import that loads the file, when the loader knows it.
   internal.cjsModule = (filename, source, scanned, specifier, importer) => {
     const running = moduleCache[filename];
@@ -443,9 +470,8 @@
     const names = new Set(cjsExportNames(filename, source, scanned));
     names.add("default");
     names.add("module.exports");
-    const compileSource = (module, file) => module._compile(source, file);
     const evaluate = () => {
-      const exports = source === undefined || moduleCache[filename] ? requireFile(filename, null) : requireWith(compileSource, filename, null);
+      const exports = requireSupplied(filename, source, null);
       return cjsBindings(exports, names);
     };
     return { names: [...names], evaluate };

@@ -181,6 +181,13 @@ pub struct JsRuntime {
 impl JsRuntime {
     /// Start the thread, run the bootstrap, and return once the runtime accepts work.
     pub fn new(options: JsRuntimeOptions) -> Result<Self, JsError> {
+        Self::with_modules(options, None)
+    }
+
+    pub(crate) fn with_modules(
+        options: JsRuntimeOptions,
+        modules: Option<Arc<state::ModuleEnvironment>>,
+    ) -> Result<Self, JsError> {
         let (owned_tokio, tokio) = match options.tokio.clone() {
             Some(handle) => (None, handle),
             None => {
@@ -194,23 +201,31 @@ impl JsRuntime {
             }
         };
         let env = options.env.clone().unwrap_or_else(|| std::env::vars().collect());
+        let cwd = crate::resolve::canonical(&options.cwd);
+        let modules = modules.unwrap_or_else(|| {
+            Arc::new(state::ModuleEnvironment {
+                cwd: RwLock::new(cwd.clone()),
+                virtual_modules: RwLock::new(options.virtual_modules.clone()),
+                source_files: RwLock::default(),
+            })
+        });
         let shared = Arc::new(Shared {
             tokio,
-            virtual_modules: RwLock::new(options.virtual_modules.clone()),
+            modules,
             host_functions: RwLock::new(options.host_functions.clone()),
             transpiler: TranspileCache::new(options.transpile.clone(), options.cache_dir.clone()),
             resolver: ModuleResolver::new(),
             prefetch: Default::default(),
             files: Default::default(),
             http: Default::default(),
-            source_files: Default::default(),
             loop_times: Default::default(),
             interrupt: Arc::new(AtomicBool::new(false)),
             terminating: AtomicBool::new(false),
+            shutdown_requested: AtomicBool::new(false),
             vm_deadline: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             alive: AtomicBool::new(false),
             config: RuntimeConfig {
-                cwd: crate::resolve::canonical(&options.cwd),
+                cwd,
                 argv: options.argv.clone(),
                 env,
                 on_uncaught: options.on_uncaught.clone(),
