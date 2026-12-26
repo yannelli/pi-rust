@@ -3,6 +3,9 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::runtime::{JsRuntime, JsRuntimeOptions};
 
+#[path = "prefetch_cache_tests.rs"]
+mod cache;
+
 fn write(root: &Path, files: &[(&str, &str)]) {
     for (name, source) in files {
         std::fs::write(root.join(name), source).unwrap();
