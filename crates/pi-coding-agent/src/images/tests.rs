@@ -256,7 +256,7 @@ async fn read_tool_resizes_large_images() {
     let result = read(&ReadTool::new(dir.path().to_path_buf()), "wide.png").await;
     assert_eq!(
         result.content[0].as_text().unwrap(),
-        "Read image file [image/png]\n[Image: original 2400x30, displayed at 2000x25. Multiply coordinates by 1.20 to map to original image.]"
+        "Read image file wide.png [image/png]\n[Image: original 2400x30, displayed at 2000x25. Multiply coordinates by 1.20 to map to original image.]"
     );
     let ContentBlock::Image { data, .. } = &result.content[1] else { panic!("expected an image") };
     assert_eq!(dims(data), (2000, 25));
@@ -287,6 +287,6 @@ async fn read_tool_resizes_large_images() {
     assert_eq!(result.content.len(), 1);
     assert_eq!(
         result.content[0].as_text().unwrap(),
-        "Read image file [image/png]\n[Image omitted: could not be resized below the inline image size limit.]"
+        "Read image file broken.png [image/png]\n[Image omitted: could not be resized below the inline image size limit.]"
     );
 }

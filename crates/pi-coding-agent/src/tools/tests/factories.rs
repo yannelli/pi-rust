@@ -99,7 +99,7 @@ async fn read_returns_text_and_images_as_structured_content() {
     };
     let expected = json!({ "type": "image", "data": data, "mimeType": mime_type, "note": text(&result) });
     assert_eq!(result.structured_content, Some(expected));
-    assert_eq!(text(&result), "Read image file [image/png]");
+    assert_eq!(text(&result), "Read image file image.txt [image/png]");
 }
 
 #[tokio::test]
@@ -116,7 +116,7 @@ async fn read_uses_the_model_of_the_call() {
     let args = json!({ "path": "image.png" });
     let context = ToolContext::new("r1").with_model(Some(Arc::new(text_only.clone())));
     let result = tool.execute_with_context(&context, args.clone(), CancellationToken::new(), noop()).await.unwrap();
-    assert_eq!(text(&result), "Read image file [image/png]");
+    assert_eq!(text(&result), "Read image file image.png [image/png]");
     assert_eq!(result.details, unsupported);
 
     // A model of the call overrides the model the tool was built for.

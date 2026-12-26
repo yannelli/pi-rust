@@ -159,9 +159,10 @@ impl ReadTool {
             Some(model) => (!supports_images(model)).then(|| model.id.clone()),
             None => self.image_unsupported_by_model.clone(),
         };
+        // Name the file: after several reads the model cannot otherwise tell which image is which.
         let (content, details) = match processed {
             Ok(image) => {
-                let mut note = format!("Read image file [{}]", image.mime_type);
+                let mut note = format!("Read image file {spelling} [{}]", image.mime_type);
                 if !image.hints.is_empty() {
                     note.push('\n');
                     note.push_str(&image.hints.join("\n"));
@@ -172,7 +173,9 @@ impl ReadTool {
                 ];
                 (content, unsupported_by.map(|id| json!({ "imageUnsupportedByModel": id })))
             }
-            Err(message) => (vec![ContentBlock::text(format!("Read image file [{mime_type}]\n{message}"))], None),
+            Err(message) => {
+                (vec![ContentBlock::text(format!("Read image file {spelling} [{mime_type}]\n{message}"))], None)
+            }
         };
         Ok(AgentToolResult { content, details, ..Default::default() })
     }

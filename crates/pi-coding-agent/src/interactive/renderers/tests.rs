@@ -169,7 +169,7 @@ async fn read_keeps_a_text_only_models_image_warning_out_of_what_the_model_gets(
     // The result is replayed after a switch to a vision model, so it keeps the image and no note saying the model
     // cannot see it; pi-ai replaces the image per request instead.
     let texts: Vec<&str> = result.content.iter().filter_map(ContentBlock::as_text).collect();
-    assert_eq!(texts, ["Read image file [image/png]"]);
+    assert_eq!(texts, [format!("Read image file {} [image/png]", file.display())]);
     assert!(result.content.iter().any(|block| matches!(block, ContentBlock::Image { .. })));
 
     // The user still sees the warning, collapsed and expanded.
