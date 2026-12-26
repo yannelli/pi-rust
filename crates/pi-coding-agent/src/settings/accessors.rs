@@ -111,7 +111,6 @@ macro_rules! nested_flag {
 
 impl SettingsManager {
     flag!(hide_thinking_block, set_hide_thinking_block, "hideThinkingBlock", hide_thinking_block, false);
-    flag!(show_cache_miss_notices, set_show_cache_miss_notices, "showCacheMissNotices", show_cache_miss_notices, false);
     flag!(collapse_changelog, set_collapse_changelog, "collapseChangelog", collapse_changelog, false);
     flag!(
         enable_install_telemetry,
@@ -427,6 +426,22 @@ impl SettingsManager {
                 .map(Some)
                 .ok_or_else(|| format!("Invalid websocketConnectTimeoutMs setting: {value}")),
         }
+    }
+
+    /// Which transcript notices to show, with defaults filled in (upstream `getNotices`).
+    pub fn notices(&self) -> NoticeSettings {
+        let set = self.state().merged.notices.unwrap_or_default();
+        let mut notices = NoticeSettings::DEFAULTS;
+        for notice in Notice::ALL {
+            notices.set(notice, Some(set.shown(notice)));
+        }
+        notices
+    }
+
+    /// Show or hide one transcript notice (upstream `setNotice`). Writes only that key, so the
+    /// other notices keep following their defaults.
+    pub fn set_notice(&self, notice: Notice, shown: bool) {
+        self.set_global_nested("notices", notice.key(), Some(Value::Bool(shown)));
     }
 
     /// Global only, because warming costs money.

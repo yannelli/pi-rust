@@ -184,6 +184,85 @@ pub struct MarkdownSettings {
     pub mermaid: Option<MermaidRenderingMode>,
 }
 
+/// A transcript notice of the `notices` setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notice {
+    /// A response re-bills a significant part of the prompt cache.
+    CacheMisses,
+    /// The cost of cache warming requests.
+    CacheWarming,
+    /// The cost of compactions and branch summaries.
+    CompactionCosts,
+    /// A provider drops reasoning items from a request.
+    ReasoningDrops,
+}
+
+impl Notice {
+    pub const ALL: [Notice; 4] =
+        [Notice::CacheMisses, Notice::CacheWarming, Notice::CompactionCosts, Notice::ReasoningDrops];
+
+    /// The key in `notices`, such as `cacheMisses`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Notice::CacheMisses => "cacheMisses",
+            Notice::CacheWarming => "cacheWarming",
+            Notice::CompactionCosts => "compactionCosts",
+            Notice::ReasoningDrops => "reasoningDrops",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|notice| notice.key() == key)
+    }
+}
+
+/// `notices`: which transcript notices to show (upstream `NoticeSettings`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoticeSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_misses: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_warming: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compaction_costs: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_drops: Option<bool>,
+}
+
+impl NoticeSettings {
+    /// Upstream `SETTINGS_DEFAULTS.notices`: every notice is off.
+    pub const DEFAULTS: NoticeSettings = NoticeSettings {
+        cache_misses: Some(false),
+        cache_warming: Some(false),
+        compaction_costs: Some(false),
+        reasoning_drops: Some(false),
+    };
+
+    pub fn get(&self, notice: Notice) -> Option<bool> {
+        match notice {
+            Notice::CacheMisses => self.cache_misses,
+            Notice::CacheWarming => self.cache_warming,
+            Notice::CompactionCosts => self.compaction_costs,
+            Notice::ReasoningDrops => self.reasoning_drops,
+        }
+    }
+
+    pub fn set(&mut self, notice: Notice, shown: Option<bool>) {
+        match notice {
+            Notice::CacheMisses => self.cache_misses = shown,
+            Notice::CacheWarming => self.cache_warming = shown,
+            Notice::CompactionCosts => self.compaction_costs = shown,
+            Notice::ReasoningDrops => self.reasoning_drops = shown,
+        }
+    }
+
+    /// Whether `notice` is shown; an unset notice follows its default.
+    pub fn shown(&self, notice: Notice) -> bool {
+        self.get(notice).or(Self::DEFAULTS.get(notice)).unwrap_or(false)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CodemodeMode {
@@ -482,8 +561,6 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hide_thinking_block: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub show_cache_miss_notices: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_editor: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell_path: Option<String>,
@@ -557,6 +634,8 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub markdown: Option<MarkdownSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notices: Option<NoticeSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codemode: Option<CodemodeSettings>,
     /// pi-rust extension: `direct` or `deferred` for each context kind, such as `skill` or `agent`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -614,7 +693,6 @@ pub const PI_SETTINGS_KEYS: &[&str] = &[
     "branchSummary",
     "retry",
     "hideThinkingBlock",
-    "showCacheMissNotices",
     "externalEditor",
     "shellPath",
     "quietStartup",
@@ -647,6 +725,7 @@ pub const PI_SETTINGS_KEYS: &[&str] = &[
     "showHardwareCursor",
     "markdown",
     "warnings",
+    "notices",
     "codemode",
     "contextExposure",
     "sessionDir",
@@ -661,6 +740,7 @@ pub const PI_SETTINGS_KEYS: &[&str] = &[
     "fullscreenWheelScrollLines",
     "queueMode",
     "websockets",
+    "showCacheMissNotices",
     "extensionRuntime",
     "fastMode",
     "rememberLastModel",
