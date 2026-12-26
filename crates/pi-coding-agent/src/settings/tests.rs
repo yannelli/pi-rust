@@ -255,6 +255,21 @@ fn context_exposure_defaults_to_direct() {
 }
 
 #[test]
+fn cache_warming_defaults_to_idle_and_ignores_project_settings() {
+    let dirs = Dirs::new();
+    assert_eq!(dirs.manager(true).cache_warming_mode(), CacheWarmingMode::Idle);
+
+    write(&dirs.project(), json!({"cacheWarming": "streaming"}));
+    assert_eq!(dirs.manager(true).cache_warming_mode(), CacheWarmingMode::Idle);
+
+    write(&dirs.global(), json!({"cacheWarming": "streaming"}));
+    assert_eq!(dirs.manager(true).cache_warming_mode(), CacheWarmingMode::Streaming);
+
+    write(&dirs.global(), json!({"cacheWarming": "bogus"}));
+    assert_eq!(dirs.manager(true).cache_warming_mode(), CacheWarmingMode::Idle);
+}
+
+#[test]
 fn global_only_keys_ignore_project_values() {
     let dirs = Dirs::new();
     write(&dirs.global(), json!({"cacheWarming": "idle", "defaultProjectTrust": "always"}));

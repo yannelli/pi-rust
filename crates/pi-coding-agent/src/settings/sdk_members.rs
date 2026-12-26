@@ -80,7 +80,7 @@ pub(super) fn getter(
             "maxAgentDelayMs": or(v(&["retry", "maxAgentDelayMs"]), json!(60000)),
         }),
         "getHttpIdleTimeoutMs" => timeout(v(&["httpIdleTimeoutMs"]), "httpIdleTimeoutMs")?.unwrap_or(json!(300000)),
-        "getCacheWarmingMode" => one_of(state.global.get("cacheWarming"), &["off", "streaming", "idle"], "streaming"),
+        "getCacheWarmingMode" => one_of(state.global.get("cacheWarming"), &["off", "streaming", "idle"], "idle"),
         "getProviderRetrySettings" => json!({
             "timeoutMs": read(v(&["retry", "provider", "timeoutMs"])),
             "maxRetries": read(v(&["retry", "provider", "maxRetries"])),
