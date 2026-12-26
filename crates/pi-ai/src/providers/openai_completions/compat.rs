@@ -17,6 +17,8 @@ pub(crate) struct Compat {
     pub max_tokens_field: String,
     pub requires_tool_result_name: bool,
     pub requires_assistant_after_tool_result: bool,
+    /// Send `"tools": []` for requests without tools that have tool history.
+    pub requires_tools_with_tool_history: bool,
     pub requires_thinking_as_text: bool,
     pub requires_reasoning_content: bool,
     pub thinking_format: String,
@@ -147,6 +149,7 @@ impl Compat {
             ),
             requires_tool_result_name: flag("requiresToolResultName", false),
             requires_assistant_after_tool_result: flag("requiresAssistantAfterToolResult", false),
+            requires_tools_with_tool_history: flag("requiresToolsWithToolHistory", false),
             requires_thinking_as_text: flag("requiresThinkingAsText", false),
             requires_reasoning_content: flag("requiresReasoningContentOnAssistantMessages", detected.deepseek),
             thinking_format: text("thinkingFormat", detected.thinking_format()),

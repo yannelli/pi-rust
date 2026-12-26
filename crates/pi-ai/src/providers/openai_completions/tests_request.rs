@@ -57,18 +57,34 @@ async fn strict_is_sent_only_when_the_server_supports_it() {
     assert_eq!(body["tools"][0]["function"]["strict"], false);
 }
 
-#[tokio::test]
-async fn tools_are_omitted_without_tool_history_and_empty_with_it() {
-    let model = gpt_4o_mini();
-    let body = capture(&model, &Context { tools: vec![], ..user_context("hi") }, options()).await;
-    assert!(body.get("tools").is_none());
+fn tool_history_context(model: &Model) -> Context {
     let call = ContentBlock::ToolCall(tool_call("t1", "noop", json!({})));
     let messages = vec![
         Message::user("use the tool"),
-        assistant(&model, vec![call], StopReason::ToolUse),
+        assistant(model, vec![call], StopReason::ToolUse),
         tool_result("t1", "noop", vec![ContentBlock::text("done")]),
     ];
-    let body = capture(&model, &Context { messages, ..Context::default() }, options()).await;
+    Context { messages, tools: vec![], ..Context::default() }
+}
+
+#[tokio::test]
+async fn tools_are_omitted_without_tools() {
+    let body = capture(&gpt_4o_mini(), &Context { tools: vec![], ..user_context("hi") }, options()).await;
+    assert!(body.get("tools").is_none());
+}
+
+/// Regression for https://github.com/earendil-works/pi/issues/11843
+#[tokio::test]
+async fn tool_history_without_tools_omits_tools_by_default() {
+    let model = gpt_4o_mini();
+    let body = capture(&model, &tool_history_context(&model), options()).await;
+    assert!(body.get("tools").is_none());
+}
+
+#[tokio::test]
+async fn tool_history_without_tools_sends_empty_tools_when_compat_requires_tools_with_tool_history() {
+    let model = Model { compat: Some(json!({"requiresToolsWithToolHistory": true})), ..gpt_4o_mini() };
+    let body = capture(&model, &tool_history_context(&model), options()).await;
     assert_eq!(body["tools"], json!([]));
 }
 
