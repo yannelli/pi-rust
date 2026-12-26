@@ -380,8 +380,10 @@ fn custom_model_fallback_handles_thinking_suffixes() {
 fn default_model_selection_follows_upstream_priority() {
     assert_eq!(default_model_for("openai"), Some("gpt-6.2-sol"));
     assert_eq!(default_model_for("openai-codex"), Some("gpt-6.2-sol"));
-    assert_eq!(default_model_for("vercel-ai-gateway"), Some("zai/glm-5.1"));
+    assert_eq!(default_model_for("vercel-ai-gateway"), Some("zai/glm-5.3"));
     assert_eq!(default_model_for("ant-ling"), Some("Ring-2.6-1T"));
+    assert_eq!(default_model_for("minimax"), Some("MiniMax-M3"));
+    assert_eq!(default_model_for("minimax-cn"), Some("MiniMax-M3"));
     assert_eq!(default_model_for("github-copilot"), Some("gpt-6.1-sol"));
     assert_eq!(default_model_for("anthropic"), Some("claude-opus-5-5"), "anthropic default tracks current model");
     // Every provider's default must be in the catalog.
