@@ -2,6 +2,33 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.22] - 2026-12-26
+
+### Added
+
+- **pi-js:** support Node worker messaging ([ba1487f](https://github.com/yannelli/pi-rust/commit/ba1487f550ca70f772bd19844e0654348f1e6a98))
+- **quickjs:** support shared worker memory ([c22eaca](https://github.com/yannelli/pi-rust/commit/c22eaca16d1b4fb46fa26d441dcb358cc76baafc))
+- **quickjs:** read bytecode against a shared source ([f8cfe53](https://github.com/yannelli/pi-rust/commit/f8cfe5338e9711bf01827deb8344ce2cc89c1c62))
+
+### Changed
+
+- **pi-js:** precompile the worker bootstrap ([7dfc274](https://github.com/yannelli/pi-rust/commit/7dfc27444bc662a3a8a08f75bc2ddbe60eeda86d))
+- **pi-js:** load built-in modules from bytecode ([db2b8e5](https://github.com/yannelli/pi-rust/commit/db2b8e55ddab3ab436b37b75f15aedf6b2bafaa1))
+
+### Fixed
+
+- **coding-agent:** keep slow completions usable ([058f2cd](https://github.com/yannelli/pi-rust/commit/058f2cd3f23626a39a98911de3ce3395e4646849))
+- **tui:** list arguments typed while loading ([68ac8be](https://github.com/yannelli/pi-rust/commit/68ac8bedc3347efb990d24161335ad56d9a4fb7e))
+- **coding-agent:** keep completions in extension editors ([daf6527](https://github.com/yannelli/pi-rust/commit/daf6527f930b27b4af8c8a71bc50590a02ba6dbe))
+- **tui:** list command arguments on Tab ([94a11fd](https://github.com/yannelli/pi-rust/commit/94a11fd69f059b4e5f29532fa2ee588ce590e150))
+- **tui:** keep open completion lists ([3f1bdbf](https://github.com/yannelli/pi-rust/commit/3f1bdbfac87dcdcc8e01d72226eeef87462e8cd4))
+- **pi-js:** collect worker backing stores ([8501d41](https://github.com/yannelli/pi-rust/commit/8501d4153daa6d67ebe5d63131d1d4c8045bab54))
+- **quickjs:** bound repeated diagnostic text ([8807e4d](https://github.com/yannelli/pi-rust/commit/8807e4d341f35dfaab00df30ad93fc0160501def))
+- **pi-js:** stop terminated worker callbacks ([04e7c3e](https://github.com/yannelli/pi-rust/commit/04e7c3e63e43c2dd8738a2296178dda4f0e1df0f))
+- **pi-js:** preserve stream async context ([f972f1d](https://github.com/yannelli/pi-rust/commit/f972f1daa22e2b3e80efe6e9210669f177296694))
+- **quickjs:** match Node error values ([a4ebe7c](https://github.com/yannelli/pi-rust/commit/a4ebe7c84c706d408c90f1064c3d9ad43e320d85))
+- **quickjs:** bound shared source traces ([ffff3d1](https://github.com/yannelli/pi-rust/commit/ffff3d1e9c1f3a3c31e6da4b21c76a8c0900f280))
+
 ## [0.13.21] - 2026-12-26
 
 ### Added
