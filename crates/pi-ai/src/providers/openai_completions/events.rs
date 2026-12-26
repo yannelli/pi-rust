@@ -5,7 +5,7 @@
 use serde_json::Value;
 
 use super::convert::{GrammarInputs, REASONING_FIELDS};
-use super::reasoning_details::{append_reasoning_detail, is_reasoning_detail};
+use super::reasoning_details::{append_reasoning_detail, parse_reasoning_detail};
 use super::tool_calls::ToolCalls;
 use crate::providers::common::SseHandler;
 use crate::sse::SseEvent;
@@ -98,9 +98,9 @@ impl SseHandler for CompletionsStream {
             self.thinking_delta(builder, signature, text);
         }
         let details = delta.get("reasoning_details").and_then(Value::as_array);
-        for detail in details.into_iter().flatten().filter(|detail| is_reasoning_detail(detail)) {
+        for detail in details.into_iter().flatten().filter_map(parse_reasoning_detail) {
             self.ensure_thinking(builder, "");
-            append_reasoning_detail(self.reasoning_details.get_or_insert_default(), detail);
+            append_reasoning_detail(self.reasoning_details.get_or_insert_default(), &detail);
         }
         if let Some(text) = delta.get("content").and_then(Value::as_str).filter(|text| !text.is_empty()) {
             self.text_delta(builder, text);
