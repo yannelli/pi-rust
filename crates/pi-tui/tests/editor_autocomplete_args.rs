@@ -270,3 +270,53 @@ fn renders_the_slash_menu_with_descriptions() {
     editor.handle_input("\x1b");
     assert!(!editor.is_showing_autocomplete());
 }
+
+fn models(values: &'static [&'static str]) -> Rc<dyn AutocompleteProvider> {
+    let command = SlashCommand::new("model", Some("Select model")).with_argument_completions(|_| {
+        Some(values.iter().map(|value| AutocompleteItem::new(*value, *value)).collect())
+    });
+    Rc::new(CombinedAutocompleteProvider::new(vec![command.into()], "/nonexistent", None))
+}
+
+fn popup(editor: &editor_common::TestEditor) -> String {
+    plain_lines(&editor.render(80)).join("\n")
+}
+
+#[test]
+fn an_open_list_is_asked_of_a_new_provider_and_keeps_the_selected_row() {
+    let editor = editor();
+    editor.set_autocomplete_provider(models(&["alpha", "beta", "gamma"]));
+    type_text(&editor, "/model ");
+    flush();
+    editor.handle_input("\x1b[B");
+    assert!(popup(&editor).contains("→ beta"), "{}", popup(&editor));
+
+    editor.set_autocomplete_provider(models(&["new", "alpha", "beta"]));
+    assert!(editor.is_showing_autocomplete(), "the list stays open while the new provider answers");
+    flush();
+    assert!(popup(&editor).contains("new"), "{}", popup(&editor));
+    assert!(popup(&editor).contains("→ beta"), "{}", popup(&editor));
+
+    editor.set_autocomplete_provider(models(&["other"]));
+    flush();
+    assert!(popup(&editor).contains("→ other"), "{}", popup(&editor));
+
+    editor.set_autocomplete_provider(models(&[]));
+    flush();
+    assert!(!editor.is_showing_autocomplete(), "a provider without suggestions closes the list");
+}
+
+#[test]
+fn a_request_in_flight_is_asked_of_a_new_provider() {
+    let editor = editor();
+    editor.set_autocomplete_provider(Rc::new(SlowProvider { aborts: Arc::default() }));
+    type_text(&editor, "/model ");
+    editor.set_autocomplete_provider(models(&["alpha", "beta"]));
+    flush();
+    assert!(editor.is_showing_autocomplete());
+
+    editor.handle_input("\x1b");
+    editor.set_autocomplete_provider(models(&["alpha", "beta"]));
+    flush();
+    assert!(!editor.is_showing_autocomplete(), "a list the user closed stays closed");
+}
