@@ -159,6 +159,33 @@ async fn acp_cleared_steering_returns_to_the_editor_without_delivery() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn acp_cleared_steering_keeps_the_custom_editor_draft() {
+    const EDITOR: &str = r#"import { CustomEditor } from "@earendil-works/pi-coding-agent";
+        export default function (pi) {
+            pi.on("session_start", (_, ctx) => ctx.ui.setEditorComponent((...args) => new class extends CustomEditor {
+                render(width) { return ["Draft: " + JSON.stringify(this.getExpandedText()), ...super.render(width)]; }
+            }(...args)));
+        }"#;
+    local(async {
+        let _serial = serialize().await;
+        let ui = start_variant("steering-clear", "append", Some(EDITOR)).await;
+        wait_discovered(&ui).await;
+        ui.wait_for("Draft: \"\"").await;
+        ui.submit("start").await;
+        ui.wait_for("Ready for steering").await;
+        ui.send("use blue").await;
+        ui.terminal.borrow().send_input("\r");
+        let draft = format!("{}next draft", "x\n".repeat(11));
+        ui.terminal.borrow().send_input(&format!("\x1b[200~{draft}\x1b[201~"));
+        ui.wait_for("cleared the queued message").await;
+        let expected = format!("Draft: {}", serde_json::json!(format!("use blue\n\n{draft}")));
+        ui.wait_until("restored draft", |ui| ui.screen().contains(&expected)).await;
+        shut_down(&ui).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn acp_injected_steering_runs_both_extension_hooks_once() {
     const HOOKS: &str = r#"export default function (pi) {
         let starts = 0, ends = 0;
