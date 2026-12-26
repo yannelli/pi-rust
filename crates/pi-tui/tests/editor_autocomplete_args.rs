@@ -3,7 +3,7 @@
 
 use crate::editor_common;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -340,7 +340,8 @@ fn tab_completes_the_arguments_a_command_offers() {
 /// Answers `/model ` with its arguments after `delay`; without one, never.
 struct LateProvider {
     inner: Rc<dyn AutocompleteProvider>,
-    delay: Option<Duration>,
+    /// Where late answers wait until the test releases them; `None` keeps them pending forever.
+    held: Option<Rc<RefCell<Vec<tokio::sync::oneshot::Sender<()>>>>>,
     /// How many calls are late, from the first one on.
     late: Cell<usize>,
 }
@@ -359,12 +360,8 @@ impl AutocompleteProvider for LateProvider {
         }
         self.late.set(self.late.get() - 1);
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-        match self.delay {
-            Some(delay) => {
-                ui_loop::set_timeout(delay, move || {
-                    let _ = tx.send(());
-                });
-            }
+        match &self.held {
+            Some(held) => held.borrow_mut().push(tx),
             None => std::mem::forget(tx),
         }
         Box::pin(async move {
@@ -388,17 +385,29 @@ impl AutocompleteProvider for LateProvider {
 #[test]
 fn a_command_typed_before_the_first_answer_lists_its_arguments() {
     let editor = editor();
-    let delay = Some(Duration::from_millis(200));
+    let held = Rc::new(RefCell::new(Vec::new()));
     editor.set_autocomplete_provider(Rc::new(LateProvider {
         inner: models(&["alpha", "beta"]),
-        delay,
+        held: Some(held.clone()),
         late: Cell::new(usize::MAX),
     }));
     type_text(&editor, "/model");
     ui_loop::run_for(Duration::from_millis(100)).unwrap();
     assert!(!editor.is_showing_autocomplete());
+    assert!(!held.borrow().is_empty(), "the first request waits for its answer");
     type_text(&editor, " ");
-    ui_loop::run_for(Duration::from_millis(500)).unwrap();
+    ui_loop::run_for(Duration::from_millis(100)).unwrap();
+    // The answers come only after the space, the one for `/model` first.
+    for _ in 0..10 {
+        let answers: Vec<_> = held.borrow_mut().drain(..).collect();
+        if answers.is_empty() {
+            break;
+        }
+        for answer in answers {
+            let _ = answer.send(());
+        }
+        ui_loop::run_for(Duration::from_millis(50)).unwrap();
+    }
     assert!(popup(&editor).contains("beta"), "{}", popup(&editor));
 }
 
@@ -407,7 +416,7 @@ fn a_request_that_never_ends_does_not_stop_the_next() {
     let editor = editor();
     editor.set_autocomplete_provider(Rc::new(LateProvider {
         inner: models(&["alpha", "beta"]),
-        delay: None,
+        held: None,
         late: Cell::new(1),
     }));
     type_text(&editor, "/");
