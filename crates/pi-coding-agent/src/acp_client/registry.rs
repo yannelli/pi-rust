@@ -126,7 +126,7 @@ pub fn builtin_agents() -> Vec<RegistryAgent> {
         id: "kiro".into(),
         name: "Kiro CLI (V3)".into(),
         description: "Kiro CLI V3 over ACP (kiro-cli acp --agent-engine=v3)".into(),
-        website: Some("https://kiro.dev/docs/cli/v3/".into()),
+        website: Some("https://kiro.dev/docs/cli/acp/".into()),
         builtin: true,
         local: Some(LocalCommand {
             program: "kiro-cli".into(),
