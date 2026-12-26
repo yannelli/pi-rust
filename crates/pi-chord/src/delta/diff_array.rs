@@ -304,14 +304,53 @@ pub(crate) fn diff_array(before: &[Json], after: &[Json], path: &[Seg], out: &mu
         return;
     }
     let n = before.len();
-    if n == after.len()
-        && n > 1
-        && !same_value(&before[0], &after[0])
-        && !same_value(&before[n - 1], &after[n - 1])
-        && let Some(order) = permutation(before, after)
-    {
-        out.emit(Op::Move(path.to_vec(), order));
-        return;
+    if n == after.len() && n > 1 && !same_value(&before[0], &after[0]) && !same_value(&before[n - 1], &after[n - 1]) {
+        // A window that moved by k items (a live query's newest rows, one added on top): about k identity comparisons
+        // to find it and the rest to confirm it, not the matching of every item with every other.
+        if shifted(before, after, path, out) {
+            return;
+        }
+        if let Some(order) = permutation(before, after) {
+            out.emit(Op::Move(path.to_vec(), order));
+            return;
+        }
     }
     Regions { before, after, path }.region(out, (0, n), (0, after.len()), 0);
+}
+
+/// Emits the two ops of `after` as `before` shifted by k items, its items the same objects (`===`): k new ones in
+/// front and its last k gone, or its first k gone and k new ones behind. Whether it was such a shift. The ops are the
+/// ones the region diff makes when the items that came are new, correct ones otherwise. The first item that came (the
+/// last, shifted up) being one that left is no such shift: a rotation goes to `permutation`, an edited one to the
+/// region diff, which keeps what it can.
+fn shifted(before: &[Json], after: &[Json], path: &[Seg], out: &mut Emitter) -> bool {
+    let length = before.len();
+    let first = before[0].identity();
+    let down = after.iter().skip(1).position(|item| item.identity() == first).map_or(0, |at| at + 1);
+    if down > 0 {
+        let came = after[0].identity();
+        if !before[length - down..].iter().any(|item| item.identity() == came)
+            && same_run(&before[..length - down], &after[down..])
+        {
+            out.emit(Op::Splice(path.to_vec(), 0, 0, after[..down].to_vec()));
+            out.emit(Op::Splice(path.to_vec(), length as u64, down as u64, Vec::new()));
+            return true;
+        }
+    }
+    let first = after[0].identity();
+    let up = before.iter().skip(1).position(|item| item.identity() == first).map_or(0, |at| at + 1);
+    if up > 0 {
+        let came = after[length - 1].identity();
+        if !before[..up].iter().any(|item| item.identity() == came) && same_run(&before[up..], &after[..length - up]) {
+            out.emit(Op::Splice(path.to_vec(), 0, up as u64, Vec::new()));
+            out.emit(Op::Splice(path.to_vec(), (length - up) as u64, 0, after[length - up..].to_vec()));
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether the items of `before` are the items of `after`, the same objects (`===`).
+fn same_run(before: &[Json], after: &[Json]) -> bool {
+    before.iter().zip(after).all(|(left, right)| left.identity() == right.identity())
 }
