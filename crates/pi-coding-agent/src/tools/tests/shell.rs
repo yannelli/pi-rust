@@ -296,6 +296,105 @@ async fn powershell_executes_commands_with_utf8_output() {
     assert!(output.contains("héllo €") && output.contains("Bypass"), "{output}");
 }
 
+// Upstream #8842: only Windows PowerShell 5.1 gets the exit code suffix, and not after a final backtick.
+#[test]
+fn windows_powershell_commands_get_the_native_exit_code_suffix() {
+    use crate::tools::powershell::powershell_script;
+    let prefix = "try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}\n";
+    let suffix = "\n;\nif ($?) { exit 0 }\nif (($LASTEXITCODE -eq 0) -and (\"$($Error[0].FullyQualifiedErrorId)\" -like \"NativeCommandError*\")) { exit 0 }\nexit 1";
+    let windows_powershell = Path::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\PowerShell.EXE");
+    assert_eq!(powershell_script(windows_powershell, "git push"), format!("{prefix}git push{suffix}"));
+    assert_eq!(powershell_script(windows_powershell, "Write-Output done `"), format!("{prefix}Write-Output done `"));
+    let pwsh = Path::new(r"C:\Program Files\PowerShell\7\pwsh.exe");
+    assert_eq!(powershell_script(pwsh, "git push"), format!("{prefix}git push"));
+}
+
+// Upstream #8842: Windows PowerShell 5.1 turned redirected native stderr into a failed command although the
+// native command exited 0. Both shells must report the exit codes PowerShell 7 reports.
+#[cfg(windows)]
+#[tokio::test]
+async fn powershell_reports_powershell_7_exit_codes() {
+    use crate::tools::{CommandTransport, LocalPowerShellOperations, ShellConfig};
+    let stderr_exit_0 = r#"cmd /c "echo progress 1>&2 & exit 0""#;
+    let stderr_exit_7 = r#"cmd /c "echo progress 1>&2 & exit 7""#;
+    let cases: Vec<(String, i32)> = vec![
+        (format!("{stderr_exit_0} 2>&1 | Select-Object -Last 3"), 0),
+        (format!("{stderr_exit_0} 2>&1"), 0),
+        (format!("{stderr_exit_0} 2>$null"), 0),
+        (format!("$output = {stderr_exit_0} 2>&1"), 0),
+        (stderr_exit_0.to_string(), 0),
+        (format!(r"Get-Item C:\pi-missing-8842; {stderr_exit_0} 2>&1"), 0),
+        (format!("{stderr_exit_7} 2>&1 | Select-Object -Last 3"), 1),
+        (stderr_exit_7.to_string(), 1),
+        (r#"cmd /c "exit 3""#.to_string(), 1),
+        (r"Get-Item C:\pi-missing-8842".to_string(), 1),
+        (format!(r"{stderr_exit_0} 2>&1; Get-Item C:\pi-missing-8842"), 1),
+        (r#"Write-Error "failed""#.to_string(), 1),
+        (r#"throw "failed""#.to_string(), 1),
+        (format!("{stderr_exit_7}; Write-Output done"), 0),
+        ("Write-Output done # comment".to_string(), 0),
+        (format!("Set-StrictMode -Version Latest; {stderr_exit_0} 2>&1"), 0),
+        ("exit 5".to_string(), 5),
+    ];
+    // Unfinished commands are parse errors: nothing runs, not even the first statement.
+    let unfinished: Vec<String> = [
+        "Write-Output done `",
+        "Get-ChildItem |",
+        "$true -and",
+        "Write-Output a,",
+        "$x =",
+        "Write-Output (1 +",
+        r#"Write-Output "unclosed"#,
+        "if ($true) {",
+    ]
+    .iter()
+    .map(|statement| format!(r#"Write-Output ("pi-" + "ran"); {statement}"#))
+    .collect();
+    let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let program_files = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into());
+    let shells = [
+        Path::new(&system_root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+        Path::new(&program_files).join(r"PowerShell\7\pwsh.exe"),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    for shell in shells.into_iter().filter(|shell| shell.exists()) {
+        let config = ShellConfig {
+            shell: shell.clone(),
+            args: POWERSHELL_ARGS.iter().map(|arg| arg.to_string()).collect(),
+            transport: CommandTransport::Argv,
+        };
+        let operations = LocalPowerShellOperations::with_shell_config(move || Ok(config.clone()));
+        let run = |command: String| {
+            let operations = operations.clone();
+            let output: Arc<Mutex<Vec<u8>>> = Arc::default();
+            let sink = output.clone();
+            let cwd = dir.path().to_path_buf();
+            async move {
+                let options = ShellExecOptions {
+                    on_data: Arc::new(move |data: &[u8]| sink.lock().unwrap().extend_from_slice(data)),
+                    cancel: CancellationToken::new(),
+                    timeout: None,
+                    env: None,
+                };
+                let code = operations.exec(&command, &cwd, options).await.unwrap();
+                (code, String::from_utf8_lossy(&output.lock().unwrap()).into_owned())
+            }
+        };
+        let mut results = Vec::new();
+        for (command, _) in &cases {
+            results.push((command.clone(), run(command.clone()).await.0.unwrap_or(-1)));
+        }
+        assert_eq!(results, cases, "{}", shell.display());
+        let mut unfinished_results = Vec::new();
+        for command in &unfinished {
+            let (code, output) = run(command.clone()).await;
+            unfinished_results.push((command.clone(), code, output.contains("pi-ran")));
+        }
+        let expected: Vec<_> = unfinished.iter().map(|command| (command.clone(), Some(1), false)).collect();
+        assert_eq!(unfinished_results, expected, "{}", shell.display());
+    }
+}
+
 #[test]
 fn shell_output_schema_validates_structured_content() {
     let structured: Value = json!({ "output": "", "truncated": false, "exit_code": 0, "wall_time_seconds": 0.1 });
