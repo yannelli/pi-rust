@@ -11,7 +11,7 @@ use serde::Deserialize;
 use super::{heap_events, ports::StartupPorts, set_fn, worker_limits};
 use crate::error::JsError;
 use crate::runtime::convert::{bytes_to_js, error_value, throw};
-use crate::runtime::state::{Message, SourceFiles, state};
+use crate::runtime::state::{Message, ModuleEnvironment, state};
 use crate::runtime::{JsHandle, JsRuntime, JsRuntimeOptions, OutputSink, OutputStream, UncaughtKind, report_error};
 
 type Sender = std::sync::mpsc::Sender<Message>;
@@ -47,7 +47,7 @@ impl WorkerEntry {
     fn terminate(&self) {
         self.terminated.store(true, Ordering::SeqCst);
         if let Some(handle) = self.handle.lock().unwrap_or_else(|poison| poison.into_inner()).as_ref() {
-            handle.shutdown();
+            handle.terminate_worker();
         }
     }
 }
@@ -128,7 +128,7 @@ impl OutputSink for WorkerOutput {
     }
 }
 
-fn run_worker(options: JsRuntimeOptions, thread: WorkerThread, sources: SourceFiles) {
+fn run_worker(options: JsRuntimeOptions, thread: WorkerThread, modules: Option<Arc<ModuleEnvironment>>) {
     let WorkerThread { init, ports, parent, id, slot, stop, started, limited, young_bytes } = thread;
     let code = Arc::new(AtomicI32::new(i32::MIN));
     let mut options = options;
@@ -136,7 +136,7 @@ fn run_worker(options: JsRuntimeOptions, thread: WorkerThread, sources: SourceFi
     options.on_exit = Some(Arc::new(move |value| {
         let _ = exit_code.compare_exchange(i32::MIN, value, Ordering::SeqCst, Ordering::SeqCst);
     }));
-    let runtime = match JsRuntime::with_sources(options, sources) {
+    let runtime = match JsRuntime::with_modules(options, modules) {
         Ok(runtime) => runtime,
         Err(error) => {
             drop(ports);
@@ -187,13 +187,12 @@ fn spawn<'js>(ctx: Ctx<'js>, options: Value<'js>, callback: Function<'js>) -> rq
     let state = state();
     let id = state.next_id();
     let shared = state.shared.clone();
-    let mut options = JsRuntimeOptions::new(state.cwd.borrow().clone());
+    let mut options = JsRuntimeOptions::new(state.cwd().clone());
     options.name = spawn.name;
     options.argv = spawn.argv;
     options.env = Some(spawn.env);
     options.tokio = Some(shared.tokio.clone());
     options.transpile = shared.transpiler.options().clone();
-    options.virtual_modules = shared.virtual_modules.read().unwrap_or_else(|poison| poison.into_inner()).clone();
     options.host_functions = shared.host_functions.read().unwrap_or_else(|poison| poison.into_inner()).clone();
     options.memory_limit = spawn.memory_limit;
     options.max_stack_size = spawn.stack_size;
@@ -214,18 +213,20 @@ fn spawn<'js>(ctx: Ctx<'js>, options: Value<'js>, callback: Function<'js>) -> rq
         young_bytes: worker_limits::gc_interval(spawn.young_bytes),
     };
     // Only the internal loader resolves files on behalf of the importing runtime.
-    let sources = if spawn.loader {
-        let mut files = shared.source_files.write().unwrap_or_else(|poison| poison.into_inner());
+    let modules = if spawn.loader {
+        let mut files = shared.modules.source_files.write().unwrap_or_else(|poison| poison.into_inner());
         for (key, source) in state.inline_sources.borrow_mut().drain() {
             files.insert(key, source.into());
         }
-        shared.source_files.clone()
+        Some(shared.modules.clone())
     } else {
-        SourceFiles::default()
+        options.virtual_modules =
+            shared.modules.virtual_modules.read().unwrap_or_else(|poison| poison.into_inner()).clone();
+        None
     };
     std::thread::Builder::new()
         .name(format!("pi-js-worker-{id}"))
-        .spawn(move || run_worker(options, thread, sources))
+        .spawn(move || run_worker(options, thread, modules))
         .map_err(|error| throw(&ctx, &JsError::from_io(&error, "spawn", None)))?;
     state.add_busy();
     let entry = WorkerEntry { referenced: true, handle: slot, terminated, started };

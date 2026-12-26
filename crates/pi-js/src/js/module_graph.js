@@ -63,7 +63,7 @@ async function importWithHooks(specifier, parent, attributes = {}) {
 }
 
 // String entry points already have source. Hooks only see their dependencies.
-function evaluateWithHooks(key, source, evaluate) {
+function evaluateWithHooks(key, source = modules.registeredSource(key), evaluate) {
   return evaluateGraph({ url: toUrl(key), importAttributes: {} }, { source, evaluate });
 }
 
@@ -77,7 +77,8 @@ async function evaluateGraph(root, entry) {
     let job = jobs.get(identity);
     if (entry && resolution === root) {
       job = { key, children: new Map() };
-      job.edges = resolveEdges(job, root.url, { format: "module", source: entry.source });
+      job.edges = !entry.evaluate && preparedModule(key, undefined, true)
+        ? [] : resolveEdges(job, root.url, { format: "module", source: entry.source });
     } else if (!job) {
       job = { key, attributes: cacheAttributes(attributes), children: new Map() };
       jobs.set(identity, job);
@@ -96,7 +97,7 @@ async function evaluateGraph(root, entry) {
   const previous = active;
   try {
     active = graph;
-    rootJob.evaluation = entry ? entry.evaluate() : preparedModule(rootJob.key, rootJob.attributes, false);
+    rootJob.evaluation = entry?.evaluate ? entry.evaluate() : preparedModule(rootJob.key, rootJob.attributes, false);
   } finally {
     active = previous;
   }
@@ -127,7 +128,7 @@ function install(send) {
   };
   internal.hookLoad = (key, type) => active?.get(id(key, type))?.result;
   internal.hookPending = key => jobs.has(id(key)) && !preparedModule(key, undefined, true);
-  modules.enableHooks();
+  modules.enableHooks(preparedModule.stackTypes);
 }
 
 module.exports = { install, importWithHooks, toUrl, filename };

@@ -128,12 +128,17 @@ impl JsHandle {
         }
     }
 
+    pub(crate) fn terminate_worker(&self) {
+        self.shared.terminating.store(true, Ordering::SeqCst);
+        self.shared.interrupt.store(true, Ordering::SeqCst);
+        self.shutdown();
+    }
+
     pub(crate) fn shutdown(&self) {
         match &self.backend {
             Backend::QuickJs(sender) => {
-                // A loader waiting on a message port cannot drain its task queue.
-                self.shared.terminating.store(true, Ordering::SeqCst);
-                self.shared.interrupt.store(true, Ordering::SeqCst);
+                // Only a synchronous loader wait should bypass the FIFO shutdown message.
+                self.shared.shutdown_requested.store(true, Ordering::SeqCst);
                 let _ = sender.send(Message::Shutdown);
             }
             Backend::Node(client) => client.shutdown(),
@@ -309,13 +314,13 @@ impl JsHandle {
     }
 
     pub fn register_virtual_module(&self, name: impl Into<String>, module: VirtualModule) {
-        self.shared.virtual_modules.write().unwrap_or_else(|poison| poison.into_inner()).insert(name, module);
+        self.shared.modules.virtual_modules.write().unwrap_or_else(|poison| poison.into_inner()).insert(name, module);
     }
 
     /// Make module files load from memory: each `(path, source)` pair acts as a file at that
     /// absolute path, so relative imports between registered files resolve.
     pub fn register_source_files(&self, files: impl IntoIterator<Item = (std::path::PathBuf, String)>) {
-        let mut registered = self.shared.source_files.write().unwrap_or_else(|poison| poison.into_inner());
+        let mut registered = self.shared.modules.source_files.write().unwrap_or_else(|poison| poison.into_inner());
         for (path, source) in files {
             let key = crate::resolve::normalize(&path).display().to_string();
             registered.insert(key, source.into());

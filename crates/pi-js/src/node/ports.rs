@@ -272,7 +272,7 @@ fn wait_for_reply<'js>(ctx: Ctx<'js>, id: u64) -> rquickjs::Result<Value<'js>> {
             return to_js(ctx, message);
         }
         if endpoint.peer_closed
-            || state.shared.terminating.load(Ordering::SeqCst)
+            || state.shared.shutdown_requested.load(Ordering::SeqCst)
             || state.shared.interrupt.load(Ordering::SeqCst)
             || super::vm::deadline_passed(&state.shared.vm_deadline)
         {

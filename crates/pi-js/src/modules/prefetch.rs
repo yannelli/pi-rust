@@ -195,7 +195,7 @@ impl Prefetch {
     /// Transpile the module `key` into the cache, queue the modules it requests, and compile it.
     fn visit(&self, shared: &Shared, key: &str, round: u64, compiler: &mut Option<Compiler>) {
         let registered = super::registered_source(shared, key);
-        let modules = shared.virtual_modules.read().unwrap_or_else(|poison| poison.into_inner());
+        let modules = shared.modules.virtual_modules.read().unwrap_or_else(|poison| poison.into_inner());
         if registered.is_none()
             && let Some(module) = modules.get(key)
         {

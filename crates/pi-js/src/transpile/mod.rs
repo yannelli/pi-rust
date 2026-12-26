@@ -6,7 +6,7 @@ mod await_context;
 mod cache;
 mod cjs_exports;
 mod requests;
-mod sourcemap;
+pub(crate) mod sourcemap;
 
 use std::path::Path;
 

@@ -45,7 +45,11 @@ pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     };
     object.set("requireSync", Function::new(ctx.clone(), require)?)?;
     object.set("virtualValue", Function::new(ctx.clone(), virtual_value)?)?;
-    crate::node::set_fn(&object, "enableHooks", || state().module_hooks.set(true))?;
+    crate::node::set_fn(&object, "enableHooks", |ctx: Ctx<'js>, stack_types: Function<'js>| {
+        let state = state();
+        state.stack_types.replace(Some(rquickjs::Persistent::save(&ctx, stack_types)));
+        state.module_hooks.set(true);
+    })?;
     crate::node::set_fn(&object, "sourceMapTokens", |file: String| {
         crate::transpile::registered_tokens(&file).map(|tokens| tokens.into_iter().map(Vec::from).collect::<Vec<_>>())
     })?;
@@ -150,7 +154,8 @@ pub(super) fn exports_object<'js>(ctx: &Ctx<'js>, scanned: &CjsExports) -> rquic
 
 /// `{ source: true }` for source-backed virtual modules, else `{ value }` built once by the caller.
 fn virtual_value<'js>(ctx: Ctx<'js>, key: String) -> rquickjs::Result<Object<'js>> {
-    let module = state().shared.virtual_modules.read().unwrap_or_else(|poison| poison.into_inner()).get(&key).cloned();
+    let module =
+        state().shared.modules.virtual_modules.read().unwrap_or_else(|poison| poison.into_inner()).get(&key).cloned();
     let result = Object::new(ctx.clone())?;
     match module {
         None => return Err(throw(&ctx, &JsError::new(format!("Unknown virtual module {key}")))),

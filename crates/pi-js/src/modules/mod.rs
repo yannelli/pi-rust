@@ -40,7 +40,7 @@ pub(crate) fn resolve_kind(
     kind: ResolveKind,
 ) -> Result<(&'static str, String), JsError> {
     let state = state();
-    let base_dir = state.cwd.borrow().clone();
+    let base_dir = state.cwd().clone();
     let inline = |key: &str| state.inline_sources.borrow().contains_key(key);
     resolve_in(&state.shared, &state.shared.resolver, &base_dir, &inline, specifier, from, kind)
 }
@@ -78,7 +78,7 @@ pub(crate) fn resolve_in(
             return Ok(("file", found));
         }
     }
-    let virtual_modules = shared.virtual_modules.read().unwrap_or_else(|poison| poison.into_inner());
+    let virtual_modules = shared.modules.virtual_modules.read().unwrap_or_else(|poison| poison.into_inner());
     let lookup = |name: &str| virtual_modules.canonical_name(name);
     let resolved = resolver.resolve(specifier, from_path, base_dir, kind, &lookup)?;
     Ok(match resolved {
@@ -96,7 +96,7 @@ pub(crate) fn has_inline_source(state: &LoopState, key: &str) -> bool {
 /// A registered source file for an extensionless or directory specifier, probed like Node.
 fn probe_source_file(shared: &Shared, base: &str) -> Option<String> {
     const SUFFIXES: [&str; 8] = [".js", ".mjs", ".cjs", ".ts", ".json", "/index.js", "/index.mjs", "/index.ts"];
-    let files = shared.source_files.read().unwrap_or_else(|poison| poison.into_inner());
+    let files = shared.modules.source_files.read().unwrap_or_else(|poison| poison.into_inner());
     if files.is_empty() {
         return None;
     }
@@ -109,14 +109,14 @@ fn probe_source_file(shared: &Shared, base: &str) -> Option<String> {
 
 /// The source of a file registered with `register_source_files`.
 pub(crate) fn registered_source(shared: &Shared, key: &str) -> Option<std::sync::Arc<str>> {
-    shared.source_files.read().unwrap_or_else(|poison| poison.into_inner()).get(key).cloned()
+    shared.modules.source_files.read().unwrap_or_else(|poison| poison.into_inner()).get(key).cloned()
 }
 
 fn inline_source(state: &LoopState, key: &str) -> Option<String> {
     if let Some(source) = state.inline_sources.borrow().get(key) {
         return Some(source.clone());
     }
-    let files = state.shared.source_files.read().unwrap_or_else(|poison| poison.into_inner());
+    let files = state.shared.modules.source_files.read().unwrap_or_else(|poison| poison.into_inner());
     files.get(key).map(|source| source.to_string())
 }
 
@@ -124,10 +124,10 @@ fn inline_source(state: &LoopState, key: &str) -> Option<String> {
 pub(crate) fn register_inline(name: &str, source: String) -> String {
     let state = state();
     let path = Path::new(name);
-    let key = if path.is_absolute() { normalize(path) } else { normalize(&state.cwd.borrow().join(path)) };
+    let key = if path.is_absolute() { normalize(path) } else { normalize(&state.cwd().join(path)) };
     let key = key.display().to_string();
     if state.module_hooks.get() {
-        let mut files = state.shared.source_files.write().unwrap_or_else(|poison| poison.into_inner());
+        let mut files = state.shared.modules.source_files.write().unwrap_or_else(|poison| poison.into_inner());
         files.insert(key.clone(), source.into());
     } else {
         state.inline_sources.borrow_mut().insert(key.clone(), source);
@@ -186,13 +186,14 @@ impl Loader for PiLoader {
 fn load<'js>(ctx: &Ctx<'js>, key: &str) -> Result<Module<'js, Declared>, JsError> {
     let state = state();
     if let Some(source) = inline_source(&state, key) {
-        return load_source(ctx, key, Path::new(key), &source);
+        return load_source(ctx, key, Path::new(key), &source, None);
     }
     if key.starts_with("node:") || key == "pi:host" {
         let name = key.strip_prefix("node:").unwrap_or(key);
         return facade(ctx, key, "builtinFacade", (name.to_string(),));
     }
-    let module = state.shared.virtual_modules.read().unwrap_or_else(|poison| poison.into_inner()).get(key).cloned();
+    let module =
+        state.shared.modules.virtual_modules.read().unwrap_or_else(|poison| poison.into_inner()).get(key).cloned();
     if let Some(module) = module {
         return load_virtual(ctx, key, module);
     }
@@ -203,7 +204,7 @@ fn load<'js>(ctx: &Ctx<'js>, key: &str) -> Result<Module<'js, Declared>, JsError
         return facade(ctx, key, "valueFacade", (key.to_string(), value));
     }
     let source = std::fs::read_to_string(&path).map_err(|error| JsError::from_io(&error, "open", Some(key)))?;
-    load_source(ctx, key, &path, &source)
+    load_source(ctx, key, &path, &source, None)
 }
 
 /// Run `module.register` load hooks; `None` when no hook supplied the module.
@@ -224,7 +225,7 @@ fn hooked_load<'js>(ctx: &Ctx<'js>, key: &str, kind: Option<String>) -> Result<O
             let value = ctx.json_parse(source).map_err(|error| caught(ctx, error))?;
             facade(ctx, key, "valueFacade", (key.to_string(), value, kind))?
         }
-        (_, source) => load_source(ctx, key, &hook_path(key, &format), &source.unwrap_or_default())?,
+        (_, source) => load_source(ctx, key, &hook_path(key, &format), &source.unwrap_or_default(), kind.as_deref())?,
     };
     Ok(Some(module))
 }
@@ -238,7 +239,13 @@ fn hook_path(key: &str, format: &str) -> PathBuf {
     }
 }
 
-fn load_source<'js>(ctx: &Ctx<'js>, key: &str, path: &Path, source: &str) -> Result<Module<'js, Declared>, JsError> {
+fn load_source<'js>(
+    ctx: &Ctx<'js>,
+    key: &str,
+    path: &Path,
+    source: &str,
+    kind: Option<&str>,
+) -> Result<Module<'js, Declared>, JsError> {
     let shared = state().shared.clone();
     let transpiled = shared.transpiler.get_or_transpile(path, source)?;
     match transpiled.format {
@@ -248,7 +255,12 @@ fn load_source<'js>(ctx: &Ctx<'js>, key: &str, path: &Path, source: &str) -> Res
                 Some(_) => (String::new(), esm_prefix(key, &transpiled.free_globals).chars().count()),
                 None => esm_text(key, &transpiled),
             };
-            register_source_map(key, transpiled.map.is_some().then_some(transpiled), offset as u32);
+            crate::transpile::sourcemap::register_module_map(
+                key,
+                kind,
+                transpiled.map.is_some().then_some(transpiled),
+                offset as u32,
+            );
             match compiled {
                 Some(code) => code.load(ctx),
                 None => Module::declare(ctx.clone(), key, text),
@@ -300,7 +312,6 @@ where
     let internal = state().internal(ctx).map_err(|error| caught(ctx, error))?;
     let generate: Function = internal.get(method).map_err(|error| caught(ctx, error))?;
     let source: String = generate.call(args).map_err(|error| caught(ctx, error))?;
-    register_source_map(key, None, 0);
     Module::declare(ctx.clone(), key, source).map_err(|error| caught(ctx, error))
 }
 

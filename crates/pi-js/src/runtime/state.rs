@@ -33,18 +33,24 @@ pub(crate) enum Message {
     Shutdown,
 }
 
-pub(crate) type SourceFiles = Arc<RwLock<HashMap<String, Arc<str>>>>;
+/// The internal loader resolves against the importing runtime's live registrations and cwd.
+pub(crate) struct ModuleEnvironment {
+    pub cwd: RwLock<PathBuf>,
+    pub virtual_modules: RwLock<VirtualModules>,
+    pub source_files: RwLock<HashMap<String, Arc<str>>>,
+}
 
 /// State reachable from any thread through a `JsHandle`.
 pub(crate) struct Shared {
     pub tokio: tokio::runtime::Handle,
-    pub virtual_modules: RwLock<VirtualModules>,
+    pub modules: Arc<ModuleEnvironment>,
     pub host_functions: RwLock<HostFunctions>,
     pub transpiler: TranspileCache,
     pub resolver: ModuleResolver,
     pub prefetch: crate::modules::prefetch::Prefetch,
     pub interrupt: Arc<AtomicBool>,
     pub terminating: AtomicBool,
+    pub shutdown_requested: AtomicBool,
     /// When a `vm` timeout ends, for the interrupt handler; 0 when none is set.
     pub vm_deadline: Arc<std::sync::atomic::AtomicU64>,
     pub alive: AtomicBool,
@@ -53,8 +59,6 @@ pub(crate) struct Shared {
     /// Files opened through `fs.open`, by descriptor.
     pub files: crate::node::fs::FileTable,
     pub http: crate::node::fetch::Clients,
-    /// Module sources registered by path; they load as if the files existed.
-    pub source_files: SourceFiles,
     pub loop_times: LoopTimes,
 }
 
@@ -120,6 +124,8 @@ pub(crate) struct LoopState {
     pub shared: Arc<Shared>,
     pub sender: Sender<Message>,
     next_id: Cell<u64>,
+    /// Installed with module hooks to identify typed modules in native stack frames.
+    pub stack_types: RefCell<Option<Persistent<Function<'static>>>>,
     pub refs: RefCell<HashMap<u64, Persistent<Value<'static>>>>,
     pub promises: RefCell<HashMap<u64, PendingPromise>>,
     pub callbacks: RefCell<HashMap<u64, Persistent<Function<'static>>>>,
@@ -144,7 +150,6 @@ pub(crate) struct LoopState {
     pub ticks_pending: Cell<bool>,
     /// JavaScript asked to run `internal.runIdle` the next time the loop has no work.
     pub idle_hooks: Cell<bool>,
-    pub cwd: RefCell<PathBuf>,
     /// `module.register` added resolve or load hooks.
     pub module_hooks: Cell<bool>,
     /// The current async context frame (AsyncLocalStorage values); `None` is the empty frame.
@@ -157,11 +162,11 @@ thread_local! {
 
 impl LoopState {
     pub fn install(shared: Arc<Shared>, sender: Sender<Message>) -> Rc<Self> {
-        let cwd = shared.config.cwd.clone();
         let state = Rc::new(Self {
             shared,
             sender,
             next_id: Cell::new(1),
+            stack_types: RefCell::default(),
             refs: RefCell::default(),
             promises: RefCell::default(),
             callbacks: RefCell::default(),
@@ -179,7 +184,6 @@ impl LoopState {
             shutting_down: Cell::new(false),
             ticks_pending: Cell::new(false),
             idle_hooks: Cell::new(false),
-            cwd: RefCell::new(cwd),
             module_hooks: Cell::new(false),
             async_frame: RefCell::default(),
         });
@@ -190,6 +194,7 @@ impl LoopState {
     /// Drop every persistent value; required before the QuickJS runtime is freed.
     pub fn release_all(&self) {
         crate::node::ports::close_owned();
+        self.stack_types.borrow_mut().take();
         self.refs.borrow_mut().clear();
         self.promises.borrow_mut().clear();
         self.callbacks.borrow_mut().clear();
@@ -212,6 +217,10 @@ impl LoopState {
         let id = self.next_id.get();
         self.next_id.set(id + 1);
         id
+    }
+
+    pub fn cwd(&self) -> std::sync::RwLockReadGuard<'_, PathBuf> {
+        self.shared.modules.cwd.read().unwrap_or_else(|poison| poison.into_inner())
     }
 
     pub fn add_busy(&self) {
