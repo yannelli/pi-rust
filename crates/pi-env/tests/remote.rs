@@ -2,7 +2,7 @@
 
 use crate::support;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -292,4 +292,45 @@ async fn spills_raw_invalid_bytes_while_output_decodes_them_as_replacements() {
     std::fs::remove_file(&path).expect("remove spill file");
     std::fs::remove_dir(std::path::Path::new(&path).parent().expect("spill directory"))
         .expect("remove spill directory");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn delivers_output_left_in_the_pipe_when_the_command_exits_while_the_link_is_backed_up() {
+    let (env, _guard) = environment();
+    let received = Arc::new(AtomicUsize::new(0));
+    let count = received.clone();
+    let options = ShellExecOptions {
+        on_output: Some(Arc::new(move |text, _, _| _ = count.fetch_add(text.len(), Ordering::SeqCst))),
+        ..Default::default()
+    };
+    // After a pause, writes more than one pipe read and exits: the daemon reads the first part, waits for the link, and
+    // the rest is still in the pipe when the command has exited. `dd` writes the 96 KiB in one call.
+    let command = argv(&["sh", "-c", "sleep 0.5; dd if=/dev/zero bs=98304 count=1 2>/dev/null"]);
+    let running = env.clone();
+    let program = tokio::spawn(async move { running.exec(command, options, &ctx()).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // A second command floods the link while this client stalls for longer than the grace after exit, so the unsent
+    // output stays above the daemon's limit while the first command writes and exits.
+    let stalled = Arc::new(AtomicBool::new(false));
+    let stall = stalled.clone();
+    let flood_options = ShellExecOptions {
+        on_output: Some(Arc::new(move |_, _, _| {
+            if !stall.swap(true, Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(1500));
+            }
+        })),
+        ..Default::default()
+    };
+    let controller = AbortController::new();
+    let flood_context = with_abort_signal(&controller.signal(), &ctx());
+    let flooding = env.clone();
+    let flood =
+        tokio::spawn(async move { flooding.exec(argv(&["cat", "/dev/zero"]), flood_options, &flood_context).await });
+    let result = program.await.expect("the command task").expect("exec");
+    controller.abort(None);
+    let _ = flood.await;
+    assert_eq!(result.exit_code, 0);
+    assert!(stalled.load(Ordering::SeqCst));
+    assert_eq!(received.load(Ordering::SeqCst), 96 * 1024);
 }
