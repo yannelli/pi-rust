@@ -10,7 +10,7 @@ use pi_durable::harness::ToolExecutionResult;
 use pi_durable::images::{ImageProcessor, ImageSize, create_image_processor, to_base64};
 use pi_durable::tools::image::image_dimensions;
 use pi_durable::tools::{ReadToolOptions, create_coding_tools, create_read_tool, execute_read};
-use serde_json::json;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use super::images::*;
@@ -37,7 +37,7 @@ async fn read(dir: &TempDir, name: &str, bytes: &[u8], call: Call) -> DurableRes
         ..Default::default()
     });
     let input = call.input.unwrap_or(vec!["text", "image"]).into_iter().map(String::from).collect();
-    let model = Model { input, input_limits: limits, ..Default::default() };
+    let model = Model { id: "test".into(), input, input_limits: limits, ..Default::default() };
     let env = call.env.unwrap_or_else(|| Arc::new(HookedEnv::new(dir.path().to_str().unwrap())));
     let api = Arc::new(FakeApi { env: Some(env), model: Some(model), ..Default::default() });
     execute_read(&ReadToolOptions { images }, args(json!({ "path": name })), api, ctx()).await
@@ -73,7 +73,7 @@ async fn returns_a_supported_image_within_the_limits_as_it_is() {
     let png = encode(8, 6, Format::Png);
     let result = read(&dir, "a.png", &png, Call::default()).await.unwrap();
     assert_eq!(only_image(&result), (to_base64(&png), "image/png".into()));
-    assert_eq!(messages(&result), ["Read image file [image/png]."]);
+    assert_eq!(messages(&result), ["Read image file a.png [image/png]."]);
     let tiny = read(&dir, "a.gif", &gif(1, 1), Call::default()).await.unwrap();
     assert_eq!(only_image(&tiny), (to_base64(&gif(1, 1)), "image/gif".into()));
 }
@@ -120,15 +120,17 @@ async fn refuses_a_format_that_needs_converting() {
 }
 
 #[tokio::test]
-async fn says_when_the_model_sees_a_placeholder_instead_of_the_image() {
+async fn names_a_text_only_model_in_details_for_uis_not_in_what_the_model_gets() {
     let dir = tempfile::tempdir().unwrap();
     let call = Call { input: Some(vec!["text"]), ..Default::default() };
     let result = read(&dir, "a.png", &encode(4, 4, Format::Png), call).await.unwrap();
-    assert_eq!(result.output.as_ref().map(Vec::len), Some(1));
-    assert_eq!(
-        messages(&result),
-        ["Read image file [image/png]. The current model does not support images; it sees a placeholder instead."]
-    );
+    // The result is replayed after a switch to a vision model, so it keeps the image and no note that the model
+    // cannot see it; pi-ai replaces the image per request instead (#12131).
+    assert_eq!(only_image(&result).1, "image/png");
+    assert_eq!(messages(&result), ["Read image file a.png [image/png]."]);
+    assert_eq!(result.details.as_ref().map(Value::from), Some(json!({ "imageUnsupportedByModel": "test" })));
+    let vision = read(&dir, "a.png", &encode(4, 4, Format::Png), Call::default()).await.unwrap();
+    assert_eq!(vision.details, None);
 }
 
 #[tokio::test]
@@ -207,7 +209,7 @@ async fn scales_an_image_down_to_the_maximum_size_and_says_how_to_map_coordinate
     assert_eq!(
         messages(&result),
         [format!(
-            "Read image file [{mime_type}]. Resized from 4000x1000 to 2000x500. Multiply coordinates by 2.00 to map them to the original."
+            "Read image file wide.png [{mime_type}]. Resized from 4000x1000 to 2000x500. Multiply coordinates by 2.00 to map them to the original."
         )]
     );
 }
@@ -219,7 +221,7 @@ async fn re_encodes_a_png_too_large_for_the_byte_limit_as_jpeg_at_its_size() {
     let result = read(&dir, "big.png", &noisy_png(1100, 1100), call).await.unwrap();
     let (data, mime_type) = only_image(&result);
     assert_eq!(mime_type, "image/jpeg");
-    assert_eq!(messages(&result), ["Read image file [image/jpeg]. Converted from image/png to image/jpeg."]);
+    assert_eq!(messages(&result), ["Read image file big.png [image/jpeg]. Converted from image/png to image/jpeg."]);
     assert!(data.len() <= pi_durable::images::DEFAULT_IMAGE_LIMITS.max_bytes);
     assert_eq!(decoded(&data).dimensions(), (1100, 1100));
 }
@@ -229,7 +231,7 @@ async fn converts_a_format_providers_do_not_take_inline_to_png() {
     let dir = tempfile::tempdir().unwrap();
     let result = read(&dir, "a.bmp", &bmp(4, 4), Call { images: processor(), ..Default::default() }).await.unwrap();
     assert_eq!(only_image(&result).1, "image/png");
-    assert_eq!(messages(&result), ["Read image file [image/png]. Converted from image/bmp to image/png."]);
+    assert_eq!(messages(&result), ["Read image file a.bmp [image/png]. Converted from image/bmp to image/png."]);
 }
 
 #[tokio::test]

@@ -182,7 +182,7 @@ async fn returns_images_by_content_as_one_image_block() {
     let image = ContentBlock::Image { data: data.into(), mime_type: "image/png".into() };
     assert_eq!(result.output, Some(vec![image]));
     assert_eq!(result.is_error, None);
-    assert_eq!(messages(&result), ["Read image file [image/png]."]);
+    assert_eq!(messages(&result), ["Read image file image.txt [image/png]."]);
     assert_eq!(result.diagnostics.unwrap()[0].severity, DiagnosticSeverity::Info);
 }
 
