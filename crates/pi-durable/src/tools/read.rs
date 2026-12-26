@@ -180,14 +180,15 @@ fn image_error(message: String) -> ToolExecutionResult {
 }
 
 /// One image block, prepared by `processor` or, without one, as it is when its format is inline and it fits the
-/// limits (its size checked before reading it, its dimensions from its header); otherwise an error result.
+/// limits (its size checked before reading it, its dimensions from its header); otherwise an error result. A model
+/// without image input sees pi-ai's placeholder instead, decided per request; `details` names it for UIs.
 async fn read_image(
     reader: &dyn BinaryReader,
     info: &FileInfo,
     path: &str,
     mime_type: &str,
     processor: Option<&dyn ImageProcessor>,
-    ImageModel { vision, limits }: ImageModel,
+    ImageModel { limits, image_unsupported_by_model }: ImageModel,
     context: &Context,
 ) -> DurableResult<ToolExecutionResult> {
     let mut notes = Vec::new();
@@ -233,13 +234,11 @@ async fn read_image(
         }
         (to_base64(&bytes), mime_type.to_string())
     };
-    if !vision {
-        notes.push("The current model does not support images; it sees a placeholder instead.".into());
-    }
     let message =
-        std::iter::once(format!("Read image file [{image_type}].")).chain(notes).collect::<Vec<_>>().join(" ");
+        std::iter::once(format!("Read image file {path} [{image_type}].")).chain(notes).collect::<Vec<_>>().join(" ");
     Ok(ToolExecutionResult {
         output: Some(vec![ContentBlock::Image { data, mime_type: image_type }]),
+        details: image_unsupported_by_model.map(|id| json!({ "imageUnsupportedByModel": id }).into()),
         diagnostics: Some(vec![ToolDiagnostic::new(DiagnosticSeverity::Info, message).with_code("image")]),
         ..Default::default()
     })

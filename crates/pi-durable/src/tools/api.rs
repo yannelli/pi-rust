@@ -10,11 +10,13 @@ use crate::errors::DurableResult;
 use crate::harness::{ToolDiagnostic, ToolExecutionApi};
 use crate::images::{DEFAULT_IMAGE_LIMITS, ImageLimits};
 
-/// What the conversation's model takes: whether images, and within which limits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The conversation's model as images see it: its limits, and its id if it has no image input.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImageModel {
-    pub vision: bool,
     pub limits: ImageLimits,
+    /// Id of the model when it has no image input. For UIs only: the model gets pi-ai's placeholder per request, so
+    /// the stored result stays right after a switch to a vision model.
+    pub image_unsupported_by_model: Option<String>,
 }
 
 impl Default for ImageModel {
@@ -23,12 +25,14 @@ impl Default for ImageModel {
     }
 }
 
-/// `DEFAULT_IMAGE_LIMITS` overridden by the model's `inputLimits.images.resize`. Without a model, it counts as one
-/// that takes images within the defaults.
+/// The model's image limits, `DEFAULT_IMAGE_LIMITS` overridden by its `inputLimits.images.resize`, and its id if it has
+/// no image input. Without a model, the defaults and no id.
 pub fn image_model_of(model: Option<&Model>) -> ImageModel {
     let resize = model.and_then(|model| model.input_limits.as_ref()?.images?.resize);
     ImageModel {
-        vision: model.is_none_or(|model| model.input.iter().any(|input| input == "image")),
+        image_unsupported_by_model: model
+            .filter(|model| !model.input.iter().any(|input| input == "image"))
+            .map(|model| model.id.clone()),
         limits: ImageLimits {
             max_width: resize.and_then(|r| r.max_width).unwrap_or(DEFAULT_IMAGE_LIMITS.max_width),
             max_height: resize.and_then(|r| r.max_height).unwrap_or(DEFAULT_IMAGE_LIMITS.max_height),
