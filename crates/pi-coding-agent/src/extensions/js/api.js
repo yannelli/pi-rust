@@ -386,6 +386,9 @@ export function createExtensionAPI(extension, runtime, cwd, eventBus) {
 		},
 		registerShortcut(shortcut, options) {
 			assertActive();
+			if (options?.when !== undefined && options.when !== "emptyEditor") {
+				throw new Error(`Shortcut "${shortcut}" has an unknown "when": ${options.when}`);
+			}
 			extension.shortcuts.set(shortcut, { shortcut, extensionPath: extension.path, ...options });
 			changed();
 		},

@@ -118,9 +118,10 @@ export function createRegistrar(state) {
 		});
 	};
 
-	const shortcut = ({ shortcut: key, description }) => {
+	const shortcut = ({ shortcut: key, description, when }) => {
 		pi.registerShortcut(key, {
 			description,
+			when: when ?? undefined,
 			handler: (ctx) => request("shortcut.run", { shortcut: key, ctx: withCtx(ctx) }),
 		});
 	};

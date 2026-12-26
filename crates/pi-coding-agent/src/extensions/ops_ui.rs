@@ -80,7 +80,10 @@ pub(crate) fn sync(runner: &ExtensionRunner, name: &str, args: &Args) -> Result<
             ui.editor_event(&args.str(1)?, text(2).as_deref());
             Value::Null
         }
-        "editorShortcut" => json!(runner.target_runner(target).dispatch_shortcut(&args.str(1)?)),
+        "editorShortcut" => {
+            let empty = || ui.get_editor_text().is_empty();
+            json!(runner.target_runner(target).dispatch_shortcut(&args.str(1)?, empty))
+        }
         "editorActions" => json!(ui.editor_actions()),
         "requestRender" => {
             ui.request_render(args.bool(1));

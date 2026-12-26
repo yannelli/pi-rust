@@ -206,6 +206,7 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
 | `pi completion` and `pi doctor` | Has neither command | [CLI](crates/pi-coding-agent/docs/cli.md) |
 | Installed packages add shell commands and flags with `pi.cli` in `package.json` | Reads such a word as a prompt and rejects such a flag, unless an extension registers it | [Commands from extensions](crates/pi-coding-agent/docs/cli.md#commands-from-extensions) |
 | `ctx.shutdown({ then })` starts another program on the terminal after pi quits | `ctx.shutdown()` only quits | [Handing over the terminal](docs/extensions/native-protocol.md#handing-over-the-terminal) |
+| `pi.registerShortcut` takes `when: "emptyEditor"`: the editor keeps the key while it has text | A shortcut always takes its key | [Native extension protocol](docs/extensions/native-protocol.md#initialize-host-to-extension) |
 | `pi sessions` and `pi stats` | Lists and deletes sessions only in its session picker (`pi -r` and `/resume`). Shows usage only for the current session (`/session`). | [Sessions](crates/pi-coding-agent/docs/cli.md#sessions) |
 | `pi extensions` lists, installs, removes, enables, and disables extensions through the package and resource settings | | [Extensions](crates/pi-coding-agent/docs/cli.md#extensions) |
 | `marketplace:` package sources, `pi extensions search`, and `pi extensions info`, which use signed indexes and checksummed native binaries | Has no Rust extension marketplace | [Marketplace](crates/pi-coding-agent/docs/marketplace.md) |

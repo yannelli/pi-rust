@@ -143,6 +143,7 @@ Params:
 - `compactionInstructions`: a `session_before_compact` result can have `customInstructions`. See [Events](#events).
 - `cli`: pi runs the `pi.cli` entries of a package. See [Shell commands](#shell-commands).
 - `shutdown.then`: `ctx.shutdown` can start another program in place of pi. See [Handing over the terminal](#handing-over-the-terminal).
+- `shortcut.when`: a shortcut can have `when`.
 
 Older hosts send no `features`. Treat a missing list as empty.
 
@@ -157,7 +158,7 @@ Result:
 | `protocolVersion` | integer the extension speaks |
 | `tools` | `[{ name, label?, description, parameters (JSON Schema object), promptSnippet?, promptGuidelines?: string[], executionMode?, prepareArguments?: boolean, renderCall?: boolean, renderResult?: boolean, renderShell?: "default" \| "self" }]`, see [Tools](#tools) and [Renderers](#renderers) |
 | `commands` | `[{ name, description?, completions?: boolean }]` |
-| `shortcuts` | `[{ shortcut, description? }]` (for example `ctrl+shift+t`) |
+| `shortcuts` | `[{ shortcut, description?, when? }]` (for example `ctrl+shift+t`). With `when: "emptyEditor"`, the shortcut runs only while the editor is empty; else the editor gets the key. JavaScript extensions use `pi.registerShortcut(key, { when: "emptyEditor", handler })`. |
 | `flags` | `[{ name, description?, type: "boolean" \| "string", default? }]` |
 | `events` | event names to receive, for example `["session_start", "tool_call"]` |
 | `contextEvents` | the names among `turn_end` and `agent_before_settle` whose `context` the extension reads, for example `["agent_before_settle"]`; `[]` for none, see [Events](#events) |

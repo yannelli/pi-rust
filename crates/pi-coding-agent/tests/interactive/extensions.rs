@@ -591,3 +591,32 @@ async fn shutdown_with_then_leaves_the_program_for_the_end_of_the_process() {
     })
     .await;
 }
+
+const LATER_SHORTCUT: &str = r#"export default function (pi) {
+	pi.registerCommand("add-shortcut", {
+		handler: async () => pi.registerShortcut("left", { when: "emptyEditor", handler: (ctx) => ctx.ui.notify("left ran") }),
+	});
+}
+"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_later_empty_editor_shortcut_leaves_the_key_to_the_editor_while_it_has_text() {
+    local(async {
+        let ui =
+            start(Options { files: vec![(".pi/extensions/shortcut.ts", LATER_SHORTCUT)], ..Options::default() }).await;
+        ui.submit("/add-shortcut").await;
+        ui.wait_until("shortcut", |ui| ui.session().extension_runner().is_some_and(|r| !r.shortcuts().0.is_empty()))
+            .await;
+        assert!(ui.session().extension_runner().unwrap().shortcuts().1.is_empty(), "no conflict with the cursor key");
+        ui.send("ac").await;
+        ui.send("\x1b[D").await;
+        ui.send("b").await;
+        ui.wait_for("abc").await;
+        assert!(!ui.screen().contains("left ran"), "{}", ui.screen());
+        ui.send("\x03").await;
+        ui.wait_until("empty editor", |ui| !ui.screen().contains("abc")).await;
+        ui.send("\x1b[D").await;
+        ui.wait_for("left ran").await;
+    })
+    .await;
+}

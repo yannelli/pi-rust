@@ -139,6 +139,8 @@ impl ExtensionRunner {
                     warnings.push(message);
                     continue;
                 }
+                // The built-in action keeps the key while the editor has text.
+                Some((_, _, false)) if shortcut.needs_empty_editor() => {}
                 Some((_, action, false)) => warnings.push(format!(
                     "Extension shortcut conflict: '{}' is built-in shortcut for {action} and {path}. Using {path}.",
                     shortcut.shortcut
@@ -158,12 +160,18 @@ impl ExtensionRunner {
     }
 
     /// Run the shortcut `data` matches, if any, without waiting for its handler.
-    pub fn dispatch_shortcut(&self, data: &str) -> bool {
+    pub fn dispatch_shortcut(&self, data: &str, editor_is_empty: impl Fn() -> bool) -> bool {
+        if self.registry().shortcuts.is_empty() {
+            return false;
+        }
         let (shortcuts, _) = self.shortcuts();
         let Some(shortcut) = shortcuts.into_iter().find(|shortcut| pi_tui::matches_key(data, &shortcut.shortcut))
         else {
             return false;
         };
+        if shortcut.needs_empty_editor() && !editor_is_empty() {
+            return false;
+        }
         let runner = self.this();
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move { runner.run_shortcut(&shortcut.extension_path, &shortcut.shortcut).await });

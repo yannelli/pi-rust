@@ -183,16 +183,16 @@ impl InteractiveMode {
         self.open_current_acp_session();
     }
 
+    /// The handler is there even without shortcuts, because an extension may register one later.
     fn setup_extension_shortcuts(&self) {
-        let runner = self.session().extension_runner();
-        let shortcuts = runner.map(|runner| runner.shortcuts().0).unwrap_or_default();
-        if shortcuts.is_empty() {
+        if self.session().extension_runner().is_none() {
             return self.editor.set_on_extension_shortcut(None);
         }
         let weak = self.weak.clone();
         self.editor.set_on_extension_shortcut(Some(Rc::new(move |data: &str| {
-            let runner = weak.upgrade().and_then(|mode| mode.session().extension_runner());
-            runner.is_some_and(|runner| runner.dispatch_shortcut(data))
+            let Some(mode) = weak.upgrade() else { return false };
+            let runner = mode.session().extension_runner();
+            runner.is_some_and(|runner| runner.dispatch_shortcut(data, || mode.editor.get_text().is_empty()))
         })));
     }
 
