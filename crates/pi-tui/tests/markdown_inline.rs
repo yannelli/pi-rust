@@ -64,6 +64,19 @@ fn does_not_treat_currency_shell_variables_or_code_spans_as_math() {
 }
 
 #[test]
+fn keeps_markdown_after_an_unclosed_currency_dollar_sign() {
+    let _caps = Capabilities::plain();
+    let cases: [(&str, &[&str]); 3] = [
+        ("Costs +$50 for **this** option.", &["Costs +$50 for this option."]),
+        ("**A:** costs +$50 (once).\n**B:** next.", &["A: costs +$50 (once).", "B: next."]),
+        ("**A:** costs $x + y\n**B:** next.", &["A: costs $x + y", "B: next."]),
+    ];
+    for (source, expected) in cases {
+        assert_eq!(rendered_plain(source), expected, "{source:?}");
+    }
+}
+
+#[test]
 fn preserves_unsupported_incomplete_and_escaped_latex() {
     let _caps = Capabilities::plain();
     for source in [r"Unknown $x + \unknown{y}$ after", r"Streaming $\mathbb{C}^3"] {
