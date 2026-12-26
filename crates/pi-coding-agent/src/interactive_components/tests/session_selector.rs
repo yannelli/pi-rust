@@ -309,8 +309,9 @@ fn ctrl_r_enters_rename_mode_and_enter_submits() {
     let output = text(&selector, 120);
     assert!(output.contains("Rename Session"), "{output}");
     assert!(!output.contains("Resume Session"));
+    // Typing continues the prefilled name
     send(&selector, "X");
     send(&selector, "\r");
-    assert_eq!(renames.get(), [(session.path, "XOld".to_string())]);
+    assert_eq!(renames.get(), [(session.path, "OldX".to_string())]);
     assert!(text(&selector, 120).contains("Resume Session (Current Folder)"));
 }

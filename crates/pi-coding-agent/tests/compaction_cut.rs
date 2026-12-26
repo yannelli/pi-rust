@@ -61,6 +61,29 @@ fn token_math_and_thresholds() {
     assert!(!should_compact(95_000, 0, &settings), "an unknown window does not trigger compaction");
 }
 
+// Upstream #12513: `!!` output is not sent to the model, so it does not count toward the context.
+#[test]
+fn excluded_bash_output_does_not_count_toward_the_context_estimate() {
+    use pi_coding_agent::messages::{BashExecutionMessage, CustomRole};
+    let bash = |exclude_from_context: bool| {
+        BashExecutionMessage {
+            command: "git diff".into(),
+            output: "x".repeat(800),
+            exit_code: Some(0),
+            cancelled: false,
+            truncated: false,
+            full_output_path: None,
+            full_output_error: None,
+            timestamp: 0,
+            exclude_from_context: Some(exclude_from_context),
+        }
+        .into_message()
+    };
+    let anchor = [user("Hello"), assistant_with("Hi", usage(100, 50, 0, 0))];
+    assert_eq!(estimate_context_tokens(&[anchor[0].clone(), anchor[1].clone(), bash(true)]).trailing_tokens, 0);
+    assert_eq!(estimate_context_tokens(&[anchor[0].clone(), anchor[1].clone(), bash(false)]).trailing_tokens, 202);
+}
+
 #[test]
 fn cut_points_land_on_user_or_assistant_messages() {
     let mut messages = Vec::new();

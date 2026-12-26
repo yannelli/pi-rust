@@ -1,4 +1,5 @@
-//! Store reads over committed telemetry rows (upstream `telemetry-sqlite/store.ts`), with upstream's SQL.
+//! Store reads over committed telemetry rows (upstream `telemetry-sqlite/store.ts`), with upstream's SQL; span times
+//! read from microseconds as milliseconds.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -10,9 +11,14 @@ use pi_telemetry::{
 
 use super::encode;
 use crate::errors::DurableError;
-use crate::storage::sqlite::{SqliteDatabase, SqliteExecutor, SqliteRow, SqliteValue, transaction};
+use crate::storage::sqlite::{BOUND_LIMIT, SqliteDatabase, SqliteExecutor, SqliteRow, SqliteValue, transaction};
 
 const DEFAULT_LIMIT: usize = 20;
+
+/// Spans in start order: by start time (to the microsecond), then as each recorder started them (an id is its
+/// recorder's scope and a counter: by length, then text, the counter compares as a number), so spans of one
+/// microsecond keep their order.
+const SPAN_ORDER: &str = "started_us, length(id), id";
 
 fn failed(error: DurableError) -> StoreError {
     StoreError::new(error.to_string())
@@ -50,8 +56,8 @@ fn stored_span(row: &SqliteRow) -> Result<StoredSpan, StoreError> {
         trace_id: text(row, "trace_id")?.to_owned(),
         parent_id: optional_text(row, "parent_id")?,
         name: text(row, "name")?.to_owned(),
-        started_ms: number(row, "started_ms")?,
-        ended_ms: number(row, "ended_ms")?,
+        started_ms: number(row, "started_us")? / 1000.0,
+        ended_ms: number(row, "ended_us")? / 1000.0,
         attributes: encode::parse_attributes(text(row, "attributes")?)?,
         events: encode::parse_events(text(row, "events")?)?,
         links: encode::parse_links(text(row, "links")?)?,
@@ -82,9 +88,10 @@ fn attributes_sql(attributes: &SpanAttributes, column: &str, params: &mut Vec<Sq
     if conditions.is_empty() { "1".to_owned() } else { conditions.join(" AND ") }
 }
 
+/// The spans of trace `trace_id` in start order; `None` when none is stored.
 pub(crate) async fn get_trace(db: &dyn SqliteDatabase, trace_id: &str) -> Result<Option<StoredTrace>, StoreError> {
-    let sql = "SELECT * FROM telemetry_spans WHERE trace_id = ? ORDER BY started_ms, id";
-    let rows = db.all(sql, &[SqliteValue::from(trace_id)]).await.map_err(failed)?;
+    let sql = format!("SELECT * FROM telemetry_spans WHERE trace_id = ? ORDER BY {SPAN_ORDER}");
+    let rows = db.all(&sql, &[SqliteValue::from(trace_id)]).await.map_err(failed)?;
     if rows.is_empty() {
         return Ok(None);
     }
@@ -92,6 +99,7 @@ pub(crate) async fn get_trace(db: &dyn SqliteDatabase, trace_id: &str) -> Result
     Ok(Some(StoredTrace { trace_id: trace_id.to_owned(), spans }))
 }
 
+/// Complete traces matching `query`, newest first, paged by an opaque cursor.
 pub(crate) async fn find_traces(db: &dyn SqliteDatabase, query: TraceQuery) -> Result<TracePage, StoreError> {
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
     if limit == 0 {
@@ -100,19 +108,18 @@ pub(crate) async fn find_traces(db: &dyn SqliteDatabase, query: TraceQuery) -> R
     let mut conditions: Vec<String> = Vec::new();
     let mut params: Vec<SqliteValue> = Vec::new();
     if let Some(name) = query.name {
-        conditions.push(
-            "(SELECT name FROM telemetry_spans WHERE trace_id = heads.trace_id ORDER BY started_ms, id LIMIT 1) = ?"
-                .into(),
-        );
+        conditions.push(format!(
+            "(SELECT name FROM telemetry_spans WHERE trace_id = heads.trace_id ORDER BY {SPAN_ORDER} LIMIT 1) = ?"
+        ));
         params.push(SqliteValue::Text(name));
     }
     if let Some(min) = query.start_min {
-        conditions.push("started_ms >= ?".into());
-        params.push(SqliteValue::Real(min));
+        conditions.push("started_us >= ?".into());
+        params.push(SqliteValue::Real(min * 1000.0));
     }
     if let Some(max) = query.start_max {
-        conditions.push("started_ms <= ?".into());
-        params.push(SqliteValue::Real(max));
+        conditions.push("started_us <= ?".into());
+        params.push(SqliteValue::Real(max * 1000.0));
     }
     if query.errors {
         conditions.push(
@@ -127,15 +134,15 @@ pub(crate) async fn find_traces(db: &dyn SqliteDatabase, query: TraceQuery) -> R
     }
     if let Some(cursor) = &query.cursor {
         let (started, trace_id) = encode::parse_cursor(cursor)?;
-        conditions.push("(started_ms < ? OR (started_ms = ? AND trace_id > ?))".into());
+        conditions.push("(started_us < ? OR (started_us = ? AND trace_id > ?))".into());
         params.extend([SqliteValue::Real(started), SqliteValue::Real(started), SqliteValue::Text(trace_id)]);
     }
     let filter = if conditions.is_empty() { "1".to_owned() } else { conditions.join(" AND ") };
     params.push(SqliteValue::Integer(limit as i64 + 1));
     let heads_sql = format!(
         "WITH heads AS (
-\t\t\tSELECT trace_id, min(started_ms) started_ms FROM telemetry_spans GROUP BY trace_id
-\t\t) SELECT * FROM heads WHERE {filter} ORDER BY started_ms DESC, trace_id LIMIT ?"
+\t\t\tSELECT trace_id, min(started_us) started_us FROM telemetry_spans GROUP BY trace_id
+\t\t) SELECT * FROM heads WHERE {filter} ORDER BY started_us DESC, trace_id {BOUND_LIMIT}"
     );
     let page = transaction(db, move |tx: Arc<dyn SqliteExecutor>| {
         Box::pin(async move {
@@ -147,8 +154,10 @@ pub(crate) async fn find_traces(db: &dyn SqliteDatabase, query: TraceQuery) -> R
             }
             let ids: Vec<&str> = heads.iter().filter_map(|head| head.text("trace_id").ok()).collect();
             let ids = serde_json::to_string(&ids).unwrap_or_default();
-            let sql = "SELECT * FROM telemetry_spans WHERE trace_id IN (SELECT value FROM json_each(?)) ORDER BY started_ms, id";
-            let rows = tx.all(sql, &[SqliteValue::Text(ids)]).await?;
+            let sql = format!(
+                "SELECT * FROM telemetry_spans WHERE trace_id IN (SELECT value FROM json_each(?)) ORDER BY {SPAN_ORDER}"
+            );
+            let rows = tx.all(&sql, &[SqliteValue::Text(ids)]).await?;
             Ok((heads, rows, more))
         })
     })
@@ -164,7 +173,7 @@ pub(crate) async fn find_traces(db: &dyn SqliteDatabase, query: TraceQuery) -> R
     let mut last = None;
     for head in &heads {
         let trace_id = text(head, "trace_id")?.to_owned();
-        last = Some((number(head, "started_ms")?, trace_id.clone()));
+        last = Some((number(head, "started_us")?, trace_id.clone()));
         let spans = grouped.remove(&trace_id).unwrap_or_default();
         traces.push(StoredTrace { trace_id, spans });
     }
@@ -172,6 +181,7 @@ pub(crate) async fn find_traces(db: &dyn SqliteDatabase, query: TraceQuery) -> R
     Ok(TracePage { traces, cursor })
 }
 
+/// The stored metric rows (per series and ten-second interval) matching `query`.
 pub(crate) async fn find_metrics(db: &dyn SqliteDatabase, query: MetricQuery) -> Result<Vec<StoredMetric>, StoreError> {
     let mut params = vec![SqliteValue::Text(query.name)];
     let mut conditions = vec!["name = ?".to_owned()];

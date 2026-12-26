@@ -122,9 +122,9 @@ pub(crate) fn status(status: &SpanStatus) -> String {
     Json::object(map).to_string()
 }
 
-/// The continuation after a page: `JSON.stringify([started_ms, trace_id])` of its last trace.
-pub(crate) fn cursor(started_ms: f64, trace_id: &str) -> String {
-    Json::array(vec![Json::from(started_ms), Json::from(trace_id)]).to_string()
+/// The continuation after a page: `JSON.stringify([started_us, trace_id])` of its last trace.
+pub(crate) fn cursor(started_us: f64, trace_id: &str) -> String {
+    Json::array(vec![Json::from(started_us), Json::from(trace_id)]).to_string()
 }
 
 pub(crate) fn parse_cursor(cursor: &str) -> Result<(f64, String), StoreError> {

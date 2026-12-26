@@ -116,8 +116,10 @@ fn custom_chars(custom: &pi_ai::CustomMessage) -> usize {
             Some(value) => serde_json::from_value::<Vec<ContentBlock>>(value.clone()).map_or(0, |b| blocks_chars(&b)),
             None => 0,
         },
-        "bashExecution" => BashExecutionMessage::from_message(&Message::Custom(custom.clone()))
-            .map_or(0, |bash| js_len(&bash.command) + js_len(&bash.output)),
+        "bashExecution" => BashExecutionMessage::from_message(&Message::Custom(custom.clone())).map_or(0, |bash| {
+            // `!!` output is excluded from the LLM context (see `convert_to_llm`).
+            if bash.exclude_from_context == Some(true) { 0 } else { js_len(&bash.command) + js_len(&bash.output) }
+        }),
         "branchSummary" => custom.str_field("summary").map_or(0, js_len),
         "compactionSummary" => {
             custom.str_field("summary").map_or(0, js_len) + custom.str_field(RETAINED_USER_MESSAGES).map_or(0, js_len)

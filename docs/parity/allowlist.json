@@ -5,10 +5,6 @@
       "reason": "Only changes which TypeScript module durable code mode imports toCodemodeIdentifier from, so loading it skips the WASM QuickJS runtime. pi-durable calls pi_codemode::to_codemode_identifier from a linked crate and loads no runtime for it."
     },
     {
-      "item": "973b74c55",
-      "reason": "Already ported: main 2f1da357 crates/pi-durable/tests/sqlite_cloudflare.rs:279-298 puts the probe row at b/x outside the bulk range, added in 43e04216 (whose message names only upstream 8025c414d). Upstream change is workerd test-only."
-    },
-    {
       "item": "177e2ad7e",
       "reason": "Catalog generator URLs, an opencode.ts comment, and test URL expectations only. Rust classify/system_one.rs reads model.base_url and hardcodes no OpenCode path. models.json from d49671db already puts all 111 opencode and opencode-go models on the protocol-specific endpoints. Catalog state present, not a code port; draft PR191 adds tests only."
     },
@@ -21,352 +17,484 @@
       "reason": "Catalog generator only plus a test model swap. models.json from d49671db omits supportsAdditionalTools for openai gpt-5.4* and gpt-5.5* and keeps it for gpt-5.6-sol; Rust additional_tools tests use synthetic compat, so the swap has no counterpart. Catalog state present, not a code port."
     },
     {
-      "item": "59ca40cf5",
-      "reason": "User doc only (llama.cpp install via llama.app). pi-rust ships no llama.cpp setup guide at main 2f1da357; no product string changed upstream."
-    },
-    {
-      "item": "85c2ee3e7",
-      "reason": "Docs and example only: docs/extensions.md and examples/extensions/reload-runtime.ts, neither shipped by pi-rust at main 2f1da357. The fixed example uses existing APIs (agent_settled in agent_session/events.rs, expandPromptTemplates in extensions/js/sdk_session.js); no runtime change upstream."
-    },
-    {
       "item": "44f6851b7",
       "reason": "Catalog generator only (generate-models.ts, openrouter-catalog.ts) plus a test deletion. pi-rust has no generator; xtask models flattens upstream data. models.json regenerated in d49671db (generatedAt 2026-10-31T05:41Z) sets anthropic-messages and compat.forceAdaptiveThinking on all four ~anthropic/*-latest aliases, asserted in openai_completions/tests_cache.rs:180-184. Catalog state present, not a code port."
-    },
-    {
-      "item": "e509d7edc",
-      "reason": "Upstream installer docs (pi.dev install.ps1 tab). pi-rust documents its own installer in README.md:28 and crates/pi-coding-agent/docs/install.md at main 2f1da357."
-    },
-    {
-      "item": "068e972c7",
-      "reason": "Deletes a TypeScript test that copied the catalog generator rule. pi-rust has no equivalent test at main 2f1da357 (no generator-rule or EXPECTED_CURRENT_ADAPTIVE test); nothing to remove."
-    },
-    {
-      "item": "bdb68f750",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: Chord v2 and its docs live upstream; slice 6b D1 revised. Does not close related open code commit 14b4c56e5."
-    },
-    {
-      "item": "7dff3effa",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 6b D2, Durable's records as declared tables. Does not close related open code commit 14b4c56e5."
-    },
-    {
-      "item": "cc12dad23",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 6b D3, one id counter per store. Does not close related open code commit 14b4c56e5."
-    },
-    {
-      "item": "a9181321a",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 6b D4, the store has Durable's Storage semantics. Does not close related open code commit 14b4c56e5."
-    },
-    {
-      "item": "4ba356228",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: mark Store errors superseded in part. Does not close related open code commit 14b4c56e5."
-    },
-    {
-      "item": "66330961b",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 6b D5; Harness.open in the examples. Does not close related open code commit 14b4c56e5."
-    },
-    {
-      "item": "cf4920c82",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 6b D6, persisted jobs restart as Durable's tasks. Does not close related open code commit 14b4c56e5."
-    },
-    {
-      "item": "97622a8f1",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 6b D7, job.abort as Durable's abortTask. Does not close related open code commit 14b4c56e5."
-    },
-    {
-      "item": "47dba56f9",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 6b D8, deferred run state per change. Does not close related open code commit 14b4c56e5."
-    },
-    {
-      "item": "e4c58271b",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 6b D9, self.follow; spec decided. Does not close related open code commit 14b4c56e5."
-    },
-    {
-      "item": "bb6ae4b8e",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: self.follow in design and slices. Does not close related open code commit 14b4c56e5."
-    },
-    {
-      "item": "c3d8ce44d",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 8 is registries and host.root; the harness object is p3's. Does not close related open code commit 6eb99ad65."
-    },
-    {
-      "item": "2eb6a8d15",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 6b R1, retirement per record by history. Does not close related open code commit 14b4c56e5."
-    },
-    {
-      "item": "84576c70c",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 6b R2, no host kind in store names. Does not close related open code commit 14b4c56e5."
-    },
-    {
-      "item": "74bbffadf",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 6b owner names and claims, no pi.durable. Does not close related open code commit 14b4c56e5."
-    },
-    {
-      "item": "8c38be894",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 6b R3, a seal is a clean stop for persisted runs. Does not close related open code commit 14b4c56e5."
-    },
-    {
-      "item": "a2c5657c8",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 6b R4, a follow source's end. Does not close related open code commit 14b4c56e5."
-    },
-    {
-      "item": "7f3cfb060",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 6b spec revised after the first spec review. Does not close related open code commit 14b4c56e5."
-    },
-    {
-      "item": "b2fcfee08",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 6b ready to build; claims per table and namespace. Does not close related open code commit 14b4c56e5."
-    },
-    {
-      "item": "ad702637f",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 8 spec draft. Does not close related open code commit 6eb99ad65."
-    },
-    {
-      "item": "1e1716e69",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 8 D1, registries served by their provider. Does not close related open code commit 6eb99ad65."
-    },
-    {
-      "item": "9cef0db2d",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 8 registry failures. Does not close related open code commit 6eb99ad65."
-    },
-    {
-      "item": "07a76f1ef",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 8 D2, D3; spec decided. Does not close related open code commit 6eb99ad65."
-    },
-    {
-      "item": "cf9042b48",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 8 S1, a Session close fails Durable's observers. Does not close related open code commit 6eb99ad65."
-    },
-    {
-      "item": "df9275d43",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 8 S2, registry readers of an older version. Does not close related open code commit 6eb99ad65."
-    },
-    {
-      "item": "b0eb8ace1",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 6b entry_heads table. Does not close related open code commit 14b4c56e5."
-    },
-    {
-      "item": "677e8067b",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 6b revision part and examples as built. Does not close related open code commit 14b4c56e5."
-    },
-    {
-      "item": "376ccf6e8",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 8 revised: self.registry is a dependency; S1-S3; review gaps. Does not close related open code commit 6eb99ad65."
-    },
-    {
-      "item": "5f75cd77f",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 8 S3, self.registry is a dependency. Does not close related open code commit 6eb99ad65."
-    },
-    {
-      "item": "02a2b2532",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 8 accepts adapters guarded; example shape. Does not close related open code commit 6eb99ad65."
-    },
-    {
-      "item": "eb9d44346",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 8 review 2 fixes; design §17 and slices folded. Does not close related open code commit 6eb99ad65."
-    },
-    {
-      "item": "82a0d646e",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 8 review 2 leftovers; design §24 harness example. Does not close related open code commit 6eb99ad65."
-    },
-    {
-      "item": "568f6c47e",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 8 ready to build. Does not close related open code commit 6eb99ad65."
-    },
-    {
-      "item": "dc35ae2d9",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 8: ref.state is a native source too. Does not close related open code commit 6eb99ad65."
-    },
-    {
-      "item": "9ae3d8814",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: design §6 seal fence: staged job changes adopted. Does not close related open code commit 14b4c56e5."
-    },
-    {
-      "item": "cc41246b9",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: design audit of slices 1-6a, decisions 6a and 7a. Does not close related open code commit 391e83fb1."
-    },
-    {
-      "item": "97553d10f",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: design text after the audit of slices 1-6a. Does not close related open code commit 391e83fb1."
-    },
-    {
-      "item": "ec2c8ed31",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 6b reopen and commit numbers accepted. Does not close related open code commit 14b4c56e5."
-    },
-    {
-      "item": "33385f957",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: attribution of the StoreStorage.close rule. Does not close related open code commit 14b4c56e5."
-    },
-    {
-      "item": "4e5cd1a97",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 6b resume watch cost accepted. Does not close related open code commit 14b4c56e5."
-    },
-    {
-      "item": "9017ce081",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 6b built. Does not close related open code commit 14b4c56e5."
-    },
-    {
-      "item": "e613c7487",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: design §3 placement: a parent link that is down waits. Does not close related open code commit 93029a0f1."
-    },
-    {
-      "item": "6975eb18a",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: design §3 route context, §7 retry of a refused hold. Does not close related open code commit 93029a0f1."
-    },
-    {
-      "item": "a87b742ff",
-      "reason": "Doc comment in env/daemon windows.rs and env/docs/protocol.md only. pi-env-daemon already sets JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK (crates/pi-env-daemon/src/sys/windows.rs:454-455 at main 2f1da357); pi-rust ships no protocol.md copy."
-    },
-    {
-      "item": "1ce44bede",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 8 S2 and S3 wording as refined. Does not close related open code commit 6eb99ad65."
-    },
-    {
-      "item": "790a98b9a",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: design §17 compose failure and helper names as built. Does not close related open code commit 6eb99ad65."
-    },
-    {
-      "item": "edab3efa8",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 8: only Chord watchables are followed as contributions. Does not close related open code commit 6eb99ad65."
-    },
-    {
-      "item": "556860a38",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: no client providers for now. Does not close related open code commit 93029a0f1."
-    },
-    {
-      "item": "e65b3b88c",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: dependency model proposal for slice 7 and its explainer (Parked Until Resolved). Does not close related open code commit 339847eb1."
-    },
-    {
-      "item": "67c63c0f7",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: dependency model: the dependency check applies R18 after live, not a rule of its own. Does not close related open code commit 339847eb1."
-    },
-    {
-      "item": "1b760044e",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: note: every object may contribute (for later). Does not close related open code commit 339847eb1."
-    },
-    {
-      "item": "13dee7552",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: every remote type declares its placement. Does not close related open code commit 5ec241882."
-    },
-    {
-      "item": "0ddc95310",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: dependency model: placement required on remote types. Does not close related open code commit 5ec241882."
-    },
-    {
-      "item": "599127ea3",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: decision: hostAddress instead of placement. Does not close related open code commit 5ec241882."
-    },
-    {
-      "item": "943f30c90",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: design: hostAddress instead of placement. Does not close related open code commit 5ec241882."
-    },
-    {
-      "item": "d0687bce8",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: only hosts with an address serve remote types; holds always carry their address. Does not close related open code commit 5ec241882."
-    },
-    {
-      "item": "373fbcc70",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: dependency model: hostAddress. Does not close related open code commit 5ec241882."
-    },
-    {
-      "item": "aee933269",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: dependency model: hostAddress wording. Does not close related open code commit 5ec241882."
-    },
-    {
-      "item": "a54f250fb",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: decision: getters wait through waiting until their readyTimeout. Does not close related open code commit 339847eb1."
-    },
-    {
-      "item": "249f24bfc",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: getters decision: reviewer votes. Does not close related open code commit 339847eb1."
-    },
-    {
-      "item": "a5609aae8",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: decision: no cycle probe; parked_long diagnostic and authoring rules. Does not close related open code commit 339847eb1."
-    },
-    {
-      "item": "39b16b228",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: the dependency model is decided. Does not close related open code commit 339847eb1."
-    },
-    {
-      "item": "babe30a7e",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 7a spec: the dependency model; slice 7 split into 7a and 7b. Does not close related open code commit 339847eb1."
-    },
-    {
-      "item": "972d7017a",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 7b brief: reload, decided and open points. Does not close related open code commit 4b535d57e."
-    },
-    {
-      "item": "adfa8f382",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 7b brief: plugin layout, building and loading, assets, HTTP, the app kit, measurements. Does not close related open code commit 4b535d57e."
-    },
-    {
-      "item": "601461e20",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: decision: plugin dependencies bundled, external by opt-in. Does not close related open code commit 4b535d57e."
-    },
-    {
-      "item": "b857fbd8a",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 7b brief: plugin dependencies. Does not close related open code commit 4b535d57e."
-    },
-    {
-      "item": "ba7bdb9af",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice order: 7b, 7c, 10, 11, telemetry last. No code commit through 35dfa7573."
-    },
-    {
-      "item": "ec7852988",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 7b decisions as recommended. Does not close related open code commit 4b535d57e."
-    },
-    {
-      "item": "0c3675e64",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 7b spec: reload in the kernel. Does not close related open code commit 4b535d57e."
-    },
-    {
-      "item": "1a09925d3",
-      "reason": "Upstream CHANGELOG.md entry only. pi-rust CHANGELOG.md is generated by its release workflow and never edited by hand (AGENTS.md)."
-    },
-    {
-      "item": "18a155e2f",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 7c spec (plugins), per plugin at startup and reload. Does not close related open code commit a14cdf90f."
-    },
-    {
-      "item": "318d9add6",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: one failed list in load and reload reports. Does not close related open code commit a14cdf90f."
-    },
-    {
-      "item": "26e05e64f",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: reload's failed option for plugins kept before staging. Does not close related open code commit a14cdf90f."
-    },
-    {
-      "item": "3bbb06aad",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: 7c closure rule kept as is; review wording. Does not close related open code commit a14cdf90f."
-    },
-    {
-      "item": "b7e824952",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: 7c build: abort after commit names what it applied, per-plugin wording, examples. Does not close related open code commit a14cdf90f."
-    },
-    {
-      "item": "f8497996f",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 10 spec draft, HTTP points D1-D8. No code commit through 35dfa7573."
-    },
-    {
-      "item": "9e4868a60",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 10 points D9-D12, RouteHandle.retry, design §23 folded. No code commit through 35dfa7573."
-    },
-    {
-      "item": "918c6ffc2",
-      "reason": "Internal Chord v2 design notes under packages/chord/docs/next; no code, test, or user docs. pi-rust ships no copy of these notes. Topic: slice 10 spec review folded (R1-R6), no automatic worker restarts, app kit malleable by plugins. No code commit through 35dfa7573."
     },
     {
       "item": "51ba3ab5b",
       "reason": "Removes the AbortSignal listener that retryAssistantCall's backoff sleep left behind. pi-rust has no listener to remove: cancellable_sleep in crates/pi-ai/src/retry.rs waits in tokio::select! on the CancellationToken and drops the wait when the sleep ends."
     },
     {
-      "item": "c7a5f2e78",
-      "reason": "Docs only: one sentence of docs/extensions.md on when after_provider_response fires. pi-rust does not ship that file."
-    },
-    {
       "item": "d4464a67e",
       "reason": "Does not apply: the Rust StreamOptions type has no fetch option, and BedrockConverseStream sends through its own signed reqwest client. No provider in this port accepts an injected fetch function and the extension host forwards none, so there is no option for the Bedrock adapter to reject."
+    },
+    {
+      "item": "044148392",
+      "reason": "Already ported: pi-rust 130304f7 returns image blocks from read in durable code mode scripts (crates/pi-durable/src/tools/read.rs), with a `note` field from the image diagnostic."
+    },
+    {
+      "item": "07f679365",
+      "reason": "npm dependency or package.json changes only. pi-rust has no npm dependencies."
+    },
+    {
+      "item": "0d44b97f0",
+      "reason": "This device as a Radius machine. pi-rust has no Pi Roam app or Radius relay; pi-env-daemon serves local sessions."
+    },
+    {
+      "item": "0fee867b5",
+      "reason": "Removes p2 and its Mac app. pi-rust has no Pi Roam app or Radius relay; pi-env-daemon serves local sessions."
+    },
+    {
+      "item": "1174d0a04",
+      "reason": "Reverted by 699e93dfe, so the pair is a net zero change."
+    },
+    {
+      "item": "17ca0c99b",
+      "reason": "V8 heap benchmarks for Chord and Durable only. pi-rust has no npm or vitest build."
+    },
+    {
+      "item": "19cad589b",
+      "reason": "Ships pi-env in the Pi Roam Mac app. pi-rust has no Pi Roam app or Radius relay; pi-env-daemon serves local sessions."
+    },
+    {
+      "item": "1acc72acd",
+      "reason": "Already present: pi-mcp returns the whole CallToolResult (crates/pi-mcp/src/tools.rs, output.rs). The p2 part has no pi-rust counterpart."
+    },
+    {
+      "item": "1d39ee368",
+      "reason": "Names the app's product on Radius sign-in for Pi Roam. pi sends no product option."
+    },
+    {
+      "item": "20c637b1a",
+      "reason": "Speeds up the TypeScript schema compiler and checker internals. pi-schema checks in Rust and has no compile step."
+    },
+    {
+      "item": "21c0fea6e",
+      "reason": "npm dependency or package.json changes only. pi-rust has no npm dependencies."
+    },
+    {
+      "item": "24791983d",
+      "reason": "p2 or p4 app changes. Its only coding-agent change is the install lock or package-lock.json, which pi-rust does not have."
+    },
+    {
+      "item": "268d21d13",
+      "reason": "Already present: closing the OAuth loopback server drops connections that sent no request (crates/pi-ai/src/auth/oauth/loopback.rs)."
+    },
+    {
+      "item": "2bd2c2d0a",
+      "reason": "Applies a relative root $id once when resolving references. pi-schema resolves $ref by JSON pointer or exact $id with no base URI, so the double application cannot happen (GAPS.md \"Tool argument checks\")."
+    },
+    {
+      "item": "2e0f175bd",
+      "reason": "Refactors the TypeScript catalog generator (packages/ai/catalog). pi-rust has no generator; cargo xtask models reads its output data."
+    },
+    {
+      "item": "2f824e0f4",
+      "reason": "Already present for prefix namespaces: discovery_catalog(agent, namespaces) primes subagents (crates/pi-durable/src/codemode/describe.rs). Namespaces declared by extensions wait on 5e24c6b1f (GAPS.md \"Deferred work\")."
+    },
+    {
+      "item": "32c71a6d4",
+      "reason": "Replaces TypeScript `in` checks with tagged unions. Rust enums are already tagged."
+    },
+    {
+      "item": "356798725",
+      "reason": "Already present: mcp_server_summary exists (crates/pi-mcp/src/section.rs). The p2 per-location MCP servers have no pi-rust counterpart."
+    },
+    {
+      "item": "356d346e4",
+      "reason": "Reverted by d9ebb4125, so the pair is a net zero change. The stateless revision landed later as 981a5ee96, which pi-rust 17537e7d ports."
+    },
+    {
+      "item": "3770d41ce",
+      "reason": "Moves the account model list helpers between TypeScript modules for p4. pi-ai already keeps OpenRouter model lists in crates/pi-ai/src/model_lists/openrouter.rs."
+    },
+    {
+      "item": "39e6cd7da",
+      "reason": "Keeps the MCP package from loading undici, a Node ESM load time change. pi-mcp is Rust."
+    },
+    {
+      "item": "3c4666b80",
+      "reason": "npm build cache for the pi-env daemon and a pre-commit hook only. pi-rust has no npm or vitest build."
+    },
+    {
+      "item": "3e4531419",
+      "reason": "Runs every package's vitest suite as one run only. pi-rust has no npm or vitest build."
+    },
+    {
+      "item": "492bd42e5",
+      "reason": "The pi-env agent, a Radius relay host for Pi Roam. pi-rust has no Pi Roam app or Radius relay; pi-env-daemon serves local sessions."
+    },
+    {
+      "item": "4a8b60bc3",
+      "reason": "Already ported: pi-rust eaaa4dd4 applies maxMessageBytes to HTTP JSON responses (crates/pi-mcp/src/transport/http.rs). Its message names the upstream issue, not the SHA."
+    },
+    {
+      "item": "4c992154d",
+      "reason": "Already present: transport errors append their source chain (error_chain in crates/pi-ai/src/request.rs)."
+    },
+    {
+      "item": "4cfea9786",
+      "reason": "A bun build --compile flag for the standalone binary. pi-rust resolves extension packages itself."
+    },
+    {
+      "item": "502cda253",
+      "reason": "Reverts the MCP part of cce88ce41 (a URI label before embedded image resources), which pi-rust did not port, so the MCP output is unchanged."
+    },
+    {
+      "item": "52bddb5f7",
+      "reason": "Reverted by 6f9680ef3, so the pair is a net zero change."
+    },
+    {
+      "item": "53fdc1b58",
+      "reason": "The Node thread host of the pi-images processor. pi-durable has one native image processor (crates/pi-durable/src/images/processor.rs)."
+    },
+    {
+      "item": "55a5c6914",
+      "reason": "Rejects NaN and Infinity in `num`. serde_json numbers are always finite."
+    },
+    {
+      "item": "5bdf988b7",
+      "reason": "Reverted by 7fd1ee050, so the pair is a net zero change."
+    },
+    {
+      "item": "5c6ce2b32",
+      "reason": "Resolves variable lazy imports against the module URL for bundlers. pi-rust has no lazy JavaScript imports in pi-ai."
+    },
+    {
+      "item": "5c808e17b",
+      "reason": "Bun virtual entry path fix in the subagent example, which pi-rust does not ship."
+    },
+    {
+      "item": "5d4fab5bc",
+      "reason": "p2 or p4 app changes. Its only coding-agent change is the install lock or package-lock.json, which pi-rust does not have."
+    },
+    {
+      "item": "6291b9bcc",
+      "reason": "TypeScript Static<> types for TypeBox-built schemas only. Rust has no static schema types."
+    },
+    {
+      "item": "6392d6278",
+      "reason": "The ad-hoc code mode lab of the evals package, which runs real models. It is not part of the eval suite that pi-evals ports."
+    },
+    {
+      "item": "63ea042ce",
+      "reason": "Already present: closing the MCP OAuth callback server does not wait for open sockets (crates/pi-mcp/src/oauth/callback.rs)."
+    },
+    {
+      "item": "6536f8012",
+      "reason": "Already ported: pi-rust feeaaf81 coerces and explains tool arguments like pi-schema (crates/pi-schema/src/coerce.rs, explain.rs; pi-agent validate), and pi-durable validates through pi_agent::validate. Its message names the SHA without the `upstream` prefix. The remaining limits are in GAPS.md \"Tool argument checks\"."
+    },
+    {
+      "item": "6690c06da",
+      "reason": "Already present: the footer billing label, including the kimi-coding subscription rule, is in crates/pi-coding-agent/src/interactive/components/footer.rs. Upstream only extracts a function."
+    },
+    {
+      "item": "66ed57a16",
+      "reason": "Chord v2 and app changes. Its only coding-agent file is examples/tsconfig.json, which pi-rust does not ship. Chord v2 is in GAPS.md \"Chord v2\"."
+    },
+    {
+      "item": "683a4bd73",
+      "reason": "Starts the pi-env agent through the Pi Roam app on macOS. pi-rust has no Pi Roam app or Radius relay; pi-env-daemon serves local sessions."
+    },
+    {
+      "item": "684fddee0",
+      "reason": "Reverts f8a292842, so the pair is a net zero change."
+    },
+    {
+      "item": "699e93dfe",
+      "reason": "Reverts 1174d0a04, so the pair is a net zero change."
+    },
+    {
+      "item": "6a9fdb6ba",
+      "reason": "The Node thread host of the pi-images processor. pi-durable has one native image processor (crates/pi-durable/src/images/processor.rs)."
+    },
+    {
+      "item": "6def70462",
+      "reason": "npm check tooling and TypeScript 7 only. pi-rust has no npm or vitest build."
+    },
+    {
+      "item": "6f9680ef3",
+      "reason": "Reverts 52bddb5f7 and the Pi Roam OAuth app setup of ad57f345a. Pi Roam is not ported, and 52bddb5f7 is not ported either."
+    },
+    {
+      "item": "70c123c53",
+      "reason": "Skips Intl.Segmenter for standalone characters, a V8 cost. pi-tui segments with unicode-segmentation iterators (crates/pi-tui/src/utils/segment.rs)."
+    },
+    {
+      "item": "7123d84ee",
+      "reason": "Moves the preferred provider order into a pi-ai module. The coding-agent behavior that uses it is a separate commit."
+    },
+    {
+      "item": "7175d0663",
+      "reason": "TypeScript test fixes after catalog and settings changes only. pi-rust has no npm or vitest build."
+    },
+    {
+      "item": "76c040a2a",
+      "reason": "Already present: pi-mcp already holds the tool naming, schema, output limit, and config helpers (crates/pi-mcp/src/naming.rs, output.rs, config/validate.rs). Upstream moves them into its MCP package."
+    },
+    {
+      "item": "771a327f9",
+      "reason": "Already ported: pi-rust 555cb0f8 lets code mode scripts declare top-level tools and console (crates/pi-codemode/src/sandbox/worker.rs). Its message names the upstream issue, not the SHA."
+    },
+    {
+      "item": "7ac1a9e3a",
+      "reason": "Chord v2 and app changes. Its only coding-agent file is examples/tsconfig.json, which pi-rust does not ship. Chord v2 is in GAPS.md \"Chord v2\"."
+    },
+    {
+      "item": "7ca3db4a4",
+      "reason": "npm build script working directory for the pi-env daemon only. pi-rust has no npm or vitest build."
+    },
+    {
+      "item": "7cbc0ac0d",
+      "reason": "test setup that builds the pi-env daemon through the npm build cache only. pi-rust has no npm or vitest build."
+    },
+    {
+      "item": "7fd1ee050",
+      "reason": "Reverts 5bdf988b7, so the pair is a net zero change."
+    },
+    {
+      "item": "8016c2298",
+      "reason": "Already present: nested containers append shared chunks and the outermost layout joins once (crates/pi-tui/src/component.rs render_children_chunks, line_chunks.rs)."
+    },
+    {
+      "item": "8187fa63d",
+      "reason": "Post-quantum TLS of the pi-env Radius agent. pi-rust has no Pi Roam app or Radius relay; pi-env-daemon serves local sessions."
+    },
+    {
+      "item": "8209929fb",
+      "reason": "Mostly ported in pi-rust 21cfec15 (bash output file fallbacks). Close errors of output files are not detected, because Rust does not report them; GAPS.md \"Temporary output files\" keeps that part."
+    },
+    {
+      "item": "8f0d35811",
+      "reason": "npm dependency or package.json changes only. pi-rust has no npm dependencies."
+    },
+    {
+      "item": "8ffea8a1b",
+      "reason": "Speeds up the TypeScript schema compiler and checker internals. pi-schema checks in Rust and has no compile step."
+    },
+    {
+      "item": "90b42bca6",
+      "reason": "Removes a JavaScript abort listener after the Codex SSE retry backoff. Rust waits on a CancellationToken, which registers no listener."
+    },
+    {
+      "item": "9171697c0",
+      "reason": "Publishes a JSON schema for mcp.json on pi.dev. The pi-mcp loader ignores the `$schema` key (crates/pi-mcp/src/config/files.rs)."
+    },
+    {
+      "item": "926b2f8cd",
+      "reason": "npm dependency or package.json changes only. pi-rust has no npm dependencies."
+    },
+    {
+      "item": "9ca159208",
+      "reason": "Already present: Tx::submission(id) reads a submission record by ID (crates/pi-durable/src/session/tx.rs)."
+    },
+    {
+      "item": "a30f02d85",
+      "reason": "Stops JavaScript closures from keeping a first revision alive. Rust closures capture explicitly."
+    },
+    {
+      "item": "a5c722693",
+      "reason": "Renames apps/p4 to apps/roam and its package only. pi-rust has no npm or vitest build."
+    },
+    {
+      "item": "a6bde34bb",
+      "reason": "TypeScript benchmark against other validators only."
+    },
+    {
+      "item": "a77207d9c",
+      "reason": "Already present: renumbering paste markers keeps short markers (crates/pi-tui/src/components/editor/editing.rs). The upstream bug is a JavaScript `undefined` capture group."
+    },
+    {
+      "item": "af79b0c3d",
+      "reason": "TypeScript schema builders for bigint, undefined, and recursive types. Such values cannot pass through JSON, which is what pi-schema checks."
+    },
+    {
+      "item": "b178f4d37",
+      "reason": "TypeScript test fixes after catalog and settings changes only. pi-rust has no npm or vitest build."
+    },
+    {
+      "item": "b3c2e4a6b",
+      "reason": "Already present: DEFAULT_LLAMA_SERVER_URL is http://127.0.0.1:9931 (crates/pi-coding-agent/src/llama/provider.rs)."
+    },
+    {
+      "item": "b4c2e92ac",
+      "reason": "npm dependency or package.json changes only. pi-rust has no npm dependencies."
+    },
+    {
+      "item": "b8cbb6502",
+      "reason": "The Node thread host of the pi-images processor. pi-durable has one native image processor (crates/pi-durable/src/images/processor.rs)."
+    },
+    {
+      "item": "bb5eafa8a",
+      "reason": "Chord v2 and app changes. Its only coding-agent file is examples/tsconfig.json, which pi-rust does not ship. Chord v2 is in GAPS.md \"Chord v2\"."
+    },
+    {
+      "item": "be269f57b",
+      "reason": "Already present: Bedrock SSO requests use the shared proxy-aware HTTP client (crates/pi-ai/src/providers/aws/sso.rs, http.rs)."
+    },
+    {
+      "item": "c13f6acfb",
+      "reason": "Already present: dart, gradle, groovy, and nix files are highlighted (crates/pi-coding-agent/src/highlight/languages.rs)."
+    },
+    {
+      "item": "c158fa2ee",
+      "reason": "A PipeTransport for p2 stdio servers on pi-env remote processes. pi-rust has no p2 caller."
+    },
+    {
+      "item": "c2a95128e",
+      "reason": "Already present: getBuiltinModelDataGeneratedAt reads the generation time of the Rust catalog manifest (extensions/js/providers_all.js). The upstream change splits a TypeScript module."
+    },
+    {
+      "item": "c4c99adbc",
+      "reason": "Already present: pi-rust 5ae8678f reuses the prepared lines of unchanged chunks in main-screen frames (crates/pi-tui/src/main_screen/render.rs, frame.rs)."
+    },
+    {
+      "item": "c9ba60c42",
+      "reason": "Reverted by d3d2cd11d, so the pair is a net zero change."
+    },
+    {
+      "item": "cba14324c",
+      "reason": "Reverted by e24c9d5f0, so the pair is a net zero change."
+    },
+    {
+      "item": "cc4611821",
+      "reason": "Already present: harness usage recording is public in pi-durable (crates/pi-durable/src/harness/usage.rs). The p4 provider cache settings and worker warming have no pi-rust counterpart."
+    },
+    {
+      "item": "cd45ff1aa",
+      "reason": "Already present: unchanged components reuse their chunks by identity (crates/pi-tui/src/component.rs, components/spacer.rs; pi-rust f1470cd6 and 5ae8678f)."
+    },
+    {
+      "item": "cf73932a9",
+      "reason": "The Node thread host of the pi-images processor. pi-durable has one native image processor (crates/pi-durable/src/images/processor.rs)."
+    },
+    {
+      "item": "d3d2cd11d",
+      "reason": "Reverts c9ba60c42, so the pair is a net zero change."
+    },
+    {
+      "item": "d5cd365d4",
+      "reason": "Adds a second, WASM image processor on pi-images beside Photon. pi-durable has one native image processor (crates/pi-durable/src/images/processor.rs)."
+    },
+    {
+      "item": "d9d535b6c",
+      "reason": "Marks JavaScript wait promises handled before they reach the caller. Rust futures have no unhandled rejections."
+    },
+    {
+      "item": "d9ebb4125",
+      "reason": "Reverts 356d346e4, so the pair is a net zero change. The stateless revision landed later as 981a5ee96, which pi-rust 17537e7d ports."
+    },
+    {
+      "item": "df24abf2c",
+      "reason": "Already present: read counts UTF-8 bytes with String::len, which is O(1), and never recounts the whole text per chunk (crates/pi-durable/src/tools/read.rs)."
+    },
+    {
+      "item": "e0f20e32a",
+      "reason": "The Node thread host of the pi-images processor. pi-durable has one native image processor (crates/pi-durable/src/images/processor.rs)."
+    },
+    {
+      "item": "e24c9d5f0",
+      "reason": "Reverts cba14324c, so the pair is a net zero change."
+    },
+    {
+      "item": "e50dc7af9",
+      "reason": "Already present: the scheduler takes the finalize checks before it plans and decides reservation drops under the state lock (crates/pi-durable/src/harness/scheduler/reconcile.rs, run.rs), so notifications that arrive during a pass are kept."
+    },
+    {
+      "item": "e5f3b4150",
+      "reason": "Chord v2 and app changes. Its only coding-agent file is examples/tsconfig.json, which pi-rust does not ship. Chord v2 is in GAPS.md \"Chord v2\"."
+    },
+    {
+      "item": "e7138f147",
+      "reason": "The ad-hoc code mode lab of the evals package, which runs real models. It is not part of the eval suite that pi-evals ports."
+    },
+    {
+      "item": "e8cc12fd1",
+      "reason": "npm dependency or package.json changes only. pi-rust has no npm dependencies."
+    },
+    {
+      "item": "e9c0ff4d8",
+      "reason": "Moves the Chord v2 TypeScript import paths to the package root. No pi-rust crate imports Chord v2."
+    },
+    {
+      "item": "ed4f48840",
+      "reason": "Removes Chord v1, which pi-rust's pi-chord host2 ports at chord@1.5.0. pi-rust keeps host2; see GAPS.md \"Chord v2\"."
+    },
+    {
+      "item": "f238dfd40",
+      "reason": "Comment edits in TypeScript lazy loaders and Chord v2 review fixes. No Rust counterpart."
+    },
+    {
+      "item": "f40984747",
+      "reason": "Already present: an SSE stream that fails the size limit is dropped with its body (crates/pi-mcp/src/transport/http/streams.rs)."
+    },
+    {
+      "item": "f85707971",
+      "reason": "Keeps the TypeScript catalog generator off the Google API runtime. pi-rust has no generator."
+    },
+    {
+      "item": "f8a292842",
+      "reason": "Reverted by 684fddee0, so the pair is a net zero change."
+    },
+    {
+      "item": "fab2c5353",
+      "reason": "Already present: the Rust validator (pi-rust 1e03274d) and coercion and explanations (feeaaf81) are in crates/pi-schema/src/check.rs, coerce.rs, and explain.rs. The TypeScript schema builders are not exposed to extensions, because extensions use TypeBox."
+    },
+    {
+      "item": "b5fc6dc84",
+      "reason": "Already ported: pi-rust 9188c568 strips CSI sequences with private parameter bytes (upstream issue 11377, which this commit closes). Its message names the issue, not the SHA."
+    },
+    {
+      "item": "7860ff528",
+      "reason": "Already ported: pi-rust 0443e6a7 appends a thinking_level_change before a prompt when the live level differs from the branch (upstream issue 11451, which this commit fixes). Its message names the issue, not the SHA."
+    },
+    {
+      "item": "269afc66a",
+      "reason": "Already ported: pi-rust 7a4d18f2 passes the selected thinking level to tree branch summaries (upstream issue 11444, which this commit fixes). Its message names the issue, not the SHA."
+    },
+    {
+      "item": "cd6a8f7f3",
+      "reason": "Already ported: pi-rust e8171ffd refreshes unpinned temporary npm extensions when a newer version exists (upstream issue 11375). Its message names the issue, not the SHA."
+    },
+    {
+      "item": "2236bf3ad",
+      "reason": "npm dependency updates (semver, vite) only. pi-rust has no npm dependencies."
+    },
+    {
+      "item": "1808cda60",
+      "reason": "npm dependency update (minimatch) only. pi-rust has no npm dependencies."
+    },
+    {
+      "item": "efbcd5adb",
+      "reason": "npm dependency update (undici) only. pi-rust has no npm dependencies."
+    },
+    {
+      "item": "a3a100505",
+      "reason": "TypeScript type check and test fixes, plus the examples tsconfig, only."
+    },
+    {
+      "item": "5f0cb2d3c",
+      "reason": "Maps a path in the TypeScript examples tsconfig only."
+    },
+    {
+      "item": "aba42ae6b",
+      "reason": "Changes the subagent example extension and its tests only. pi-rust does not ship the upstream examples."
+    },
+    {
+      "item": "ee962fb4d",
+      "reason": "Changes the plan-mode example extension and its tests only. pi-rust does not ship the upstream examples."
+    },
+    {
+      "item": "cc2a1db91",
+      "reason": "A one-time Pi to Radius intro animation that promotes Radius at startup and records radiusIntroShown. pi-rust does not show upstream's Radius promotion. It keeps the header logo easter egg (crates/pi-coding-agent/src/interactive_components/easter_egg_3d) without the Radius scene."
+    },
+    {
+      "item": "c9552c7d8",
+      "reason": "Moves the cache warming numbers into pi-ai's cache-warming.ts for the p2 cache-warming plugin. pi-rust #492 vendors that file and exports it to extensions; the Rust cache warmer (crates/pi-coding-agent/src/cache_warmer/decision.rs) already uses the same numbers. apps/p2 has no pi-rust counterpart."
+    },
+    {
+      "item": "05ef087bc",
+      "reason": "Already present: pi-mcp sends every sign-in request through the caller's reqwest client, and its auth refreshes through its own client before expiry and through the transport's client after a 401. Upstream adds the fetch option that gives TypeScript the same choice."
     }
   ],
   "cliFlags": [
@@ -393,6 +521,10 @@
     {
       "item": "--extension-runtime",
       "reason": "pi-rust extension: selects the extension engine (QuickJS by default, or Node 22+). Upstream pi always runs extensions on Node."
+    },
+    {
+      "item": "--fast",
+      "reason": "pi-rust extension: fast mode (README \"Differences from upstream pi\", crates/pi-coding-agent/docs/providers.md#fast-mode-pi-rust-extension)."
     }
   ],
   "settings": [
@@ -415,6 +547,10 @@
     {
       "item": "queueMode",
       "reason": "Legacy key. pi-rust migrates it to steeringMode when settings load (settings/manager.rs) and keeps no field for it in Settings."
+    },
+    {
+      "item": "showCacheMissNotices",
+      "reason": "Legacy key. pi-rust migrates it to notices when settings load (settings/manager.rs), as upstream settings-manager.ts does, and keeps no field for it in Settings."
     },
     {
       "item": "websockets",
@@ -455,6 +591,38 @@
     {
       "item": "retry.maxDelayMs",
       "reason": "Legacy key. pi-rust migrates it to retry.provider.maxRetryDelayMs when settings load (settings/manager.rs), as upstream settings-manager.ts does, and keeps no field for it in RetrySettings."
+    },
+    {
+      "item": "contextExposure",
+      "reason": "pi-rust extension: deferred context keeps skills and extension context entries out of the system prompt (crates/pi-coding-agent/docs/deferred-context.md)."
+    },
+    {
+      "item": "fastMode",
+      "reason": "pi-rust extension: fast mode (crates/pi-coding-agent/docs/providers.md#fast-mode-pi-rust-extension)."
+    },
+    {
+      "item": "enableInstallTelemetry",
+      "reason": "pi-rust keeps an opt-in install and update ping to pi-rust.com, off by default (README \"Differences from upstream pi\"). Upstream 484da3a86 removed install telemetry and this key."
+    },
+    {
+      "item": "providerIdentity",
+      "reason": "pi-rust extension: chooses whether provider requests identify as pi or pi-rust in the User-Agent and attribution headers (crates/pi-coding-agent/docs/settings.md)."
+    },
+    {
+      "item": "sessionShareExpiry",
+      "reason": "pi-rust extension: expiry of shares on a pi-rust.com account (crates/pi-coding-agent/docs/settings.md)."
+    },
+    {
+      "item": "sessionShareViewer",
+      "reason": "pi-rust extension: opens gist share links on pi-rust.com (crates/pi-coding-agent/docs/settings.md)."
+    },
+    {
+      "item": "sessionShareVisibility",
+      "reason": "pi-rust extension: private shares on a pi-rust.com account (crates/pi-coding-agent/docs/settings.md)."
+    },
+    {
+      "item": "radiusIntroShown",
+      "reason": "Records that upstream's one-time Pi to Radius intro (cc2a1db91) has played. pi-rust does not show that intro."
     }
   ],
   "slashCommands": [
@@ -509,6 +677,10 @@
     {
       "item": "clear",
       "reason": "pi-rust extension: /clear clears the chat on the screen and keeps the session and the model context. An extension's /clear replaces it."
+    },
+    {
+      "item": "fast",
+      "reason": "pi-rust extension: `/fast` and `/fast status` toggle and show fast mode (crates/pi-coding-agent/docs/providers.md#fast-mode-pi-rust-extension)."
     }
   ],
   "tools": [],
@@ -555,10 +727,6 @@
     },
     {
       "item": "_http_client",
-      "reason": "Deprecated internal module behind `http`; it is not a documented API, so pi-js does not provide it."
-    },
-    {
-      "item": "_http_common",
       "reason": "Deprecated internal module behind `http`; it is not a documented API, so pi-js does not provide it."
     },
     {
@@ -636,14 +804,18 @@
       "reason": "Kept as a pi-rust extra by the maintainer's choice: upstream 7472cda0d deleted the experimental server stack, while pi-rust keeps pi experimental (server, client, durable, vacation) and the old chord runtime it uses."
     },
     {
-      "item": "pi-schema",
-      "reason": "The TypeBox-compatible JSON Schema validator shared by pi-ai and pi-chord (checks, defaults, cleaning). Upstream uses the typebox npm package and has no package for this."
+      "item": "pi-llhttp",
+      "reason": "llhttp, Node's HTTP/1 parser, built from vendor/llhttp for the node:http module of pi-js. Upstream runs on Node, which has llhttp built in."
     }
   ],
   "moduleExports": [
     {
       "item": "@earendil-works/pi-coding-agent: PI_RUST_VERSION",
       "reason": "pi-rust extension: the pi-rust release, for extensions written for pi-rust. `VERSION` reports the upstream pi version this port has parity with, so version checks written against upstream releases pass."
+    },
+    {
+      "item": "@earendil-works/pi-coding-agent: InMemorySettingsStorage",
+      "reason": "Upstream defines InMemorySettingsStorage in core/settings-manager.ts but does not export it from the package index. pi-rust exports it so an extension can build a SettingsManager over memory (GAPS.md \"Extension module exports\")."
     }
   ]
 }

@@ -83,7 +83,13 @@ pub(crate) fn tokenize_inline(source: &str) -> Option<Token> {
 
     let Some(closing_index) = closing_index else {
         let pending = &source[opening.len()..];
-        if opening.starts_with('\\') || looks_like_pending_dollar_math(pending) {
+        // A closed dollar formula cannot span lines, and "$" before a digit is usually currency: neither can
+        // be a formula still streaming, so leave the rest of the paragraph to Markdown.
+        if opening.starts_with('\\')
+            || (!pending.starts_with(|c: char| c.is_ascii_digit())
+                && !pending.contains('\n')
+                && looks_like_pending_dollar_math(pending))
+        {
             return Some(Token::Latex { raw: source.to_string(), text: pending.to_string(), pending: true });
         }
         return None;

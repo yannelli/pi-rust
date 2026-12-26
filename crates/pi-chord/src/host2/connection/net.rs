@@ -9,7 +9,7 @@ use indexmap::IndexMap;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 
-use super::conn::Conn;
+use super::conn::{Conn, SyncWaiter};
 use super::relay::Relay;
 use super::{AcceptOptions, ConnectOptions, ConnectionInfo};
 use crate::context::AbortSignal;
@@ -44,11 +44,16 @@ pub(crate) enum Msg {
         options: ConnectOptions,
         host: Arc<HostImpl>,
     },
-    /// A link a route resolved: its connection once the peer is usable.
-    Attach {
+    /// A link a route resolved: its connection, admitted at once.
+    Admit {
         link: Arc<dyn Link>,
         name: String,
         principal: Json,
+        reply: Reply<ConnId>,
+    },
+    /// The connection once the peer is usable.
+    WhenSynced {
+        conn: ConnId,
         reply: Reply<ConnId>,
     },
     Received {
@@ -280,7 +285,8 @@ impl Net {
                 self.keep = Some(host);
                 self.connect(link, options);
             }
-            Msg::Attach { link, name, principal, reply } => self.attach(link, name, principal, reply),
+            Msg::Admit { link, name, principal, reply } => self.admit(link, name, principal, reply),
+            Msg::WhenSynced { conn, reply } => self.when_synced(conn, SyncWaiter::Reply(reply)),
             Msg::Received { conn, received } => self.receive(conn, received),
             Msg::Closed { conn, reason } => self.closed(conn, &reason),
             Msg::Ack { conn } => self.send_ack(conn),

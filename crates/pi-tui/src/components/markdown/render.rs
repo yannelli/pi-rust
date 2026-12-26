@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::token::{ListToken, Token};
-use super::{DefaultTextStyle, Markdown, MarkdownTheme};
+use super::{DefaultTextStyle, Markdown, MarkdownTheme, default_link_url, strip_html_comments};
 use crate::latex::{RenderLatexOptions, render_latex, render_latex_with};
 use crate::terminal_image::{get_capabilities, hyperlink};
 use crate::utils::{js_trim, visible_width, wrap_text_with_ansi};
@@ -174,7 +174,8 @@ impl Markdown {
                 lines.push((self.theme.hr)(&"─".repeat(width.min(80))));
                 Self::spacing(&mut lines, next);
             }
-            Token::Html { raw } => lines.push(self.apply_default_style(js_trim(raw))),
+            // Render HTML as plain text, without its comments.
+            Token::Html { raw } => lines.push(self.apply_default_style(js_trim(&strip_html_comments(raw)))),
             Token::Space { .. } => lines.push(String::new()),
             _ => {}
         }
@@ -219,8 +220,19 @@ impl Markdown {
             |text: &str| text.split('\n').map(|segment| (context.apply_text)(segment)).collect::<Vec<_>>().join("\n");
         let prefix = context.style_prefix.as_str();
         let mut result = String::new();
-        for token in tokens {
+        // After a skipped HTML comment, drop the next text's leading space if the text before ended with one,
+        // so "a <!-- c --> b" renders as "a b".
+        let mut drop_leading_space = false;
+        for (i, token) in tokens.iter().enumerate() {
+            let drop_space = std::mem::take(&mut drop_leading_space);
             match token {
+                Token::Text { text, tokens: children, .. }
+                    if drop_space
+                        && children.as_ref().is_none_or(|children| children.borrow().is_empty())
+                        && text.starts_with([' ', '\t']) =>
+                {
+                    result.push_str(&apply(text.trim_start_matches([' ', '\t'])));
+                }
                 Token::Latex { raw, text, pending } => {
                     let rendered = if !pending && self.options.render_latex {
                         render_latex(text).unwrap_or_else(|| raw.clone())
@@ -259,16 +271,26 @@ impl Markdown {
                 }
                 Token::Link { href, text, tokens, image: false, .. } => {
                     let link_text = self.render_inline_tokens(tokens, Some(&context));
-                    let styled = (self.theme.link)(&(self.theme.underline)(&link_text));
-                    if get_capabilities().hyperlinks {
-                        // OSC 8 links show only the text; the URL is not printed.
-                        result.push_str(&hyperlink(&styled, href));
-                    } else {
-                        let compared = href.strip_prefix("mailto:").unwrap_or(href);
-                        result.push_str(&styled);
-                        if text != href && text != compared {
-                            result.push_str(&(self.theme.link_url)(&format!(" ({href})")));
+                    let url = match &self.theme.resolve_link {
+                        Some(resolve) => resolve(href),
+                        None => default_link_url(href),
+                    };
+                    let clickable = url.is_some() && get_capabilities().hyperlinks;
+                    // Print the target unless the link is clickable or the text already shows it
+                    // (autolinked emails use text "foo@bar.com" with href "mailto:foo@bar.com").
+                    let show_target = (!clickable || self.theme.show_link_urls)
+                        && text != href
+                        && href.strip_prefix("mailto:") != Some(text.as_str());
+                    match url {
+                        // Link styling would promise a click that leads nowhere.
+                        None => result.push_str(&link_text),
+                        Some(url) => {
+                            let styled = (self.theme.link)(&(self.theme.underline)(&link_text));
+                            result.push_str(&if clickable { hyperlink(&styled, &url) } else { styled });
                         }
+                    }
+                    if show_target {
+                        result.push_str(&(self.theme.link_url)(&format!(" ({href})")));
                     }
                     result.push_str(prefix);
                 }
@@ -278,6 +300,10 @@ impl Markdown {
                     let content = self.render_inline_tokens(tokens, Some(&context));
                     result.push_str(&(self.theme.strikethrough)(&content));
                     result.push_str(prefix);
+                }
+                // Render inline HTML as plain text; comments are hidden.
+                Token::Html { raw } if raw.starts_with("<!--") => {
+                    drop_leading_space = i == 0 || tokens[i - 1].raw().ends_with([' ', '\t']);
                 }
                 Token::Html { raw } => result.push_str(&apply(raw)),
                 _ => {}

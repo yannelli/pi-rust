@@ -75,10 +75,17 @@ fn number(value: Option<&Value>, key: &str) -> Option<u64> {
 }
 
 fn format_read_result(result: &ToolResultView, context: &ToolRenderContext<'_>) -> String {
-    if !context.expanded && !context.is_error {
-        return String::new();
-    }
     let theme = theme();
+    let image_warning = match result.detail("imageUnsupportedByModel").and_then(Value::as_str) {
+        Some(model) if !model.is_empty() => {
+            let warning = format!("[{model} does not support images; it saw a placeholder instead]");
+            format!("\n{}", theme.fg(ThemeColor::Warning, &warning))
+        }
+        _ => String::new(),
+    };
+    if !context.expanded && !context.is_error {
+        return image_warning;
+    }
     let raw_path = path_arg(context.args);
     let output = get_text_output(result, context.show_images);
     let lang = raw_path.as_deref().filter(|_| !context.is_error).and_then(get_language_from_path);
@@ -116,7 +123,7 @@ fn format_read_result(result: &ToolResultView, context: &ToolRenderContext<'_>) 
         };
         text.push_str(&format!("\n{}", theme.fg(ThemeColor::Warning, &warning)));
     }
-    text
+    text + &image_warning
 }
 
 impl ToolRenderer for ReadRenderer {

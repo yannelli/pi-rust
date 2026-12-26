@@ -78,3 +78,40 @@ async fn no_trust_prompt_without_project_resources() {
     })
     .await;
 }
+
+/// A user package at `../work/demo` (relative to the agent directory) updated from 1.0.0 to
+/// 1.1.0 since the last launch.
+fn updated_package_options(collapse: bool) -> Options {
+    let key = r#"{"source":"../work/demo","scope":"user"}"#;
+    Options {
+        settings: serde_json::json!({
+            "packages": ["../work/demo"],
+            "extensionChangelogVersions": {key: "1.0.0"},
+            "collapseChangelog": collapse,
+        }),
+        files: vec![
+            ("demo/package.json", r#"{"name": "demo-ext", "version": "1.1.0"}"#),
+            ("demo/extensions/index.ts", "export default function() {}"),
+            ("demo/CHANGELOG.md", "## [1.1.0]\n\n- Added feature A\n\n## [1.0.0]\n\n- Initial release\n"),
+        ],
+        ..Options::default()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shows_extension_updates_from_package_changelogs_once() {
+    local(async {
+        let ui = start(updated_package_options(false)).await;
+        ui.wait_for("Extension Updates").await;
+        let screen = ui.screen();
+        assert!(screen.contains("demo-ext [1.1.0]") && screen.contains("Added feature A"), "{screen}");
+        assert!(!screen.contains("Initial release"), "{screen}");
+        let key = r#"{"source":"../work/demo","scope":"user"}"#;
+        assert_eq!(ui.session().settings().extension_changelog_version(key).as_deref(), Some("1.1.0"));
+
+        let collapsed = start(updated_package_options(true)).await;
+        collapsed.wait_for("Updated demo-ext to v1.1.0.").await;
+        assert!(!collapsed.screen().contains("Extension Updates"), "{}", collapsed.screen());
+    })
+    .await;
+}

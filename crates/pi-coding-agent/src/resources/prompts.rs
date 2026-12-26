@@ -32,22 +32,40 @@ pub struct LoadPromptTemplatesResult {
     pub diagnostics: Vec<ResourceDiagnostic>,
 }
 
-/// Split arguments on whitespace, keeping single- or double-quoted text together. There
-/// is no escape character, and empty quotes produce an empty argument.
+/// Split arguments on whitespace, keeping single- or double-quoted text together. Empty quotes
+/// produce an empty argument.
 pub fn parse_command_args(text: &str) -> Vec<String> {
+    split_command_args(text, char::is_whitespace)
+}
+
+/// Upstream `parseCommandArgs` with the separators `is_separator` accepts. A quote opens only at the
+/// start of an argument, so apostrophes inside words stay text, and a quote with no closing match is
+/// text. Inside quotes, a backslash before the open quote's character gives that character; other
+/// backslashes stay as typed.
+pub(crate) fn split_command_args(text: &str, is_separator: impl Fn(char) -> bool) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
     let mut args = Vec::new();
     let mut current = String::new();
     let mut started = false;
     let mut quote: Option<char> = None;
-    for ch in text.chars() {
+    // Where the open quote started, so an unclosed quote can be read again as text.
+    let mut quote_start = 0;
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
         match quote {
+            Some(open) if ch == '\\' && chars.get(i + 1) == Some(&open) => {
+                current.push(open);
+                i += 1;
+            }
             Some(open) if ch == open => quote = None,
             Some(_) => current.push(ch),
-            None if ch == '"' || ch == '\'' => {
+            None if (ch == '"' || ch == '\'') && !started => {
                 quote = Some(ch);
+                quote_start = i;
                 started = true;
             }
-            None if ch.is_whitespace() => {
+            None if is_separator(ch) => {
                 if std::mem::take(&mut started) {
                     args.push(std::mem::take(&mut current));
                 }
@@ -57,6 +75,14 @@ pub fn parse_command_args(text: &str) -> Vec<String> {
                 started = true;
             }
         }
+        if quote.is_some() && i == chars.len() - 1 {
+            // Unclosed quote: keep the quote character as text and parse the rest normally. The
+            // argument was empty when the quote opened, as quotes only open a new argument.
+            quote = None;
+            current = chars[quote_start].to_string();
+            i = quote_start;
+        }
+        i += 1;
     }
     if started {
         args.push(current);

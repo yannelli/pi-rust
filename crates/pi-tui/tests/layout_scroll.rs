@@ -7,15 +7,51 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use layout_common::{entry, fn_component, frame, numbered, stripped, text, visible_lines};
-use pi_tui::components::{ScrollFollow, StyleFn};
+use pi_tui::components::{ScrollFollow, Spacer, StyleFn};
 use pi_tui::layout_node::StackAlign;
 use pi_tui::terminal_image::{KittyEncodeOptions, KittyImageMetadata, encode_kitty, register_kitty_image_metadata};
 use pi_tui::utils::strip_terminal_sequences;
 use pi_tui::{
-    ComponentRef, HStack, ScrollView, ScrollViewOptions, ScrollViewScrollbar, StackChild, StackOptions, VStack,
-    component,
+    Component, ComponentRef, Container, HStack, ScrollView, ScrollViewHandle, ScrollViewOptions,
+    ScrollViewScrollToOptions, ScrollViewScrollbar, StackChild, StackOptions, VStack, component,
 };
 use support::Text;
+
+const WORDS: &str = "one two three four five six seven eight nine ten";
+
+/// A follow-end primary scroll view over `document`, as a layout root, and its scroll state.
+fn transcript(document: ComponentRef) -> (ComponentRef, ScrollViewHandle) {
+    let options = ScrollViewOptions { follow: ScrollFollow::End, primary: true, ..ScrollViewOptions::default() };
+    let scroll_view = ScrollView::new(document, options);
+    let state = scroll_view.handle();
+    (component(scroll_view), state)
+}
+
+/// First visible line of a 4-row frame of `root` at `width`.
+fn top_line(root: &ComponentRef, width: usize) -> String {
+    visible_lines(&frame(root, width, 4).lines).swap_remove(0)
+}
+
+/// First row of `components[index]` when the components are stacked at `width`.
+fn row_of(components: &[ComponentRef], width: usize, index: usize) -> usize {
+    components[..index].iter().map(|component| component.borrow_mut().render(width).len()).sum()
+}
+
+fn messages(count: usize) -> Vec<ComponentRef> {
+    (1..=count).map(|index| -> ComponentRef { text(&format!("message {index} {WORDS}")) }).collect()
+}
+
+fn container(children: &[ComponentRef]) -> Rc<std::cell::RefCell<Container>> {
+    let container = component(Container::new());
+    for child in children {
+        container.borrow_mut().add_child(child.clone());
+    }
+    container
+}
+
+fn scroll_to(state: &ScrollViewHandle, row: usize) {
+    state.scroll_to(row as i64, ScrollViewScrollToOptions::default());
+}
 
 fn last_index_of(line: &str, needle: &str) -> i64 {
     line.rfind(needle).map_or(-1, |index| index as i64)
@@ -76,6 +112,142 @@ fn tracks_follow_end_state_and_returns_unused_scroll_delta() {
     assert_eq!(state.scroll_by(10), 7);
     assert_eq!(state.scroll_top(), 3);
     assert!(state.is_following_end());
+}
+
+// #13255: a width change rewraps the transcript; the text at the top stays at the top.
+#[test]
+fn keeps_the_top_message_in_view_when_the_width_changes() {
+    let messages = messages(10);
+    let nested = container(&messages[2..]);
+    let document = container(&[messages[0].clone(), messages[1].clone(), nested]);
+    let (root, state) = transcript(document);
+
+    top_line(&root, 30);
+    scroll_to(&state, row_of(&messages, 30, 3));
+    assert_eq!(top_line(&root, 30), "message 4 one two three four");
+    assert_eq!(top_line(&root, 15), "message 4 one");
+    assert_eq!(top_line(&root, 60), "message 4 one two three four five six seven eight nine ten");
+    assert!(!state.is_following_end());
+
+    top_line(&root, 15);
+    scroll_to(&state, row_of(&messages, 15, 2) + 2);
+    assert_eq!(top_line(&root, 15), "five six seven");
+    assert_eq!(top_line(&root, 30), "five six seven eight nine ten");
+    assert_eq!(top_line(&root, 15), "five six seven");
+}
+
+// #13255: rows of a message rewrap unevenly, so the row is found by the text above it, not by a fraction of rows.
+#[test]
+fn finds_the_top_row_inside_a_message_by_the_text_above_it() {
+    let long = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike";
+    let mut messages: Vec<ComponentRef> = vec![text(&format!("a\nb\nc\n{long}"))];
+    messages.extend((2..=7).map(|index| -> ComponentRef { text(&format!("message {index} {WORDS}")) }));
+    let (root, state) = transcript(container(&messages));
+
+    top_line(&root, 30);
+    scroll_to(&state, 4);
+    assert_eq!(top_line(&root, 30), "foxtrot golf hotel india");
+    // A fraction of the message's rows (row 4 of 6 at width 30, of 9 at width 15) would show row 6: "golf hotel".
+    assert_eq!(top_line(&root, 15), "echo foxtrot");
+    // Resizing back returns to the same row, not to the row holding "echo".
+    assert_eq!(top_line(&root, 30), "foxtrot golf hotel india");
+
+    // Scrolling between resizes takes a new anchor, also when it comes back to the same row.
+    assert_eq!(top_line(&root, 15), "echo foxtrot");
+    state.scroll_by(1);
+    state.scroll_by(-1);
+    assert_eq!(top_line(&root, 30), "alpha bravo charlie delta echo");
+    assert_eq!(top_line(&root, 15), "echo foxtrot");
+    state.scroll_by(3);
+    assert_eq!(top_line(&root, 15), "kilo lima mike");
+    assert_eq!(top_line(&root, 30), "juliet kilo lima mike");
+}
+
+// #13255: a rule's length follows the width, so its characters are not counted as text.
+#[test]
+fn does_not_count_box_drawing_decorations_as_text() {
+    let body = text(WORDS);
+    let ruled = fn_component(move |width| {
+        let mut lines = vec!["─".repeat(width)];
+        lines.extend(body.borrow_mut().render(width));
+        lines
+    });
+    let mut children = vec![ruled];
+    children.extend((2..=7).map(|index| -> ComponentRef { text(&format!("message {index} {WORDS}")) }));
+    let (root, state) = transcript(container(&children));
+
+    top_line(&root, 15);
+    scroll_to(&state, 2);
+    assert_eq!(top_line(&root, 15), "four five six");
+    assert_eq!(top_line(&root, 30), "one two three four five six");
+}
+
+// #13255: each of several blank rows keeps its place.
+#[test]
+fn keeps_the_place_among_blank_rows() {
+    let mut messages = messages(8);
+    messages.insert(3, component(Spacer::new(3)));
+    let (root, state) = transcript(container(&messages));
+
+    top_line(&root, 30);
+    scroll_to(&state, row_of(&messages, 30, 3) + 1);
+    top_line(&root, 30);
+    top_line(&root, 15);
+    assert_eq!(state.scroll_top(), row_of(&messages, 15, 3) + 1);
+}
+
+// #13255: a resize that reaches the end does not start following it, and resizing back returns to the anchor.
+#[test]
+fn does_not_follow_the_end_after_a_resize_reaches_it() {
+    let messages = messages(4);
+    let document = container(&messages);
+    let (root, state) = transcript(document.clone());
+
+    top_line(&root, 15);
+    scroll_to(&state, row_of(&messages, 15, 2));
+    assert_eq!(top_line(&root, 15), "message 3 one");
+    top_line(&root, 60);
+    assert!(!state.is_following_end());
+    assert_eq!(top_line(&root, 15), "message 3 one");
+
+    // New content at the end does not scroll a view that reached the end by resizing.
+    top_line(&root, 60);
+    document.borrow_mut().add_child(text("message 5"));
+    assert_eq!(top_line(&root, 60), "message 1 one two three four five six seven eight nine ten");
+    assert!(!state.is_following_end());
+}
+
+// #13255: the same component instance shown more than once is told apart by its place in the tree.
+#[test]
+fn anchors_a_repeated_component_instance_at_its_own_place() {
+    let separator: ComponentRef = text("---");
+    let mut children = Vec::new();
+    for index in 1..=8 {
+        children.push(separator.clone());
+        children.push(text(&format!("message {index} {WORDS}")) as ComponentRef);
+    }
+    let (root, state) = transcript(container(&children));
+
+    top_line(&root, 30);
+    scroll_to(&state, row_of(&children, 30, 6));
+    let at = |width: usize| visible_lines(&frame(&root, width, 4).lines)[..2].to_vec();
+    assert_eq!(at(30), ["---", "message 4 one two three four"]);
+    assert_eq!(at(15), ["---", "message 4 one"]);
+}
+
+// #13255: when the component at the top was replaced in the same frame, the row index is kept as before.
+#[test]
+fn keeps_the_row_index_when_the_top_component_is_gone() {
+    let messages = messages(8);
+    let document = container(&messages);
+    let (root, state) = transcript(document.clone());
+
+    top_line(&root, 30);
+    let row = row_of(&messages, 30, 3);
+    scroll_to(&state, row);
+    document.borrow_mut().children[3] = text(&format!("replaced {WORDS}"));
+    top_line(&root, 15);
+    assert_eq!(state.scroll_top(), row);
 }
 
 #[test]

@@ -190,6 +190,8 @@ pub fn get_markdown_theme() -> MarkdownTheme {
             _ => code_block_lines(code),
         })),
         code_block_indent: None,
+        resolve_link: None,
+        show_link_urls: false,
     }
 }
 

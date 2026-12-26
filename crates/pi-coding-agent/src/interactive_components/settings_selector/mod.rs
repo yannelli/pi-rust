@@ -3,6 +3,7 @@
 
 mod config;
 mod items;
+mod notices;
 mod persist;
 mod providers;
 mod retry;
@@ -19,8 +20,8 @@ use pi_tui::terminal_image::get_capabilities;
 use pi_tui::{Component, ComponentRef, Container, MouseResponse, TuiMouseEvent};
 
 pub use config::{
-    DefaultProjectTrust, HTTP_IDLE_TIMEOUT_CHOICES, OnChange, OnModel, OnModelLevel, OnText, SettingsCallbacks,
-    SettingsConfig, format_http_idle_timeout_ms,
+    DefaultProjectTrust, HTTP_IDLE_TIMEOUT_CHOICES, OnChange, OnModel, OnModelLevel, OnNotice, OnText,
+    SettingsCallbacks, SettingsConfig, format_http_idle_timeout_ms,
 };
 pub use submenu::{
     SelectSubmenu, SelectSubmenuOptions, StepContext, StepOptionsFn, StepPreselectFn, StepText, SteppedSubmenu,
@@ -71,6 +72,7 @@ impl SettingsSelector {
             model_thinking_summary: overrides_summary(&overrides.borrow()),
             theme: theme_factory(&config, &callbacks),
             providers: providers::factory(&config, callbacks.clone()),
+            notices: notices::factory(&config, callbacks.clone()),
         };
         let items = build_items(&config, supports_images, submenus);
 

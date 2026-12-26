@@ -13,10 +13,8 @@ use tokio::sync::oneshot;
 use super::{ToolRenderContext, ToolRenderer, ToolResultView, path_arg, render_tool_path};
 use crate::interactive::components::diff::render_diff;
 use crate::theme::{ThemeBg, ThemeColor, theme};
-use crate::tools::edit_diff::{
-    DEFAULT_CONTEXT_LINES, Edit, apply_edits_to_normalized_content, generate_diff_string, normalize_to_lf,
-};
-use crate::tools::path_utils::resolve_to_cwd;
+use crate::tools::edit_diff::{Edit, EditDiff, apply_edits_to_normalized_content, generate_edit_diff, normalize_to_lf};
+use crate::tools::path_utils::{PathLookup, find_local_entry_blocking, read_candidates};
 
 pub struct EditRenderer;
 
@@ -90,22 +88,42 @@ fn error_code(error: &std::io::Error) -> String {
         ErrorKind::NotFound => "ENOENT",
         ErrorKind::PermissionDenied => "EACCES",
         ErrorKind::IsADirectory => "EISDIR",
+        ErrorKind::NotADirectory => "ENOTDIR",
         _ => return error.to_string(),
     };
     format!("Error code: {code}")
 }
 
+fn lookup_error(error: &anyhow::Error) -> String {
+    match error.downcast_ref::<std::io::Error>() {
+        Some(io) => error_code(io),
+        None => error.to_string(),
+    }
+}
+
 /// Upstream `computeEditsDiff`: the diff the edits would produce, without writing.
 pub fn compute_edits_diff(path: &str, edits: &[Edit], cwd: &Path) -> EditPreview {
-    let absolute = resolve_to_cwd(path, cwd);
+    // Find the file as the edit tool does, and check it exists and is readable.
+    let failed = |spelling: &str, error: &anyhow::Error| {
+        EditPreview::Error(format!("Could not edit file: {spelling}. {}.", lookup_error(error)))
+    };
+    let (absolute, shown) = match find_local_entry_blocking(&read_candidates(path, cwd)) {
+        PathLookup::Failed { candidate, error } => return failed(&candidate.spelling, &error),
+        PathLookup::Missing { candidate, absence } => {
+            let error = absence.unwrap_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound).into());
+            return failed(&candidate.spelling, &error);
+        }
+        lookup => (lookup.candidate().absolute_path.clone(), lookup.candidate().spelling.clone()),
+    };
     let raw = match std::fs::read(&absolute) {
         Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-        Err(error) => return EditPreview::Error(format!("Could not edit file: {path}. {}.", error_code(&error))),
+        Err(error) => return EditPreview::Error(format!("Could not edit file: {shown}. {}.", error_code(&error))),
     };
     let content = raw.strip_prefix('\u{FEFF}').unwrap_or(&raw);
-    match apply_edits_to_normalized_content(&normalize_to_lf(content), edits, path) {
-        Ok((base, new)) => {
-            let (diff, first_changed_line) = generate_diff_string(&base, &new, DEFAULT_CONTEXT_LINES);
+    match apply_edits_to_normalized_content(&normalize_to_lf(content), edits, &shown) {
+        Ok(applied) => {
+            let EditDiff { diff, first_changed_line, .. } =
+                generate_edit_diff(&shown, &applied.base_content, &applied.new_content, &applied.replacements);
             EditPreview::Diff { diff, first_changed_line }
         }
         Err(error) => EditPreview::Error(error.to_string()),

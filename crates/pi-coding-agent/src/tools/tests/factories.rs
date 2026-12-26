@@ -99,7 +99,7 @@ async fn read_returns_text_and_images_as_structured_content() {
     };
     let expected = json!({ "type": "image", "data": data, "mimeType": mime_type, "note": text(&result) });
     assert_eq!(result.structured_content, Some(expected));
-    assert_eq!(text(&result), "Read image file [image/png]");
+    assert_eq!(text(&result), "Read image file image.txt [image/png]");
 }
 
 #[tokio::test]
@@ -110,22 +110,23 @@ async fn read_uses_the_model_of_the_call() {
     let mut text_only = pi_ai::providers::faux::FauxProvider::model();
     text_only.input = vec!["text".into()];
     let vision = pi_ai::providers::faux::FauxProvider::model();
-    let note = "[Current model does not support images. The image will be omitted from this request.]";
+    let unsupported = Some(json!({ "imageUnsupportedByModel": text_only.id }));
 
     let tool = ReadTool::with_options(dir.path().to_path_buf(), ReadToolOptions::default());
     let args = json!({ "path": "image.png" });
     let context = ToolContext::new("r1").with_model(Some(Arc::new(text_only.clone())));
     let result = tool.execute_with_context(&context, args.clone(), CancellationToken::new(), noop()).await.unwrap();
-    assert!(text(&result).ends_with(note), "{}", text(&result));
+    assert_eq!(text(&result), "Read image file image.png [image/png]");
+    assert_eq!(result.details, unsupported);
 
     // A model of the call overrides the model the tool was built for.
     let for_text_model = ReadTool::for_model(dir.path().to_path_buf(), &text_only, true);
     let context = ToolContext::new("r2").with_model(Some(Arc::new(vision)));
     let result =
         for_text_model.execute_with_context(&context, args.clone(), CancellationToken::new(), noop()).await.unwrap();
-    assert!(!text(&result).contains(note));
+    assert_eq!(result.details, None);
     let result = for_text_model.execute("r3", args, CancellationToken::new(), noop()).await.unwrap();
-    assert!(text(&result).ends_with(note));
+    assert_eq!(result.details, unsupported);
 }
 
 #[test]

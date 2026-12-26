@@ -146,7 +146,12 @@ impl OutputAccumulator {
     }
 
     pub fn snapshot(&mut self, persist_if_truncated: bool) -> OutputSnapshot {
-        let text = self.snapshot_text();
+        // Clipping drops the partial first line of the retained tail. When the tail is only the end of
+        // one over-long line, that is everything, so show the end of that line instead.
+        let text = match self.snapshot_text() {
+            "" => self.tail_text.as_str(),
+            clipped => clipped,
+        };
         let tail = truncate_tail(text, TruncationOptions { max_lines: self.max_lines, max_bytes: self.max_bytes });
         let truncated = self.total_lines > self.max_lines || self.total_decoded_bytes > self.max_bytes;
         let truncated_by = truncated.then(|| {

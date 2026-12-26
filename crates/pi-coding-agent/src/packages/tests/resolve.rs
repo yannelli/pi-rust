@@ -62,6 +62,24 @@ async fn package_resources_feed_the_resource_loader() {
     assert_eq!(extension.source_info.source, pkg.display().to_string());
 }
 
+// A Unicode space inside a name is part of it (U+3000 in Japanese and Chinese names); outer whitespace is trimmed.
+#[tokio::test]
+async fn keeps_a_unicode_space_inside_an_extension_path_and_trims_outer_whitespace() {
+    let fixture = Fixture::new();
+    for name in ["test\u{3000}code.ts", "\u{3000}code.ts", "code.ts"] {
+        write(&fixture.cwd.join(name), "");
+    }
+    for (given, expected) in [("test\u{3000}code.ts", "test\u{3000}code.ts"), ("\u{3000}code.ts", "code.ts")] {
+        let resolved = fixture
+            .manager(MockRunner::failing())
+            .resolve_extension_sources(&[given.to_string()], false, true)
+            .await
+            .unwrap();
+        let paths: Vec<_> = resolved.extensions.iter().map(|resource| resource.path.clone()).collect();
+        assert_eq!(paths, [fixture.cwd.join(expected)], "{given}");
+    }
+}
+
 #[tokio::test]
 async fn extension_sources_resolve_builtins_files_and_manifests() {
     let fixture = Fixture::new();
@@ -116,6 +134,74 @@ async fn manifest_globs_sort_and_skip_hidden_paths() {
     );
     assert!(enabled(&resolved.skills, "local-skill/SKILL.md"));
     assert!(find(&resolved.skills, "other-skill/SKILL.md").is_none());
+}
+
+async fn extension_changelog(fixture: &Fixture, pkg: &Path, extension: &Path) -> Option<PathBuf> {
+    let resolved = fixture
+        .manager(MockRunner::failing())
+        .resolve_extension_sources(&[pkg.display().to_string()], false, false)
+        .await
+        .unwrap();
+    let found = resolved.extensions.into_iter().find(|resource| resource.path == extension);
+    found.expect("extension resolved").metadata.changelog_path
+}
+
+#[tokio::test]
+async fn should_expose_manifest_changelog_path_on_package_resources() {
+    let fixture = Fixture::new();
+    let pkg = fixture.root().join("changelog-manifest-package");
+    let (extension, changelog) = (pkg.join("src/index.ts"), pkg.join("docs/CHANGELOG.md"));
+    write(&extension, EXTENSION);
+    write(&changelog, "## [1.0.0]\n\n- Initial release");
+    let manifest = json!({"name": "changelog-manifest-package", "pi": {
+        "extensions": ["src/index.ts"],
+        "changelogPath": "docs/CHANGELOG.md"
+    }});
+    write(&pkg.join("package.json"), &manifest.to_string());
+    assert_eq!(extension_changelog(&fixture, &pkg, &extension).await, Some(changelog));
+}
+
+#[tokio::test]
+async fn should_expose_package_changelog_md_by_convention() {
+    let fixture = Fixture::new();
+    let pkg = fixture.root().join("changelog-convention-package");
+    let (extension, changelog) = (pkg.join("extensions/index.ts"), pkg.join("CHANGELOG.md"));
+    write(&extension, EXTENSION);
+    write(&changelog, "## [1.0.0]\n\n- Initial release");
+    assert_eq!(extension_changelog(&fixture, &pkg, &extension).await, Some(changelog));
+}
+
+#[tokio::test]
+async fn should_still_auto_discover_resources_when_pi_manifest_only_declares_changelog_path() {
+    let fixture = Fixture::new();
+    let pkg = fixture.root().join("changelog-only-manifest-package");
+    let (extension, changelog) = (pkg.join("extensions/index.ts"), pkg.join("CHANGELOG.md"));
+    write(&extension, EXTENSION);
+    write(&changelog, "## [1.0.0]\n\n- Initial release");
+    let manifest = json!({"name": "changelog-only-manifest-package", "pi": {"changelogPath": "CHANGELOG.md"}});
+    write(&pkg.join("package.json"), &manifest.to_string());
+    assert_eq!(extension_changelog(&fixture, &pkg, &extension).await, Some(changelog));
+}
+
+#[tokio::test]
+async fn should_ignore_manifest_changelog_path_outside_the_package_root() {
+    let fixture = Fixture::new();
+    let pkg = fixture.root().join("unsafe-changelog-package");
+    let extension = pkg.join("src/index.ts");
+    write(&extension, EXTENSION);
+    write(&fixture.root().join("CHANGELOG.md"), "## [1.0.0]\n\n- Outside");
+    write(&pkg.join("CHANGELOG.md"), "## [1.0.0]\n\n- Fallback should not be used");
+    let manifest = json!({"name": "unsafe-changelog-package", "pi": {
+        "extensions": ["src/index.ts"],
+        "changelogPath": "../CHANGELOG.md"
+    }});
+    write(&pkg.join("package.json"), &manifest.to_string());
+    assert_eq!(extension_changelog(&fixture, &pkg, &extension).await, None);
+
+    let disabled =
+        json!({"name": "unsafe-changelog-package", "pi": {"extensions": ["src/index.ts"], "changelogPath": ""}});
+    write(&pkg.join("package.json"), &disabled.to_string());
+    assert_eq!(extension_changelog(&fixture, &pkg, &extension).await, None, "an empty changelogPath turns it off");
 }
 
 #[tokio::test]

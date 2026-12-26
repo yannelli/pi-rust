@@ -92,6 +92,71 @@ fn inserts_backslash_as_regular_character() {
     assert_eq!(input.get_value(), "\\x");
 }
 
+// #12676
+#[test]
+fn set_value_puts_the_cursor_after_the_value_so_typing_and_backspace_continue_it() {
+    let (_lock, mut input) = setup();
+    input.set_value("son");
+
+    type_text(&mut input, "net");
+    assert_eq!(input.get_value(), "sonnet");
+
+    input.handle_input("\x7f"); // Backspace
+    assert_eq!(input.get_value(), "sonne");
+}
+
+#[test]
+fn set_value_is_one_undo_step_and_typing_after_it_starts_a_new_one() {
+    let (_lock, mut input) = setup();
+    type_text(&mut input, "foo bar");
+
+    input.set_value("");
+    input.handle_input("x");
+
+    input.handle_input(UNDO); // removes "x"
+    assert_eq!(input.get_value(), "");
+    input.handle_input(UNDO); // restores the value before set_value
+    assert_eq!(input.get_value(), "foo bar");
+}
+
+#[test]
+fn set_value_ends_a_kill_so_the_next_kill_is_a_new_kill_ring_entry() {
+    let (_lock, mut input) = setup();
+    input.set_value("one two");
+    input.handle_input(CTRL_W); // kills "two"
+
+    input.set_value("first");
+    input.handle_input(CTRL_W); // kills "first"
+    input.handle_input(CTRL_Y);
+    assert_eq!(input.get_value(), "first");
+}
+
+#[test]
+fn set_value_ends_a_yank_so_yank_pop_after_it_does_nothing() {
+    let (_lock, mut input) = setup();
+    input.set_value("one two");
+    input.handle_input(CTRL_W); // kills "two"
+    input.handle_input(CTRL_A);
+    input.handle_input(CTRL_K); // kills "one " as a second entry
+    input.handle_input(CTRL_Y); // yanks "one "
+
+    input.set_value("abcdef");
+    input.handle_input(ALT_Y);
+    assert_eq!(input.get_value(), "abcdef");
+}
+
+#[test]
+fn set_value_puts_the_cursor_after_a_shorter_value_that_replaces_a_longer_one() {
+    let (_lock, mut input) = setup();
+    input.set_value("hello world");
+    input.handle_input(CTRL_A);
+    input.handle_input(RIGHT);
+
+    input.set_value("abc");
+    input.handle_input("d");
+    assert_eq!(input.get_value(), "abcd");
+}
+
 #[test]
 fn render_supports_custom_prompt_and_styled_placeholder() {
     let _lock = global_state_lock();
@@ -132,7 +197,7 @@ fn render_does_not_overflow_with_wide_cjk_and_fullwidth_text() {
         "这是一段测试文本，用于验证中文字符在终端中的显示宽度是否被正确计算，如果不正确就会导致用户界面崩溃的问题",
         "ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺ０１２３４５６７８９ａｂｃｄｅｆｇｈｉｊｋｌｍ",
     ];
-    let moves: [(&str, &[&str]); 3] = [("start", &[]), ("middle", &[RIGHT; 10]), ("end", &[CTRL_E])];
+    let moves: [(&str, &[&str]); 3] = [("start", &[CTRL_A]), ("middle", &[RIGHT; 10]), ("end", &[CTRL_E])];
     for text in cases {
         for (label, keys) in moves {
             let mut input = Input::default();
@@ -229,16 +294,4 @@ fn render_emits_cursor_marker_only_when_focused_and_truncates_narrow_prompt() {
     input.set_focused(true);
     assert!(render_one(&mut input, 10).contains(CURSOR_MARKER));
     assert_eq!(strip_terminal_sequences(&render_one(&mut input, 1)), ">");
-}
-
-#[test]
-fn set_value_clamps_cursor_to_char_boundary() {
-    let (_lock, mut input) = setup();
-    input.set_value("abcd");
-    input.handle_input(CTRL_A);
-    input.handle_input(RIGHT);
-    // Byte 1 falls inside "é", so the cursor moves back to 0.
-    input.set_value("é");
-    input.handle_input("x");
-    assert_eq!(input.get_value(), "xé");
 }

@@ -145,6 +145,42 @@ fn read_headers_compact_context_files_and_skills() {
     assert!(header[0].starts_with("[skill] deploy ("), "{header:?}");
 }
 
+#[tokio::test]
+async fn read_keeps_a_text_only_models_image_warning_out_of_what_the_model_gets() {
+    use base64::Engine;
+    let png_1x1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAX+XDSwAAAABJRU5ErkJggg==";
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("text-model.png");
+    std::fs::write(&file, base64::engine::general_purpose::STANDARD.decode(png_1x1).unwrap()).unwrap();
+    let model = pi_ai::Model { id: "text-only".into(), input: vec!["text".into()], ..Default::default() };
+    let context = pi_agent::ToolContext::new("test-call-img-text-model").with_model(Some(std::sync::Arc::new(model)));
+    let args = json!({ "path": file.display().to_string() });
+    let tool = crate::tools::ReadTool::new(dir.path().to_path_buf());
+    let result = pi_agent::AgentTool::execute_with_context(
+        &tool,
+        &context,
+        args.clone(),
+        tokio_util::sync::CancellationToken::new(),
+        std::sync::Arc::new(|_| {}),
+    )
+    .await
+    .unwrap();
+
+    // The result is replayed after a switch to a vision model, so it keeps the image and no note saying the model
+    // cannot see it; pi-ai replaces the image per request instead.
+    let texts: Vec<&str> = result.content.iter().filter_map(ContentBlock::as_text).collect();
+    assert_eq!(texts, [format!("Read image file {} [image/png]", file.display())]);
+    assert!(result.content.iter().any(|block| matches!(block, ContentBlock::Image { .. })));
+
+    // The user still sees the warning, collapsed and expanded.
+    let view = ToolResultView { content: result.content.clone(), details: result.details.clone(), ..output("") };
+    let warning = "[text-only does not support images; it saw a placeholder instead]";
+    let mut call = Call::new("read", args, dir.path());
+    assert!(call.result(&view).iter().any(|line| line.contains(warning)), "{:?}", call.result(&view));
+    call.expanded = true;
+    assert!(call.result(&view).iter().any(|line| line.contains(warning)), "{:?}", call.result(&view));
+}
+
 #[test]
 fn read_results_show_only_when_expanded_or_failed() {
     let cwd = Path::new("/work");
@@ -203,6 +239,30 @@ fn edit_previews_the_diff_and_reports_errors() {
         header.iter().any(|line| line.contains("Could not edit file: nope.txt. Error code: ENOENT.")),
         "{header:?}"
     );
+}
+
+// Upstream `tools.test.ts` "an existing entry named as written wins over other spellings": a folder, for the preview.
+#[test]
+fn edit_preview_reports_a_folder_named_as_written_instead_of_using_another_spelling() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("my 10.00 AM.md")).unwrap();
+    std::fs::write(root.path().join("my 10.00\u{202F}AM.md"), "before: sibling").unwrap();
+    let edits = [crate::tools::edit_diff::Edit { old_text: "before".into(), new_text: "after".into() }];
+    let preview = edit::compute_edits_diff("my 10.00 AM.md", &edits, root.path());
+    assert!(matches!(preview, edit::EditPreview::Error(_)));
+}
+
+// The preview finds the file as the edit tool does, and names the spelling found.
+#[test]
+fn edit_preview_names_the_file_found_by_another_spelling() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("meeting notes.md"), "before").unwrap();
+    let edits = [crate::tools::edit_diff::Edit { old_text: "before".into(), new_text: "after".into() }];
+    let edit::EditPreview::Diff { diff, .. } = edit::compute_edits_diff("meeting\u{3000}notes.md", &edits, root.path())
+    else {
+        panic!("diff");
+    };
+    assert!(diff.contains("after"), "{diff}");
 }
 
 #[test]

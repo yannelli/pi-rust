@@ -94,13 +94,15 @@ pub fn slice_with_width(line: &str, start_col: usize, length: usize, strict: boo
     let mut result_width = 0;
     let mut pending_ansi = String::new();
     walk_line(line, |piece| match piece {
+        // APC sequences (cursor markers) are positional one-shot commands, not persistent style
+        // state, so codes before the range carry over only when they are not APC.
         Piece::Ansi(code, col) => {
             if col >= start_col && col < end_col {
                 // Codes from before the range must precede codes at the boundary.
                 result.push_str(&pending_ansi);
                 pending_ansi.clear();
                 result.push_str(code);
-            } else if col < start_col {
+            } else if col < start_col && !code.starts_with("\x1b_") {
                 pending_ansi.push_str(code);
             }
             false

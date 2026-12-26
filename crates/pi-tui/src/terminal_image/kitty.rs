@@ -26,14 +26,20 @@ pub fn is_image_line(line: &str) -> bool {
 static ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 static ID_HASHER: LazyLock<RandomState> = LazyLock::new(RandomState::new);
 
-/// A random Kitty image ID in `1..=0xffffffff`. Random IDs avoid collisions with
+/// A random Kitty image ID in `1..=0x7fffffff`. Random IDs avoid collisions with
 /// images placed by other code that writes to the same terminal.
 pub fn allocate_image_id() -> u32 {
     let mut hasher = ID_HASHER.build_hasher();
     hasher.write_u64(ID_COUNTER.fetch_add(1, Ordering::Relaxed));
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|elapsed| elapsed.as_nanos()).unwrap_or(0);
     hasher.write_u128(nanos);
-    (hasher.finish() % 0xffff_fffe) as u32 + 1
+    image_id_from_random(hasher.finish())
+}
+
+/// Konsole parses Kitty graphics keys as signed 32-bit integers. Larger IDs read as 0, so the image
+/// is never stored and `d=I` deletes every such placement (#12548).
+fn image_id_from_random(random: u64) -> u32 {
+    (random % 0x7fff_ffff) as u32 + 1
 }
 
 /// Options for [`encode_kitty`].
@@ -310,4 +316,19 @@ pub fn crop_kitty_image_line(line: &str, hidden_rows: usize, visible_rows: usize
         .collect();
     controls.extend([format!("y={source_y}"), format!("h={source_height}"), format!("r={cropped_rows}")]);
     format!("{}\x1b_G{};{}", &line[..found.start], controls.join(","), &line[found.end..])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // #12548: Konsole parses keys as signed 32-bit integers and reads larger IDs as 0.
+    #[test]
+    fn allocates_ids_that_fit_a_signed_32_bit_integer() {
+        assert_eq!(image_id_from_random(0x7fff_fffe), 0x7fff_ffff);
+        assert_eq!(image_id_from_random(0), 1);
+        for random in [0x7fff_ffff, 0xffff_fffd, u64::MAX] {
+            assert!(image_id_from_random(random) <= 0x7fff_ffff, "{random:#x}");
+        }
+    }
 }

@@ -128,10 +128,15 @@ impl Input {
         &self.value
     }
 
-    /// Replaces the value. The cursor stays put, clamped to the new length and a char boundary.
+    /// Replaces the value and puts the cursor after it, as `Editor::set_text` does, so typing continues a prefilled
+    /// value. The change is one undo step, and typing, kills and yank-pop after it do not continue edits from before it.
     pub fn set_value(&mut self, value: &str) {
+        self.last_action = None;
+        if value != self.value {
+            self.push_undo();
+        }
         self.value = value.to_string();
-        self.cursor = floor_char_boundary(&self.value, self.cursor);
+        self.cursor = self.value.len();
     }
 
     /// Sets the submit callback.

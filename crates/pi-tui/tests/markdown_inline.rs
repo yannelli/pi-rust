@@ -64,6 +64,19 @@ fn does_not_treat_currency_shell_variables_or_code_spans_as_math() {
 }
 
 #[test]
+fn keeps_markdown_after_an_unclosed_currency_dollar_sign() {
+    let _caps = Capabilities::plain();
+    let cases: [(&str, &[&str]); 3] = [
+        ("Costs +$50 for **this** option.", &["Costs +$50 for this option."]),
+        ("**A:** costs +$50 (once).\n**B:** next.", &["A: costs +$50 (once).", "B: next."]),
+        ("**A:** costs $x + y\n**B:** next.", &["A: costs $x + y", "B: next."]),
+    ];
+    for (source, expected) in cases {
+        assert_eq!(rendered_plain(source), expected, "{source:?}");
+    }
+}
+
+#[test]
 fn preserves_unsupported_incomplete_and_escaped_latex() {
     let _caps = Capabilities::plain();
     for source in [r"Unknown $x + \unknown{y}$ after", r"Streaming $\mathbb{C}^3"] {
@@ -155,6 +168,26 @@ fn switches_from_raw_to_rendered_math_when_a_streamed_delimiter_closes() {
     assert_eq!(plain(&md.render(80)), [r"Map $\mathbb{C}^3"]);
     md.set_text(r"Map $\mathbb{C}^3$");
     assert_eq!(plain(&md.render(80)), ["Map ℂ³"]);
+}
+
+// #10925
+#[test]
+fn styled_words_at_the_wrap_boundary_do_not_start_the_next_line_with_a_space_or_carry_styles_into_padding() {
+    let _caps = Capabilities::plain();
+    let style = DefaultTextStyle {
+        bg_color: Some(Rc::new(|text: &str| format!("\x1b[44m{text}\x1b[49m"))),
+        ..DefaultTextStyle::default()
+    };
+    let mut md = styled_markdown("aaaa **bold** next ~~strk~~ more words", 1, style);
+    assert_eq!(
+        md.render(11),
+        [
+            "\x1b[44m aaaa \x1b[1mbold\x1b[22m \x1b[49m",
+            "\x1b[44m next \x1b[9mstrk\x1b[29m \x1b[49m",
+            "\x1b[44m more      \x1b[49m",
+            "\x1b[44m words     \x1b[49m",
+        ]
+    );
 }
 
 /// Renders with tagged bold, italic, and code so token boundaries show up in the text.

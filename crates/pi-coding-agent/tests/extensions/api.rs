@@ -2,6 +2,7 @@
 
 use pi_ai::providers::faux::FauxResponse;
 use pi_coding_agent::markdown_transform::{MarkdownMessageType, MarkdownTransformContext};
+use pi_coding_agent::session::usage::{UsageCostBreakdownEntry, usage_cost_breakdown};
 use pi_tui::Component;
 use serde_json::{Value, json};
 
@@ -276,4 +277,44 @@ async fn messages_from_extensions_trigger_turns_or_wait_for_the_next_one() {
     assert_eq!(h.last_prompt(), "question from extension");
     let seen = h.entries().into_iter().find(|entry| entry["customType"] == "seen").expect("input event");
     assert_eq!(seen["data"]["text"], "question from extension");
+}
+
+// Usage an extension records with pi.appendUsage() must count in the session's totals. appendUsage only
+// writes the entry; the counting happens in the stats and breakdown code, which must not filter by `kind`.
+#[tokio::test(flavor = "multi_thread")]
+async fn counts_extension_usage_of_any_kind_in_session_stats_and_the_per_model_breakdown() {
+    let source = r#"export default function (pi) {
+	pi.registerCommand("subagent", { handler: async () => {
+		pi.appendUsage({
+			kind: "subagent",
+			provider: "subagent-provider",
+			model: "subagent-model",
+			usage: { input: 10, output: 20, cacheRead: 30, cacheWrite: 40, totalTokens: 100,
+				cost: { input: 0.1, output: 0.2, cacheRead: 0.3, cacheWrite: 0.4, total: 1 } },
+		});
+	} });
+}
+"#;
+    let h = harness(Setup {
+        files: vec![("usage.ts", source.into())],
+        load: vec!["usage.ts"],
+        responses: vec![FauxResponse::text("one")],
+        ..Setup::default()
+    })
+    .await;
+    h.session.prompt("one", Vec::new()).await.unwrap();
+    let before = h.session.session_stats().stats;
+    h.session.prompt("/subagent", Vec::new()).await.unwrap();
+    assert_eq!(h.errors(), Vec::<String>::new());
+    let after = h.session.session_stats().stats;
+
+    assert_eq!(after.tokens.input, before.tokens.input + 10);
+    assert_eq!(after.tokens.output, before.tokens.output + 20);
+    assert!((after.cost - (before.cost + 1.0)).abs() < 1e-9, "{} then {}", before.cost, after.cost);
+    let breakdown = usage_cost_breakdown(h.session.session_manager().entries());
+    let subagent = UsageCostBreakdownEntry { key: "subagent-provider/subagent-model".into(), cost: 1.0, tokens: 100 };
+    assert!(breakdown.contains(&subagent), "{breakdown:?}");
+    let appended = h.events_of("entry_appended");
+    let entry = appended.iter().map(|event| &event["entry"]).find(|entry| entry["type"] == "usage").unwrap();
+    assert_eq!((entry["kind"].as_str(), entry.get("note")), (Some("subagent"), None));
 }

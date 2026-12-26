@@ -25,7 +25,7 @@ use crate::harness::namespaces::pending_namespaces;
 use crate::harness::output::OutputBuffer;
 use crate::harness::progress::PROGRESS_BYTES_PER_SECOND;
 use crate::harness::scheduler::TaskRuntime;
-use crate::harness::tool_registration::{Retain, ToolRegistration, ToolReplay};
+use crate::harness::tool_registration::{Retain, ToolCaller, ToolRegistration, ToolReplay};
 use crate::harness::types::{DiagnosticSeverity, ToolExecutionResult};
 use crate::harness::util::lock;
 use crate::session::Tx;
@@ -307,6 +307,7 @@ async fn run(
             task_id: runtime.task_id(),
             conversation_id: runtime.conversation_id(),
             call_id: call.call.id.clone(),
+            caller: if matches!(input, ToolTaskInput::Nested { .. }) { ToolCaller::Tools } else { ToolCaller::Model },
             env,
             output_window,
             runtime: runtime.clone(),

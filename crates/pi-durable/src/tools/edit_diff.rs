@@ -231,7 +231,11 @@ pub fn apply_edits_to_normalized_content(
 
 /// Computes the patch and display diff outside the caller's executor.
 pub async fn spawn_edit_diff(path: String, old: String, new: String) -> EditDiff {
-    let work = move || generate_edit_diff(&path, &old, &new);
+    spawn_diff_work(move || generate_edit_diff(&path, &old, &new)).await
+}
+
+/// Runs a diff computation outside the caller's executor.
+pub async fn spawn_diff_work<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         let (send, receive) = tokio::sync::oneshot::channel();
         std::thread::spawn(move || send.send(work()));

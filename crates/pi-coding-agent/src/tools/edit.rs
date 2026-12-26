@@ -11,13 +11,13 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::edit_diff::{
-    Edit, EditDiff, apply_edits_to_normalized_content, detect_line_ending, normalize_to_lf, restore_line_endings,
-    spawn_edit_diff,
+    AppliedEditsResult, Edit, EditDiff, apply_edits_to_normalized_content, apply_replacements_to_original,
+    normalize_to_lf, spawn_edit_diff,
 };
 use super::file_changes::{SharedFileChangeRecorder, write_recorded};
-use super::mutation_queue::with_file_mutation_queue;
+use super::mutation_queue::with_file_mutation_queues;
 use super::operations::{EditOperations, EditToolOptions, describe_error};
-use super::path_utils::resolve_to_cwd;
+use super::path_utils::{FileLookup, find_file, read_candidates};
 use super::{check_aborted, parse_args};
 
 const BOM: char = '\u{FEFF}';
@@ -25,6 +25,8 @@ const BOM: char = '\u{FEFF}';
 pub struct EditTool {
     cwd: PathBuf,
     operations: Arc<dyn EditOperations>,
+    /// Whether `operations` are custom ones, asked about each spelling instead of the local file system.
+    custom: bool,
     recorder: Option<SharedFileChangeRecorder>,
 }
 
@@ -41,7 +43,7 @@ impl EditTool {
     }
 
     pub fn with_options(cwd: PathBuf, options: EditToolOptions) -> Self {
-        Self { cwd, operations: options.resolve(), recorder: options.recorder }
+        Self { cwd, operations: options.resolve(), custom: options.operations.is_some(), recorder: options.recorder }
     }
 }
 
@@ -144,20 +146,28 @@ impl AgentTool for EditTool {
             bail!("Edit tool input is invalid. edits must contain at least one replacement.");
         }
         let path = args.path.as_str();
-        let absolute = resolve_to_cwd(path, &self.cwd);
+        let candidates = read_candidates(path, &self.cwd);
+        let places: Vec<PathBuf> = candidates.iter().map(|candidate| candidate.absolute_path.clone()).collect();
 
-        with_file_mutation_queue(&absolute, || async {
+        // Queued on every place the path may name, in request order: the lookup runs inside, so an edit and a
+        // later write of one file never swap, and other files' mutations don't wait for it.
+        with_file_mutation_queues(&places, || async {
             check_aborted(&cancel)?;
             let ops = &self.operations;
-            if let Err(error) = ops.access(&absolute).await {
-                check_aborted(&cancel)?;
-                bail!("Could not edit file: {path}. {}.", describe_error(&error));
-            }
+
+            // Find the file and check it exists and is writable. Messages and the patch name the spelling found.
+            let access = |candidate: PathBuf| async move { ops.access(&candidate).await };
+            let lookup = find_file(&candidates, access, self.custom, &cancel).await?;
             check_aborted(&cancel)?;
+            let absolute = lookup.candidate().absolute_path.clone();
+            let shown = lookup.candidate().spelling.clone();
+            if let FileLookup::Failed { error, .. } = &lookup {
+                bail!("Could not edit file: {shown}. {}.", describe_error(error));
+            }
             let buffer = ops
                 .read_file(&absolute)
                 .await
-                .map_err(|e| anyhow!("Could not edit file: {path}. {}.", describe_error(&e)))?;
+                .map_err(|e| anyhow!("Could not edit file: {shown}. {}.", describe_error(&e)))?;
             check_aborted(&cancel)?;
 
             let raw = String::from_utf8_lossy(&buffer);
@@ -165,25 +175,31 @@ impl AgentTool for EditTool {
                 Some(rest) => (BOM.to_string(), rest),
                 None => (String::new(), raw.as_ref()),
             };
-            let ending = detect_line_ending(content);
             let normalized = normalize_to_lf(content);
-            let (base, new_content) = apply_edits_to_normalized_content(&normalized, &args.edits, path)?;
+            let AppliedEditsResult { base_content, new_content, replacements } =
+                apply_edits_to_normalized_content(&normalized, &args.edits, &shown)?;
+            // Splice into the original text, so untouched lines keep their line endings. Without any CR
+            // the original is the normalized text, and the normalized result is already final.
+            let final_content = match content == normalized {
+                true => format!("{bom}{new_content}"),
+                false => format!("{bom}{}", apply_replacements_to_original(content, &replacements)),
+            };
+            // Diff before writing, so diff computation cannot fail after the write.
+            let EditDiff { diff, first_changed_line, patch } =
+                spawn_edit_diff(shown.clone(), base_content, new_content, replacements).await;
             check_aborted(&cancel)?;
 
-            let final_content = format!("{bom}{}", restore_line_endings(&new_content, ending));
             let write = || ops.write_file(&absolute, &final_content);
             write_recorded(self.recorder.as_ref(), &absolute, Some(&buffer), &final_content, write)
                 .await
-                .map_err(|e| anyhow!("Could not write file: {path}. {e}"))?;
+                .map_err(|e| anyhow!("Could not write file: {shown}. {e}"))?;
             check_aborted(&cancel)?;
 
-            let EditDiff { diff, first_changed_line, patch } =
-                spawn_edit_diff(path.to_string(), base, new_content).await;
             let mut details = json!({ "diff": diff, "patch": patch });
             if let Some(line) = first_changed_line {
                 details["firstChangedLine"] = json!(line);
             }
-            let text = format!("Successfully replaced {} block(s) in {path}.", args.edits.len());
+            let text = format!("Successfully replaced {} block(s) in {shown}.", args.edits.len());
             Ok(AgentToolResult::text(text).with_details(details))
         })
         .await

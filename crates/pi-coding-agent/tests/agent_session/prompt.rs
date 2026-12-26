@@ -160,6 +160,83 @@ async fn preserves_images_and_rejects_prompts_while_streaming() {
     assert_eq!(h.session.pending_message_count(), 0);
 }
 
+/// A solid gray RGB PNG of the given size, base64 encoded.
+fn gray_png(width: u32, height: u32) -> String {
+    use base64::Engine;
+    let image = image::RgbImage::from_pixel(width, height, image::Rgb([0x80; 3]));
+    let mut png = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    base64::engine::general_purpose::STANDARD.encode(png.into_inner())
+}
+
+// Upstream #11738: queued messages skipped the image resize idle prompts get.
+#[tokio::test]
+async fn resizes_images_in_steering_follow_up_and_streaming_prompt_messages() {
+    let h = harness(Options {
+        responses: vec![
+            FauxResponse::text("x".repeat(400)),
+            FauxResponse::text("second"),
+            FauxResponse::text("third"),
+            FauxResponse::text("fourth"),
+        ],
+        delay: Some(Duration::from_millis(2)),
+        ..Options::default()
+    })
+    .await;
+    let data = gray_png(1200, 9000);
+    let image = ContentBlock::Image { data: data.clone(), mime_type: "image/png".into() };
+    let session = h.session.clone();
+    let running = tokio::spawn(async move { session.prompt("idle", Vec::new()).await });
+    wait_until(|| h.session.is_streaming() && !h.events_of("message_update").is_empty()).await;
+    h.session.steer("steer", vec![image.clone()]).await.unwrap();
+    h.session.follow_up("follow up", vec![image.clone()]).await.unwrap();
+    let queued = PromptOptions {
+        images: vec![image],
+        streaming_behavior: Some(StreamingBehavior::FollowUp),
+        ..PromptOptions::default()
+    };
+    assert_eq!(h.session.prompt_with("streaming prompt", queued).await.unwrap(), PromptDisposition::Queued);
+    running.await.unwrap().unwrap();
+    wait_until(|| !h.session.is_streaming() && h.requests().len() >= 4).await;
+
+    let entries = h.entries();
+    for prompt in ["steer", "follow up", "streaming prompt"] {
+        let content = entries
+            .iter()
+            .filter(|entry| entry["type"] == "message" && entry["message"]["role"] == "user")
+            .map(|entry| entry["message"]["content"].as_array().unwrap())
+            .find(|content| content[0]["text"].as_str().unwrap().split('\n').next() == Some(prompt))
+            .unwrap_or_else(|| panic!("no user message {prompt:?}"));
+        let images: Vec<_> = content.iter().filter(|block| block["type"] == "image").collect();
+        assert_eq!(images.len(), 1, "{prompt}");
+        assert!(images[0]["data"] != data.as_str(), "{prompt} saved the original image");
+        let text = content[0]["text"].as_str().unwrap();
+        assert!(text.contains("original 1200x9000, displayed at 267x2000"), "{text}");
+    }
+    let sent: Vec<String> = h
+        .requests()
+        .iter()
+        .flat_map(|context| context.messages.clone())
+        .filter_map(|message| match message {
+            Message::User(user) => Some(user.content),
+            _ => None,
+        })
+        .flat_map(|content| match content {
+            pi_ai::UserContent::Blocks(blocks) => blocks,
+            pi_ai::UserContent::Text(_) => Vec::new(),
+        })
+        .filter_map(|block| match block {
+            ContentBlock::Image { data, .. } => Some(data),
+            _ => None,
+        })
+        .collect();
+    assert!(!sent.is_empty());
+    assert!(!sent.contains(&data), "a request sent the original image");
+    assert_eq!(h.session.pending_message_count(), 0);
+    let updates = h.events_of("queue_update");
+    assert_eq!(updates.last().unwrap(), &json!({"type": "queue_update", "steering": [], "followUp": []}));
+}
+
 #[tokio::test]
 async fn delivers_follow_ups_after_the_run_and_aborts_cleanly() {
     let h = harness(Options {
@@ -267,6 +344,38 @@ async fn switches_models_and_thinking_levels_with_events() {
     assert!(kinds.contains(&"thinking_level_change"));
 }
 
+// Regression test for https://github.com/earendil-works/pi/issues/11806
+#[tokio::test]
+async fn cycles_to_the_only_scoped_model_and_to_the_first_scoped_model_from_outside_the_scope() {
+    let h = harness(Options {
+        providers: json!({"third": {"baseUrl": "http://unused", "api": "openai-completions", "apiKey": "test-key",
+            "models": [{"id": "three"}]}}),
+        ..Options::default()
+    })
+    .await;
+    let session = Arc::clone(&h.session);
+    let runtime = session.model_runtime().clone();
+    let model_one = runtime.get_model("local", "tiny").unwrap();
+    let model_two = runtime.get_model("local", "other").unwrap();
+    let model_three = runtime.get_model("third", "three").unwrap();
+    let scoped = |model: &pi_ai::Model| ScopedModel { model: model.clone(), thinking_level: None };
+
+    session.set_scoped_models(vec![scoped(&model_two)]);
+    assert_eq!(session.cycle_model(false, false).map(|result| result.model.id).as_deref(), Some("other"));
+    assert_eq!(session.model().unwrap().id, "other");
+    assert_eq!(session.cycle_model(false, false), None);
+    assert_eq!(session.model().unwrap().id, "other");
+
+    session.set_model(model_one.clone(), false).await.unwrap();
+    session.set_scoped_models(vec![scoped(&model_two), scoped(&model_three)]);
+    session.cycle_model(false, false);
+    assert_eq!(session.model().unwrap().id, "other");
+
+    session.set_model(model_one, false).await.unwrap();
+    session.cycle_model(true, false);
+    assert_eq!(session.model().unwrap().id, "three");
+}
+
 #[tokio::test]
 async fn blocks_images_when_configured() {
     let h = harness(Options {
@@ -284,6 +393,41 @@ async fn blocks_images_when_configured() {
     assert!(text(&Message::User(user.clone())).contains("Image reading is disabled."));
     assert!(h.session.messages().iter().any(|message| matches!(message, Message::User(user)
         if matches!(&user.content, pi_ai::UserContent::Blocks(blocks) if blocks.len() > 1))));
+}
+
+#[tokio::test]
+async fn names_the_requests_model_and_patches_only_that_section_after_a_model_switch() {
+    let h = harness(Options {
+        responses: vec![FauxResponse::text("first"), FauxResponse::text("second")],
+        tiny: json!({"name": "One"}),
+        ..Options::default()
+    })
+    .await;
+    let session = Arc::clone(&h.session);
+    session.prompt("one", Vec::new()).await.unwrap();
+    let head = session.messages().into_iter().find_map(|message| match message {
+        Message::System(system) => system.sections,
+        _ => None,
+    });
+    assert_eq!(
+        head.unwrap()["model"],
+        "<model>\nYou are powered by the model One (id: tiny, provider: local).\n</model>"
+    );
+    let system = h.requests()[0].system_prompt.clone().unwrap();
+    assert!(system.contains("You are powered by the model One (id: tiny, provider: local)."), "{system}");
+
+    let other = session.model_runtime().get_model("local", "other").unwrap();
+    session.set_model(other, false).await.unwrap();
+    assert!(session.system_prompt().contains("You are powered by the model other (provider: local)."));
+    session.prompt("two", Vec::new()).await.unwrap();
+    let update = session.messages().into_iter().rev().find_map(|message| match message {
+        Message::System(system) => system.sections,
+        _ => None,
+    });
+    let expected = json!({"model": "<model>\nYou are powered by the model other (provider: local).\n</model>"});
+    assert_eq!(serde_json::Value::Object(update.unwrap()), expected);
+    let system = h.requests()[1].system_prompt.clone().unwrap();
+    assert_eq!(system, session.system_prompt());
 }
 
 #[tokio::test]

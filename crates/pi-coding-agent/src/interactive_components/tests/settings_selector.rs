@@ -218,7 +218,9 @@ fn orders_settings_like_upstream_with_and_without_image_support() {
             "steering-mode",
         ]
     );
-    assert_eq!(ids.len(), 48);
+    assert_eq!(ids.len(), 49);
+    let mermaid = ids.iter().position(|id| id == "mermaid-rendering").unwrap();
+    assert_eq!(ids[mermaid + 1], "show-link-urls");
     let network = ids.iter().position(|id| id == "http-idle-timeout").unwrap();
     assert_eq!(
         &ids[network..network + 10],
@@ -239,7 +241,7 @@ fn orders_settings_like_upstream_with_and_without_image_support() {
     let without = SettingsSelector::with_image_support(SettingsConfig::default(), SettingsCallbacks::default(), false);
     let without = self::ids(&without);
     assert_eq!(without[..2], ["autocompact", "auto-resize-images"]);
-    assert_eq!(without.len(), 46);
+    assert_eq!(without.len(), 47);
 }
 
 #[test]
@@ -256,7 +258,7 @@ fn renders_between_borders_and_navigates_with_a_terminal() {
     assert!(screen.contains("→ Auto-compact"), "{screen}");
     assert!(screen.contains("Automatically compact context when it gets too large"), "{screen}");
     assert!(screen.contains("Type to search · Enter/Space to change · Esc to cancel"), "{screen}");
-    assert!(screen.contains("(1/46)"), "{screen}");
+    assert!(screen.contains("(1/47)"), "{screen}");
     harness.send(keys::DOWN);
     let screen = harness.screen();
     assert!(screen.contains("→ Auto-resize images"), "{screen}");
@@ -384,6 +386,7 @@ fn persisting_callbacks_write_settings_and_config_reads_them() {
         "fullscreen-wheel-scroll-lines",
         "default-project-trust",
         "hide-thinking",
+        "show-link-urls",
         "editor-padding",
         "share-destination",
         "share-viewer",
@@ -395,6 +398,8 @@ fn persisting_callbacks_write_settings_and_config_reads_them() {
     assert_eq!(settings.fullscreen_wheel_scroll_lines(), Some(10));
     assert_eq!(settings.default_project_trust(), "ask");
     assert!(settings.hide_thinking_block());
+    assert!(settings.show_link_urls());
+    assert_eq!(settings.settings().markdown.and_then(|markdown| markdown.show_link_urls), Some(true));
     assert_eq!(settings.editor_padding_x(), 1);
     assert_eq!(settings.session_share_destination(), crate::settings::schema::SessionShareDestination::PiRust);
     assert_eq!(settings.session_share_viewer(), crate::settings::schema::SessionShareViewer::PiRust);

@@ -279,6 +279,15 @@ impl SettingsManager {
         self.set_global_nested("markdown", "mermaid", serde_json::to_value(mode).ok());
     }
 
+    /// `markdown.showLinkUrls`: print link targets after clickable links too. Off by default.
+    pub fn show_link_urls(&self) -> bool {
+        self.state().merged.markdown.as_ref().and_then(|markdown| markdown.show_link_urls).unwrap_or(false)
+    }
+
+    pub fn set_show_link_urls(&self, show: bool) {
+        self.set_global_nested("markdown", "showLinkUrls", Some(json!(show)));
+    }
+
     pub fn codemode_mode(&self) -> CodemodeMode {
         self.state().merged.codemode.as_ref().and_then(|codemode| codemode.mode).unwrap_or_default()
     }

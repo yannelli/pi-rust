@@ -51,6 +51,36 @@ fn find_units(text: &[u16], query: &[u16], from: usize) -> Option<usize> {
     text.get(from..)?.windows(query.len()).position(|window| window == query).map(|offset| from + offset)
 }
 
+/// Greedy alignment from `start`: each query character at its first occurrence after the previous one.
+/// Fills `positions` and returns false when a character is missing.
+fn align_from(query: &[u16], text: &[u16], start: usize, positions: &mut Vec<usize>) -> bool {
+    let mut next = start;
+    let mut k = 0;
+    while k < query.len() {
+        // A surrogate pair is one character, like JavaScript's `for...of`.
+        let len =
+            if (0xd800..0xdc00).contains(&query[k]) && query.get(k + 1).is_some_and(|u| (0xdc00..0xe000).contains(u)) {
+                2
+            } else {
+                1
+            };
+        let Some(i) = find_units(text, &query[k..k + len], next) else {
+            return false;
+        };
+        positions.push(i);
+        next = i + 1;
+        k += len;
+    }
+    true
+}
+
+/// The query's leading run of ASCII letters or digits.
+fn leading_run(query: &[u16]) -> &[u16] {
+    let run = |test: fn(&u8) -> bool| query.iter().take_while(|&&u| u8::try_from(u).is_ok_and(|b| test(&b))).count();
+    let letters = run(u8::is_ascii_lowercase);
+    &query[..if letters > 0 { letters } else { run(u8::is_ascii_digit) }]
+}
+
 fn match_query(query: &[u16], text: &[u16]) -> FuzzyMatch {
     if query.is_empty() {
         return FuzzyMatch { matches: true, score: 0.0 };
@@ -59,17 +89,29 @@ fn match_query(query: &[u16], text: &[u16]) -> FuzzyMatch {
         return NO_MATCH;
     }
 
-    // Greedy alignment: each query unit at its first occurrence after the previous one.
     let mut positions = Vec::with_capacity(query.len());
-    let mut from = 0;
-    for &unit in query {
-        let Some(offset) = text[from..].iter().position(|&u| u == unit) else {
-            return NO_MATCH;
-        };
-        positions.push(from + offset);
-        from += offset + 1;
+    if !align_from(query, text, 0, &mut positions) {
+        return NO_MATCH;
     }
     let mut score = score_positions(text, &positions);
+
+    // The greedy alignment can also take the letters of a word followed by a version from unrelated words,
+    // e.g. "opus55" in "anthropic anthropic/claude-opus-5-5" takes o, p from "anthropic" and u from "claude",
+    // so it scores worse than "claude-sonnet-5-5". Also align from every occurrence of the query's leading
+    // run of letters or digits ("opus").
+    let lead = leading_run(query);
+    if lead.len() > 1 && lead.len() < query.len() {
+        let mut anchored = Vec::with_capacity(query.len());
+        let mut start = find_units(text, lead, 0);
+        while let Some(at) = start {
+            anchored.clear();
+            if !align_from(query, text, at, &mut anchored) {
+                break;
+            }
+            score = score.min(score_positions(text, &anchored));
+            start = find_units(text, lead, at + 1);
+        }
+    }
 
     // The greedy alignment can scatter the query over an earlier, unrelated part of the text
     // ("opus" takes o, p, u from "openrouter"), so also score every contiguous occurrence.
@@ -101,16 +143,17 @@ fn swapped_alphanumeric(query: &str) -> Option<String> {
     }
 }
 
-/// Matches `query` against `text` case-insensitively. Also tries `codex52` as `52codex` and the reverse.
+/// Matches `query` against `text` case-insensitively. Also tries `codex52` as `52codex` and the reverse,
+/// and keeps the swapped query when it scores better.
 pub fn fuzzy_match(query: &str, text: &str) -> FuzzyMatch {
     let query_lower = query.to_lowercase();
     let text_lower: Vec<u16> = text.to_lowercase().encode_utf16().collect();
     let query_units: Vec<u16> = query_lower.encode_utf16().collect();
 
     let primary = match_query(&query_units, &text_lower);
-    if primary.matches {
-        return primary;
-    }
+
+    // Also try the swapped query when the query matches: in a long text it nearly always matches
+    // somewhere, e.g. "55opus" takes 5, 5 from "sonnet-5-5" and o, p, u, s from the words after it.
     let Some(swapped) = swapped_alphanumeric(&query_lower) else {
         return primary;
     };
@@ -119,7 +162,11 @@ pub fn fuzzy_match(query: &str, text: &str) -> FuzzyMatch {
     if !swapped_match.matches {
         return primary;
     }
-    FuzzyMatch { matches: true, score: swapped_match.score + 5.0 }
+    let swapped_score = swapped_match.score + 5.0;
+    if primary.matches && primary.score <= swapped_score {
+        return primary;
+    }
+    FuzzyMatch { matches: true, score: swapped_score }
 }
 
 /// Keeps items whose text matches every whitespace- or slash-separated query token, best first.

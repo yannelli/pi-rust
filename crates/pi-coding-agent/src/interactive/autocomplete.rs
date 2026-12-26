@@ -198,7 +198,14 @@ mod tests {
     use crate::resources::source_info::SourceOrigin;
 
     fn source(origin: &str, scope: SourceScope) -> SourceInfo {
-        SourceInfo { path: String::new(), source: origin.into(), scope, origin: SourceOrigin::TopLevel, base_dir: None }
+        SourceInfo {
+            path: String::new(),
+            source: origin.into(),
+            scope,
+            origin: SourceOrigin::TopLevel,
+            base_dir: None,
+            changelog_path: None,
+        }
     }
 
     #[test]

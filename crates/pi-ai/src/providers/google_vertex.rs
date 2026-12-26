@@ -31,7 +31,7 @@ impl ApiProvider for GoogleVertex {
                 Err(error) => return error_stream(model, StopReason::Error, error),
             },
         };
-        let params = match build_params(model, context, &options, true) {
+        let params = match build_params(model, context, &options) {
             Ok(params) => params,
             Err(error) => return error_stream(model, StopReason::Error, error),
         };

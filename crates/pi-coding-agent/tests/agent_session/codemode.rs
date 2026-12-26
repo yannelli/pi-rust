@@ -461,7 +461,7 @@ async fn resolves_read_calls_to_text_and_to_images_that_image_shows() {
     assert!(!result.is_error, "{:?}", result.content);
     assert_eq!(
         check_saved_images(&output(&result)),
-        "==> text 1/2 <==\nhello\n==> text 2/2 <==\nRead image file [image/png]\n<saved>\n<image>"
+        "==> text 1/2 <==\nhello\n==> text 2/2 <==\nRead image file pixel.png [image/png]\n<saved>\n<image>"
     );
     assert_eq!(result.content.last(), Some(&image_block()));
 }

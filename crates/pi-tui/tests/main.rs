@@ -65,6 +65,7 @@ mod layout_stack;
 mod markdown_blocks;
 mod markdown_cjk_urls_math;
 mod markdown_inline;
+mod markdown_links;
 mod markdown_lists;
 mod markdown_parity;
 mod markdown_tables;

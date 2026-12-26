@@ -109,6 +109,8 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub(crate) struct RunState {
     pub steering: Vec<String>,
     pub follow_up: Vec<String>,
+    /// Text of each queued message whose images added hints to it, with the text the queues show.
+    pub queued_image_hints: Vec<(String, String)>,
     pub pending_next_turn: Vec<Message>,
     pub pending_custom: Vec<Message>,
     pub pending_bash: Vec<Message>,

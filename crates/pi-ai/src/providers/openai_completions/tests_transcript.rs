@@ -185,6 +185,44 @@ async fn tool_result_images_follow_consecutive_tool_results() {
     assert_eq!(parts.iter().filter(|part| part["type"] == "image_url").count(), 2);
 }
 
+/// Roles and assistant contents of a tool-call-only turn followed by a user message.
+async fn tool_call_only_turn(compat: Value) -> (Vec<String>, Vec<Value>) {
+    let model = Model { input: vec!["text".into(), "image".into()], ..plain_catalog("openai", "gpt-4o-mini") };
+    let model = Model { compat: Some(compat), ..model };
+    let call = ContentBlock::ToolCall(tool_call("tool-1", "bash", json!({"command": "true"})));
+    let messages = vec![
+        Message::user("Run the command"),
+        assistant(&model, vec![call], StopReason::ToolUse),
+        tool_result("tool-1", "bash", vec![ContentBlock::text("ok")]),
+        Message::user("Thanks"),
+    ];
+    let body = capture(&model, &Context { messages, ..Context::default() }, options()).await;
+    let messages = body["messages"].as_array().unwrap();
+    let roles = messages.iter().map(|message| message["role"].as_str().unwrap().to_string()).collect();
+    let contents = with_role(&body, "assistant").iter().map(|message| message["content"].clone()).collect();
+    (roles, contents)
+}
+
+#[tokio::test]
+async fn requires_non_null_assistant_content_sends_null_content_for_tool_call_only_assistant_messages_by_default() {
+    let (_, contents) = tool_call_only_turn(json!({})).await;
+    assert_eq!(contents, [Value::Null]);
+}
+
+#[tokio::test]
+async fn requires_non_null_assistant_content_sends_empty_string_content_without_inserting_an_assistant_message() {
+    let (roles, contents) = tool_call_only_turn(json!({"requiresNonNullAssistantContent": true})).await;
+    assert_eq!(roles, ["user", "assistant", "tool", "user"]);
+    assert_eq!(contents, [json!("")]);
+}
+
+#[tokio::test]
+async fn requires_non_null_assistant_content_still_inserts_an_assistant_message_after_tool_results_when_required() {
+    let (roles, contents) = tool_call_only_turn(json!({"requiresAssistantAfterToolResult": true})).await;
+    assert_eq!(roles, ["user", "assistant", "tool", "assistant", "user"]);
+    assert_eq!(contents, [json!(""), json!("I have processed the tool results.")]);
+}
+
 #[tokio::test]
 async fn empty_tool_results_use_a_placeholder_and_bridges_follow_tool_results() {
     let mut model = plain_catalog("openai", "gpt-4o-mini");
