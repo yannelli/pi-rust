@@ -2,6 +2,20 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.19] - 2026-12-25
+
+### Added
+
+- **extensions:** shortcuts for an empty editor ([a217983](https://github.com/yannelli/pi-rust/commit/a2179838a54a8fbd24bcac61af9a2fc64b13dc0a))
+- **extensions:** hand the terminal to another program ([700c193](https://github.com/yannelli/pi-rust/commit/700c193c1a4f48940751b229bde74e71efdfeb6a))
+- **packages:** shell commands from extensions ([3a31a58](https://github.com/yannelli/pi-rust/commit/3a31a583bb4ac84f5df77001040ad6c8be5c736c))
+- **mcp:** OAuth sign-in in two halves (upstream bb266bf35) ([2b3cbee](https://github.com/yannelli/pi-rust/commit/2b3cbee4edb720e51ceec17e5d6c23b2846e1aed))
+
+### Fixed
+
+- **durable:** keep non-vision image note out of results ([b601e69](https://github.com/yannelli/pi-rust/commit/b601e697e3f34c8df925fc16fefe9060883976b5))
+- **mcp:** refresh redirect URI, cancellable lock wait (upstream 797e122cb) ([7811ef6](https://github.com/yannelli/pi-rust/commit/7811ef63e2d96143c52941811829980b65912df1))
+
 ## [0.13.18] - 2026-12-25
 
 ### Added
