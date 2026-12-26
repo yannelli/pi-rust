@@ -383,6 +383,7 @@ fn default_model_selection_follows_upstream_priority() {
     assert_eq!(default_model_for("vercel-ai-gateway"), Some("zai/glm-5.1"));
     assert_eq!(default_model_for("ant-ling"), Some("Ring-2.6-1T"));
     assert_eq!(default_model_for("github-copilot"), Some("gpt-6.1-sol"));
+    assert_eq!(default_model_for("anthropic"), Some("claude-opus-5-5"), "anthropic default tracks current model");
     // Every provider's default must be in the catalog.
     let chat = pi_ai::models::builtin_models().iter().filter(|model| pi_ai::models::is_chat_model(model));
     let mut absent = std::collections::BTreeSet::new();
