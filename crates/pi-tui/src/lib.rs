@@ -63,6 +63,7 @@
 pub mod alt_screen;
 pub mod alt_screen_search;
 pub mod autocomplete;
+mod child_lines;
 pub mod colors;
 pub mod component;
 pub mod components;
