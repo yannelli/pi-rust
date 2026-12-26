@@ -170,6 +170,26 @@ fn switches_from_raw_to_rendered_math_when_a_streamed_delimiter_closes() {
     assert_eq!(plain(&md.render(80)), ["Map ℂ³"]);
 }
 
+// #10925
+#[test]
+fn styled_words_at_the_wrap_boundary_do_not_start_the_next_line_with_a_space_or_carry_styles_into_padding() {
+    let _caps = Capabilities::plain();
+    let style = DefaultTextStyle {
+        bg_color: Some(Rc::new(|text: &str| format!("\x1b[44m{text}\x1b[49m"))),
+        ..DefaultTextStyle::default()
+    };
+    let mut md = styled_markdown("aaaa **bold** next ~~strk~~ more words", 1, style);
+    assert_eq!(
+        md.render(11),
+        [
+            "\x1b[44m aaaa \x1b[1mbold\x1b[22m \x1b[49m",
+            "\x1b[44m next \x1b[9mstrk\x1b[29m \x1b[49m",
+            "\x1b[44m more      \x1b[49m",
+            "\x1b[44m words     \x1b[49m",
+        ]
+    );
+}
+
 /// Renders with tagged bold, italic, and code so token boundaries show up in the text.
 fn rendered_tagged(text: &str) -> Vec<String> {
     let theme = MarkdownTheme {
