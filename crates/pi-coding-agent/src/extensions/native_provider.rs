@@ -184,7 +184,12 @@ impl ProviderAuth for JsNativeAuth {
             return None;
         }
         let args = vec![json!("check"), credential_json(api_key_credential(stored))];
-        let found = self.link.call("nativeAuth", args, &CancellationToken::new()).await.ok()?;
+        // The offline deadline can drop the check while JavaScript is still waiting.
+        let cancel = CancellationToken::new();
+        let guard = cancel.drop_guard_ref();
+        let result = self.link.call("nativeAuth", args, &cancel).await;
+        guard.disarm();
+        let found = result.ok()?;
         let source = found.is_object().then(|| found["source"].as_str().unwrap_or_default().to_string())?;
         let auth_type = if found["type"] == "oauth" { AuthType::OAuth } else { AuthType::ApiKey };
         Some(AuthCheck { auth_type, source })
