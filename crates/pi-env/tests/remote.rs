@@ -203,6 +203,59 @@ async fn times_out_a_command_that_produces_no_output() {
     assert!(started.elapsed() < Duration::from_secs(3));
 }
 
+/// Whether process `pid` still runs, asked with `kill -0`.
+#[cfg(unix)]
+fn alive(pid: &str) -> bool {
+    let quiet = std::process::Stdio::null;
+    let status = std::process::Command::new("kill").args(["-0", pid]).stderr(quiet()).stdout(quiet()).status();
+    status.expect("kill -0").success()
+}
+
+/// Run a command in `env` that prints its pid and keeps running; the pid once printed, and the running exec.
+#[cfg(unix)]
+async fn running_command(
+    env: &Arc<RemoteExecutionEnv>,
+) -> (String, tokio::task::JoinHandle<Result<pi_durable::env::ShellExecResult, pi_durable::env::ExecutionError>>) {
+    let (sender, receiver) = tokio::sync::oneshot::channel::<String>();
+    let sender = Mutex::new(Some(sender));
+    let options = ShellExecOptions {
+        on_output: Some(Arc::new(move |text, _, _| {
+            if let Some(sender) = sender.lock().unwrap().take() {
+                let _ = sender.send(text.trim().to_string());
+            }
+        })),
+        ..Default::default()
+    };
+    let runner = env.clone();
+    let running =
+        tokio::spawn(async move { runner.exec(argv(&["sh", "-c", "echo $$; exec sleep 30"]), options, &ctx()).await });
+    (receiver.await.expect("the command prints its pid"), running)
+}
+
+/// Wait up to 5 s for `pid` to end.
+#[cfg(unix)]
+async fn ends(pid: &str) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while alive(pid) && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    !alive(pid)
+}
+
+// The daemon used to die on a SIGTERM (as Node's `Connection.close()` sends) before killing its commands.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn kills_running_commands_when_the_daemon_is_terminated() {
+    for signal in ["-TERM", "-INT", "-HUP"] {
+        let (env, guard) = environment();
+        let (command, running) = running_command(&env).await;
+        let pid = guard.connection.info().await.expect("info").pid;
+        std::process::Command::new("kill").args([signal, &pid.to_string()]).status().expect("kill");
+        let _ = running.await;
+        assert!(ends(&command).await, "the command ended with the daemon on {signal}");
+    }
+}
+
 /// Killing the daemon by pid needs `kill`, so this case runs on Unix only.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
