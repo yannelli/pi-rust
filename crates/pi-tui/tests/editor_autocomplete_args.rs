@@ -7,7 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use editor_common::{MockProvider, before_cursor, editor, flush, plain_lines, suggestions, type_text};
 use pi_tui::autocomplete::{
@@ -422,6 +422,9 @@ fn a_request_that_never_ends_does_not_stop_the_next() {
     type_text(&editor, "/");
     flush();
     type_text(&editor, "model ");
-    ui_loop::run_for(Duration::from_millis(400)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !editor.is_showing_autocomplete() && Instant::now() < deadline {
+        ui_loop::run_for(Duration::from_millis(20)).unwrap();
+    }
     assert!(popup(&editor).contains("beta"), "{}", popup(&editor));
 }

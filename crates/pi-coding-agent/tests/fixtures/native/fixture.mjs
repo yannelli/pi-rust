@@ -70,6 +70,7 @@ async function executeTool(id, { toolCallId, name, params }) {
 	if (!params.wait) return text(`echo: ${params.text}`);
 	await new Promise((resolve) => cancels.set(id, resolve));
 	console.error("tool cancelled by host");
+	append("native-cancelled", { toolCallId }).catch(() => {});
 	throw Object.assign(new Error("cancelled by host"), { code: -32800 });
 }
 
