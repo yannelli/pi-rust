@@ -1,6 +1,6 @@
 # CLI commands and flags
 
-Run `pi --help` to see all options. This page explains session working directories and the commands that pi-rust adds: `pi completion`, `pi doctor`, `pi sessions`, `pi stats`, `pi extensions`, the run limits, and structured output.
+Run `pi --help` to see all options. This page explains session working directories and the commands that pi-rust adds: `pi completion`, `pi doctor`, `pi sessions`, `pi stats`, `pi extensions`, commands from extensions, the run limits, and structured output.
 
 pi-rust also adds `--fast`. It turns on fast mode for one run. See [Fast mode](providers.md#fast-mode-pi-rust-extension).
 
@@ -207,6 +207,15 @@ pi config
 - After a change, restart pi or run `/reload`.
 - Third-party extensions are executable code. Install only sources that you trust.
 - Use the [marketplace](marketplace.md) to find native Rust extensions in the signed release catalog.
+
+## Commands from extensions
+
+An installed package can add commands and flags to pi. For example, a package can add `pi agents` or `pi --bg "<prompt>"`. `pi --help` lists them under "Extension Commands", and the completion scripts include them. To declare them, see [Shell commands](../../../docs/extensions/native-protocol.md#shell-commands).
+
+- Only installed user packages add commands. Project packages (`-l`), `-e`, and disabled packages add none, so a project cannot change what `pi <name>` runs.
+- A command of pi always wins. A package cannot replace `pi update` or `--model`.
+- `pi <name>` runs the command only when `<name>` is the first argument. Without a package that adds `<name>`, the word stays a prompt. To send the word as a prompt when a package adds it, use `pi -- <name>`.
+- If two packages add the same name, pi uses the first one in `settings.json` and shows a warning.
 
 ## Extension runtime
 

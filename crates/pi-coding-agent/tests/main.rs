@@ -14,6 +14,7 @@ mod branch_summary;
 mod cli;
 mod cli_completion;
 mod cli_doctor;
+mod cli_extension_commands;
 mod cli_mcp;
 mod cli_output_schema;
 mod cli_run_limits;

@@ -66,6 +66,14 @@ pub struct ShortcutInfo {
     pub shortcut: String,
     pub description: Option<String>,
     pub extension_path: String,
+    /// `emptyEditor`: the shortcut runs only while the editor is empty.
+    pub when: Option<String>,
+}
+
+impl ShortcutInfo {
+    pub fn needs_empty_editor(&self) -> bool {
+        self.when.as_deref() == Some("emptyEditor")
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

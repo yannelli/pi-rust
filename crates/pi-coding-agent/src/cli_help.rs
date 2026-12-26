@@ -1,6 +1,7 @@
 //! `pi --help` text, following upstream `printHelp`.
 
 use super::table::{CLI_COMMANDS, CLI_OPTIONS};
+use crate::packages::cli_commands::ExtensionCommand;
 use crate::resources::brand::{APP_NAME, CONFIG_DIR_NAME, agent_dir_env_var, session_dir_env_var};
 
 /// An extension flag for the `Extension CLI Flags` section: name, `string` or `boolean`,
@@ -48,11 +49,24 @@ fn options_section() -> String {
 }
 
 pub fn help_text() -> String {
-    help_text_with_flags(&[])
+    help_text_with_extensions(&[], &[])
 }
 
-/// `--help` with the flags loaded extensions registered.
-pub fn help_text_with_flags(flags: &[HelpFlag]) -> String {
+/// The commands that installed packages add, or an empty string without any.
+fn extension_commands_section(commands: &[ExtensionCommand]) -> String {
+    if commands.is_empty() {
+        return String::new();
+    }
+    let mut text = String::from("\nExtension Commands:\n");
+    for command in commands {
+        text.push_str(&format!("  {APP_NAME} {:<26}{}\n", command.label(), command.description));
+    }
+    text
+}
+
+/// `--help` with the flags loaded extensions registered and the commands packages add.
+pub fn help_text_with_extensions(flags: &[HelpFlag], commands: &[ExtensionCommand]) -> String {
+    let extension_commands = extension_commands_section(commands);
     let mut extension_flags = String::new();
     if !flags.is_empty() {
         extension_flags.push_str("\nExtension CLI Flags:\n");
@@ -71,7 +85,7 @@ Usage:
   {app} [options] [--] [@files...] [messages...]
 
 Commands:
-{commands}
+{commands}{extension_commands}
 Options:
 {options}
 Extensions can register additional flags (e.g., --plan from plan-mode extension).{extension_flags}

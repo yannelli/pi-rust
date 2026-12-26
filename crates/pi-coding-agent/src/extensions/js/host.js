@@ -267,7 +267,7 @@ export function createHost(config) {
 				})),
 				flags,
 				shortcuts: runner.extensions.flatMap((ext) =>
-					[...ext.shortcuts.values()].map(({ shortcut, description, extensionPath }) => ({ shortcut, description, extensionPath })),
+					[...ext.shortcuts.values()].map(({ shortcut, description, extensionPath, when }) => ({ shortcut, description, extensionPath, when })),
 				),
 				messageRenderers: [...firstPerName("messageRenderers").keys()],
 				entryRenderers: [...firstPerName("entryRenderers").keys()],

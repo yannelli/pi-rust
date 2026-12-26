@@ -23,6 +23,7 @@ use super::registry::Registry;
 use super::{modules, ops};
 use crate::agent_session::{AgentSession, AgentSessionRuntime, ModelRuntime, lock};
 use crate::extension_ui::{ExtensionMode, ExtensionUi, NoOpExtensionUi};
+use crate::platform::process::NextProgram;
 
 /// A failed extension handler (upstream `ExtensionError`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,7 +45,8 @@ pub struct ExtensionLoadError {
 }
 
 pub type ExtensionErrorFn = Arc<dyn Fn(&ExtensionError) + Send + Sync>;
-pub type ShutdownFn = Arc<dyn Fn() + Send + Sync>;
+/// `ctx.shutdown()`, with the program to start in place of pi (`then`).
+pub type ShutdownFn = Arc<dyn Fn(Option<NextProgram>) + Send + Sync>;
 
 /// What the running mode supplies (upstream `ExtensionBindings`).
 #[derive(Clone)]
@@ -54,9 +56,10 @@ pub struct ExtensionBindings {
     /// Runs `ctx.newSession()`, `fork()`, `switchSession()`, and `reload()`; without it they do
     /// nothing and report not cancelled, as upstream's defaults.
     pub runtime: Option<Weak<AgentSessionRuntime>>,
+    /// Only the interactive mode starts the program; the others have no terminal to hand over.
     pub shutdown: Option<ShutdownFn>,
     /// `ctx.abort()`; the session's abort when unset.
-    pub abort: Option<ShutdownFn>,
+    pub abort: Option<Arc<dyn Fn() + Send + Sync>>,
     pub on_error: Option<ExtensionErrorFn>,
 }
 

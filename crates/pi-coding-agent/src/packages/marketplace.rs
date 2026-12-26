@@ -72,6 +72,12 @@ pub struct Marketplace {
     public_key: Vec<u8>,
 }
 
+/// `<agentDir>/marketplace/packages/<name>`, whether or not it is installed.
+pub(crate) fn package_path_in(agent_dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
+    validate_name("extension", name)?;
+    Ok(agent_dir.join("marketplace").join("packages").join(name))
+}
+
 impl Marketplace {
     /// `PI_MARKETPLACE_URL` replaces the release asset base; the signature check still applies.
     pub fn new(agent_dir: PathBuf, http: reqwest::Client, offline: bool) -> Self {
@@ -146,8 +152,7 @@ impl Marketplace {
 
     /// `<agentDir>/marketplace/packages/<name>`, whether or not it is installed.
     pub fn package_path(&self, name: &str) -> anyhow::Result<PathBuf> {
-        validate_name("extension", name)?;
-        Ok(self.root().join("packages").join(name))
+        package_path_in(&self.agent_dir, name)
     }
 
     pub(crate) fn read_state(&self, name: &str) -> anyhow::Result<Option<MarketplaceState>> {

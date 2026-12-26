@@ -4,6 +4,7 @@
 
 pub mod changelog;
 pub mod http;
+pub mod process;
 pub mod shell;
 pub mod system;
 pub mod telemetry;

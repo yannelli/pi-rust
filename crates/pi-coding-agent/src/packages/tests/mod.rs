@@ -4,6 +4,7 @@
 
 mod archive;
 mod cli;
+mod cli_commands;
 mod config;
 mod git;
 mod install;

@@ -341,6 +341,7 @@ async fn tool_renderers_draw_tools_without_renderers_and_animate_spinner_tokens(
         "toolResultExpander",
         "providerAuth",
         "compactionInstructions",
+        "cli",
     ];
     for feature in expected {
         assert!(features.as_array().unwrap().contains(&json!(feature)), "{features}");

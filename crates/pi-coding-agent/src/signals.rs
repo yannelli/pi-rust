@@ -153,6 +153,12 @@ pub fn exit_process(code: i32) -> ! {
     std::process::exit(code)
 }
 
+/// [`exit_process`] with `next` in place of pi.
+pub fn exit_into(next: &crate::platform::process::NextProgram) -> ! {
+    pi_mcp::kill_live_process_groups();
+    std::process::exit(next.run())
+}
+
 /// Exit at once after the terminal died: kill tracked children and skip all cleanup, which
 /// would write restore sequences to the dead terminal (upstream `emergencyTerminalExit`).
 pub fn emergency_terminal_exit() -> ! {

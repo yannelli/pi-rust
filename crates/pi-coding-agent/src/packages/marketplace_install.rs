@@ -212,11 +212,15 @@ fn write_package(path: &Path, entry: &MarketplaceEntry, state: &MarketplaceState
         remove_path(path)?;
     }
     std::fs::create_dir_all(path)?;
+    let mut pi = json!({ "native": [{ "command": binary.to_string_lossy(), "args": entry.args, "env": {} }] });
+    if !entry.cli.is_empty() {
+        pi["cli"] = json!(entry.cli);
+    }
     let manifest = json!({
         "name": format!("{MARKETPLACE_PACKAGE_SCOPE}/{}", state.name),
         "version": state.version,
         "description": entry.description,
-        "pi": { "native": [{ "command": binary.to_string_lossy(), "args": entry.args, "env": {} }] },
+        "pi": pi,
         "piMarketplace": state,
     });
     let temp = path.join(format!(".package.json.{}", unique_suffix()));

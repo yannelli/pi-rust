@@ -1,6 +1,6 @@
 # Native extension protocol
 
-Created 2026-10-29. Last updated 2026-12-25.
+Created 2026-10-29. Last updated 2026-12-26.
 
 A native extension is a program that pi starts as a child process. pi and the child exchange JSON-RPC 2.0 messages. The built-in bridge (`crates/pi-coding-agent/src/extensions/js/native*.js`) runs in the extension runtime and maps each message onto the `pi` and `ctx` objects of the JavaScript extension API. The Rust SDK is `crates/pi-ext-sdk` in `yannelli/pi-rust-extensions`.
 
@@ -23,6 +23,41 @@ A package declares native extensions in `package.json`:
 - `args` and `env` are optional. pi adds `env` to its own environment.
 - Each entry loads as one extension. Its extension path is `native:<package name>/<args[0] or file name>`.
 - `--extension <file>` and the settings `extensions` list also accept an executable file that is not `.ts` or `.js`. Its path is `native:<file name>`.
+
+## Shell commands
+
+The `pi.cli` entries of `package.json` add shell commands and flags to pi. pi starts the program of the entry in its own place, without the JSON-RPC protocol:
+
+```json
+{
+  "pi": {
+    "native": [{ "command": "bin/pi-rust-ext", "args": ["daemon"] }],
+    "cli": [
+      {
+        "name": "agents",
+        "usage": "[new|attach|stop]",
+        "description": "Show the background agents",
+        "args": ["daemon", "agents"]
+      },
+      { "flags": ["--bg"], "description": "Start the prompt in the background", "args": ["daemon", "new"] }
+    ]
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `name` | The word after `pi`: lowercase letters, digits, and hyphens, 32 characters at most. `pi <name> <args>` runs the program with `args`, then `<args>`. |
+| `flags` | Long flags that start the program from any place on the command line. The program gets `args`, the claimed flag, the other options as typed, `--`, then the messages and `@files`. A claimed flag takes a value only as `--flag=value`. |
+| `usage`, `description` | Text for `pi --help` |
+| `command` | The program, as in `pi.native`. The default is the command of the first `pi.native` entry. |
+| `args`, `env` | As in `pi.native` |
+
+- An entry needs a `name`, `flags`, or both. pi ignores a name or a flag that pi itself has.
+- `PI_CLI_PROGRAM` holds the path of the pi that started the program.
+- On Unix the program replaces the pi process. On Windows pi waits for it and returns its exit code.
+- Only installed user packages add commands. A pi without this feature ignores `pi.cli`.
+- An entry of the marketplace index has the same list as `cli`, without `command` and `env`. pi copies it to the generated manifest.
 
 ## Transport
 
@@ -106,6 +141,9 @@ Params:
 - `providerAuth`: the `before_provider_auth` event. See [pi-rust events](#pi-rust-events).
 - `contextEvents`: see [Events](#events).
 - `compactionInstructions`: a `session_before_compact` result can have `customInstructions`. See [Events](#events).
+- `cli`: pi runs the `pi.cli` entries of a package. See [Shell commands](#shell-commands).
+- `shutdown.then`: `ctx.shutdown` can start another program in place of pi. See [Handing over the terminal](#handing-over-the-terminal).
+- `shortcut.when`: a shortcut can have `when`.
 
 Older hosts send no `features`. Treat a missing list as empty.
 
@@ -120,7 +158,7 @@ Result:
 | `protocolVersion` | integer the extension speaks |
 | `tools` | `[{ name, label?, description, parameters (JSON Schema object), promptSnippet?, promptGuidelines?: string[], executionMode?, prepareArguments?: boolean, renderCall?: boolean, renderResult?: boolean, renderShell?: "default" \| "self" }]`, see [Tools](#tools) and [Renderers](#renderers) |
 | `commands` | `[{ name, description?, completions?: boolean }]` |
-| `shortcuts` | `[{ shortcut, description? }]` (for example `ctrl+shift+t`) |
+| `shortcuts` | `[{ shortcut, description?, when? }]` (for example `ctrl+shift+t`). With `when: "emptyEditor"`, the shortcut runs only while the editor is empty; else the editor gets the key. JavaScript extensions use `pi.registerShortcut(key, { when: "emptyEditor", handler })`. |
 | `flags` | `[{ name, description?, type: "boolean" \| "string", default? }]` |
 | `events` | event names to receive, for example `["session_start", "tool_call"]` |
 | `contextEvents` | the names among `turn_end` and `agent_before_settle` whose `context` the extension reads, for example `["agent_before_settle"]`; `[]` for none, see [Events](#events) |
@@ -576,6 +614,21 @@ The part ids:
   - `-32603` when the server fails the request; if the MCP JSON-RPC error includes `data`, pi forwards it unchanged in `error.data`
 - Upstream pi has no such method. pi-rust 0.12.1 and older answer `-32601`.
 - In JavaScript and TypeScript extensions, `pi.callMcpTool(server, tool, args?, { timeout?, signal? })` returns the same object. Its errors have the code as `error.code` and optional MCP error data as `error.data`.
+
+### Handing over the terminal
+
+`ctx.shutdown({ then })` quits pi and starts another program on its terminal (pi-rust only). `then` is `{ command, args?, env? }`. A native extension calls it with `pi.call`:
+
+```json
+{"target": "ctx", "method": "shutdown", "args": [{"then": {"command": "/usr/bin/less", "args": ["notes.md"]}}]}
+```
+
+1. pi quits as with `ctx.shutdown()`: at once when idle, else after the run. The `session_shutdown` handlers run, and pi restores the terminal.
+2. On Unix the program replaces the pi process. On Windows pi waits for it and returns its exit code.
+
+The program gets the environment of pi with `env` added. pi does not print the resume hint. After an error or a stop signal, pi does not start the program. Only interactive mode has a terminal to hand over; the other modes ignore `then`.
+
+In JavaScript extensions, `ctx.shutdown({ then })` works the same way.
 
 ### Providers
 
