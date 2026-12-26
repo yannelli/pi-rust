@@ -3,10 +3,11 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
-use super::{UsageEndpoints, UsageErrorKind, UsageService, WindowScope};
+use super::{ProviderUsage, UsageEndpoints, UsageErrorKind, UsageService, WindowScope};
 use crate::auth::{AuthResolver, Credential, InMemoryCredentialStore, OAuthCredential};
 use crate::providers::mock_http::{MockHttp, Reply};
 
@@ -116,10 +117,12 @@ async fn failures_carry_their_kind_and_retry_after() {
         Reply::json(401, &json!({})),
     ];
     let server = MockHttp::start(replies).await;
-    let usage = service(&server.base_url, vec![("anthropic", oauth("tok", json!({})))]);
+    // Each failure has a service of its own, because a `retry-after` holds the result.
+    let fresh = || service(&server.base_url, vec![("anthropic", oauth("tok", json!({})))]);
+    let usage = fresh();
     let limited = usage.get("anthropic", true).await;
     assert_eq!((limited.error_kind, limited.retry_after_ms), (Some(UsageErrorKind::RateLimited), Some(120_000)));
-    let unavailable = usage.get("anthropic", true).await;
+    let unavailable = fresh().get("anthropic", true).await;
     assert_eq!(unavailable.error_kind, Some(UsageErrorKind::Http));
     let until = 4_096_250_880_000 - crate::now_ms();
     assert!(
@@ -127,12 +130,74 @@ async fn failures_carry_their_kind_and_retry_after() {
         "{:?}",
         unavailable.retry_after_ms
     );
-    let rejected = usage.get("anthropic", true).await;
+    let rejected = fresh().get("anthropic", true).await;
     assert_eq!((rejected.error_kind, rejected.retry_after_ms), (Some(UsageErrorKind::Rejected), None));
     let none = usage.get("openai-codex", false).await;
     assert_eq!(none.error_kind, Some(UsageErrorKind::Login));
     let sent = serde_json::to_value(&limited).unwrap();
     assert_eq!((&sent["errorKind"], &sent["retryAfterMs"]), (&json!("rateLimited"), &json!(120_000)));
+}
+
+#[tokio::test]
+async fn a_rate_limit_holds_until_its_retry_after_even_on_refresh() {
+    let ok = json!({"five_hour": {"utilization": 10, "resets_at": null}});
+    let replies = vec![
+        Reply::json(429, &json!({})).header("retry-after", "120"),
+        Reply::json(429, &json!({})),
+        Reply::json(503, &json!({})),
+        Reply::json(200, &ok),
+    ];
+    let server = MockHttp::start(replies).await;
+    let usage =
+        service(&server.base_url, vec![("anthropic", oauth("tok", json!({}))), ("cursor", oauth("c", json!({})))]);
+    let limited = usage.get("anthropic", true).await;
+    assert_eq!(limited.error_kind, Some(UsageErrorKind::RateLimited));
+    assert_eq!(usage.get("anthropic", true).await, limited);
+    assert_eq!(usage.get("anthropic", false).await, limited);
+    assert_eq!(server.requests().len(), 1);
+    // A 429 without `retry-after` holds too; another provider still reads.
+    let bare = usage.get("cursor", true).await;
+    assert_eq!((bare.error_kind, bare.retry_after_ms), (Some(UsageErrorKind::RateLimited), None));
+    assert_eq!(usage.get("cursor", true).await, bare);
+    assert_eq!(server.requests().len(), 2);
+    // Other failures without `retry-after` do not hold a refresh.
+    let other = service(&server.base_url, vec![("anthropic", oauth("tok", json!({})))]);
+    assert_eq!(other.get("anthropic", false).await.error_kind, Some(UsageErrorKind::Http));
+    assert_eq!(other.get("anthropic", true).await.windows[0].used_percent, 10.0);
+    assert_eq!(server.requests().len(), 4);
+}
+
+#[tokio::test]
+async fn a_new_login_ends_the_hold_of_the_old_one() {
+    let ok = json!({"five_hour": {"utilization": 10, "resets_at": null}});
+    let replies = vec![Reply::json(429, &json!({})).header("retry-after", "600"), Reply::json(200, &ok)];
+    let server = MockHttp::start(replies).await;
+    let usage = service(&server.base_url, vec![("anthropic", oauth("tok", json!({})))]);
+    assert_eq!(usage.get("anthropic", true).await.error_kind, Some(UsageErrorKind::RateLimited));
+    assert_eq!(usage.get("anthropic", true).await.error_kind, Some(UsageErrorKind::RateLimited));
+    assert_eq!(server.requests().len(), 1);
+    let other =
+        OAuthCredential { refresh: "r2".into(), access: "tok2".into(), expires: i64::MAX / 2, extra: Map::new() };
+    let stored = Credential::OAuth(other);
+    let store = usage.resolver.store();
+    store.update("anthropic", Box::new(move |_| Box::pin(async move { Ok(Some(stored)) }))).await.unwrap();
+    assert_eq!(usage.get("anthropic", true).await.windows[0].used_percent, 10.0);
+    assert_eq!(server.request(1).headers["authorization"], "Bearer tok2");
+}
+
+#[test]
+fn holds_follow_retry_after_with_a_default_and_a_ceiling() {
+    let failure = |kind, retry_after_ms| ProviderUsage {
+        error_kind: Some(kind),
+        retry_after_ms,
+        ..ProviderUsage::failed("anthropic", "failed")
+    };
+    let minutes = |minutes: u64| Duration::from_secs(minutes * 60);
+    assert_eq!(failure(UsageErrorKind::RateLimited, Some(120_000)).hold(), minutes(2));
+    assert_eq!(failure(UsageErrorKind::RateLimited, None).hold(), minutes(5));
+    assert_eq!(failure(UsageErrorKind::Http, Some(i64::MAX)).hold(), minutes(60));
+    assert_eq!(failure(UsageErrorKind::Http, None).hold(), Duration::ZERO);
+    assert_eq!(failure(UsageErrorKind::Network, None).hold(), Duration::ZERO);
 }
 
 #[tokio::test]

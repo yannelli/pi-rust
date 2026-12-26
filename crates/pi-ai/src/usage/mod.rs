@@ -33,6 +33,10 @@ pub const ALIAS_BASES: &[&str] = &["anthropic", "openai-codex", "cursor", "xai"]
 const TTL: Duration = Duration::from_secs(60);
 /// Each Antigravity fetch starts the ACP server.
 const ANTIGRAVITY_TTL: Duration = Duration::from_secs(300);
+/// The hold of an HTTP 429 without `retry-after`.
+const RATE_LIMIT_HOLD_MS: i64 = 5 * 60_000;
+/// The longest hold, so a far `retry-after` date cannot hide usage for days.
+const MAX_HOLD_MS: i64 = 60 * 60_000;
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Whether a window limits the whole login or only some models.
@@ -205,6 +209,17 @@ impl ProviderUsage {
             (Some(error.message), Some(error.kind), error.retry_after_ms);
         usage
     }
+
+    /// How long a failure answers every read, `refresh` included: its `retry-after`, else
+    /// [`RATE_LIMIT_HOLD_MS`] for HTTP 429. Asking sooner keeps the endpoint's limit tripped.
+    fn hold(&self) -> Duration {
+        let ms = match (self.retry_after_ms, self.error_kind) {
+            (Some(ms), _) => ms,
+            (None, Some(UsageErrorKind::RateLimited)) => RATE_LIMIT_HOLD_MS,
+            _ => 0,
+        };
+        Duration::from_millis(ms.clamp(0, MAX_HOLD_MS) as u64)
+    }
 }
 
 /// Base URLs of the usage endpoints; tests point them at a local server.
@@ -228,7 +243,8 @@ impl Default for UsageEndpoints {
     }
 }
 
-type Slot = Arc<tokio::sync::Mutex<Option<(Instant, ProviderUsage)>>>;
+/// A cached result, when it was read, and the [`UsageService::login_key`] of that read.
+type Slot = Arc<tokio::sync::Mutex<Option<(Instant, ProviderUsage, Option<u64>)>>>;
 
 /// Fetches and caches usage with the credentials of an [`AuthResolver`].
 pub struct UsageService {
@@ -301,23 +317,41 @@ impl UsageService {
         futures::future::join_all(providers.iter().map(|provider| self.get(provider, refresh))).await
     }
 
-    /// Usage of `provider`, from the cache when it is fresh and `refresh` is false.
+    /// Usage of `provider`, from the cache when it is fresh and `refresh` is false, or while a
+    /// failure holds it (see [`ProviderUsage::hold`]).
     pub async fn get(&self, provider: &str, refresh: bool) -> ProviderUsage {
+        let asked = Instant::now();
         let slot = {
             let mut slots = self.slots.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             slots.entry(provider.to_string()).or_default().clone()
         };
         let mut cached = slot.lock().await;
         let ttl = if self.kind_of(provider).as_deref() == Some("google-antigravity") { ANTIGRAVITY_TTL } else { TTL };
-        if let Some((at, usage)) = cached.as_ref()
-            && !refresh
-            && at.elapsed() < ttl
-        {
-            return usage.clone();
+        if let Some((at, usage, login)) = cached.as_ref() {
+            let age = at.elapsed();
+            // A read that finished while this one waited for the slot is as fresh as a refresh.
+            if *at >= asked || (!refresh && age < ttl) {
+                return usage.clone();
+            }
+            // A new login, such as after `/login`, has a limit of its own.
+            if age < usage.hold() && self.login_key(provider).await == *login {
+                return usage.clone();
+            }
         }
         let usage = self.fetch(provider).await;
-        *cached = Some((Instant::now(), usage.clone()));
+        let login = self.login_key(provider).await;
+        *cached = Some((Instant::now(), usage.clone(), login));
         usage
+    }
+
+    /// Tells one stored login of `provider` from another without keeping its secret.
+    async fn login_key(&self, provider: &str) -> Option<u64> {
+        let Ok(Some(Credential::OAuth(credential))) = self.resolver.store().read(provider).await else {
+            return None;
+        };
+        let mut hasher = std::hash::DefaultHasher::new();
+        std::hash::Hash::hash(&credential.refresh, &mut hasher);
+        Some(std::hash::Hasher::finish(&hasher))
     }
 
     async fn fetch(&self, provider: &str) -> ProviderUsage {

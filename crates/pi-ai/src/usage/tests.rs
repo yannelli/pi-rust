@@ -81,6 +81,18 @@ async fn results_are_cached_until_a_refresh() {
 }
 
 #[tokio::test]
+async fn concurrent_refreshes_share_one_request() {
+    let first = json!({"five_hour": {"utilization": 10, "resets_at": null}});
+    let second = json!({"five_hour": {"utilization": 20, "resets_at": null}});
+    let server = MockHttp::start(vec![Reply::json(200, &first), Reply::json(200, &second)]).await;
+    let usage = service(&server.base_url, vec![("anthropic", oauth("sk-ant-oat-1", json!({})))]);
+    let (one, two) = tokio::join!(usage.get("anthropic", true), usage.get("anthropic", true));
+    assert_eq!((one.windows[0].used_percent, two.windows[0].used_percent), (10.0, 10.0));
+    assert_eq!(server.requests().len(), 1);
+    assert_eq!(usage.get("anthropic", true).await.windows[0].used_percent, 20.0);
+}
+
+#[tokio::test]
 async fn codex_sends_the_account_and_reads_primary_secondary_and_extra_limits() {
     let body = json!({
         "plan_type": "pro",
