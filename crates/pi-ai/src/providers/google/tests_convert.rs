@@ -2,12 +2,15 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use super::build_params;
+use std::sync::{Arc, Mutex};
+
+use super::GoogleGenerativeAI;
 use super::convert::{
     convert_messages, convert_tools, function_calling_mode, requires_tool_call_id, supports_strict_tool_sampling,
 };
 use super::thinking::resolve_google_thinking_level;
-use crate::registry::{StreamOptions, ThinkingBudgets};
+use crate::providers::google_vertex::GoogleVertex;
+use crate::registry::{ApiProvider, StreamOptions, ThinkingBudgets};
 use crate::types::{
     AssistantMessage, ContentBlock, Context, Message, Model, StopReason, ThinkingLevel, Tool, ToolCall,
     ToolResultMessage,
@@ -213,20 +216,53 @@ fn mapped(id: &str, entries: &[(&str, Option<&str>)]) -> Model {
     }
 }
 
-fn thinking_config(
+/// The `thinkingConfig` the Google Generative AI or Vertex adapter sends. The payload hook cancels
+/// the request, so nothing leaves the process.
+async fn thinking_config(
     model: &Model,
     reasoning: Option<ThinkingLevel>,
     budgets: Option<ThinkingBudgets>,
     vertex: bool,
 ) -> Value {
-    let options = StreamOptions { reasoning, thinking_budgets: budgets, ..StreamOptions::default() };
+    let captured: Arc<Mutex<Option<Value>>> = Arc::default();
+    let slot = captured.clone();
+    let mut options = StreamOptions {
+        api_key: Some("test".into()),
+        reasoning,
+        thinking_budgets: budgets,
+        ..StreamOptions::default()
+    };
+    let cancel = options.cancel.clone();
+    options.on_payload = Some(crate::registry::payload_hook(move |payload, _| {
+        *slot.lock().unwrap() = Some(payload.clone());
+        cancel.cancel();
+        None
+    }));
+    let model = Model { base_url: "http://127.0.0.1:9".into(), ..model.clone() };
     let context = Context { messages: vec![Message::user("Hello")], ..Context::default() };
-    build_params(model, &context, &options, vertex).unwrap()["config"]["thinkingConfig"].clone()
+    let provider: &dyn ApiProvider = if vertex { &GoogleVertex } else { &GoogleGenerativeAI };
+    provider.stream(&model, &context, options).result(&model).await;
+    let payload = captured.lock().unwrap().take().expect("payload captured");
+    payload["config"]["thinkingConfig"].clone()
 }
 
-#[test]
-fn thinking_level_maps_resolve_like_upstream() {
-    for (mapped_value, expected) in [("minimal", "minimal"), ("LOW", "low"), ("Medium", "medium"), ("HIGH", "high")] {
+#[tokio::test]
+async fn thinking_level_maps_resolve_like_upstream() {
+    let defaults = mapped("gemini-3.7-flash", &[]);
+    for level in
+        [ThinkingLevel::Minimal, ThinkingLevel::Low, ThinkingLevel::Medium, ThinkingLevel::High, ThinkingLevel::Xhigh]
+    {
+        assert_eq!(resolve_google_thinking_level(&defaults, level), Ok(level));
+    }
+    let mapped_values = [
+        ("minimal", "minimal"),
+        ("LOW", "low"),
+        ("Medium", "medium"),
+        ("HIGH", "high"),
+        ("xhigh", "xhigh"),
+        ("XHIGH", "xhigh"),
+    ];
+    for (mapped_value, expected) in mapped_values {
         let target = mapped(
             "gemini-3.7-flash",
             &[("high", Some(mapped_value)), ("xhigh", Some(mapped_value)), ("max", Some(mapped_value))],
@@ -255,37 +291,71 @@ fn thinking_level_maps_resolve_like_upstream() {
     ];
     for vertex in [false, true] {
         assert_eq!(
-            thinking_config(&mapped("gemini-3.8-flash", &low_to_high), None, None, vertex),
+            thinking_config(&mapped("gemini-3.8-flash", &low_to_high), None, None, vertex).await,
             json!({"thinkingLevel": "LOW"})
         );
         let pro = mapped("gemini-3.1-pro-preview", &low_to_high);
         assert_eq!(
-            thinking_config(&pro, Some(ThinkingLevel::Medium), None, vertex),
+            thinking_config(&pro, Some(ThinkingLevel::Medium), None, vertex).await,
             json!({"includeThoughts": true, "thinkingLevel": "MEDIUM"})
         );
-        assert_eq!(thinking_config(&mapped("gemini-2.5-flash", &[]), None, None, vertex), json!({"thinkingBudget": 0}));
         assert_eq!(
-            thinking_config(&mapped("gemini-4-argon", &[]), Some(ThinkingLevel::High), None, vertex),
+            thinking_config(&mapped("gemini-2.5-flash", &[]), None, None, vertex).await,
+            json!({"thinkingBudget": 0})
+        );
+        assert_eq!(
+            thinking_config(&mapped("gemini-4-argon", &[]), Some(ThinkingLevel::High), None, vertex).await,
             json!({"includeThoughts": true, "thinkingLevel": "HIGH"})
         );
     }
     let extended = mapped("gemini-3.7-flash", &[("xhigh", Some("high")), ("max", Some("high"))]);
-    assert_eq!(thinking_config(&extended, Some(ThinkingLevel::Max), None, false)["thinkingLevel"], "HIGH");
+    assert_eq!(thinking_config(&extended, Some(ThinkingLevel::Max), None, false).await["thinkingLevel"], "HIGH");
     assert_eq!(
         thinking_config(&mapped("gemini-3.7-flash", &[("high", Some("LOW"))]), Some(ThinkingLevel::High), None, false)
-            ["thinkingLevel"],
+            .await["thinkingLevel"],
         "LOW"
     );
     let budgets = ThinkingBudgets { high: Some(1234), ..ThinkingBudgets::default() };
     let flash = mapped("gemini-2.5-flash", &[("xhigh", Some("high"))]);
-    assert_eq!(thinking_config(&flash, Some(ThinkingLevel::Xhigh), Some(budgets), false)["thinkingBudget"], 1234);
+    assert_eq!(thinking_config(&flash, Some(ThinkingLevel::Xhigh), Some(budgets), false).await["thinkingBudget"], 1234);
     let lite = mapped("gemini-2.5-flash-lite", &[]);
-    assert_eq!(thinking_config(&lite, Some(ThinkingLevel::Minimal), None, false)["thinkingBudget"], 512);
-    assert_eq!(thinking_config(&lite, Some(ThinkingLevel::Minimal), None, true)["thinkingBudget"], 128);
+    assert_eq!(thinking_config(&lite, Some(ThinkingLevel::Minimal), None, false).await["thinkingBudget"], 512);
+    assert_eq!(thinking_config(&lite, Some(ThinkingLevel::Minimal), None, true).await["thinkingBudget"], 512);
     assert_eq!(
-        thinking_config(&mapped("gemini-exp", &[]), Some(ThinkingLevel::Low), None, false)["thinkingBudget"],
+        thinking_config(&mapped("gemini-exp", &[]), Some(ThinkingLevel::Low), None, false).await["thinkingBudget"],
         -1
     );
+}
+
+// Regression test for https://github.com/earendil-works/pi/issues/12184
+#[tokio::test]
+async fn sends_xhigh_as_xhigh_for_gemini4_models_that_support_it() {
+    let levels = [
+        ("off", None),
+        ("minimal", None),
+        ("low", Some("low")),
+        ("medium", Some("medium")),
+        ("high", Some("high")),
+        ("xhigh", Some("xhigh")),
+        ("max", None),
+    ];
+    let hydrogen = mapped("gemini-4-hydrogen", &levels);
+    for vertex in [false, true] {
+        assert_eq!(
+            thinking_config(&hydrogen, Some(ThinkingLevel::Xhigh), None, vertex).await,
+            json!({"includeThoughts": true, "thinkingLevel": "XHIGH"}),
+            "vertex: {vertex}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn uses_the_high_token_budget_for_xhigh() {
+    let budgets = ThinkingBudgets { high: Some(1234), ..ThinkingBudgets::default() };
+    let flash = mapped("gemini-2.5-flash", &[("xhigh", Some("xhigh"))]);
+    assert_eq!(thinking_config(&flash, Some(ThinkingLevel::Xhigh), Some(budgets), false).await["thinkingBudget"], 1234);
+    let pro = mapped("gemini-2.5-pro", &[("xhigh", Some("xhigh"))]);
+    assert_eq!(thinking_config(&pro, Some(ThinkingLevel::Xhigh), None, true).await["thinkingBudget"], 32768);
 }
 
 fn json_schema_declaration(parameters: &Value) -> Value {

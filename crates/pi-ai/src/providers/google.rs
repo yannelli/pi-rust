@@ -42,7 +42,7 @@ impl ApiProvider for GoogleGenerativeAI {
         let Some(api_key) = options.api_key.clone().filter(|key| !key.is_empty()) else {
             return error_stream(model, StopReason::Error, format!("No API key for provider: {}", model.provider));
         };
-        let params = match build_params(model, context, &options, false) {
+        let params = match build_params(model, context, &options) {
             Ok(params) => params,
             Err(error) => return error_stream(model, StopReason::Error, error),
         };
@@ -67,12 +67,7 @@ impl ApiProvider for GoogleGenerativeAI {
 }
 
 /// SDK-shaped `GenerateContentParameters` (`{model, contents, config}`), as passed to `on_payload`.
-pub(crate) fn build_params(
-    model: &Model,
-    context: &Context,
-    options: &StreamOptions,
-    vertex: bool,
-) -> Result<Value, String> {
+pub(crate) fn build_params(model: &Model, context: &Context, options: &StreamOptions) -> Result<Value, String> {
     let contents = convert_messages(model, context);
     let mut config = Map::new();
     if let Some(temperature) = options.temperature {
@@ -96,7 +91,7 @@ pub(crate) fn build_params(
             config.insert("toolConfig".into(), json!({"functionCallingConfig": {"mode": mode}}));
         }
     }
-    if let Some(thinking) = thinking_config(model, options, vertex)? {
+    if let Some(thinking) = thinking_config(model, options)? {
         config.insert("thinkingConfig".into(), thinking);
     }
     Ok(json!({"model": model.id, "contents": contents, "config": config}))

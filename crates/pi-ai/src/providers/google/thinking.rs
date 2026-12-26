@@ -60,6 +60,7 @@ pub(crate) fn resolve_google_thinking_level(model: &Model, level: ThinkingLevel)
         "low" => Ok(ThinkingLevel::Low),
         "medium" => Ok(ThinkingLevel::Medium),
         "high" => Ok(ThinkingLevel::High),
+        "xhigh" => Ok(ThinkingLevel::Xhigh),
         _ => {
             let shown = match mapped {
                 MappedLevel::Default => "undefined",
@@ -81,6 +82,7 @@ fn api_level(level: ThinkingLevel) -> &'static str {
         ThinkingLevel::Minimal => "MINIMAL",
         ThinkingLevel::Low => "LOW",
         ThinkingLevel::Medium => "MEDIUM",
+        ThinkingLevel::Xhigh => "XHIGH",
         _ => "HIGH",
     }
 }
@@ -95,8 +97,10 @@ fn disabled_config(model: &Model) -> Result<Value, String> {
     }
 }
 
-/// Token budget for `level`; `-1` asks the model to choose dynamically.
-fn budget(model: &Model, level: ThinkingLevel, options: &StreamOptions, vertex: bool) -> i64 {
+/// Token budget for `level`, shared by both Google APIs: custom budgets first, then per-model
+/// defaults; `-1` asks the model to choose dynamically. Budgets stop at high, so xhigh uses the
+/// high budget.
+fn budget(model: &Model, level: ThinkingLevel, options: &StreamOptions) -> i64 {
     let custom = options.thinking_budgets.and_then(|budgets| match level {
         ThinkingLevel::Minimal => budgets.minimal,
         ThinkingLevel::Low => budgets.low,
@@ -108,7 +112,7 @@ fn budget(model: &Model, level: ThinkingLevel, options: &StreamOptions, vertex: 
     }
     let table: [i64; 4] = if model.id.contains("2.5-pro") {
         [128, 2048, 8192, 32768]
-    } else if model.id.contains("2.5-flash-lite") && !vertex {
+    } else if model.id.contains("2.5-flash-lite") {
         [512, 2048, 8192, 24576]
     } else if model.id.contains("2.5-flash") {
         [128, 2048, 8192, 24576]
@@ -125,7 +129,7 @@ fn budget(model: &Model, level: ThinkingLevel, options: &StreamOptions, vertex: 
 
 /// `thinkingConfig` for the request. Reasoning models get an explicit disabled config when
 /// thinking is off; non-reasoning models get none.
-pub(crate) fn thinking_config(model: &Model, options: &StreamOptions, vertex: bool) -> Result<Option<Value>, String> {
+pub(crate) fn thinking_config(model: &Model, options: &StreamOptions) -> Result<Option<Value>, String> {
     if !model.reasoning {
         return Ok(None);
     }
@@ -140,6 +144,6 @@ pub(crate) fn thinking_config(model: &Model, options: &StreamOptions, vertex: bo
     Ok(Some(if uses_thinking_level(model) {
         json!({"includeThoughts": true, "thinkingLevel": api_level(resolved)})
     } else {
-        json!({"includeThoughts": true, "thinkingBudget": budget(model, resolved, options, vertex)})
+        json!({"includeThoughts": true, "thinkingBudget": budget(model, resolved, options)})
     }))
 }
