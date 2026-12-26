@@ -213,7 +213,7 @@ pi config
 An installed package can add commands and flags to pi. For example, a package can add `pi agents` or `pi --bg "<prompt>"`. `pi --help` lists them under "Extension Commands", and the completion scripts include them. To declare them, see [Shell commands](../../../docs/extensions/native-protocol.md#shell-commands).
 
 - Only installed user packages add commands. Project packages (`-l`), `-e`, and disabled packages add none, so a project cannot change what `pi <name>` runs.
-- A command of pi always wins. A package cannot replace `pi update` or `--model`.
+- A command of pi always wins. A package cannot replace `pi update` or `--model`. With `--version` or `--help` beside a flag of a package, pi answers itself.
 - `pi <name>` runs the command only when `<name>` is the first argument. Without a package that adds `<name>`, the word stays a prompt. To send the word as a prompt when a package adds it, use `pi -- <name>`.
 - If two packages add the same name, pi uses the first one in `settings.json` and shows a warning.
 
