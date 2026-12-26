@@ -208,6 +208,8 @@ pub struct AgentSession {
     run_limits: run_limits::RunLimitState,
     /// The extensions provider request hooks reach; shared with `stream_fn`.
     request_hooks: RequestHooksSlot,
+    /// The login of the latest request for each provider; shared with `stream_fn`.
+    request_logins: auth::RequestLogins,
     /// Files the edit and write tools changed, per prompt, for `/undo`.
     file_checkpoints: file_checkpoints::FileCheckpoints,
     /// The last [`Self::context_usage`] and what it depends on (pi-rust): native extensions read

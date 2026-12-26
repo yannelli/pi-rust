@@ -1,8 +1,8 @@
 //! Per-request credentials and provider settings. Every model request resolves auth through the
 //! model runtime at send time, so OAuth tokens refresh and `!command` keys run when needed.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
 use futures::StreamExt;
@@ -31,6 +31,17 @@ pub struct RequestAuth {
     pub model: Model,
     pub auth: ModelAuth,
     pub env: Option<ProviderEnv>,
+}
+
+/// The login of a session's latest request for each model provider: the account that a
+/// `before_provider_auth` handler named, such as `anthropic-2`, else the provider itself.
+pub type RequestLogins = Arc<Mutex<HashMap<String, String>>>;
+
+impl super::AgentSession {
+    /// The login of the latest request for `provider` whose auth resolved (pi-rust).
+    pub fn request_login(&self, provider: &str) -> Option<String> {
+        super::lock(&self.request_logins).get(provider).cloned()
+    }
 }
 
 /// Resolve request auth for `model`, failing with upstream messages when nothing usable is set.
@@ -178,15 +189,17 @@ async fn route_direct(
 
 /// Wrap `inner` (or `pi_ai::stream`) so each request carries resolved auth and settings.
 /// Virtual models are routed first, as requests outside the agent loop.
-/// `hooks` adds the extension provider request hooks.
+/// `hooks` adds the extension provider request hooks, and `logins` records the login of each request.
 pub fn auth_stream_fn(
     runtime: Arc<ModelRuntime>,
     settings: Arc<SettingsManager>,
     inner: Option<StreamFn>,
     hooks: super::RequestHooksSlot,
+    logins: RequestLogins,
 ) -> StreamFn {
     Arc::new(move |model: &Model, context: &pi_ai::Context, mut options: StreamOptions| {
-        let (runtime, settings, inner, hooks) = (runtime.clone(), settings.clone(), inner.clone(), hooks.clone());
+        let (runtime, settings, inner) = (runtime.clone(), settings.clone(), inner.clone());
+        let (hooks, logins) = (hooks.clone(), logins.clone());
         let (mut model, context) = (model.clone(), context.clone());
         AssistantMessageEventStream::spawn_setup(async move {
             if is_virtual_model(&model) {
@@ -200,6 +213,8 @@ pub fn auth_stream_fn(
                 Ok(request) => request,
                 Err(message) => return error_stream(&model, StopReason::Error, message),
             };
+            let login = account.unwrap_or_else(|| model.provider.clone());
+            super::lock(&logins).insert(model.provider.clone(), login);
             apply_request_settings(&mut options, &request, &settings);
             // Native providers and custom stream functions skip pi-ai's dispatch, which does this.
             if let Some(level) = options.reasoning.filter(|level| level.is_mode()) {
@@ -268,7 +283,7 @@ mod stream_tests {
         .await;
         runtime.set_runtime_api_key("faux", "test-key");
         let settings = SettingsManager::in_memory(serde_json::json!({}));
-        auth_stream_fn(Arc::new(runtime), Arc::new(settings), Some(inner), Default::default())
+        auth_stream_fn(Arc::new(runtime), Arc::new(settings), Some(inner), Default::default(), Default::default())
     }
 
     #[tokio::test(start_paused = true)]
