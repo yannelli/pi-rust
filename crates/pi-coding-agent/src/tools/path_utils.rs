@@ -113,9 +113,6 @@ fn spellings(input: &str) -> Vec<String> {
     forms(input)
 }
 
-/// How many spellings [`forms`] gives every path.
-const FORMS: usize = 10;
-
 /// The changed spellings of file URL `href`: the forms of its decoded path, name by name, each name written back
 /// percent-encoded, so its `%`, `\`, `?`, `#`, tab or an encoded `/` stays part of it, and the host and a drive
 /// (`C:`) stay as they are. None for a malformed URL, which placing reports as before.
@@ -129,7 +126,7 @@ fn url_forms(href: &str) -> Vec<String> {
         return Vec::new();
     };
     let mut changed: Vec<String> = Vec::new();
-    for form in 1..FORMS {
+    for form in 1..names[0].len() {
         if names.iter().all(|name| name[form] == name[0]) {
             continue;
         }
@@ -145,7 +142,7 @@ fn url_forms(href: &str) -> Vec<String> {
     changed
 }
 
-/// `path`'s variants, then those of `path` with its Unicode spaces as plain ones: always [`FORMS`] of them, in that
+/// `path`'s variants, then those of `path` with its Unicode spaces as plain ones: as many for every path, in that
 /// order (repeats included), so a file URL's names are varied alike, form by form. Callers drop the repeats.
 fn forms(path: &str) -> Vec<String> {
     let spaced: String = path.chars().map(|c| if is_unicode_space(c) { ' ' } else { c }).collect();
