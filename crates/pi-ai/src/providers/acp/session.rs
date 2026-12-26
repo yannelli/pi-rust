@@ -32,6 +32,25 @@ pub(crate) struct Connected {
     pub initialize: Value,
 }
 
+impl Connected {
+    /// Login and history import have already succeeded. Cleanup cannot undo either.
+    pub(super) async fn close_temporary(&mut self, name: &str, id: Option<&str>) {
+        if self.initialize["agentCapabilities"]["sessionCapabilities"]["close"].is_object()
+            && let Some(id) = id
+            && let Err(error) =
+                self.connection.request("session/close", json!({"sessionId":id}), Duration::from_secs(2)).await
+        {
+            let warning = format!("Could not close the temporary {name} session: {error}");
+            if let Some(host) = host() {
+                host.notice("", &warning);
+            } else {
+                eprintln!("{warning}");
+            }
+        }
+        self.process.shutdown().await;
+    }
+}
+
 pub(crate) async fn connect(agent: &AgentLaunch, cwd: &Path, dialogs: bool) -> Result<Connected, String> {
     let process = process::spawn(agent, cwd)?;
     let connection = process.connection.clone();
@@ -192,8 +211,7 @@ pub(crate) struct Runtime {
     pub context_window: Option<u64>,
     /// The pi model ID of the last turn.
     pub pi_model: String,
-    /// `session/load` resumed the session and no prompt ran yet: the first prompt sends only the
-    /// newest request.
+    /// Find the last remote reply in the local transcript on the first turn after restore.
     pub resumed: bool,
     /// The timestamp of the last reply of this session, to find it in a compacted transcript.
     pub last_reply: Option<i64>,

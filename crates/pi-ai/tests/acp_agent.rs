@@ -238,6 +238,21 @@ async fn resumed_sessions_skip_the_replay_and_send_only_the_new_request() {
 }
 
 #[tokio::test]
+async fn resumed_sessions_preserve_requests_before_extension_messages() {
+    let (dir, id) = session("resume-extra");
+    std::fs::write(dir.path().join("notes.md"), "x").unwrap();
+    let earlier = AssistantMessage { provider: PROVIDER.into(), api: acp::API.into(), ..Default::default() };
+    let messages = vec![
+        Message::user("old"),
+        Message::Assistant(earlier),
+        Message::user("read @notes.md"),
+        Message::user("extension"),
+    ];
+    let (_, message) = ask("default", messages, options(&id, CancellationToken::new())).await;
+    assert!(text(&message).starts_with("Hello [text,resource_link,text] "), "{}", text(&message));
+}
+
+#[tokio::test]
 async fn a_new_session_gets_the_earlier_conversation_and_file_links() {
     let (dir, id) = session("history");
     std::fs::write(dir.path().join("notes.md"), "x").unwrap();
@@ -328,6 +343,7 @@ async fn summaries_run_read_only_in_a_process_of_their_own() {
     let Some(AssistantMessageEvent::Done { message, .. }) = last else { panic!("no reply: {last:?}") };
     let text = text(&message);
     assert!(text.starts_with("Hello [text,text] "), "instructions come first: {text}");
+    assert!(text.contains("Summarize files"), "one-shot plan missing: {text}");
     assert!(text.contains("write-rejected=true terminal-rejected=true permission=\"cancelled\""), "{text}");
     assert!(HOST.sessions.lock().unwrap().iter().all(|session| session.pi_session != id), "no session is recorded");
     assert!(HOST.turns.lock().unwrap().iter().all(|(session, _)| *session != id));

@@ -24,22 +24,30 @@ impl AcpHost for Host {
     async fn request_permission(&self, _request: PermissionRequest) -> Option<String> {
         None
     }
+    fn notice(&self, pi: &str, text: &str) {
+        if let Some(root) = self.session_cwd(pi) {
+            std::fs::write(root.join("notice"), text).unwrap();
+        }
+    }
     fn session_options(&self, provider: &str, pi: &str) -> acp::SessionOptions {
         if provider != "fake-negotiated" {
             return Default::default();
         }
         let root = self.session_cwd(pi).unwrap().join("extra");
         std::fs::create_dir_all(&root).unwrap();
-        acp::SessionOptions {
-            instructions: "Only instructions".into(),
-            config: serde_json::json!({"_meta":{"kiro":{"modeId":"spec"}},"additionalDirectories":[root]}),
+        let mut config = serde_json::json!({"_meta":{"kiro":{"modeId":"spec"}},"additionalDirectories":[root]});
+        if matches!(pi, "negotiated-resume" | "negotiated-load") {
+            config["configOptions"] = serde_json::json!([{"configId":"mode","value":"code"}]);
         }
+        acp::SessionOptions { instructions: "Only instructions".into(), config }
     }
     fn recall_session(&self, _: &str, pi: &str) -> Option<String> {
         match pi {
             "negotiated-resume" => Some("s1".into()),
             "negotiated-load" => Some("load-only".into()),
             "negotiated-stale" => Some("gone".into()),
+            "negotiated-broken" => Some("broken".into()),
+            "negotiated-locked" => Some("locked".into()),
             _ => None,
         }
     }
@@ -95,13 +103,29 @@ async fn negotiated_acp_session_lifecycle() {
 #[tokio::test]
 async fn acp_falls_back_from_resume_to_load_or_fresh_history() {
     let provider = "fake-negotiated";
-    for (name, expected) in [("negotiated-load", "session/load"), ("negotiated-stale", "session/new")] {
+    for (name, expected) in
+        [("negotiated-load", "session/load"), ("negotiated-stale", "session/new"), ("negotiated-broken", "session/new")]
+    {
         let (dir, pi) = session(name);
         acp::set_session_option(provider, &pi, "model", "smart").await.unwrap();
         acp::open_session(provider, &pi).await.unwrap();
         assert_eq!(std::fs::read_to_string(dir.path().join("method")).unwrap(), expected);
+        assert!(!dir.path().join("notice").exists(), "replayed notice reached the host");
         acp::close_session(&pi).await;
     }
+    let (dir, pi) = session("negotiated-locked");
+    let error = acp::open_session(provider, &pi).await.unwrap_err();
+    assert!(error.contains("login"), "{error}");
+    assert!(!dir.path().join("method").exists());
+}
+
+#[tokio::test]
+async fn acp_close_errors_do_not_undo_login_or_import() {
+    let provider = "fake-negotiated";
+    let (dir, _pi) = session("close-failure");
+    std::fs::write(dir.path().join("reject-close"), "").unwrap();
+    acp::authenticate(&acp::agent(provider).unwrap(), dir.path(), Some("test")).await.unwrap();
+    assert_eq!(acp::import_session(provider, dir.path(), "s1").await.unwrap().len(), 2);
 }
 
 fn pid_file() -> PathBuf {

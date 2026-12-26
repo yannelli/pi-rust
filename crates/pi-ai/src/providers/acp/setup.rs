@@ -84,18 +84,24 @@ impl Runtime {
         self.initialize["agentCapabilities"]["sessionCapabilities"][key].is_object()
     }
 
-    /// Interactive sessions may have opened before before_agent_start supplied instructions.
-    pub fn options_changed(&self) -> bool {
-        let prompt = self.supports("systemPrompt")
-            || self.initialize.pointer("/agentCapabilities/_meta/antigravity/systemPrompt/append")
-                == Some(&Value::Bool(true));
-        if !prompt && self.options.config.is_null() {
-            return false;
+    /// ACP has no change-system-prompt RPC. Keep the session prompt stable and scope
+    /// before_agent_start additions to the request that produced them.
+    pub fn turn_instructions<'a>(&self, options: &'a SessionOptions) -> Option<&'a str> {
+        let supported = self.supports("systemPrompt")
+            || (self.initialize.pointer("/agentCapabilities/_meta/antigravity/systemPrompt/append")
+                == Some(&Value::Bool(true))
+                && options.config.pointer("/_meta/antigravity/systemPrompt").is_none());
+        if !supported || options.config["systemPrompt"] == "off" {
+            return None;
         }
-        let Some(host) = host() else { return false };
-        let options = host.session_options(&self.agent.provider, &self.client.pi_session);
-        self.options.config != options.config
-            || (prompt && options.config["systemPrompt"] != "off" && self.options.instructions != options.instructions)
+        let text = options.instructions.trim();
+        let base = self.options.instructions.trim();
+        let extra = text
+            .strip_prefix(base)
+            .filter(|suffix| suffix.is_empty() || suffix.starts_with(char::is_whitespace))
+            .unwrap_or(text)
+            .trim();
+        (!extra.is_empty()).then_some(extra)
     }
 
     pub async fn shutdown(&mut self) {
@@ -113,7 +119,8 @@ impl Runtime {
         let Connected { connection, process, initialize } = connect(&agent, &cwd, !read_only).await?;
         let caps = &initialize["agentCapabilities"];
         let live_host = host().filter(|_| !read_only);
-        let options = live_host.as_ref().map(|h| h.session_options(&agent.provider, pi_session)).unwrap_or_default();
+        let options =
+            live_host.as_ref().map(|h| h.initial_session_options(&agent.provider, pi_session)).unwrap_or_default();
         let mut setup = json!({"cwd":agent_path(&cwd)});
         let roots = apply_options(&mut setup, caps, &options)?;
         let (mut servers, mut notices) =
@@ -175,19 +182,21 @@ impl Runtime {
     }
 
     async fn open(&mut self, saved: Option<String>) -> Result<(), String> {
-        if self.supports("options") && !self.client.read_only {
-            self.apply_pending_options(saved.as_deref()).await?;
-        }
         let mut reply = None;
         if let Some(id) = saved {
             self.session_id = id.clone();
             let mut params = self.setup.clone();
             params["sessionId"] = json!(id);
+            // Settings are defaults for new sessions, not overrides of restored choices.
+            params.as_object_mut().expect("setup object").remove("configOptions");
             if let Some(kiro) = params["_meta"]["kiro"].as_object_mut() {
                 kiro.remove("localSandbox");
             }
             let load = self.initialize["agentCapabilities"]["loadSession"] == true;
             let resume = self.supports("resume");
+            if (resume || load) && self.supports("options") {
+                self.apply_pending_options(&mut params).await?;
+            }
             for (method, enabled) in [("session/resume", resume), ("session/load", load)] {
                 if !enabled {
                     continue;
@@ -197,10 +206,17 @@ impl Runtime {
                         reply = Some(value);
                         break;
                     }
-                    Err(error) if error.code == -32601 && method == "session/resume" => continue,
-                    Err(error) if error.code == -32002 => {
+                    Err(error) if matches!(error.code, -32601 | -32603) && method == "session/resume" && load => {
+                        continue;
+                    }
+                    Err(error) if matches!(error.code, -32002 | -32601 | -32603) => {
                         self.activity = Default::default();
-                        self.notices.push("Saved agent session not found. Starting with pi history.".into());
+                        let reason = if error.code == -32002 {
+                            "Saved agent session not found"
+                        } else {
+                            "Could not restore the saved agent session"
+                        };
+                        self.notices.push(format!("{reason} ({}). Starting with pi history.", error.code));
                         break;
                     }
                     Err(error) => return Err(rpc(&self.agent.name, error)),
@@ -212,8 +228,12 @@ impl Runtime {
             Some(reply) => reply,
             None => {
                 self.session_id.clear();
+                let mut params = self.setup.clone();
+                if self.supports("options") && !self.client.read_only {
+                    self.apply_pending_options(&mut params).await?;
+                }
                 let reply = self
-                    .exchange("session/new", self.setup.clone(), SESSION_TIMEOUT)
+                    .exchange("session/new", params, SESSION_TIMEOUT)
                     .await
                     .map_err(|e| rpc(&self.agent.name, e))?;
                 self.session_id = reply["sessionId"]

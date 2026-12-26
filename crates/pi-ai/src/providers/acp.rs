@@ -7,8 +7,8 @@ mod exchange;
 mod setup;
 mod steering;
 mod vendor;
-pub use steering::steer;
-pub use vendor::{command, supports_command};
+pub use steering::{steer, steer_with};
+pub use vendor::{command, command_available, supports_command};
 mod checkpoints;
 mod client;
 pub(crate) mod connection;
@@ -183,11 +183,12 @@ async fn run(
     {
         runtime.seen = index + 1;
     }
+    let current = host::host().map(|h| h.session_options(&agent.provider, pi_session)).unwrap_or_default();
     let stale = guard.as_ref().is_some_and(|runtime| {
         runtime.connection.closed_reason().is_some()
             || runtime.seen > messages.len()
             || runtime.agent != agent
-            || runtime.options_changed()
+            || runtime.options.config != current.config
     });
     if stale && let Some(mut old) = guard.take() {
         old.shutdown().await;
@@ -197,13 +198,20 @@ async fn run(
     }
     let runtime = guard.as_mut().expect("started above");
     if std::mem::take(&mut runtime.resumed) {
-        runtime.seen = messages.len().saturating_sub(1);
+        runtime.seen = prompt::resumed_boundary(messages, &agent.provider);
     }
     if let Some(proxy) = &runtime.proxy {
         proxy.refresh(pi_session).await;
     }
     prepare(runtime, model, options).await?;
-    let blocks = prompt::build(messages, runtime.seen, runtime.capabilities, &runtime.client.cwd);
+    let inputs = host::host().and_then(|h| h.prompt_input_count(pi_session));
+    let mut blocks = prompt::build(messages, runtime.seen, inputs, runtime.capabilities, &runtime.client.cwd);
+    if let Some(extra) = runtime.turn_instructions(&current) {
+        blocks.insert(
+            0,
+            serde_json::json!({"type":"text","text":format!("# Instructions for this turn only\n\n{extra}")}),
+        );
+    }
     out.start();
     for notice in std::mem::take(&mut runtime.notices) {
         out.text_delta(&format!("> {notice}\n\n"));
