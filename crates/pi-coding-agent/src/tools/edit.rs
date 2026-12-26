@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::edit_diff::{
-    Edit, EditDiff, apply_edits_to_normalized_content, detect_line_ending, normalize_to_lf, restore_line_endings,
-    spawn_edit_diff,
+    AppliedEditsResult, Edit, EditDiff, apply_edits_to_normalized_content, apply_replacements_to_original,
+    normalize_to_lf, spawn_edit_diff,
 };
 use super::file_changes::{SharedFileChangeRecorder, write_recorded};
 use super::mutation_queue::with_file_mutation_queue;
@@ -165,20 +165,26 @@ impl AgentTool for EditTool {
                 Some(rest) => (BOM.to_string(), rest),
                 None => (String::new(), raw.as_ref()),
             };
-            let ending = detect_line_ending(content);
             let normalized = normalize_to_lf(content);
-            let (base, new_content) = apply_edits_to_normalized_content(&normalized, &args.edits, path)?;
+            let AppliedEditsResult { base_content, new_content, replacements } =
+                apply_edits_to_normalized_content(&normalized, &args.edits, path)?;
+            // Splice into the original text, so untouched lines keep their line endings. Without any CR
+            // the original is the normalized text, and the normalized result is already final.
+            let final_content = match content == normalized {
+                true => format!("{bom}{new_content}"),
+                false => format!("{bom}{}", apply_replacements_to_original(content, &replacements)),
+            };
+            // Diff before writing, so diff computation cannot fail after the write.
+            let EditDiff { diff, first_changed_line, patch } =
+                spawn_edit_diff(path.to_string(), base_content, new_content, replacements).await;
             check_aborted(&cancel)?;
 
-            let final_content = format!("{bom}{}", restore_line_endings(&new_content, ending));
             let write = || ops.write_file(&absolute, &final_content);
             write_recorded(self.recorder.as_ref(), &absolute, Some(&buffer), &final_content, write)
                 .await
                 .map_err(|e| anyhow!("Could not write file: {path}. {e}"))?;
             check_aborted(&cancel)?;
 
-            let EditDiff { diff, first_changed_line, patch } =
-                spawn_edit_diff(path.to_string(), base, new_content).await;
             let mut details = json!({ "diff": diff, "patch": patch });
             if let Some(line) = first_changed_line {
                 details["firstChangedLine"] = json!(line);

@@ -13,9 +13,7 @@ use tokio::sync::oneshot;
 use super::{ToolRenderContext, ToolRenderer, ToolResultView, path_arg, render_tool_path};
 use crate::interactive::components::diff::render_diff;
 use crate::theme::{ThemeBg, ThemeColor, theme};
-use crate::tools::edit_diff::{
-    DEFAULT_CONTEXT_LINES, Edit, apply_edits_to_normalized_content, generate_diff_string, normalize_to_lf,
-};
+use crate::tools::edit_diff::{Edit, EditDiff, apply_edits_to_normalized_content, generate_edit_diff, normalize_to_lf};
 use crate::tools::path_utils::resolve_to_cwd;
 
 pub struct EditRenderer;
@@ -104,8 +102,9 @@ pub fn compute_edits_diff(path: &str, edits: &[Edit], cwd: &Path) -> EditPreview
     };
     let content = raw.strip_prefix('\u{FEFF}').unwrap_or(&raw);
     match apply_edits_to_normalized_content(&normalize_to_lf(content), edits, path) {
-        Ok((base, new)) => {
-            let (diff, first_changed_line) = generate_diff_string(&base, &new, DEFAULT_CONTEXT_LINES);
+        Ok(applied) => {
+            let EditDiff { diff, first_changed_line, .. } =
+                generate_edit_diff(path, &applied.base_content, &applied.new_content, &applied.replacements);
             EditPreview::Diff { diff, first_changed_line }
         }
         Err(error) => EditPreview::Error(error.to_string()),

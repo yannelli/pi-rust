@@ -1,6 +1,6 @@
 # Edit diffs and jsdiff
 
-Created: 2026-11-21. Last updated: 2026-11-21.
+Created: 2026-11-21. Last updated: 2026-12-26.
 
 Upstream pi makes its edit diffs with the npm package `diff` ([jsdiff](https://github.com/kpdecker/jsdiff)). The synced upstream commit uses version 8.0.4 (`packages/coding-agent/package.json`). pi-rust has a port of the jsdiff code that pi uses, so the diffs are the same as upstream.
 
@@ -9,6 +9,7 @@ Upstream pi makes its edit diffs with the npm package `diff` ([jsdiff](https://g
 | `pi_durable::diff::diff_tokens` ([mod.rs](../../crates/pi-durable/src/diff/mod.rs)) | `Diff.diff`: the greedy Myers search, its tie-breaks, and its diagonal pruning |
 | `line_changes` ([line_tokens.rs](../../crates/pi-durable/src/diff/line_tokens.rs)) | `diffLines`: the line tokens and the search on them |
 | `generate_diff_string`, `generate_unified_patch`, `generate_edit_diff` ([lines.rs](../../crates/pi-durable/src/diff/lines.rs)) | Upstream `generateDiffString` and `generateUnifiedPatch`: `diffLines`, and `createTwoFilesPatch` with `FILE_HEADERS_ONLY` and the context size of the caller (default 4) |
+| `generate_windowed_edit_diff` ([lines.rs](../../crates/pi-durable/src/diff/lines.rs)), used by the edit tool and its preview | Upstream `generateEditDiff`: the same diff and patch, made only for windows of the replaced lines and 32 unchanged lines on each side |
 | `diff_words` ([words.rs](../../crates/pi-durable/src/diff/words.rs)), used by the diff view | `diffWords` and its whitespace cleanup, `dedupeWhitespaceInChangeObjects` |
 
 Extensions can give `contextLines` to `generateDiffString` and `generateUnifiedPatch`. The SDK accepts a non-negative integer or `Infinity`, and throws `ERR_PI_UNSUPPORTED` for other values.

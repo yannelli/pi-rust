@@ -2,8 +2,8 @@ use super::{Xorshift, generate_diff_string, generate_unified_patch};
 
 type Row<'a> = (char, usize, &'a str);
 
-struct Applied<'a> {
-    text: String,
+pub(super) struct Applied<'a> {
+    pub(super) text: String,
     rows: Vec<Row<'a>>,
     first_change: Option<usize>,
 }
@@ -15,7 +15,7 @@ fn hunk_range(range: &str) -> (usize, usize) {
     (if count == 0 { start } else { start - 1 }, count)
 }
 
-fn apply_patch<'a>(old: &str, patch: &'a str) -> Applied<'a> {
+pub(super) fn apply_patch<'a>(old: &str, patch: &'a str) -> Applied<'a> {
     let source: Vec<_> = old.split_inclusive('\n').collect();
     let mut lines = patch.split_inclusive('\n').peekable();
     assert_eq!(lines.next(), Some("--- f.txt\n"));
