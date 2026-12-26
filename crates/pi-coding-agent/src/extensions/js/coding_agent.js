@@ -4,7 +4,8 @@ import { createEventBus } from "./api.js";
 import { call, callAsync, optional, registerCallback, releaseCallback, signalFor, signalId } from "./bridge.js";
 
 export { ArminComponent } from "../pi-coding-agent/src/modes/interactive/components/armin.ts";
-export { AssistantMessageComponent } from "../pi-coding-agent/src/modes/interactive/components/assistant-message.ts";
+import { AssistantMessageComponent } from "../pi-coding-agent/src/modes/interactive/components/assistant-message.ts";
+import { trackComponents } from "./component_patches.js";
 export { BashExecutionComponent } from "../pi-coding-agent/src/modes/interactive/components/bash-execution.ts";
 export { BranchSummaryMessageComponent } from "../pi-coding-agent/src/modes/interactive/components/branch-summary-message.ts";
 export { CompactionSummaryMessageComponent } from "../pi-coding-agent/src/modes/interactive/components/compaction-summary-message.ts";
@@ -15,7 +16,8 @@ export { OAuthSelectorComponent } from "../pi-coding-agent/src/modes/interactive
 export { ShowImagesSelectorComponent } from "../pi-coding-agent/src/modes/interactive/components/show-images-selector.ts";
 export { SkillInvocationMessageComponent } from "../pi-coding-agent/src/modes/interactive/components/skill-invocation-message.ts";
 export { ThinkingSelectorComponent } from "../pi-coding-agent/src/modes/interactive/components/thinking-selector.ts";
-export { UserMessageComponent } from "../pi-coding-agent/src/modes/interactive/components/user-message.ts";
+import { UserMessageComponent } from "../pi-coding-agent/src/modes/interactive/components/user-message.ts";
+
 export { UserMessageSelectorComponent } from "../pi-coding-agent/src/modes/interactive/components/user-message-selector.ts";
 export { LoginDialogComponent } from "../pi-coding-agent/src/modes/interactive/components/login-dialog.ts";
 export { SessionSelectorComponent } from "../pi-coding-agent/src/modes/interactive/components/session-selector.ts";
@@ -23,8 +25,10 @@ export { ThemeSelectorComponent } from "../pi-coding-agent/src/modes/interactive
 export { TreeSelectorComponent } from "../pi-coding-agent/src/modes/interactive/components/tree-selector.ts";
 export { ExtensionEditorComponent } from "../pi-coding-agent/src/modes/interactive/components/extension-editor.ts";
 export { FooterComponent } from "../pi-coding-agent/src/modes/interactive/components/footer.ts";
-export { ModelSelectorComponent } from "../pi-coding-agent/src/modes/interactive/components/model-selector.ts";
-export { SettingsSelectorComponent } from "../pi-coding-agent/src/modes/interactive/components/settings-selector.ts";
+import { ModelSelectorComponent } from "../pi-coding-agent/src/modes/interactive/components/model-selector.ts";
+import { SettingsSelectorComponent } from "../pi-coding-agent/src/modes/interactive/components/settings-selector.ts";
+trackComponents(UserMessageComponent, AssistantMessageComponent, ModelSelectorComponent, SettingsSelectorComponent);
+export { UserMessageComponent, AssistantMessageComponent, ModelSelectorComponent, SettingsSelectorComponent };
 export { ToolExecutionComponent } from "../pi-coding-agent/src/modes/interactive/components/tool-execution.ts";
 export { BorderedLoader } from "../pi-coding-agent/src/modes/interactive/components/bordered-loader.ts";
 export { generateBranchSummary } from "../pi-coding-agent/src/core/compaction/branch-summarization.ts";

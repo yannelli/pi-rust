@@ -158,6 +158,14 @@ impl InteractiveMode {
         }
     }
 
+    pub(super) fn refresh_tool_renderers(&self) {
+        let children = self.ui.chat.borrow().children.clone();
+        super::components::for_each_tool(&children, |tool| {
+            tool.refresh_display(|name| self.tool_display(name));
+        });
+        self.request_render();
+    }
+
     /// Built-in renderer, a registered tool without one, or an unknown tool.
     fn tool_display(&self, name: &str) -> ToolDisplay {
         if let Some(renderer) = self.extension_tool_renderer(name) {
@@ -222,10 +230,10 @@ impl InteractiveMode {
                         if let Some(user_message) = user_message.filter(|text| !text.is_empty()) {
                             self.add_spacer();
                             let message = UserMessageComponent::with_meta(&user_message, &options, meta);
-                            self.add_to_chat(component(message));
+                            self.add_message_row(component(message));
                         }
                     }
-                    None => self.add_to_chat(component(UserMessageComponent::with_meta(&text, &options, meta))),
+                    None => self.add_message_row(component(UserMessageComponent::with_meta(&text, &options, meta))),
                 }
                 if populate_history {
                     self.editor.add_to_history(&text);
@@ -240,7 +248,7 @@ impl InteractiveMode {
                 let entry_id = meta.as_ref().map(|meta| meta.id.clone());
                 let mut component = AssistantMessageComponent::with_meta(Some(assistant), hide, &label, options, meta);
                 self.apply_message_display(&mut component, entry_id);
-                self.add_to_chat(Rc::new(RefCell::new(component)));
+                self.add_message_row(Rc::new(RefCell::new(component)));
             }
             Message::Custom(_) => self.add_custom_role_message(message),
             Message::System(_) | Message::ToolResult(_) => {}

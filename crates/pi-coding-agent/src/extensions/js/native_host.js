@@ -59,6 +59,8 @@ function scopedJson(scoped) {
 export function footerJson() {
 	const read = (kind) => safe(() => call("ui.footer", 0, kind));
 	const footer = { gitBranch: read("gitBranch") };
+	const statuses = read("statuses");
+	if (statuses !== null) footer.extensionStatuses = statuses;
 	const stats = read("sessionStats");
 	const runState = read("runState");
 	if (stats !== null) footer.sessionStats = stats;
@@ -159,14 +161,16 @@ function indicatorOptions({ frames, intervalMs }) {
 }
 
 /** `ui.setChatStyle` params with the known keys only. */
-function chatStyle({ userPrefix, assistantPrefix, collapseThinking, roundedEditor, editorBorderColor, promptLayout }) {
+function chatStyle({ userPrefix, userMessageStyle, assistantPrefix, collapseThinking, roundedEditor, editorBorderColor, promptLayout, promptMetadata }) {
 	return {
 		userPrefix: optionalText(userPrefix),
+		userMessageStyle: optionalText(userMessageStyle),
 		assistantPrefix: optionalText(assistantPrefix),
 		collapseThinking: collapseThinking === true,
 		roundedEditor: roundedEditor === true,
 		editorBorderColor: optionalText(editorBorderColor),
 		promptLayout: optionalText(promptLayout),
+		promptMetadata: optionalText(promptMetadata),
 	};
 }
 

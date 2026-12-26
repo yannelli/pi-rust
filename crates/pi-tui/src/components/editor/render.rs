@@ -109,6 +109,10 @@ pub enum EditorLayout {
     /// [`EditorLayout::Caret`] after a blank line, with plain border rules and the scroll position
     /// in the gutter.
     Harbor(PromptBox),
+    /// A single left rail without horizontal rules.
+    Rail,
+    /// A blank row on each side of the input, with optional metadata inside the bottom rule.
+    Spaced { rail: bool, metadata: Option<String> },
 }
 
 /// Styles and placeholder of a caret or harbor box.
@@ -154,6 +158,16 @@ impl EditorCore {
     }
 
     fn geometry(&self, width: usize) -> Geometry {
+        if width >= 4 {
+            match &self.layout {
+                EditorLayout::Rail => return Geometry { left: 2, content_width: width - 2, right: 0, top: 0 },
+                EditorLayout::Spaced { rail, .. } => {
+                    let left = 1 + usize::from(*rail);
+                    return Geometry { left, content_width: width - left, right: 0, top: 2 };
+                }
+                _ => {}
+            }
+        }
         match self.prompt_box(width) {
             Some((_, harbor)) => {
                 let padding = self.padding_x.max(1).min((width - MIN_BOX_WIDTH) / 2);
@@ -301,7 +315,19 @@ impl EditorCore {
         if matches!(boxed, Some((_, true))) {
             result.push(String::new());
         }
-        result.push(self.render_border(width, self.scroll_offset, true));
+        let rail = width >= 4 && matches!(self.layout, EditorLayout::Rail);
+        let spaced = width >= 4 && matches!(self.layout, EditorLayout::Spaced { .. });
+        let prefix = if rail || spaced {
+            Some(if geometry.left == 2 { format!("{} ", (self.border_color())("│")) } else { " ".into() })
+        } else {
+            None
+        };
+        if !rail {
+            result.push(self.render_border(width, self.scroll_offset, true));
+        }
+        if spaced {
+            result.push(prefix.clone().unwrap_or_default());
+        }
         // The hardware cursor marker helps IME placement even while the popup is open.
         let marker = if self.focused { CURSOR_MARKER } else { "" };
         let mut placeholder = match &boxed {
@@ -330,17 +356,27 @@ impl EditorCore {
                 }
             }
             let fill = " ".repeat(content_width.saturating_sub(line_width));
-            let (left, right) = match &boxed {
-                Some((prompt, harbor)) => {
+            let (left, right) = match (&boxed, &prefix) {
+                (Some((prompt, harbor)), _) => {
                     let row = self.scroll_offset + visible_index;
                     let gutter = self.gutter(prompt, *harbor, row, visible_index, visible.len(), below);
                     self.box_row_sides(&geometry, gutter, cursor_in_padding)
                 }
-                None => self.row_sides(geometry.left, cursor_in_padding),
+                (None, Some(prefix)) => (prefix.clone(), String::new()),
+                (None, None) => self.row_sides(geometry.left, cursor_in_padding),
             };
             result.push(format!("{left}{display}{fill}{right}"));
         }
-        result.push(self.render_border(width, below, false));
+        if spaced && let EditorLayout::Spaced { metadata, .. } = &self.layout {
+            let prefix = prefix.unwrap_or_default();
+            result.push(prefix.clone());
+            if let Some(text) = metadata {
+                result.push(format!("{prefix}{}", truncate_to_width_with(text, content_width, "", false)));
+            }
+        }
+        if !rail {
+            result.push(self.render_border(width, below, false));
+        }
         let (left, right) = (" ".repeat(geometry.left), " ".repeat(geometry.right));
         if let Some(line) = self.render_history_search(content_width) {
             result.push(format!("{left}{line}{right}"));
@@ -363,7 +399,12 @@ impl EditorCore {
     pub fn handle_mouse(&mut self, event: &TuiMouseEvent) -> Option<TuiMouseEventResult> {
         let geometry = self.geometry(event.width.max(0) as usize);
         let top = geometry.top as i32;
-        let popup_start = top + self.rendered_visible_line_count as i32 + 1;
+        let bottom = match &self.layout {
+            EditorLayout::Rail if event.width >= 4 => 0,
+            EditorLayout::Spaced { metadata, .. } if event.width >= 4 => 2 + i32::from(metadata.is_some()),
+            _ => 1,
+        };
+        let popup_start = top + self.rendered_visible_line_count as i32 + bottom;
         if self.autocomplete_mode.is_some()
             && self.autocomplete_list.is_some()
             && event.y >= popup_start

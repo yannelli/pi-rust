@@ -392,7 +392,8 @@ impl InteractiveMode {
                 return SelectorSpec::new(component(SettingsSelector::new(config, SettingsCallbacks::default())));
             };
             let callbacks = mode.settings_callbacks(revert_value, done);
-            let selector = SettingsSelector::new(config, callbacks);
+            let mut selector = SettingsSelector::new(config, callbacks);
+            selector.patch.bind(mode.session().extension_runner(), "settings");
             *revert.borrow_mut() = Some(Rc::new(selector.value_updater()));
             let list = selector.settings_list();
             SelectorSpec::new(component(selector)).with_focus(list)
