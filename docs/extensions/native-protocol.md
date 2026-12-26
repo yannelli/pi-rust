@@ -48,7 +48,7 @@ The `pi.cli` entries of `package.json` add shell commands and flags to pi. pi st
 | Field | Meaning |
 | --- | --- |
 | `name` | The word after `pi`: lowercase letters, digits, and hyphens, 32 characters at most. `pi <name> <args>` runs the program with `args`, then `<args>`. |
-| `flags` | Long flags that start the program from any place on the command line. The program gets `args`, the claimed flag, the other options as typed, `--`, then the messages and `@files`. A claimed flag takes a value only as `--flag=value`. |
+| `flags` | Long flags that start the program from any place on the command line. The program gets `args`, the claimed flag, the other options as typed, `--`, then the messages and `@files`. A claimed flag takes a value only as `--flag=value`. With `--version` or `--help`, pi answers itself. |
 | `usage`, `description` | Text for `pi --help` |
 | `command` | The program, as in `pi.native`. The default is the command of the first `pi.native` entry. |
 | `args`, `env` | As in `pi.native` |

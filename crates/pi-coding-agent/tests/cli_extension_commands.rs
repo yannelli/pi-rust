@@ -62,6 +62,17 @@ fn a_flag_gets_the_options_then_the_messages() {
 }
 
 #[test]
+fn version_and_help_stay_with_pi_beside_a_flag() {
+    let root = root();
+    let version = stdout(&run_pi(root.path(), &["--version"]));
+    let output = run_pi(root.path(), &["--bg", "--version"]);
+    assert_eq!((output.status.code(), stdout(&output)), (Some(0), version));
+    let output = run_pi(root.path(), &["--bg", "--help"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(stdout(&output).contains("Extension Commands:"));
+}
+
+#[test]
 fn help_and_completion_list_the_commands() {
     let root = root();
     let help = stdout(&run_pi(root.path(), &["--help"]));
