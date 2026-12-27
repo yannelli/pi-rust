@@ -68,10 +68,11 @@ pub async fn start_variant(variant: &str, mode: &str, extension: Option<&str>) -
     start_with_entry(entry, extension).await
 }
 
-pub async fn start_with_read() -> Ui {
+pub async fn start_with_read(variant: &str, extension: Option<&str>) -> Ui {
     let mut entry = agent_entry(None);
+    entry["env"]["FAKE_ACP_CONFIG"] = json!(variant);
     entry["piTools"] = json!(["read"]);
-    start_with_entry(entry, None).await
+    start_with_entry(entry, extension).await
 }
 
 async fn start_with_entry(entry: Value, extension: Option<&str>) -> Ui {

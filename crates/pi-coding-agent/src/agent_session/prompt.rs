@@ -273,7 +273,7 @@ impl AgentSession {
         }
         let prompt_options = self.turn_prompt_options().await;
         // Before image normalization, so a model chosen by a handler sets the resize profile.
-        let (prompt_options, extra) = self.run_before_agent_start(trigger, prompt_options).await;
+        let (prompt_options, loadout, extra) = self.run_before_agent_start(trigger, prompt_options).await;
         let mut messages = match trigger {
             RunTrigger::User { prompt, images, from_extension } => {
                 let (images, hints) = self.normalize_prompt_images(images);
@@ -286,13 +286,15 @@ impl AgentSession {
             }
             RunTrigger::Custom(message) => vec![message.clone().into_message()],
         };
-        self.refresh_loadout_hooks(&prompt_options.selected_tools).await;
+        self.refresh_loadout_hooks(&loadout).await;
         messages.append(&mut lock(&self.state).pending_next_turn);
         messages.extend(extra);
         let systems: Vec<_> = self.with_state(|state| {
             state.messages.iter().filter(|message| matches!(message, Message::System(_))).cloned().collect()
         });
-        let update = self.prepare_prompt_and_tool_loadout(&prompt_options, &systems);
+        let applied =
+            crate::system_prompt::BuildSystemPromptOptions { selected_tools: loadout, ..prompt_options.clone() };
+        let update = self.prepare_prompt_and_tool_loadout(&applied, &systems);
         lock(&self.state).run_prompt = Some(prompt_options);
         if let Some(update) = update {
             messages.insert(0, Message::System(update));

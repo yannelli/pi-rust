@@ -5,7 +5,7 @@ use pi_coding_agent::acp_client::host;
 use pi_coding_agent::agent_session::NavigateTreeOptions;
 use serde_json::Value;
 
-use super::support::{PROVIDER, remote_value, serialize, shut_down, start_variant};
+use super::support::{PROVIDER, remote_value, serialize, shut_down, start_variant, start_with_read};
 use crate::harness::{Ui, local};
 
 const EXTENSION: &str = r#"export default function (pi) {
@@ -92,6 +92,38 @@ async fn acp_turn_rules_do_not_restart_the_agent_or_expose_pi_instructions() {
             }
             shut_down(&ui).await;
         }
+    })
+    .await;
+}
+
+const TOOL_POLICY: &str = r#"export default function (pi) {
+    pi.registerTool({ name: 'policy', label: 'Policy', description: 'Policy', parameters: { type: 'object' },
+        execute: async () => ({ content: [] }) });
+    pi.on('before_agent_start', event => {
+        const options = event.systemPromptOptions;
+        options.sections.seen = 'Tools: ' + options.selectedTools.join(',') + '.';
+        if (options.selectedTools.includes('policy')) options.sections.policy = 'Policy guidance';
+        if (event.prompt === 'drop') options.selectedTools = [];
+        return { systemPrompt: event.systemPrompt + '\nForced rule' };
+    });
+}"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn acp_before_agent_start_selects_only_the_exposed_pi_tools() {
+    local(async {
+        let _serial = serialize().await;
+        let ui = start_with_read("lifecycle", Some(TOOL_POLICY)).await;
+        let before = ui.session().active_tool_names();
+        assert!(before.iter().any(|name| name == "policy") && before.iter().any(|name| name == "bash"), "{before:?}");
+        for input in ["keep", "drop"] {
+            ui.session().prompt(input, vec![]).await.unwrap();
+            let body = requests(&ui, "session/prompt").pop().unwrap()["prompt"].to_string();
+            assert!(body.contains("Tools: read.") && body.contains("Forced rule"), "{body}");
+            assert!(!body.contains("Policy guidance") && !body.contains("<tools>"), "{body}");
+            let kept: Vec<_> = before.iter().filter(|name| input == "keep" || *name != "read").cloned().collect();
+            assert_eq!(ui.session().active_tool_names(), kept, "{input}");
+        }
+        shut_down(&ui).await;
     })
     .await;
 }

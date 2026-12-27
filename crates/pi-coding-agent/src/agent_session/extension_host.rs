@@ -514,24 +514,43 @@ impl AgentSession {
         }
     }
 
-    /// `before_agent_start`: prompt options to run with and custom messages to send along.
+    /// `before_agent_start`: prompt options to run with, the tool loadout to apply, and custom
+    /// messages to send along. Handlers of an ACP run see only the tools its agent can call, and
+    /// the returned options keep that list, because a `systemPrompt` they set was rendered with it.
     pub(crate) async fn run_before_agent_start(
         &self,
         trigger: &RunTrigger,
-        options: BuildSystemPromptOptions,
-    ) -> (BuildSystemPromptOptions, Vec<Message>) {
+        mut options: BuildSystemPromptOptions,
+    ) -> (BuildSystemPromptOptions, Vec<String>, Vec<Message>) {
         let Some(runner) = self.extension_runner().filter(|runner| runner.has_handlers("before_agent_start")) else {
-            return (options, Vec::new());
+            let loadout = options.selected_tools.clone();
+            return (options, loadout, Vec::new());
+        };
+        let exposed = self.acp_exposed_tools();
+        let is_acp = exposed.is_some();
+        let live = match exposed {
+            Some(exposed) => std::mem::replace(&mut options.selected_tools, exposed),
+            None => options.selected_tools.clone(),
         };
         let args = vec![trigger.event_fields(), prompt_options_to_json(&options)];
-        let Ok(result) = runner.call_json("emitBeforeAgentStart", args).await else { return (options, Vec::new()) };
+        let Ok(result) = runner.call_json("emitBeforeAgentStart", args).await else {
+            return (options, live, Vec::new());
+        };
         let mut edited = prompt_options_from_json(&result["systemPromptOptions"], self.cwd());
         edited.context_entries = options.context_entries.clone();
         edited.context_exposure = options.context_exposure.clone();
         // An explicit edit of `selectedTools` wins; otherwise the live loadout stays.
-        if edited.selected_tools == options.selected_tools {
-            edited.selected_tools = self.active_tool_names();
-        }
+        let loadout = if edited.selected_tools == options.selected_tools {
+            self.active_tool_names()
+        } else if is_acp {
+            // The handler did not see the other active tools, so its edit does not deactivate them.
+            let mut names = self.active_tool_names();
+            names.retain(|name| edited.selected_tools.contains(name) || !options.selected_tools.contains(name));
+            names.extend(edited.selected_tools.iter().filter(|name| !options.selected_tools.contains(name)).cloned());
+            names
+        } else {
+            edited.selected_tools.clone()
+        };
         let messages = result["messages"]
             .as_array()
             .into_iter()
@@ -549,7 +568,7 @@ impl AgentSession {
                 .into_message()
             })
             .collect();
-        (edited, messages)
+        (edited, loadout, messages)
     }
 
     /// `user_bash` handlers (`!cmd`): a result one of them produced, or the command run through

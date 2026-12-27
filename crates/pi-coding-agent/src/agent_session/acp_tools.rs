@@ -76,6 +76,13 @@ impl AgentSession {
         self.with_tool_registry(|registry| allowed_tools(registry, names))
     }
 
+    /// The pi tools the ACP agent of the current model can call; `None` for other models.
+    pub(crate) fn acp_exposed_tools(&self) -> Option<Vec<String>> {
+        let provider =
+            self.with_state(|s| (s.model.api == pi_ai::providers::acp::API).then(|| s.model.provider.clone()))?;
+        Some(self.acp_allowed(&provider).iter().map(|tool| tool.name().to_string()).collect())
+    }
+
     pub(crate) fn acp_tools(&self, provider: &str) -> Vec<ProxyTool> {
         self.acp_allowed(provider)
             .iter()

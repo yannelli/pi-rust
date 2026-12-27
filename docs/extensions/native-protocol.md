@@ -248,6 +248,8 @@ How each event uses a patch:
 
 pi builds no result for `before_agent_start`: a built `systemPrompt` would replace the whole system prompt.
 
+In `before_agent_start`, `systemPromptOptions.selectedTools` lists the active tools. When an [ACP agent](../../crates/pi-coding-agent/docs/acp-providers.md#session-settings) runs the turn, it lists only the pi tools that the agent can call. Add instructions for a tool only when the list has its name.
+
 A `session_before_compact` result with `customInstructions` and no `compaction` sets the instructions of pi's summary for that compaction. See [Compaction](#compaction) for the user text pi retains alongside that summary. The text replaces `event.customInstructions` (the text of `/compact <text>`), so add to that text to keep it. When several handlers return a result, pi uses the last one. A result with `customInstructions` and no `compaction` keeps the `compaction` of an earlier result.
 
 A `resources_discover` result can also have `contextEntries` (pi-rust only): entries such as agent configs that pi lists in the system prompt or defers to `tool_search`. See [Deferred context](../../crates/pi-coding-agent/docs/deferred-context.md#extension-api-context-entries).
