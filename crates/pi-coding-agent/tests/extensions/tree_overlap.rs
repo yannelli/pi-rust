@@ -4,7 +4,9 @@
 use std::sync::Arc;
 
 use pi_ai::providers::faux::FauxResponse;
-use pi_coding_agent::agent_session::{AgentSession, NavigateTreeOptions};
+use pi_coding_agent::agent_session::{
+    AgentSession, NavigateTreeOptions, PromptDisposition, PromptOptions, StreamingBehavior,
+};
 
 use crate::extensions::harness::{Harness, Setup, eventually, harness};
 
@@ -76,4 +78,51 @@ async fn tree_navigation_is_rejected_while_a_prompt_waits_for_its_input_handlers
     prompt.await.unwrap().unwrap();
     assert_eq!(user_texts(&h.session), ["first", "second", "slow prompt"]);
     assert!(!h.session.navigate_tree(&target, NavigateTreeOptions::default()).await.unwrap().cancelled);
+}
+
+const HELD_INPUTS: &str = r#"export default function (pi) {
+	let release;
+	let held = 0;
+	const released = new Promise((resolve) => { release = resolve; });
+	pi.on("input", () => {
+		if (++held === 2) release();
+		return released.then(() => undefined);
+	});
+}
+"#;
+
+// Upstream #12186: both prompts passed the idle check and started a run.
+#[tokio::test(flavor = "multi_thread")]
+async fn prompts_released_together_share_one_run() {
+    for behavior in [Some(StreamingBehavior::FollowUp), None] {
+        let h = harness(Setup {
+            files: vec![("held.ts", HELD_INPUTS.into())],
+            load: vec!["held.ts"],
+            responses: vec![FauxResponse::text("one"), FauxResponse::text("two")],
+            ..Setup::default()
+        })
+        .await;
+        let prompts = ["a", "b"].map(|text| {
+            let session = h.session.clone();
+            let options = PromptOptions { streaming_behavior: behavior, ..PromptOptions::default() };
+            tokio::spawn(async move { session.prompt_with(text, options).await })
+        });
+        let [first, second] = prompts;
+        let results = [first.await.unwrap(), second.await.unwrap()];
+        let started = results.iter().filter(|result| matches!(result, Ok(PromptDisposition::Started))).count();
+        assert_eq!(started, 1, "{results:?}");
+        assert_eq!(h.events_of("agent_start").len(), 1);
+        match behavior {
+            Some(_) => {
+                assert!(results.iter().any(|result| matches!(result, Ok(PromptDisposition::Queued))), "{results:?}");
+                assert_eq!(user_texts(&h.session).len(), 2);
+            }
+            None => {
+                let error = results.iter().find_map(|result| result.as_ref().err()).unwrap().to_string();
+                assert!(error.starts_with("Agent is already processing."), "{error}");
+                assert_eq!(user_texts(&h.session).len(), 1);
+            }
+        }
+        assert!(h.session.is_idle());
+    }
 }

@@ -125,6 +125,16 @@ impl RunTrigger {
     }
 }
 
+/// What [`AgentSession::start_run`] did.
+pub(crate) enum RunStart {
+    /// The run started and settled.
+    Ended,
+    /// An abort since `abort_epoch` cancelled the run.
+    Cancelled,
+    /// Another run is active. Nothing of the trigger was used.
+    Busy,
+}
+
 /// Counts a prompt in [`super::RunState::prompt_preflights`] until dropped.
 pub(crate) struct PreflightGuard<'a>(&'a AgentSession);
 
@@ -206,55 +216,67 @@ impl AgentSession {
         } else {
             text.to_string()
         };
-        while self.is_streaming() {
-            let Some(behavior) = options.streaming_behavior else {
-                anyhow::bail!(
-                    "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message."
-                );
-            };
-            if self.steer_acp(&expanded, &input_images, behavior, from_extension).await? {
+        let trigger = RunTrigger::User { prompt: expanded.clone(), images: input_images.clone(), from_extension };
+        let mut authorized = false;
+        loop {
+            while self.is_streaming() {
+                let Some(behavior) = options.streaming_behavior else {
+                    anyhow::bail!(
+                        "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message."
+                    );
+                };
+                if self.steer_acp(&expanded, &input_images, behavior, from_extension).await? {
+                    preflight(PromptDisposition::Handled);
+                    return Ok(PromptDisposition::Handled);
+                }
+                if self.queue_message_if_running(&expanded, &input_images, behavior, from_extension) {
+                    preflight(PromptDisposition::Queued);
+                    return Ok(PromptDisposition::Queued);
+                }
+                // The run is aborting or just ended: start after it, as a prompt sent then would.
+                self.wait_for_aborted_run().await;
+                self.wait_while_settling().await;
+            }
+            if self.cost_limit_reached() {
                 preflight(PromptDisposition::Handled);
                 return Ok(PromptDisposition::Handled);
             }
-            if self.queue_message_if_running(&expanded, &input_images, behavior, from_extension) {
-                preflight(PromptDisposition::Queued);
-                return Ok(PromptDisposition::Queued);
+            if !authorized {
+                self.ensure_auth().await?;
+                authorized = true;
             }
-            // The run is aborting or just ended: start after it, as a prompt sent then would.
-            self.wait_for_aborted_run().await;
-            self.wait_while_settling().await;
+            let started = || preflight(PromptDisposition::Started);
+            match self.start_run(&trigger, options.abort_epoch, &mut preflight_guard, started).await? {
+                RunStart::Ended => return Ok(PromptDisposition::Started),
+                RunStart::Cancelled => {
+                    preflight(PromptDisposition::Handled);
+                    return Ok(PromptDisposition::Handled);
+                }
+                // Another prompt started a run meanwhile: this one joins it (upstream #12186).
+                RunStart::Busy => {}
+            }
         }
-        if self.cost_limit_reached() {
-            preflight(PromptDisposition::Handled);
-            return Ok(PromptDisposition::Handled);
-        }
-        self.ensure_auth().await?;
-        let trigger = RunTrigger::User { prompt: expanded, images: input_images, from_extension };
-        let started = || preflight(PromptDisposition::Started);
-        if !self.start_run(trigger, options.abort_epoch, &mut preflight_guard, started).await? {
-            preflight(PromptDisposition::Handled);
-            return Ok(PromptDisposition::Handled);
-        }
-        Ok(PromptDisposition::Started)
     }
 
     /// Start a run from `trigger`. The session counts as busy from here on, so messages sent
     /// while `before_agent_start` handlers run join this run, and an abort requested meanwhile
     /// aborts the run as soon as it exists (upstream `_startRun`). `on_started` runs once the
     /// run's messages are prepared. `preflight` ends once the run is active, so tree navigation
-    /// cannot start in between. Returns `false` without a run when an abort happened since
-    /// `abort_epoch`.
+    /// cannot start in between.
     pub(crate) async fn start_run(
         &self,
-        trigger: RunTrigger,
+        trigger: &RunTrigger,
         abort_epoch: Option<u64>,
         preflight: &mut Option<PreflightGuard<'_>>,
         on_started: impl FnOnce(),
-    ) -> anyhow::Result<bool> {
+    ) -> anyhow::Result<RunStart> {
         {
             let mut state = lock(&self.state);
             if abort_epoch.is_some_and(|epoch| epoch != state.abort_epoch) {
-                return Ok(false);
+                return Ok(RunStart::Cancelled);
+            }
+            if state.run_active {
+                return Ok(RunStart::Busy);
             }
             state.abort_requested = false;
             state.run_active = true;
@@ -263,13 +285,13 @@ impl AgentSession {
         drop(preflight.take());
         self.file_checkpoints.begin_prompt(&self.session_id());
         self.notify_idle();
-        let messages = self.prepare_run(&trigger).await;
+        let messages = self.prepare_run(trigger).await;
         // Messages held while the run was starting go before its starting messages, as they would
         // have while idle. No run exists yet, so they cannot split a tool call from its result.
         self.flush_pending_bash_messages();
         self.flush_pending_custom_messages();
         on_started();
-        self.run_agent_prompt(messages).await.map(|()| true)
+        self.run_agent_prompt(messages).await.map(|()| RunStart::Ended)
     }
 
     /// The starting messages of a run: compact first when needed, emit `before_agent_start`,
@@ -650,7 +672,11 @@ impl AgentSession {
                 self.wait_while_compacting().await;
                 return Box::pin(self.send_custom_message(custom, true)).await;
             }
-            return self.start_run(RunTrigger::Custom(custom), None, &mut None, || {}).await.map(|_| ());
+            let trigger = RunTrigger::Custom(custom.clone());
+            if let RunStart::Busy = self.start_run(&trigger, None, &mut None, || {}).await? {
+                return Box::pin(self.send_custom_message(custom, true)).await;
+            }
+            return Ok(());
         }
         self.append_custom_message(message);
         Ok(())

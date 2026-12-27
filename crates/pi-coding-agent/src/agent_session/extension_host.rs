@@ -12,7 +12,7 @@ use pi_ai::{ContentBlock, Message, UserContent};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use super::prompt::RunTrigger;
+use super::prompt::{RunStart, RunTrigger};
 use super::{AgentSession, BashResult, PromptOptions, StreamingBehavior, lock};
 use crate::extensions::convert::{prompt_options_from_json, prompt_options_to_json, user_content};
 use crate::extensions::{ExtensionBindings, ExtensionRunner};
@@ -356,9 +356,18 @@ impl AgentSession {
                     .boxed(),
                 ));
             }
+            let options = options.clone();
             let run = async move {
-                if !session.start_run(RunTrigger::Custom(custom.clone()), Some(epoch), &mut None, || {}).await? {
-                    session.append_custom_message(custom.into_message());
+                match session.start_run(&RunTrigger::Custom(custom.clone()), Some(epoch), &mut None, || {}).await? {
+                    RunStart::Ended => {}
+                    RunStart::Cancelled => session.append_custom_message(custom.into_message()),
+                    // Another run started meanwhile, so the message joins it.
+                    RunStart::Busy => {
+                        let sent = session.send_extension_message_at(raw, &options, epoch);
+                        if let Some(run) = sent.map_err(anyhow::Error::msg)? {
+                            run.await?;
+                        }
+                    }
                 }
                 Ok(())
             };
