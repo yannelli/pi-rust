@@ -10,8 +10,8 @@ use indexmap::IndexMap;
 use super::net::{ConnId, RelayId, Reply};
 use super::relay::Relay;
 use super::{
-    ConnectionInfo, DEFAULT_PING_TIMEOUT, DEFAULT_WINDOW, LinkOptions, MismatchHandler, PENDING_WINDOWS, Restamp, Role,
-    ServedInfo, Waiting,
+    ConnectionInfo, DEFAULT_PING_INTERVAL, DEFAULT_PING_TIMEOUT, DEFAULT_WINDOW, LinkOptions, MismatchHandler,
+    PENDING_WINDOWS, Restamp, Role, ServedInfo, Waiting,
 };
 use crate::context::{AbortController, AbortSignal};
 use crate::delta::Encoder;
@@ -142,6 +142,8 @@ pub(crate) struct Conn {
     pub sync_waiters: Vec<SyncWaiter>,
     next_id: u64,
     pub last_seen: Instant,
+    pub last_ping: Instant,
+    pub ping_interval: Duration,
     pub ping_timeout: Duration,
     pub pings: i64,
     pub pinger: Option<tokio::task::AbortHandle>,
@@ -193,6 +195,8 @@ impl Conn {
             sync_waiters: Vec::new(),
             next_id: 1,
             last_seen: Instant::now(),
+            last_ping: Instant::now(),
+            ping_interval: config.options.ping_interval.unwrap_or(DEFAULT_PING_INTERVAL),
             ping_timeout: config.options.ping_timeout.unwrap_or(DEFAULT_PING_TIMEOUT),
             pings: 0,
             pinger: None,
