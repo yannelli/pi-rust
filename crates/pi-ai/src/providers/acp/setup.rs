@@ -143,7 +143,7 @@ impl Runtime {
             pi_session: pi_session.into(),
             cwd,
             roots,
-            terminals: Default::default(),
+            terminals: super::terminal::Terminals::for_agent(&agent.provider, caps),
             read_only,
             checkpoints: Arc::new(Mutex::default()),
         };

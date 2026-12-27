@@ -2,7 +2,7 @@
 use super::connection::Incoming;
 use super::render::Transcript;
 use super::session::{Runtime, rpc};
-use super::{ABORTED, steering, updates};
+use super::{ABORTED, host, steering, updates};
 use crate::stream::MessageBuilder;
 use crate::types::{ModelCost, StopReason, Usage};
 use serde_json::{Value, json};
@@ -12,7 +12,21 @@ use tokio_util::sync::CancellationToken;
 
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(12 * 3600);
 /// How long pi waits for the agent to end a cancelled turn.
-const CANCEL_GRACE: Duration = Duration::from_secs(10);
+const CANCEL_GRACE: Duration = Duration::from_secs(2);
+
+/// [`host::AcpHost::turn_started`] or [`host::AcpHost::turn_ended`] on a blocking thread.
+pub(super) async fn hook(runtime: &Runtime, started: bool) {
+    let Some(host) = host::host().filter(|_| !runtime.client.read_only) else { return };
+    let (pi_session, cwd) = (runtime.client.pi_session.clone(), runtime.client.cwd.clone());
+    if let Err(error) = tokio::task::spawn_blocking(move || match started {
+        true => host.turn_started(&pi_session, &cwd),
+        false => host.turn_ended(&pi_session, &cwd),
+    })
+    .await
+    {
+        runtime.notice(&format!("ACP workspace tracking failed: {error}"));
+    }
+}
 
 pub(super) async fn drive(
     out: &mut MessageBuilder,
@@ -22,8 +36,9 @@ pub(super) async fn drive(
     cancel: &CancellationToken,
 ) -> Result<StopReason, String> {
     let connection = runtime.connection.clone();
-    let mut incoming = connection.incoming.lock().await;
+    let mut incoming = cancel.run_until_cancelled(connection.incoming.lock()).await.ok_or(ABORTED)?;
     runtime.client.checkpoints.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clear();
+    runtime.client.terminals.cancel = cancel.clone();
     let turn = CancellationToken::new();
     let _close_dialogs = turn.clone().drop_guard();
     let params = json!({"sessionId": runtime.session_id, "prompt": blocks});
@@ -68,7 +83,10 @@ pub(super) async fn drive(
                 connection.notify("session/cancel", json!({"sessionId": runtime.session_id}));
                 deadline = Some(Instant::now() + CANCEL_GRACE);
             }
-            () = grace => return Err(ABORTED.into()),
+            () = grace => {
+                runtime.process.shutdown().await;
+                return Err(ABORTED.into());
+            }
             event = incoming.recv() => match event {
                 Some(event) => dispatch(out, runtime, &mut transcript, event, &turn, steering.as_ref()),
                 None => {
@@ -87,6 +105,9 @@ pub(super) async fn drive(
                         () = cancel.cancelled() => return Err(ABORTED.into()),
                         () = guard.finish() => {}
                     }
+                }
+                if cancel.is_cancelled() {
+                    return Err(ABORTED.into());
                 }
                 transcript.flush_plan(out);
                 let reply = reply.map_err(|error| rpc(&runtime.agent.name, error))?;

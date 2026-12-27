@@ -214,6 +214,13 @@ impl Markdown {
         &self.text
     }
 
+    /// Change the space around the Markdown without reparsing its source.
+    pub fn set_padding(&mut self, horizontal: usize, vertical: usize) {
+        self.padding_x = horizontal;
+        self.padding_y = vertical;
+        self.cache = None;
+    }
+
     pub fn set_text(&mut self, text: &str) {
         self.text = text.to_string();
         self.cache = None;

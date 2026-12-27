@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use pi_ai::auth::store_lock::FileLock;
-use pi_ai::providers::acp::{AgentCommand, Choice};
+use pi_ai::providers::acp::{AgentCommand, Choice, DEFAULT_MODEL, Selector, SessionInfo};
 use serde::{Deserialize, Serialize};
 
 /// `<agent_dir>/acp/state.json`.
@@ -16,12 +16,15 @@ pub struct HostState {
     /// The models each provider advertised in its last session.
     #[serde(default)]
     pub models: BTreeMap<String, Vec<Choice>>,
-    /// Providers whose agent has a `thought_level` selector.
+    /// Whether the agent default has a `thought_level` selector.
     #[serde(default)]
     pub thinking: BTreeMap<String, bool>,
-    /// The values of each provider's `thought_level` selector, for the pi thinking levels.
+    /// The agent default's choices, including caches written before per-model discovery.
     #[serde(default)]
     pub thought_levels: BTreeMap<String, Vec<Choice>>,
+    /// Choices reported for individual models, keyed by provider and model ID.
+    #[serde(default)]
+    pub model_thought_levels: BTreeMap<String, BTreeMap<String, Vec<Choice>>>,
     /// The slash commands each provider advertised in its last session.
     #[serde(default)]
     pub commands: BTreeMap<String, Vec<AgentCommand>>,
@@ -55,7 +58,7 @@ fn load(agent_dir: &Path) -> anyhow::Result<HostState> {
 pub(super) fn update(
     agent_dir: &Path,
     change: impl FnOnce(&mut HostState) -> anyhow::Result<bool>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<HostState> {
     let path = state_path(agent_dir);
     std::fs::create_dir_all(agent_dir.join("acp"))?;
     let _lock = FileLock::acquire_blocking(&path)?;
@@ -63,7 +66,7 @@ pub(super) fn update(
     if change(&mut state)? {
         crate::acp::store::write_atomically(&path, &serde_json::to_string_pretty(&state)?)?;
     }
-    Ok(())
+    Ok(state)
 }
 
 pub(super) fn session_key(provider: &str, pi: &str) -> String {
@@ -96,6 +99,36 @@ pub(crate) fn bind_session(agent_dir: &Path, provider: &str, pi: &str, remote: O
             Ok(state.sessions.remove(&key).is_some())
         }
     })
+    .map(|_| ())
+}
+
+impl HostState {
+    pub(super) fn update_thinking(&mut self, info: &SessionInfo, selected: &str, current: Option<&str>) -> bool {
+        let provider = &info.provider;
+        let thought = info.selectors.iter().find(|selector| selector.category == "thought_level");
+        let mut changed = false;
+        if selected.is_empty() || selected == DEFAULT_MODEL {
+            changed = self.thinking.insert(provider.clone(), thought.is_some()) != Some(thought.is_some());
+            changed |= set_choices(&mut self.thought_levels, provider, thought);
+        }
+        let model = current.unwrap_or(&info.pi_model);
+        if !model.is_empty() && model != DEFAULT_MODEL {
+            let levels = self.model_thought_levels.entry(provider.clone()).or_default();
+            changed |= set_choices(levels, model, thought);
+        }
+        changed
+    }
+}
+
+fn set_choices(cache: &mut BTreeMap<String, Vec<Choice>>, key: &str, thought: Option<&Selector>) -> bool {
+    match thought {
+        Some(selector) if cache.get(key) != Some(&selector.choices) => {
+            cache.insert(key.to_string(), selector.choices.clone());
+            true
+        }
+        None => cache.remove(key).is_some(),
+        _ => false,
+    }
 }
 
 #[cfg(test)]

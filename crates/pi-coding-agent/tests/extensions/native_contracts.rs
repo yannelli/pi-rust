@@ -337,6 +337,7 @@ async fn tool_renderers_draw_tools_without_renderers_and_animate_spinner_tokens(
         "theme_changed",
         "ui.working",
         "ui.chatStyle",
+        "ui.promptRail",
         "contextEntries",
         "toolResultExpander",
         "providerAuth",
@@ -365,7 +366,7 @@ async fn theme_working_indicator_and_later_tool_renderers_reach_the_host() {
         r#"working message: Some("Thinking (3s)")"#,
         r#"working indicator: Some((Some(["a", "b"]), Some(90)))"#,
         r#"hidden thinking label: Some("Thought")"#,
-        r#"chat style: ChatStyle { user_prefix: Some("› "), assistant_prefix: None, collapse_thinking: true, rounded_editor: false, editor_border_color: Some(Token(BorderAccent)), prompt_layout: Some(Caret) }"#,
+        r#"chat style: ChatStyle { user_prefix: Some("› "), user_message_style: Some(Framed), assistant_prefix: None, collapse_thinking: true, rounded_editor: false, editor_border_color: Some(Token(BorderAccent)), prompt_layout: Some(Caret), prompt_metadata: None }"#,
         "working indicator: None",
         "working message: None",
     ];

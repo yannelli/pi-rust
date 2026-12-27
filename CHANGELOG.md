@@ -2,6 +2,83 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.34] - 2026-12-27
+
+### Fixed
+
+- **mcp:** refuse plain http for client registration ([6b30fc2](https://github.com/yannelli/pi-rust/commit/6b30fc23ab36e9537564ecaea845b468c8c8a5c4))
+
+## [0.13.33] - 2026-12-27
+
+### Added
+
+- **extensions:** add pre-import extension loaders (#585) ([30fab9a](https://github.com/yannelli/pi-rust/commit/30fab9a69fdda389f4f1eedb1bcc9a15689fc940))
+
+## [0.13.32] - 2026-12-27
+
+### Added
+
+- **pi-js:** support cli module input ([78cf264](https://github.com/yannelli/pi-rust/commit/78cf264f5bca57268c29c4cfc8d144bec4e80508))
+
+### Fixed
+
+- **durable:** Preserve due sleep timers ([fe344a7](https://github.com/yannelli/pi-rust/commit/fe344a796c7bcd1e6e12f6e9f746c700d349fa24))
+- **pi-js:** preserve CLI input across preloads ([95a1b92](https://github.com/yannelli/pi-rust/commit/95a1b92c8a3d71d76adfb05f660d771d93d26169))
+
+## [0.13.31] - 2026-12-27
+
+### Fixed
+
+- **acp:** Defer fresh agent sessions ([1ac6503](https://github.com/yannelli/pi-rust/commit/1ac650329e6eecddec759a8f32e010cfe6a89101))
+- **acp:** Cache thinking levels per model ([f17213b](https://github.com/yannelli/pi-rust/commit/f17213b73e66cc9b8a76bcb224ec4bcb7ba41093))
+
+## [0.13.30] - 2026-12-27
+
+### Fixed
+
+- **acp:** keep cancelled turn edits for undo ([a0daa6e](https://github.com/yannelli/pi-rust/commit/a0daa6ec46d65b769637d5207298bda6847218eb))
+
+## [0.13.29] - 2026-12-26
+
+### Fixed
+
+- **mcp:** stop oauth credential requests following redirects ([cccc176](https://github.com/yannelli/pi-rust/commit/cccc176202959869c331dbcfb2cb050e90eb70bf))
+- **acp:** link built-in Kiro to ACP docs ([cc76c44](https://github.com/yannelli/pi-rust/commit/cc76c446e6818e05278e2f670c464ccb0796d297))
+- **acp:** select musl ACP registry targets ([40c2791](https://github.com/yannelli/pi-rust/commit/40c2791e0e70c89f6db429335e58805fc5fb71d6))
+
+## [0.13.28] - 2026-12-26
+
+### Fixed
+
+- **acp:** restore Kiro v3 turns ([d8bd8a8](https://github.com/yannelli/pi-rust/commit/d8bd8a8820b5dade07f1b93c982319c79f619e31))
+- **acp:** bound workspace scans ([9108ca8](https://github.com/yannelli/pi-rust/commit/9108ca89abb10c90dda9d071c77c4800cbad4db9))
+
+## [0.13.27] - 2026-12-26
+
+### Added
+
+- **extensions:** suggest verified native ports ([5cf8b6e](https://github.com/yannelli/pi-rust/commit/5cf8b6e0fcf2f34f8063d4341d9d023dc1e13219))
+- **coding-agent:** add experimental settings command ([236e5b8](https://github.com/yannelli/pi-rust/commit/236e5b80be421c4e23e40fc96bf1a34f7ec8243f))
+- **pi-js:** run asynchronous module hooks ([a994b37](https://github.com/yannelli/pi-rust/commit/a994b37e37481f8f1b3085bad0dc8d4ab295f7ed))
+
+### Changed
+
+- **extensions:** enable QuickJS startup cache ([64300ad](https://github.com/yannelli/pi-rust/commit/64300ade43072994c24e6adc4c6cbba168190e4e))
+- **pi-js:** cache transpiled extension files ([2ef5b3d](https://github.com/yannelli/pi-rust/commit/2ef5b3d734e12eb45047bd7259de33cb195d43c2))
+
+### Fixed
+
+- **coding-agent:** hide empty experimental suggestions ([277ac62](https://github.com/yannelli/pi-rust/commit/277ac6257885dc8444e00b71a7e1fa19ce4ac03f))
+- **tui:** end the autocomplete request on a stale answer ([378740b](https://github.com/yannelli/pi-rust/commit/378740badfb05eb251b62a55d04d891e190a19fb))
+- **extensions:** support ZenTUI rendering hooks ([896ad6f](https://github.com/yannelli/pi-rust/commit/896ad6ffbabd29545eb418d3b9b66e578fc93c76))
+- **extensions:** fix pi-arnative loading ([535fd92](https://github.com/yannelli/pi-rust/commit/535fd92d4b6a634b5365b3947286017690a11549))
+- **acp:** restore cleared steering drafts ([307e72d](https://github.com/yannelli/pi-rust/commit/307e72d253a33b16848448a01cc8de1aae5644ad))
+- **cli:** answer --version and --help beside an extension flag ([0ef3b4b](https://github.com/yannelli/pi-rust/commit/0ef3b4bb0ec6a363ea9c4988de4751eca04964fb))
+- **acp:** recover missing pi sessions ([7fdd04e](https://github.com/yannelli/pi-rust/commit/7fdd04ec37b08b68d6f1cfd85c506130ececec79))
+- **pi-js:** preserve loader runtime state ([9b49493](https://github.com/yannelli/pi-rust/commit/9b49493cd6f116a201d84dfeb0c31b5f75b38b83))
+- **pi-js:** preserve missing package targets ([3d44234](https://github.com/yannelli/pi-rust/commit/3d44234577887c26340a49a96657aaeb49889b23))
+- **pi-js:** resolve inline module dependencies ([fe7e130](https://github.com/yannelli/pi-rust/commit/fe7e1305b44c64ac15b067f123227391a7d2d797))
+
 ## [0.13.26] - 2026-12-26
 
 ### Fixed

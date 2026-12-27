@@ -12,7 +12,8 @@ impl InteractiveMode {
         if state.extensions.editor.is_some() {
             return state.extensions.editor_embeds_status;
         }
-        self.editor.embed_working_status() && state.chat_style.prompt_layout != Some(PromptLayout::Harbor)
+        self.editor.embed_working_status()
+            && !matches!(state.chat_style.prompt_layout, Some(PromptLayout::Harbor | PromptLayout::Rail))
     }
 
     pub(super) fn place_status_indicator(&self) {

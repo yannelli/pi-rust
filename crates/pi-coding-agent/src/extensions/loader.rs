@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::packages::manifest::{NATIVE_MANIFEST_ENTRY, NativeCommand, native_commands};
-use crate::resources::{ExtensionEntry, SourceInfo};
+use crate::resources::{ExtensionEntry, SourceInfo, SourceOrigin, SourceScope};
 
 /// One extension file to import.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +31,20 @@ impl LoadEntry {
         let native =
             json!({"command": command.program.display().to_string(), "args": command.args, "env": command.env});
         Self { path: command.extension_path, resolved_path: command.program, source_info, native: Some(native) }
+    }
+
+    /// Only installed user packages may intercept other extensions before import.
+    pub(super) fn is_loader(&self) -> bool {
+        self.native.is_none()
+            && self
+                .source_info
+                .as_ref()
+                .is_some_and(|info| info.scope == SourceScope::User && info.origin == SourceOrigin::Package)
+            && self
+                .resolved_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|name| name.ends_with(".loader.js") || name.ends_with(".loader.ts"))
     }
 
     pub(crate) fn to_json(&self) -> Value {
@@ -178,6 +192,72 @@ mod tests {
         use crate::resources::source_info::{PathMetadata, SourceOrigin, SourceScope, create_source_info};
         let metadata = PathMetadata::new("local", SourceScope::Temporary, SourceOrigin::TopLevel);
         ExtensionEntry { source_info: create_source_info(&path.display().to_string(), &metadata), path }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn user_loaders_claim_only_discovered_files_in_order() {
+        use crate::agent_session::{CreateServicesOptions, create_agent_session_services};
+        use crate::extensions::{LoadOptions, load_extensions_after, load_extensions_unfinished};
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = |name: &str, source: &str| {
+            let path = root.join(name);
+            std::fs::write(&path, source).unwrap();
+            LoadEntry::file(path)
+        };
+        let package = |name, source| {
+            let mut entry = file(name, source);
+            let mut info = extension_entry(entry.resolved_path.clone()).source_info;
+            info.scope = SourceScope::User;
+            info.origin = SourceOrigin::Package;
+            entry.source_info = Some(info);
+            entry
+        };
+        let loader = package(
+            "stub.loader.ts",
+            r#"
+            export function loadExtensions(files, {flags}) {
+                if (!flags.stub || files.some(f => f.endsWith(".loader.ts"))) throw Error("invalid batch");
+                return new Map(files.filter(f => f.endsWith(".stub.ts")).map(f => [f,
+                    pi => pi.on("input", e => ({action:"transform", text:e.text + files.length}))]));
+            }
+            export default pi => pi.registerFlag("stub", {type:"boolean", description:"Stub"});
+        "#,
+        );
+        let second = package(
+            "check.loader.js",
+            r#"
+            export async function loadExtensions(files) {
+                if (files.some(f => f.endsWith(".stub.ts"))) throw Error("already claimed");
+            }
+            export default function() {}
+        "#,
+        );
+        let mut project = package(
+            "project.loader.js",
+            r#"
+            export function loadExtensions() { throw Error("project loader"); }
+            export default pi => pi.on("input", e => ({action:"transform", text:e.text + ":"}));
+        "#,
+        );
+        project.source_info.as_mut().unwrap().scope = SourceScope::Project;
+        let first = file("a.stub.ts", "throw Error('unexpected import')");
+        let last = file("b.stub.ts", "throw Error('unexpected import')");
+        let services = create_agent_session_services(CreateServicesOptions::new(root, root)).await;
+        let mut options = LoadOptions {
+            entries: Some(vec![first, loader, second]),
+            flag_values: [("stub".into(), json!(true))].into(),
+            ..Default::default()
+        };
+        let initial = load_extensions_unfinished(&services, &options).await;
+        options.entries.as_mut().unwrap().extend([project, last]);
+        let loaded = load_extensions_after(&services, &options, initial).await;
+        assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+        let runner = loaded.runner.unwrap();
+        let args = vec![json!("x"), json!(null), json!("interactive"), json!(null)];
+        assert_eq!(runner.call_json("emitInput", args).await.unwrap()["text"], "x1:2");
+        runner.shutdown();
     }
 
     #[test]

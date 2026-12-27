@@ -2,6 +2,7 @@
 // custom messages, and session entries. Components answer from a cache and never wait for the child.
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import { call } from "./bridge.js";
+import { isBuiltinRenderer } from "./builtin_render.js";
 import { toJson } from "./native_host.js";
 import { appKeybindings } from "./ui.js";
 
@@ -192,7 +193,8 @@ export function createToolOverrides(state) {
 		state.pi.registerToolRenderer((toolName, next) => {
 			const base = next();
 			const own = overrides.get(toolName);
-			if (!own || state.dead || base?.renderCall || base?.renderResult) return base;
+			if (!own || state.dead) return base;
+			if (!isBuiltinRenderer(base) && (base?.renderCall || base?.renderResult)) return base;
 			return own;
 		});
 		return true;

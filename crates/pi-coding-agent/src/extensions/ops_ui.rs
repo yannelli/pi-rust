@@ -74,6 +74,14 @@ pub(crate) fn sync(runner: &ExtensionRunner, name: &str, args: &Args) -> Result<
     if name == "builtinRenderer" {
         return super::builtin_render::render(args);
     }
+    if name == "messagePatches" {
+        runner.bindings().ui.set_message_patches(args.bool(0), args.bool(1));
+        return Ok(HostValue::Undefined);
+    }
+    if name == "refreshToolRenderers" {
+        runner.bindings().ui.refresh_tool_renderers();
+        return Ok(HostValue::Undefined);
+    }
     if name == "invalidateTool" {
         runner.bindings().ui.invalidate_tool(&args.str(0)?);
         return Ok(HostValue::Undefined);

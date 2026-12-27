@@ -116,9 +116,9 @@ export async function createComponent(id, target, extra) {
 
 /** Wire a custom editor to the app like upstream `setCustomEditorComponent`: its submit, change,
  * escape, Ctrl+D, paste, and app actions reach the Rust TUI. */
-function attachEditor(editor, target) {
+async function attachEditor(editor, target) {
 	if (!editor) return editor;
-	transcriptFor(target).mount(editor);
+	await transcriptFor(target).mount(editor);
 	const send = (kind, value) => call("ui.editorEvent", target, kind, value ?? null);
 	editor.onSubmit = (text) => send("submit", text);
 	editor.onChange = (text) => send("change", text);

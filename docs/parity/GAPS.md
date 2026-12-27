@@ -79,6 +79,8 @@ These commits are older than the synced commit, so the report no longer lists th
 
 ## Extension runtime (pi-js)
 
+[Pre-import loaders](../extensions/loaders.md) are a pi-rust addition for user packages. Unclaimed files use the configured runtime.
+
 QuickJS uses Node 22.22.2 (ICU 78.2) list patterns for `Intl.ListFormat`. Other formatters use English rules. `String.prototype.localeCompare` validates locales but compares normalized code points.
 
 QuickJS handles these DNS record queries locally, including when an extension calls `setServers()`. Names under `localhost` resolve to loopback. Loopback PTR queries return `localhost`, or the hosts-file aliases when the system checks that file first. The `onion` and `invalid` zones return `ENOTFOUND`. These rules apply after decoding DNS labels. A hostname that fails IDNA conversion returns `EBADNAME`. The root name `.` remains valid.
@@ -88,6 +90,8 @@ QuickJS accepts messages marked as DNS responses and ignores UDP datagrams that 
 System DNS settings and the hosts file each have a five-second cache. A read after that starts a background refresh. If a refresh is still pending five seconds later, new lookups of that data see an empty snapshot until the read completes. Existing resolvers keep their configured server list.
 
 Windows uses the system route table and adapter metrics to rank servers and uses adapter metrics alone if the route table is unavailable. The registry hosts directory may be absolute or start with `%SystemRoot%` or `%windir%`. QuickJS skips directories that depend on other environment variables. If the registry utility is unavailable, it uses the default hosts directory.
+
+QuickJS child processes run `--eval` and stdin as scripts unless `--input-type` selects a module or TypeScript. Node 22 also detects these formats automatically. TypeScript diagnostics can differ because QuickJS uses oxc. Unsettled top-level await exits with code 13, but QuickJS can omit the warning when a dependency or a `for await` loop is pending. `fork()` drops all inherited eval and print options because Node 22 can replay the parent with inline or repeated eval options.
 
 IPC handle retries use a flat wrapper instead of Node's nested `net.Native` wrapper. Internal listeners receive descriptors with only `close()`, stray acknowledgements are ignored, and failed retries release their copies and queues. A cluster connection queued to a worker that disconnects is not reclaimed. These limits are listed in `crates/pi-js/src/unsupported.rs`.
 
@@ -123,6 +127,7 @@ These exports are present, but they throw `ERR_PI_UNSUPPORTED`:
 - `@earendil-works/pi-ai/compat`: `setBedrockProviderModule` and `setBedrockProviderLoader`. Amazon Bedrock streams in Rust, so there is no Node Bedrock module to inject.
 - `@earendil-works/pi-coding-agent`, run modes and CLI: `InteractiveMode`, `RpcClient`, `main`, `runPrintMode`, `runRpcMode`, `resolveModelScopeWithDiagnostics`.
 - `@earendil-works/pi-coding-agent`, sessions and extensions: `AgentSession` and `AgentSessionRuntime` as constructors, `createAgentSessionFromServices`, `createAgentSessionRuntime`, `createAgentSessionServices`, `ExtensionRunner`, `discoverAndLoadExtensions`.
+- `InteractiveMode.prototype` exposes `showPackageUpdateNotification` and `setExtensionWidget` so `@bismawy/pi-arnative` can wrap them at load time. Calling either original throws `ERR_PI_UNSUPPORTED`. The Rust UI does not call the wrappers.
 - `AgentSession.prototype` has the 50 public methods of upstream v1.6.0 `AgentSession`, so extensions that read or wrap one, such as pi-subagents with `compact`, load. Each call throws `ERR_PI_UNSUPPORTED`. Sessions of pi-rust do not inherit from this class, so a method that an extension replaces there does not run.
 
 Other limits of the exports that work:

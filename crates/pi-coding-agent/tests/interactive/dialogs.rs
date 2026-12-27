@@ -87,6 +87,24 @@ async fn settings_open_and_escape_restores_the_editor() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn experimental_opens_directly_and_is_only_suggested_when_populated() {
+    local(async {
+        let ui = start(Options::default()).await;
+        ui.send("/ex").await;
+        ui.wait_for("Browse installed extensions").await;
+        let suggested = ui.screen().contains("Manage alpha, beta, and experimental features");
+        ui.submit("perimental").await;
+        ui.wait_for("Experimental settings").await;
+        assert_eq!(suggested, !ui.screen().contains("No settings available"));
+        ui.send("\x1b").await;
+        ui.wait_until("experimental closed", |ui| !ui.screen().contains("Experimental settings")).await;
+        ui.submit("/settings").await;
+        ui.wait_for("Auto-compact").await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn settings_change_the_hide_thinking_setting() {
     local(async {
         let ui = start(Options::default()).await;

@@ -1,4 +1,4 @@
-//! `/settings` and `/scoped-models` (upstream `showSettingsSelector` and `showModelsSelector`).
+//! `/settings`, `/experimental`, and `/scoped-models`.
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -18,7 +18,7 @@ use crate::interactive_components::scoped_models_selector::{
     EnabledIds, ModelsCallbacks, ModelsConfig, RefreshStatusKind,
 };
 use crate::interactive_components::settings_selector::{
-    DefaultProjectTrust, SettingsCallbacks, SettingsConfig, format_http_idle_timeout_ms,
+    DefaultProjectTrust, SettingsCallbacks, SettingsConfig, SettingsMenu, format_http_idle_timeout_ms,
 };
 use crate::interactive_components::{ScopedModelsSelector, SettingsSelector};
 use crate::model_resolver::{ModelScopeCode, ScopedModel, resolve_model_scope};
@@ -376,8 +376,7 @@ impl InteractiveMode {
         }
     }
 
-    /// `/settings`.
-    pub(super) fn show_settings_selector(&self) {
+    pub(super) fn show_settings_selector(&self, menu: SettingsMenu) {
         let weak = self.weak.clone();
         let config = self.settings_config();
         self.selector.show(Box::new(move |done| {
@@ -389,10 +388,15 @@ impl InteractiveMode {
                 }
             });
             let Some(mode) = weak.upgrade() else {
-                return SelectorSpec::new(component(SettingsSelector::new(config, SettingsCallbacks::default())));
+                return SelectorSpec::new(component(SettingsSelector::for_menu(
+                    config,
+                    SettingsCallbacks::default(),
+                    menu,
+                )));
             };
             let callbacks = mode.settings_callbacks(revert_value, done);
-            let selector = SettingsSelector::new(config, callbacks);
+            let mut selector = SettingsSelector::for_menu(config, callbacks, menu);
+            selector.patch.bind(mode.session().extension_runner(), "settings");
             *revert.borrow_mut() = Some(Rc::new(selector.value_updater()));
             let list = selector.settings_list();
             SelectorSpec::new(component(selector)).with_focus(list)

@@ -164,6 +164,11 @@ async fn permission(context: &ClientContext, params: &Value, cancel: &Cancellati
     }
 }
 
+pub(super) fn kiro_shell() -> String {
+    let default = if cfg!(windows) { "powershell" } else { "sh" };
+    std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| default.into())
+}
+
 /// Login and session setup may ask questions before a session id exists.
 pub(super) async fn dialog(agent: &str, method: &str, params: &Value) -> Result<Value, String> {
     match method {
@@ -176,9 +181,8 @@ pub(super) async fn dialog(agent: &str, method: &str, params: &Value) -> Result<
             _ => Err("Missing URL or interactive session".into()),
         },
         "_kiro/terminal/shell_type" => {
-            let default = if cfg!(windows) { "powershell" } else { "sh" };
-            let shell = std::env::var("SHELL").unwrap_or_else(|_| default.into());
-            let name = Path::new(&shell).file_stem().and_then(|s| s.to_str()).unwrap_or(default);
+            let shell = kiro_shell();
+            let name = Path::new(&shell).file_stem().and_then(|s| s.to_str()).unwrap_or(&shell);
             Ok(json!({"shellType":name}))
         }
         _ => Err("Unsupported ACP login request".into()),

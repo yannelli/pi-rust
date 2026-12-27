@@ -5,20 +5,35 @@ use crate::extension_ui::{DialogOptions, ExtensionUi};
 use pi_ai::providers::acp;
 
 impl InteractiveMode {
-    pub(super) fn agent_control(&self, action: &str, arg: &str) -> bool {
+    pub(super) fn agent_control(&self, action: &str, arg: &str, unsupported: impl FnOnce(&Self) + 'static) {
         let session = self.session();
-        let Some(model) = session.model().filter(|m| m.api == acp::API) else { return false };
-        let pi = session.session_id();
-        match acp::command_available(&model.provider, &pi, action) {
-            Ok(false) => return false,
-            Err(message) => {
-                self.show_warning(message);
-                return true;
-            }
-            Ok(true) => {}
+        let Some(model) = session.model().filter(super::acp_session::is_registered_acp) else {
+            return unsupported(self);
+        };
+        if !session.is_idle() {
+            return self.show_warning("Wait until the agent turn ends.");
         }
+        let pi = session.session_id();
         let (action, arg) = (action.to_string(), arg.to_string());
         self.spawn(move |mode| async move {
+            let current = || {
+                mode.session().session_id() == pi
+                    && mode.session().model().is_some_and(|m| m.provider == model.provider && m.id == model.id)
+            };
+            if !current() {
+                return;
+            }
+            // A fresh session has no capabilities until the agent opens.
+            if acp::command_available(&model.provider, &pi, &action).is_err()
+                && (mode.prepare_acp_session().await.is_none() || !current())
+            {
+                return;
+            }
+            match acp::command_available(&model.provider, &pi, &action) {
+                Ok(false) => return unsupported(&mode),
+                Err(message) => return mode.show_warning(message),
+                Ok(true) => {}
+            }
             match acp::command(&model.provider, &pi, &action, &arg).await {
                 Ok(text) if action == "rename" => {
                     if text != arg
@@ -32,7 +47,6 @@ impl InteractiveMode {
                 Err(e) => mode.show_error(&e),
             }
         });
-        true
     }
 
     pub(super) fn acp_history(&self, delete: bool) {

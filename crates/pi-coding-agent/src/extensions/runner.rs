@@ -87,6 +87,7 @@ pub struct ExtensionRunner {
     js: JsHandle,
     runtime: Mutex<Option<JsRuntime>>,
     host: OnceLock<JsRef>,
+    loaders: Vec<PathBuf>,
     backend: JsBackend,
     /// The `--extension-runtime` choice, passed on to the runner a reload starts.
     requested_runtime: OnceLock<ExtensionRuntime>,
@@ -166,8 +167,10 @@ impl ExtensionRunner {
         entries: &[super::loader::LoadEntry],
     ) -> BoxFuture<'static, anyhow::Result<Arc<Self>>> {
         let (cwd, agent_dir) = (cwd.to_path_buf(), agent_dir.to_path_buf());
-        let files = extension_files(entries);
-        Box::pin(async move { Self::start_at(cwd, agent_dir, model_runtime, backend, files).await })
+        let loaders: Vec<_> = entries.iter().filter(|e| e.is_loader()).map(|e| e.resolved_path.clone()).collect();
+        // With loaders, defer prefetch until they have declined a file.
+        let files = if loaders.is_empty() { extension_files(entries) } else { loaders.clone() };
+        Box::pin(async move { Self::start_at(cwd, agent_dir, model_runtime, backend, files, loaders).await })
     }
 
     async fn start_at(
@@ -176,6 +179,7 @@ impl ExtensionRunner {
         model_runtime: Arc<ModelRuntime>,
         backend: JsBackend,
         files: Vec<PathBuf>,
+        loaders: Vec<PathBuf>,
     ) -> anyhow::Result<Arc<Self>> {
         let mut options = JsRuntimeOptions::new(&cwd);
         options.backend = backend.clone();
@@ -183,9 +187,11 @@ impl ExtensionRunner {
         options.virtual_modules = modules::virtual_modules();
         options.env = Some(pi_ai::env::process_env());
         options.on_exit = Some(Arc::new(|code| crate::signals::exit_process(code)));
-        if matches!(backend, JsBackend::Node { .. }) {
-            options.cache_dir = Some(agent_dir.join("cache").join("pi-js-node"));
-        }
+        let cache = match backend {
+            JsBackend::QuickJs => "pi-js",
+            JsBackend::Node { .. } => "pi-js-node",
+        };
+        options.cache_dir = Some(agent_dir.join("cache").join(cache));
         // Host work runs on the caller's runtime, so operations survive the runner they started from.
         options.tokio = tokio::runtime::Handle::try_current().ok();
         let runtime = JsRuntime::new(options).map_err(js_error)?;
@@ -217,6 +223,7 @@ impl ExtensionRunner {
                 js: js.clone(),
                 runtime: Mutex::new(Some(runtime)),
                 host: OnceLock::new(),
+                loaders,
                 backend,
                 requested_runtime: OnceLock::new(),
                 wants_node: OnceLock::new(),
@@ -355,14 +362,15 @@ impl ExtensionRunner {
 
     /// Load extension files in order. Failures are kept as [`Self::load_errors`].
     pub async fn load_entries(&self, entries: &[super::loader::LoadEntry]) {
-        self.prefetch(entries);
-        self.load_prefetched(entries).await;
-        self.end_prefetch();
+        self.load_batch(entries, &Default::default()).await;
     }
 
-    /// Compile `entries` and what they import on background threads until [`Self::end_prefetch`].
-    pub(crate) fn prefetch(&self, entries: &[super::loader::LoadEntry]) {
-        self.js.prefetch_modules(extension_files(entries));
+    pub(super) async fn load_batch(&self, entries: &[super::loader::LoadEntry], options: &super::LoadOptions) {
+        if self.loaders.is_empty() {
+            self.js.prefetch_modules(extension_files(entries));
+        }
+        self.load_prefetched(entries, Some(options)).await;
+        self.end_prefetch();
     }
 
     pub(crate) fn end_prefetch(&self) {
@@ -370,9 +378,19 @@ impl ExtensionRunner {
     }
 
     /// [`Self::load_entries`] during a prefetch.
-    pub(crate) async fn load_prefetched(&self, entries: &[super::loader::LoadEntry]) {
+    pub(crate) async fn load_prefetched(
+        &self,
+        entries: &[super::loader::LoadEntry],
+        options: Option<&super::LoadOptions>,
+    ) {
         let entries: Vec<Value> = entries.iter().map(super::loader::LoadEntry::to_json).collect();
-        let errors = match self.call_json("load", vec![Value::Array(entries)]).await {
+        let mut args = vec![Value::Array(entries)];
+        if let Some(options) = options
+            && !self.loaders.is_empty()
+        {
+            args.extend([json!(self.loaders), json!(options.flag_values)]);
+        }
+        let errors = match self.call_json("load", args).await {
             Ok(Value::Array(errors)) => errors
                 .iter()
                 .map(|error| ExtensionLoadError {

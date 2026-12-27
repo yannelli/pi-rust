@@ -423,7 +423,7 @@ impl InteractiveMode {
             let prompt = tokio::spawn(async move { session.prompt_with(&text, options).await });
             if let Err(error) = super::shutdown::joined(prompt.await) {
                 if error.is::<crate::agent_session::AcpSteeringError>() && pi == mode.session().session_id() {
-                    mode.editor.set_text(&join_with_queued(&[original], &mode.editor.get_text()));
+                    mode.set_extension_editor_text(&join_with_queued(&[original], &mode.current_editor_text()));
                 }
                 mode.show_error(&format!("{error:#}"));
             }

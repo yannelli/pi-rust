@@ -99,6 +99,10 @@ pub fn set_ui(ui: Arc<dyn ExtensionUi>, mode: ExtensionMode) {
     }
 }
 
+pub(crate) fn saved_session(agent_dir: &Path, provider: &str, pi_session: &str) -> Option<String> {
+    read_state(agent_dir).sessions.remove(&session_key(provider, pi_session))
+}
+
 impl PiAcpHost {
     fn ui(&self) -> Option<Arc<dyn ExtensionUi>> {
         let ui = self.ui.read().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -208,28 +212,27 @@ impl AcpHost for PiAcpHost {
     }
 
     fn session_changed(&self, info: &SessionInfo) {
+        // pi_model describes the last turn, not a model picked before the next prompt.
+        let selected = session(&info.pi_session)
+            .and_then(|s| s.model())
+            .filter(|model| model.provider == info.provider)
+            .map(|model| model.id);
         let models = info.models();
-        let thought = info.selectors.iter().find(|selector| selector.category == "thought_level");
-        let (thinking, levels) = (thought.is_some(), thought.map(|selector| selector.choices.clone()));
         let agent_model = info.selectors.iter().find(|s| s.category == "model").and_then(|s| s.current.clone());
         let mut models_changed = false;
-        if let Err(error) = state::update(&self.agent_dir, |state| {
+        let state = state::update(&self.agent_dir, |state| {
             let provider = &info.provider;
             let key = session_key(provider, &info.pi_session);
             let mut changed = state.sessions.insert(key, info.acp_session.clone()).as_ref() != Some(&info.acp_session);
             if !models.is_empty() && state.models.get(provider) != Some(&models) {
-                state.models.insert(provider.clone(), models.clone());
+                if let Some(levels) = state.model_thought_levels.get_mut(provider) {
+                    levels.retain(|id, _| models.iter().any(|model| model.id == *id));
+                }
+                state.models.insert(provider.clone(), models);
                 models_changed = true;
             }
-            if state.thinking.get(provider) != Some(&thinking) {
-                state.thinking.insert(provider.clone(), thinking);
-                models_changed = true;
-            }
-            let stored = match &levels {
-                Some(levels) => state.thought_levels.insert(provider.clone(), levels.clone()),
-                None => state.thought_levels.remove(provider),
-            };
-            models_changed |= stored != levels;
+            models_changed |=
+                state.update_thinking(info, selected.as_deref().unwrap_or(&info.pi_model), agent_model.as_deref());
             if state.images.insert(provider.clone(), info.images) != Some(info.images) {
                 models_changed = true;
             }
@@ -248,12 +251,15 @@ impl AcpHost for PiAcpHost {
                 changed = true;
             }
             Ok(changed || models_changed)
-        }) {
-            self.notice(&info.pi_session, &format!("Cannot save ACP session: {error}"));
-        }
+        });
+        let state = match state {
+            Ok(state) if models_changed => state,
+            Ok(_) => return,
+            Err(error) => return self.notice(&info.pi_session, &format!("Cannot save ACP session: {error}")),
+        };
         let runtime = self.runtime.read().unwrap_or_else(|poisoned| poisoned.into_inner()).upgrade();
-        if let (true, Some(runtime)) = (models_changed, runtime) {
-            super::register::refresh_models(&runtime, &self.agent_dir, &info.provider);
+        if let Some(runtime) = runtime {
+            super::register::refresh_models(&runtime, &state, &info.provider);
         }
     }
 
@@ -279,7 +285,14 @@ impl AcpHost for PiAcpHost {
     }
 
     fn turn_started(&self, pi_session: &str, cwd: &Path) {
-        let turn = Turn { before: workspace::take(cwd), reported: BTreeMap::new() };
+        let Some(session) = session(pi_session) else { return };
+        let before = match workspace::capture(cwd, || session.abort_requested()) {
+            Ok(Some(before)) => before,
+            // Without a snapshot, file_changed records reported edits directly.
+            Ok(None) => return,
+            Err(error) => return self.notice(pi_session, &error),
+        };
+        let turn = Turn { before, reported: BTreeMap::new() };
         self.turns.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(pi_session.to_string(), turn);
     }
 
@@ -288,13 +301,22 @@ impl AcpHost for PiAcpHost {
     fn turn_ended(&self, pi_session: &str, cwd: &Path) {
         let turn = self.turns.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(pi_session);
         let (Some(Turn { before, mut reported }), Some(session)) = (turn, session(pi_session)) else { return };
-        let root = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
-        for difference in before.differences(&root) {
-            let detected = reported.remove(&difference.path).is_none();
-            let written = if difference.exists { Written::OnDisk } else { Written::Deleted };
-            session.record_file_change(&difference.path, difference.prior, written, detected);
+        // A cancelled turn still ends here with the abort set; its edits must reach /undo, so
+        // only the scan timeout bounds this comparison.
+        match workspace::compare(cwd, before, || false) {
+            Ok(Some((before, changes))) => {
+                for difference in changes {
+                    let detected = reported.remove(&difference.path).is_none();
+                    let written = if difference.exists { Written::OnDisk } else { Written::Deleted };
+                    session.record_file_change(&difference.path, difference.prior, written, detected);
+                }
+                let root = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+                reported.retain(|path, _| !before.covers(&root, path));
+            }
+            Ok(None) => {}
+            Err(error) => self.notice(pi_session, &error),
         }
-        for (path, prior) in reported.into_iter().filter(|(path, _)| !before.covers(&root, path)) {
+        for (path, prior) in reported {
             let written = if path.exists() { Written::OnDisk } else { Written::Deleted };
             session.record_file_change(&path, prior, written, false);
         }
@@ -319,7 +341,7 @@ impl AcpHost for PiAcpHost {
     }
 
     fn recall_session(&self, provider: &str, pi_session: &str) -> Option<String> {
-        read_state(&self.agent_dir).sessions.get(&session_key(provider, pi_session)).cloned()
+        saved_session(&self.agent_dir, provider, pi_session)
     }
 
     fn plan(&self, _pi_session: &str, entries: &[PlanEntry]) {

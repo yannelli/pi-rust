@@ -1,13 +1,13 @@
 // The live upstream message objects for extensions that decorate the transcript.
 // Native rows keep their Rust renderer and receive mouse events at their new positions.
 import { Container, Markdown } from "@earendil-works/pi-tui";
-import { AssistantMessageComponent } from "../pi-coding-agent/src/modes/interactive/components/assistant-message.ts";
-import { UserMessageComponent } from "../pi-coding-agent/src/modes/interactive/components/user-message.ts";
+import { hasUserPatch } from "./component_patches.js";
 import { getMarkdownTheme } from "./theme.js";
 
 const views = new Map();
 const originalMarkdown = Markdown.prototype.render;
-const originalUser = UserMessageComponent.prototype.render;
+let UserMessageComponent;
+let AssistantMessageComponent;
 let host;
 let toolStates;
 
@@ -105,7 +105,7 @@ class Transcript {
 
 	resetThinkingLabels() {
 		for (const row of this.chat.children) {
-			if (row instanceof AssistantMessageComponent) row.sourceLabel = undefined;
+			if (AssistantMessageComponent && row instanceof AssistantMessageComponent) row.sourceLabel = undefined;
 		}
 	}
 
@@ -115,10 +115,13 @@ class Transcript {
 		this.observed = false;
 	}
 
-	mount(editor) {
+	async mount(editor) {
 		this.editors.clear();
 		this.editors.addChild(editor);
-		if (this.observed || Markdown.prototype.render !== originalMarkdown || UserMessageComponent.prototype.render !== originalUser) {
+		if (this.observed || Markdown.prototype.render !== originalMarkdown || hasUserPatch()) {
+			// Ordinary sessions must not import the upstream message components.
+			({ UserMessageComponent } = await import("../pi-coding-agent/src/modes/interactive/components/user-message.ts"));
+			({ AssistantMessageComponent } = await import("../pi-coding-agent/src/modes/interactive/components/assistant-message.ts"));
 			editor.__piTranscript = () => this;
 		}
 	}

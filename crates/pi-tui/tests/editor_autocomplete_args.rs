@@ -428,3 +428,23 @@ fn a_request_that_never_ends_does_not_stop_the_next() {
     }
     assert!(popup(&editor).contains("beta"), "{}", popup(&editor));
 }
+
+#[test]
+fn an_answer_for_text_deleted_while_loading_ends_the_request() {
+    let editor = editor();
+    let held = Rc::new(RefCell::new(Vec::new()));
+    editor.set_autocomplete_provider(Rc::new(LateProvider {
+        inner: models(&["alpha", "beta"]),
+        held: Some(held.clone()),
+        late: Cell::new(usize::MAX),
+    }));
+    type_text(&editor, "/");
+    ui_loop::run_for(Duration::from_millis(50)).unwrap();
+    assert!(editor.is_autocompleting());
+    editor.handle_input("\x7f");
+    for answer in held.borrow_mut().drain(..) {
+        let _ = answer.send(());
+    }
+    ui_loop::run_for(Duration::from_millis(50)).unwrap();
+    assert!(!editor.is_autocompleting(), "a stale answer still counts as loading");
+}

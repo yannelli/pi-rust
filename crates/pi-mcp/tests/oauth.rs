@@ -14,8 +14,8 @@ use pi_mcp::oauth::{
     AuthorizationRequest, AuthorizationServerMetadata, CallbackServer, CallbackServerOptions, LoopbackCallbackServer,
     McpOAuthProvider, McpOAuthProviderOptions, McpOAuthStateStore, MemoryOAuthStateStore, OAuthClientInformation,
     OAuthClientMetadata, OAuthClientProvider, OAuthDiscoveryState, OAuthFlowOptions, OAuthFlowResult, OAuthHttp,
-    OAuthProviderAuth, OAuthTokens, authorize_mcp, discover_authorization_server_metadata, register_client,
-    start_authorization,
+    OAuthProviderAuth, OAuthTokens, TokenRequest, authorize_mcp, discover_authorization_server_metadata,
+    exchange_authorization_code, register_client, start_authorization,
 };
 use pi_mcp::{
     AuthProvider, McpClient, McpClientOptions, McpError, OAuthError, StreamableHttpOptions, StreamableHttpTransport,
@@ -329,6 +329,54 @@ async fn registers_with_an_application_type_derived_from_the_redirect_uris_unles
     }
     let expected = [json!("native"), json!("native"), json!("native"), json!("web"), json!("web")];
     assert_eq!(*bodies.lock().unwrap(), expected);
+}
+
+#[tokio::test]
+async fn token_and_registration_requests_do_not_follow_redirects() {
+    let caught = Arc::new(AtomicUsize::new(0));
+    let count = caught.clone();
+    let catcher = serve(move |_, _| {
+        count.fetch_add(1, Ordering::SeqCst);
+        let body = json!({ "access_token": "token", "token_type": "Bearer", "client_id": "client" });
+        std::future::ready(Response::json(200, &body))
+    })
+    .await;
+    let origin = serve(move |request, _| {
+        let location = format!("{catcher}{}", request.path());
+        std::future::ready(Response::status(307).header("location", &location))
+    })
+    .await;
+    let client =
+        OAuthClientInformation { client_secret: Some("secret".into()), ..OAuthClientInformation::new("client") };
+    let metadata = AuthorizationServerMetadata {
+        registration_endpoint: Some(format!("{origin}/register")),
+        token_endpoint_auth_methods_supported: Some(vec!["client_secret_post".into()]),
+        ..metadata(&origin)
+    };
+    let http = http();
+    let options = TokenRequest { metadata: Some(&metadata), client_information: &client, resource: None, http: &http };
+    let exchange = exchange_authorization_code(&origin, &options, "code", "verifier", "http://127.0.0.1/callback")
+        .await
+        .unwrap_err();
+    assert!(matches!(&exchange, OAuthError::Server { message, .. } if message.starts_with("HTTP 307")), "{exchange:?}");
+    let registration =
+        register_client(&origin, Some(&metadata), &OAuthClientMetadata::default(), None, &http).await.unwrap_err();
+    assert!(matches!(registration, OAuthError::Registration { status: 307, .. }), "{registration:?}");
+    assert_eq!(caught.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn registration_refuses_plain_http_outside_loopback() {
+    let client_metadata = OAuthClientMetadata::default();
+    let discovered = AuthorizationServerMetadata {
+        registration_endpoint: Some("http://idp.example/register".into()),
+        ..metadata("https://idp.example")
+    };
+    let error =
+        register_client("https://idp.example", Some(&discovered), &client_metadata, None, &http()).await.unwrap_err();
+    assert!(matches!(&error, OAuthError::InsecureEndpoint(url) if url == "http://idp.example/register"), "{error:?}");
+    let error = register_client("http://idp.example", None, &client_metadata, None, &http()).await.unwrap_err();
+    assert!(matches!(&error, OAuthError::InsecureEndpoint(url) if url == "http://idp.example/register"), "{error:?}");
 }
 
 #[tokio::test]
