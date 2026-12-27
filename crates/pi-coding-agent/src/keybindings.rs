@@ -45,6 +45,7 @@ pub fn app_keybindings_for(platform: &str, windows: bool) -> KeybindingDefinitio
     let mac = platform == "darwin";
     let fold = if mac { ["alt+left", "ctrl+left"] } else { ["ctrl+left", "alt+left"] };
     let unfold = if mac { ["alt+right", "ctrl+right"] } else { ["ctrl+right", "alt+right"] };
+    let paste: &[&str] = if windows { &["alt+v", "ctrl+v"] } else { &["ctrl+v"] };
     let suspend: &[&str] = if platform == "win32" { &[] } else { &["ctrl+z"] };
     [
         ("app.interrupt", def(&["escape"], "Cancel or abort")),
@@ -66,10 +67,7 @@ pub fn app_keybindings_for(platform: &str, windows: bool) -> KeybindingDefinitio
         ("app.message.dequeue", def(&[pick("alt+q", "alt+up")], "Restore queued messages")),
         ("app.message.sendNow", def(&[pick("alt+s", "alt+down")], "Send queued follow-ups now")),
         ("app.message.interrupt", def(&["ctrl+enter"], "Interrupt and send now")),
-        (
-            "app.clipboard.pasteImage",
-            def(&[pick("alt+v", "ctrl+v")], "Paste files on macOS, images, or text from clipboard"),
-        ),
+        ("app.clipboard.pasteImage", def(paste, "Paste files on macOS, images, or text from clipboard")),
         ("app.session.new", def(&[], "Start a new session")),
         ("app.session.tree", def(&[], "Open session tree")),
         ("app.session.fork", def(&[], "Fork current session")),

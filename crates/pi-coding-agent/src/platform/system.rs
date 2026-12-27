@@ -74,7 +74,7 @@ pub fn app_key_defaults(env: &PlatformEnv) -> Vec<(&'static str, Vec<&'static st
         ("app.message.followUp", pick(windows_keys, &["ctrl+q"], &["alt+enter"])),
         ("app.message.dequeue", pick(windows_keys, &["alt+q"], &["alt+up"])),
         ("app.message.sendNow", pick(windows_keys, &["alt+s"], &["alt+down"])),
-        ("app.clipboard.pasteImage", pick(windows_keys, &["alt+v"], &["ctrl+v"])),
+        ("app.clipboard.pasteImage", pick(windows_keys, &["alt+v", "ctrl+v"], &["ctrl+v"])),
         ("app.tree.foldOrUp", pick(mac, &["alt+left", "ctrl+left"], &["ctrl+left", "alt+left"])),
         ("app.tree.unfoldOrDown", pick(mac, &["alt+right", "ctrl+right"], &["ctrl+right", "alt+right"])),
     ]
@@ -137,6 +137,7 @@ mod tests {
         assert_eq!(defaults(&wsl, "app.suspend"), ["ctrl+z"]);
         assert_eq!(defaults(&wsl, "app.message.followUp"), ["ctrl+q"]);
         assert_eq!(defaults(&linux, "app.clipboard.pasteImage"), ["ctrl+v"]);
+        assert_eq!(defaults(&wsl, "app.clipboard.pasteImage"), ["alt+v", "ctrl+v"]);
         assert_eq!(defaults(&windows, "tui.altScreen.search"), ["ctrl+f"]);
         assert_eq!(defaults(&mac, "app.tree.foldOrUp"), ["alt+left", "ctrl+left"]);
         assert_eq!(defaults(&linux, "app.tree.foldOrUp"), ["ctrl+left", "alt+left"]);
