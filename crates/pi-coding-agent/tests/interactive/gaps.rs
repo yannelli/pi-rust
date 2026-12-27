@@ -53,6 +53,24 @@ export default function (pi) {
 "#;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn consecutive_cache_warms_share_one_notice() {
+    local(async {
+        let ui = start(Options { settings: json!({"notices": {"cacheWarming": true}}), ..Options::default() }).await;
+        for (cost, note) in [(0.01, None), (0.02, None), (0.5, Some("extension override"))] {
+            let mut usage = pi_ai::Usage::default();
+            usage.cost.total = cost;
+            ui.session().session_manager().append_usage("cache_warm", "local", "tiny", &usage, note).unwrap();
+        }
+        ui.submit("/reload").await;
+        ui.wait_for("Cache warmed (extension override): $0.500").await;
+        let history = ui.history();
+        assert_eq!(history.matches("Cache warmed").count(), 2, "{history}");
+        assert!(history.contains(" Cache warmed: $0.030"), "{history}");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn custom_editor_completes_slash_commands() {
     local(async {
         let extension = r#"import { CustomEditor } from "@earendil-works/pi-coding-agent";

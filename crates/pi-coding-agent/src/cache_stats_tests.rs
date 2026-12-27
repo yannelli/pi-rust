@@ -154,16 +154,7 @@ fn notices_name_the_cause_above_the_display_floor() {
 
 #[test]
 fn formats_cache_warming_cost() {
-    let mut entry = UsageEntry {
-        kind: "cache_warm".into(),
-        provider: "anthropic".into(),
-        model: "claude".into(),
-        usage: Usage::default(),
-        note: Some("extension override".into()),
-    };
-    entry.usage.cost.total = 0.0123;
-    assert_eq!(format_cache_warming_usage(&entry), "Cache warmed (extension override): $0.0123");
-    entry.usage.cost.total = 0.5;
-    entry.note = None;
-    assert_eq!(format_cache_warming_usage(&entry), "Cache warmed: $0.500");
+    let noted = format_cache_warming_usage(0.0123, Some("extension override"));
+    assert_eq!(noted, "Cache warmed (extension override): $0.0123");
+    assert_eq!(format_cache_warming_usage(0.5, None), "Cache warmed: $0.500");
 }
