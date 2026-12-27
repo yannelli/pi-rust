@@ -182,8 +182,19 @@ async fn list_rejects_non_router_servers_and_reports_errors() {
     let missing =
         TestServer::start(|_| TestReply::status(400, "{\"error\": {\"message\": \"model not found\"}}")).await;
     assert_eq!(llama(&missing).unload("x", &cancel).await.unwrap_err().to_string(), "model not found");
-    let refused = LlamaClient::new("http://127.0.0.1:9", None).unwrap().with_http(client.http.clone());
-    assert!(refused.list(false, &cancel).await.unwrap_err().is_connection_error());
+}
+
+// Upstream #11745: a refused connection did not name the server or the cause.
+#[tokio::test]
+async fn names_the_server_and_the_cause_when_it_cannot_be_reached() {
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let refused = LlamaClient::new(&format!("http://127.0.0.1:{port}"), None).unwrap().with_http(client());
+    let error = refused.list(false, &CancellationToken::new()).await.unwrap_err();
+    let expected =
+        format!("Could not reach llama.cpp server at http://127.0.0.1:{port}: connect ECONNREFUSED 127.0.0.1:{port}");
+    assert_eq!(error.to_string(), expected);
+    assert_eq!(connection_error_message(&error), expected);
+    assert_eq!(refused.watch(|_| {}, &CancellationToken::new()).await.unwrap_err().to_string(), expected);
 }
 
 #[tokio::test]

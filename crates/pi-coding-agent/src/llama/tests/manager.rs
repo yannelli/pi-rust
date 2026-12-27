@@ -219,6 +219,7 @@ async fn unreachable_routers_offer_retry() {
         hugging_face: HuggingFaceClient::new(None, None),
     };
     manager.run().await;
-    assert_eq!(ui.log(), ["connection Could not connect to the server."]);
+    let message = "Could not reach llama.cpp server at http://127.0.0.1:9: connect ECONNREFUSED 127.0.0.1:9";
+    assert_eq!(ui.log(), [format!("connection {message}")]);
     assert_eq!(configured_llama_client(None).err().as_deref(), Some("Configure llama.cpp with /login llama.cpp"));
 }
