@@ -257,10 +257,7 @@ pub(crate) fn find_in_install_dirs(local: &super::registry::LocalCommand, home: 
 
 /// Whether installing `agent` needs its program, which is not installed yet.
 pub fn needs_program(agent: &RegistryAgent, path: Option<&OsStr>) -> bool {
-    let distribution = &agent.distribution;
-    let packaged = platform_key().is_some_and(|key| distribution.binary.contains_key(key))
-        || distribution.npx.is_some()
-        || distribution.uvx.is_some();
+    let packaged = agent.distribution.has_package_for_host();
     let Some(local) = agent.local.as_ref().filter(|_| !packaged) else { return false };
     let home = pi_mcp::runtime::transport::home_dir();
     find_on_path(&local.program, path).is_none() && find_in_install_dirs(local, home.as_deref()).is_none()

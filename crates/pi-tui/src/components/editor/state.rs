@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use regex::{NoExpand, Regex};
 
+use super::autocomplete::RequestOptions;
 use super::popup::AutocompleteList;
 use super::render::{BorderRenderer, EditorLayout};
 use super::segment::{PasteRegistry, TextSegment, grapheme_segments};
@@ -92,6 +93,8 @@ pub(crate) struct EditorCore {
     pub autocomplete_mode: Option<AutocompleteMode>,
     pub autocomplete_prefix: String,
     pub autocomplete_max_visible: usize,
+    /// The request without an answer yet: debounced, queued, or running.
+    pub autocomplete_request: Option<RequestOptions>,
     pub autocomplete_abort: Option<AbortController>,
     pub autocomplete_debounce: Option<TimerId>,
     pub autocomplete_latch: Option<super::task::Latch>,
@@ -151,6 +154,7 @@ impl EditorCore {
             autocomplete_mode: None,
             autocomplete_prefix: String::new(),
             autocomplete_max_visible: clamp_max_visible(options.autocomplete_max_visible),
+            autocomplete_request: None,
             autocomplete_abort: None,
             autocomplete_debounce: None,
             autocomplete_latch: None,

@@ -31,6 +31,18 @@ pub(crate) fn launch_in(entry: &AcpAgentEntry, settings: &SettingsManager) -> Ag
     let mut agent = launch(entry);
     let trusted = settings.is_project_trusted();
     let binary = Path::new(&agent.command).file_stem().and_then(|s| s.to_str());
+    // The registry ships bare "acp". Only Kiro 3.9+ accepts workspace trust.
+    if binary == Some("kiro-cli")
+        && entry.source == "registry"
+        && agent.args == ["acp"]
+        && entry
+            .version
+            .as_deref()
+            .and_then(|v| semver::Version::parse(v).ok())
+            .is_some_and(|v| v >= semver::Version::new(3, 9, 0))
+    {
+        agent.args.push("--agent-engine=v3".into());
+    }
     let v3 = agent.args.iter().any(|arg| arg == "--agent-engine=v3")
         || agent.args.windows(2).any(|args| args == ["--agent-engine", "v3"]);
     if binary == Some("kiro-cli") && v3 && agent.args.iter().any(|arg| arg == "acp") {

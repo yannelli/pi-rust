@@ -27,10 +27,25 @@ impl InteractiveMode {
 
     /// The text of the editor shown now.
     pub(super) fn current_editor_text(&self) -> String {
-        let custom = self.state.borrow().extensions.editor.clone();
-        match custom.and_then(|editor| call_js(&editor, "getText", Vec::new())) {
+        let Some(editor) = self.state.borrow().extensions.editor.clone() else {
+            return self.editor.get_expanded_text();
+        };
+        match call_js(&editor, "getExpandedText", Vec::new()).or_else(|| call_js(&editor, "getText", Vec::new())) {
             Some(Value::String(text)) => text,
-            _ => self.editor.get_text(),
+            _ => String::new(),
+        }
+    }
+
+    /// Whether the editor shown now has its completion list open or loading, which an editor that replaces it opens again.
+    fn current_editor_completes(&self) -> bool {
+        let custom = self.state.borrow().extensions.editor.clone();
+        match custom {
+            Some(editor) => {
+                let pending = editor.try_borrow().ok().and_then(|js| js.js().blocking_get("autocompletePending").ok());
+                pending.is_some_and(|pending| !pending.into_json().is_null())
+                    || call_js(&editor, "isShowingAutocomplete", Vec::new()) == Some(Value::Bool(true))
+            }
+            None => self.editor.editor().is_autocompleting(),
         }
     }
 
@@ -58,7 +73,6 @@ impl InteractiveMode {
     /// While an extension dialog is open, the new editor waits behind it and shows when the last
     /// dialog closes, so the dialog stays visible and answerable (upstream #11431).
     pub(super) fn set_custom_editor(&self, factory: Option<ComponentFactory>) {
-        let text = self.current_editor_text();
         if !self.dialog_open() {
             self.selector.dispose_active();
         }
@@ -69,6 +83,7 @@ impl InteractiveMode {
             }
         }
         let Some(factory) = factory else {
+            let (text, completing) = (self.current_editor_text(), self.current_editor_completes());
             let restored = {
                 let mut state = self.extensions_state();
                 state.bump("editor");
@@ -81,11 +96,16 @@ impl InteractiveMode {
             if let Some(default) = restored {
                 self.mount_editor(default);
             }
+            if completing {
+                self.editor.editor().request_autocomplete();
+            }
             return;
         };
         let settings = self.settings();
         let (padding, visible) = (settings.editor_padding_x(), settings.autocomplete_max_visible());
         self.build_component("editor".into(), factory, move |mode, js| {
+            // Read now, not before the factory ran, so keys typed meanwhile are kept.
+            let (text, completing) = (mode.current_editor_text(), mode.current_editor_completes());
             let editor = Rc::new(RefCell::new(js));
             call_js(&editor, "setText", vec![json!(text)]);
             call_js(&editor, "setPaddingX", vec![json!(padding)]);
@@ -94,6 +114,9 @@ impl InteractiveMode {
                 dispose(&old);
             }
             mode.attach_custom_editor_autocomplete();
+            if completing {
+                call_js(&editor, "tryTriggerAutocomplete", Vec::new());
+            }
             mode.mount_editor(editor);
         });
     }
@@ -112,10 +135,11 @@ impl InteractiveMode {
     }
 
     /// Whether the working status goes into the editor border: only the default editor draws it,
-    /// and a harbor box keeps its border free of labels.
+    /// and harbor and rail prompts keep the status separate.
     pub(super) fn embeds_working_status(&self) -> bool {
-        let harbor = self.state.borrow().chat_style.prompt_layout == Some(PromptLayout::Harbor);
-        self.editor.embed_working_status() && !self.has_custom_editor() && !harbor
+        let separate =
+            matches!(self.state.borrow().chat_style.prompt_layout, Some(PromptLayout::Harbor | PromptLayout::Rail));
+        self.editor.embed_working_status() && !self.has_custom_editor() && !separate
     }
 
     /// Put the active status indicator where the editor shown now wants it.
@@ -216,6 +240,11 @@ impl InteractiveMode {
         let layout = match prompt_layout {
             Some(PromptLayout::Caret) => EditorLayout::Caret(prompt()),
             Some(PromptLayout::Harbor) => EditorLayout::Harbor(prompt()),
+            Some(PromptLayout::Rail) => EditorLayout::Rail,
+            Some(PromptLayout::SpacedRail | PromptLayout::Spaced) => EditorLayout::Spaced {
+                rail: prompt_layout == Some(PromptLayout::SpacedRail),
+                metadata: self.state.borrow().chat_style.prompt_metadata.clone(),
+            },
             Some(PromptLayout::Frame) | None => EditorLayout::Lines,
         };
         self.editor.editor().set_layout(layout);
@@ -223,12 +252,23 @@ impl InteractiveMode {
 
     /// Message prefixes, collapsed thinking, and the editor frame and border; rebuilds the chat.
     pub(super) fn set_chat_style(&self, style: ChatStyle) {
+        let messages_changed = {
+            let current = &self.state.borrow().chat_style;
+            current.user_prefix != style.user_prefix
+                || current.user_message_style != style.user_message_style
+                || current.assistant_prefix != style.assistant_prefix
+                || current.collapse_thinking != style.collapse_thinking
+        };
         let rounded = style.rounded_editor || style.prompt_layout == Some(PromptLayout::Frame);
         self.editor.editor().set_rounded(rounded);
         self.state.borrow_mut().chat_style = style.clone();
         self.update_prompt_layout(self.session().is_streaming());
         self.update_editor_border_color();
         self.place_status_indicator();
+        if !messages_changed {
+            self.request_render();
+            return;
+        }
         let mut messages = self.ui.chat.borrow().children.clone();
         messages.extend(self.state.borrow().streaming_component.clone().map(|component| component as ComponentRef));
         for child in &messages {

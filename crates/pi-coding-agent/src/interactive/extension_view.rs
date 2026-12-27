@@ -62,6 +62,7 @@ pub(super) fn dispose(js: &SharedJs) {
 /// Extension UI state of the mode.
 #[derive(Default)]
 pub(super) struct ExtensionUiState {
+    pub message_patches: super::message_patches::MessagePatches,
     pub mirror: Arc<UiMirror>,
     widgets_above: Vec<(String, Mounted)>,
     widgets_below: Vec<(String, Mounted)>,
@@ -429,6 +430,7 @@ impl InteractiveMode {
         self.set_working_message(None);
         self.set_working_indicator(None);
         self.set_hidden_thinking_label(None);
+        self.set_message_patches(false, false);
         self.set_chat_style(crate::extension_ui::ChatStyle::default());
         self.request_render();
     }

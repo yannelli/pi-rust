@@ -28,6 +28,10 @@ impl Process {
         lines.iter().cloned().collect::<Vec<_>>().join("\n")
     }
 
+    pub fn is_stopped(&self) -> bool {
+        self.child.id().is_none()
+    }
+
     /// Stops the agent and the processes it started, and waits for it to exit.
     pub async fn shutdown(&mut self) {
         kill_group(&self.child);

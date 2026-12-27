@@ -64,7 +64,8 @@ pub const DIFFERENCES: &[&str] = &[
      value differently",
     "RegExp: modifier groups such as (?i:a) and a capture group name repeated in different alternatives \
      are accepted (ES2025); Node 22 rejects both",
-    "Intl.ListFormat: only English (en, en-US) list patterns and locale matching are supported",
+    "Intl: NumberFormat, DateTimeFormat, PluralRules and Collator use English rules. String.prototype.localeCompare \
+     validates locale lists but compares normalized code points rather than using ICU collation",
     "child_process: when the embedder sets an output sink, stdio 'inherit' sends a child's stdout and \
      stderr to the sink instead of the real terminal and gives its stdin no input (with the default \
      output, children inherit the real descriptors)",
@@ -92,8 +93,8 @@ pub const DIFFERENCES: &[&str] = &[
      platforms other than Linux, macOS, and Windows",
     "readline: terminal mode has no tab completion, kill ring (Ctrl+Y), undo (Ctrl+_), or Ctrl+Z \
      suspend, and display widths come from Node's fallback width tables rather than ICU",
-    "module.register hooks run on the importing thread: a hook's promise must settle from microtasks alone, \
-     and hooks apply to import, not require",
+    "module.register: CommonJS source returned by a load hook can require an ES module here; \
+     Node 22.22.2 throws a TypeError reading exports",
     "import of a CommonJS file, as with jiti: a name Node's export scan misses still imports when the file \
      sets it, a namespace gains such names once the file ran, and the default export is exports.default \
      when __esModule is set (Node's is module.exports); an import of a name the file lacks fails after the \

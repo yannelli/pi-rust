@@ -153,6 +153,14 @@ pub trait AcpHost: Send + Sync {
     fn session_options(&self, _provider: &str, _pi_session: &str) -> SessionOptions {
         SessionOptions::default()
     }
+    /// Stable session inputs, before turn-specific extension handlers.
+    fn initial_session_options(&self, provider: &str, pi_session: &str) -> SessionOptions {
+        self.session_options(provider, pi_session)
+    }
+    /// Number of inputs in this request before role conversion obscures extension notes.
+    fn prompt_input_count(&self, _pi_session: &str) -> Option<usize> {
+        None
+    }
     fn interactive(&self) -> bool {
         false
     }

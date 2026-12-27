@@ -19,7 +19,7 @@ pub struct SourcePosition {
 /// and sorted by generated position.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PositionMap {
-    tokens: Vec<[u32; 4]>,
+    pub(super) tokens: Vec<[u32; 4]>,
 }
 
 impl PositionMap {
@@ -89,6 +89,7 @@ impl Registered {
 
 thread_local! {
     static REGISTRY: RefCell<HashMap<String, Registered>> = RefCell::new(HashMap::new());
+    static TYPED: RefCell<HashMap<String, HashMap<String, Registered>>> = RefCell::new(HashMap::new());
 }
 
 /// Record how the module named `file` maps back to its source, for stack rewriting.
@@ -105,14 +106,41 @@ pub(super) fn register_input(file: &str, transpiled: Option<Arc<Transpiled>>, st
     });
 }
 
-/// Rewrite `file:line:col` locations in QuickJS stack frames to original source positions.
+/// Hook sources can differ for each effective import type at the same URL.
+pub(crate) fn register_module_map(
+    file: &str,
+    kind: Option<&str>,
+    transpiled: Option<Arc<Transpiled>>,
+    first_line_offset: u32,
+) {
+    let Some(kind) = kind else { return register_source_map(file, transpiled, first_line_offset) };
+    TYPED.with_borrow_mut(|maps| {
+        let registry = maps.entry(kind.to_owned()).or_default();
+        registry.insert(file.to_owned(), Registered { transpiled, first_line_offset, stack_map: None });
+    });
+}
+
 pub(crate) fn remap_stack(stack: &str) -> String {
-    REGISTRY.with(|registry| {
-        let registry = registry.borrow();
-        if registry.is_empty() {
-            return stack.to_string();
-        }
-        stack.lines().map(|line| remap_frame(line, &registry)).collect::<Vec<_>>().join("\n")
+    remap_typed_stack(stack, &[])
+}
+
+/// Rewrite QuickJS stack frames without changing the filenames visible to JavaScript.
+pub(crate) fn remap_typed_stack(stack: &str, types: &[Option<String>]) -> String {
+    REGISTRY.with_borrow(|registry| {
+        TYPED.with_borrow(|typed| {
+            if registry.is_empty() && typed.is_empty() {
+                return stack.to_owned();
+            }
+            stack
+                .lines()
+                .enumerate()
+                .map(|(index, line)| match types.get(index).and_then(Option::as_deref) {
+                    Some(kind) => typed.get(kind).map_or_else(|| line.to_owned(), |maps| remap_frame(line, maps)),
+                    None => remap_frame(line, registry),
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
     })
 }
 

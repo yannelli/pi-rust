@@ -258,7 +258,12 @@ async fn keeps_the_tokens_and_the_pending_sign_in_after_a_server_error() {
 #[tokio::test]
 async fn keeps_the_tokens_and_the_pending_sign_in_after_a_network_error() {
     let PendingSignIn { server, store, pending, provider } = pending_sign_in().await;
-    // The token endpoint is unreachable: a proxy that refuses every connection.
+    // The token endpoint is unreachable. Token requests use pi's own client, so it moves to a
+    // closed port, and every other request goes through a proxy that refuses connections.
+    let mut saved = store.load().await.unwrap().unwrap();
+    let metadata = saved.discovery.as_mut().and_then(|discovery| discovery.authorization_server_metadata.as_mut());
+    metadata.unwrap().token_endpoint = "http://127.0.0.1:1/token".into();
+    store.save(saved).await.unwrap();
     let offline = reqwest::Client::builder().proxy(reqwest::Proxy::all("http://127.0.0.1:1").unwrap()).build().unwrap();
     let context = UnauthorizedContext { client: offline, ..unauthorized(&server, "access-1") };
     assert!(requires_sign_in(provider.on_unauthorized(context).await));

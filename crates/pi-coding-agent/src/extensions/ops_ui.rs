@@ -4,13 +4,16 @@
 use std::time::Duration;
 
 use pi_js::{HostValue, JsError};
+use pi_tui::autocomplete::AbortController;
 use serde_json::{Value, json};
 
 use super::component::{ComponentFactory, ComponentKind, CustomRequest};
 use super::ops::{Args, error};
 use super::runner::ExtensionRunner;
 use crate::agent_session::lock;
-use crate::extension_ui::{ChatStyle, DialogOptions, NotifyType, WidgetPlacement, WorkingIndicatorOptions};
+use crate::extension_ui::{
+    AutocompleteRequest, ChatStyle, DialogOptions, NotifyType, WidgetPlacement, WorkingIndicatorOptions,
+};
 
 fn placement(value: &Value) -> Option<WidgetPlacement> {
     match value.as_str() {
@@ -67,6 +70,14 @@ pub(crate) fn sync(runner: &ExtensionRunner, name: &str, args: &Args) -> Result<
         let col = utf16_to_byte(lines.get(line).map_or("", String::as_str), args.u64(2) as usize);
         let trigger = pi_tui::autocomplete::default_should_trigger_file_completion(&lines, line, col);
         return Ok(HostValue::Json(json!(trigger)));
+    }
+    if name == "messagePatches" {
+        runner.bindings().ui.set_message_patches(args.bool(0), args.bool(1));
+        return Ok(HostValue::Undefined);
+    }
+    if name == "refreshToolRenderers" {
+        runner.bindings().ui.refresh_tool_renderers();
+        return Ok(HostValue::Undefined);
     }
     if name == "invalidateTool" {
         runner.bindings().ui.invalidate_tool(&args.str(0)?);
@@ -322,9 +333,27 @@ pub(crate) async fn autocomplete_base(runner: &ExtensionRunner, args: &Args) -> 
     let lines: Vec<String> = serde_json::from_value(args.json(1)).map_err(error)?;
     let line = args.u64(2) as usize;
     let col = utf16_to_byte(lines.get(line).map_or("", String::as_str), args.u64(3) as usize);
-    let request =
-        crate::extension_ui::AutocompleteRequest { lines, cursor_line: line, cursor_col: col, force: args.bool(4) };
-    let Some(suggestions) = runner.target_ui(args.u64(0)).autocomplete_base(request).await else {
+    let signal = args.json(5).as_u64();
+    let (token, controller) = (runner.token(signal), AbortController::new());
+    let request = AutocompleteRequest {
+        lines,
+        cursor_line: line,
+        cursor_col: col,
+        force: args.bool(4),
+        signal: controller.signal(),
+    };
+    let ui = runner.target_ui(args.u64(0));
+    let suggestions = tokio::select! {
+        suggestions = ui.autocomplete_base(request) => suggestions,
+        () = token.cancelled() => {
+            controller.abort();
+            None
+        }
+    };
+    if let Some(id) = signal {
+        lock(&runner.signals).remove(&id);
+    }
+    let Some(suggestions) = suggestions else {
         return Ok(Value::Null);
     };
     let items: Vec<Value> = suggestions

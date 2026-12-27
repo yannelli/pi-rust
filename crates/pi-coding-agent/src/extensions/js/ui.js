@@ -2,7 +2,7 @@
 // of the session `target`; component factories stay here and Rust creates their components by id
 // when the TUI shows them (`createComponent`).
 import { KeybindingsManager, setKeybindings, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
-import { call, callAsync, invokeCallback, optional, registerCallback, releaseCallback, signalId } from "./bridge.js";
+import { call, callAsync, invokeCallback, optional, registerCallback, releaseCallback, signalFor, signalId } from "./bridge.js";
 import { currentTheme, getEditorTheme, themeByName } from "./theme.js";
 
 /** Key of the hidden third `notify` argument: the extension path for `notification` events. */
@@ -254,9 +254,10 @@ function overlayHandle(target, id) {
 /** The built-in provider as the `current` of the first `addAutocompleteProvider` factory. */
 function baseAutocomplete(target) {
 	return {
-		getSuggestions: async (lines, cursorLine, cursorCol, options) =>
-			optional(await callAsync("ui.autocompleteBase", target, lines, cursorLine, cursorCol, Boolean(options?.force))) ??
-			null,
+		getSuggestions: async (lines, cursorLine, cursorCol, options) => {
+			const args = [lines, cursorLine, cursorCol, Boolean(options?.force), signalId(options?.signal) ?? null];
+			return optional(await callAsync("ui.autocompleteBase", target, ...args)) ?? null;
+		},
 		applyCompletion: (lines, cursorLine, cursorCol, item, prefix) =>
 			call("ui.autocompleteApply", lines, cursorLine, cursorCol, item, prefix),
 		shouldTriggerFileCompletion: (lines, cursorLine, cursorCol) =>
@@ -280,14 +281,28 @@ export function autocompleteChain(target, ids) {
 	return { provider, triggerCharacters };
 }
 
-/** Called by Rust: give a custom editor the chain, as upstream `setupAutocompleteProvider` does. */
+/** Called by Rust: give a custom editor the chain, as upstream `setupAutocompleteProvider` does. Upstream's editor closes
+ * its list then, and nothing asks again before the next key, so a list that is open or loading is asked of the chain. */
 export function setEditorAutocomplete(editor, chain) {
+	const pending = editor.autocompletePending;
+	const open = editor.autocompleteState && { force: editor.autocompleteState === "force", explicitTab: false };
+	const selected = editor.autocompleteList?.getSelectedItem?.()?.value;
 	editor.setAutocompleteProvider?.(chain.provider);
+	const request = pending ?? open;
+	if (!request || typeof editor.requestAutocomplete !== "function") return;
+	editor.requestAutocomplete(request);
+	if (selected === undefined) return;
+	// Keep the row the user moved to.
+	void editor.autocompleteRequestTask?.then(() => {
+		const index = editor.autocompleteList?.filteredItems?.findIndex((item) => item.value === selected) ?? -1;
+		if (index > 0) editor.autocompleteList.setSelectedIndex(index);
+	});
 }
 
-/** Called by Rust with a chain from `autocompleteChain`. */
-export async function autocomplete(chain, method, args) {
+/** Called by Rust with a chain from `autocompleteChain`; `signal` is the id of the signal of a `getSuggestions` call. */
+export async function autocomplete(chain, method, args, signal) {
 	const provider = chain.provider;
+	if (method === "getSuggestions") args[3].signal = signalFor(signal);
 	if (typeof provider[method] !== "function") return null;
 	return (await provider[method](...args)) ?? null;
 }

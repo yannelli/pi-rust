@@ -3,10 +3,11 @@
 
 use crate::editor_common;
 
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use editor_common::{MockProvider, before_cursor, editor, flush, plain_lines, suggestions, type_text};
 use pi_tui::autocomplete::{
@@ -269,4 +270,181 @@ fn renders_the_slash_menu_with_descriptions() {
     assert!(lines[4].starts_with("\u{2192} model"));
     editor.handle_input("\x1b");
     assert!(!editor.is_showing_autocomplete());
+}
+
+fn models(values: &'static [&'static str]) -> Rc<dyn AutocompleteProvider> {
+    let command = SlashCommand::new("model", Some("Select model")).with_argument_completions(|_| {
+        Some(values.iter().map(|value| AutocompleteItem::new(*value, *value)).collect())
+    });
+    Rc::new(CombinedAutocompleteProvider::new(vec![command.into()], "/nonexistent", None))
+}
+
+fn popup(editor: &editor_common::TestEditor) -> String {
+    plain_lines(&editor.render(80)).join("\n")
+}
+
+#[test]
+fn an_open_list_is_asked_of_a_new_provider_and_keeps_the_selected_row() {
+    let editor = editor();
+    editor.set_autocomplete_provider(models(&["alpha", "beta", "gamma"]));
+    type_text(&editor, "/model ");
+    flush();
+    editor.handle_input("\x1b[B");
+    assert!(popup(&editor).contains("→ beta"), "{}", popup(&editor));
+
+    editor.set_autocomplete_provider(models(&["new", "alpha", "beta"]));
+    assert!(editor.is_showing_autocomplete(), "the list stays open while the new provider answers");
+    flush();
+    assert!(popup(&editor).contains("new"), "{}", popup(&editor));
+    assert!(popup(&editor).contains("→ beta"), "{}", popup(&editor));
+
+    editor.set_autocomplete_provider(models(&["other"]));
+    flush();
+    assert!(popup(&editor).contains("→ other"), "{}", popup(&editor));
+
+    editor.set_autocomplete_provider(models(&[]));
+    flush();
+    assert!(!editor.is_showing_autocomplete(), "a provider without suggestions closes the list");
+}
+
+#[test]
+fn a_request_in_flight_is_asked_of_a_new_provider() {
+    let editor = editor();
+    editor.set_autocomplete_provider(Rc::new(SlowProvider { aborts: Arc::default() }));
+    type_text(&editor, "/model ");
+    editor.set_autocomplete_provider(models(&["alpha", "beta"]));
+    flush();
+    assert!(editor.is_showing_autocomplete());
+
+    editor.handle_input("\x1b");
+    editor.set_autocomplete_provider(models(&["alpha", "beta"]));
+    flush();
+    assert!(!editor.is_showing_autocomplete(), "a list the user closed stays closed");
+}
+
+#[test]
+fn tab_completes_the_arguments_a_command_offers() {
+    let editor = editor();
+    editor.set_autocomplete_provider(models(&["alpha", "beta"]));
+    type_text(&editor, "/mod");
+    flush();
+    editor.handle_input("\t");
+    flush();
+    assert_eq!(editor.get_text(), "/model ");
+    assert!(!editor.is_showing_autocomplete(), "Enter opens the selector right after the name completes");
+    editor.handle_input("\t");
+    flush();
+    assert!(popup(&editor).contains("beta"), "{}", popup(&editor));
+}
+
+/// Answers `/model ` with its arguments after `delay`; without one, never.
+struct LateProvider {
+    inner: Rc<dyn AutocompleteProvider>,
+    /// Where late answers wait until the test releases them; `None` keeps them pending forever.
+    held: Option<Rc<RefCell<Vec<tokio::sync::oneshot::Sender<()>>>>>,
+    /// How many calls are late, from the first one on.
+    late: Cell<usize>,
+}
+
+impl AutocompleteProvider for LateProvider {
+    fn get_suggestions(
+        &self,
+        lines: &[String],
+        line: usize,
+        col: usize,
+        options: SuggestionOptions,
+    ) -> SuggestionsFuture {
+        let answer = self.inner.get_suggestions(lines, line, col, options);
+        if self.late.get() == 0 {
+            return answer;
+        }
+        self.late.set(self.late.get() - 1);
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        match &self.held {
+            Some(held) => held.borrow_mut().push(tx),
+            None => std::mem::forget(tx),
+        }
+        Box::pin(async move {
+            let _ = rx.await;
+            answer.await
+        })
+    }
+
+    fn apply_completion(
+        &self,
+        lines: &[String],
+        line: usize,
+        col: usize,
+        item: &AutocompleteItem,
+        prefix: &str,
+    ) -> CompletionResult {
+        self.inner.apply_completion(lines, line, col, item, prefix)
+    }
+}
+
+#[test]
+fn a_command_typed_before_the_first_answer_lists_its_arguments() {
+    let editor = editor();
+    let held = Rc::new(RefCell::new(Vec::new()));
+    editor.set_autocomplete_provider(Rc::new(LateProvider {
+        inner: models(&["alpha", "beta"]),
+        held: Some(held.clone()),
+        late: Cell::new(usize::MAX),
+    }));
+    type_text(&editor, "/model");
+    ui_loop::run_for(Duration::from_millis(100)).unwrap();
+    assert!(!editor.is_showing_autocomplete());
+    assert!(!held.borrow().is_empty(), "the first request waits for its answer");
+    type_text(&editor, " ");
+    ui_loop::run_for(Duration::from_millis(100)).unwrap();
+    // The answers come only after the space, the one for `/model` first.
+    for _ in 0..10 {
+        let answers: Vec<_> = held.borrow_mut().drain(..).collect();
+        if answers.is_empty() {
+            break;
+        }
+        for answer in answers {
+            let _ = answer.send(());
+        }
+        ui_loop::run_for(Duration::from_millis(50)).unwrap();
+    }
+    assert!(popup(&editor).contains("beta"), "{}", popup(&editor));
+}
+
+#[test]
+fn a_request_that_never_ends_does_not_stop_the_next() {
+    let editor = editor();
+    editor.set_autocomplete_provider(Rc::new(LateProvider {
+        inner: models(&["alpha", "beta"]),
+        held: None,
+        late: Cell::new(1),
+    }));
+    type_text(&editor, "/");
+    flush();
+    type_text(&editor, "model ");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !editor.is_showing_autocomplete() && Instant::now() < deadline {
+        ui_loop::run_for(Duration::from_millis(20)).unwrap();
+    }
+    assert!(popup(&editor).contains("beta"), "{}", popup(&editor));
+}
+
+#[test]
+fn an_answer_for_text_deleted_while_loading_ends_the_request() {
+    let editor = editor();
+    let held = Rc::new(RefCell::new(Vec::new()));
+    editor.set_autocomplete_provider(Rc::new(LateProvider {
+        inner: models(&["alpha", "beta"]),
+        held: Some(held.clone()),
+        late: Cell::new(usize::MAX),
+    }));
+    type_text(&editor, "/");
+    ui_loop::run_for(Duration::from_millis(50)).unwrap();
+    assert!(editor.is_autocompleting());
+    editor.handle_input("\x7f");
+    for answer in held.borrow_mut().drain(..) {
+        let _ = answer.send(());
+    }
+    ui_loop::run_for(Duration::from_millis(50)).unwrap();
+    assert!(!editor.is_autocompleting(), "a stale answer still counts as loading");
 }

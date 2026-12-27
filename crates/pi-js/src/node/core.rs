@@ -91,6 +91,7 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, native: &Object<'js>) -> rquickjs::Re
         Ok::<_, rquickjs::Error>(state)
     })?;
     set_fn(&util, "isProxy", |value: Value<'js>| value.is_proxy())?;
+    set_fn(&util, "proxyTarget", |proxy: rquickjs::Proxy<'js>| proxy.target())?;
     native.set("util", util)?;
     native.set("timers", timers(ctx)?)?;
     native.set("process", process(ctx)?)?;
@@ -126,15 +127,16 @@ fn timers<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
 
 fn process<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     let process = Object::new(ctx.clone())?;
-    set_fn(&process, "cwd", || state().cwd.borrow().display().to_string())?;
+    set_fn(&process, "cwd", || state().cwd().display().to_string())?;
     set_fn(&process, "chdir", |ctx: Ctx<'js>, dir: String| {
         let state = state();
-        let target = state.cwd.borrow().join(&dir);
+        let target = state.cwd().join(&dir);
         if !target.is_dir() {
             let error = std::io::Error::from(std::io::ErrorKind::NotFound);
             return Err(throw(&ctx, &JsError::from_io(&error, "chdir", Some(&dir))));
         }
-        *state.cwd.borrow_mut() = crate::resolve::canonical(&target);
+        *state.shared.modules.cwd.write().unwrap_or_else(|poison| poison.into_inner()) =
+            crate::resolve::canonical(&target);
         Ok(())
     })?;
     set_fn(&process, "hrtime", || {

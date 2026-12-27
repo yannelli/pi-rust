@@ -45,40 +45,13 @@ fn bootstrap_dir(cache_dir: Option<&Path>) -> Result<(PathBuf, Option<tempfile::
     env!("CARGO_PKG_VERSION").hash(&mut hasher);
     FILES.hash(&mut hasher);
     let dir = base.join(format!("node-{:016x}", hasher.finish()));
-    private_dir(base)?;
-    private_dir(&dir)?;
-    Ok((dir, None))
-}
-
-/// Create `dir` if needed and check that only this user can use it.
-fn private_dir(dir: &Path) -> Result<(), JsError> {
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(dir).map_err(|error| io_error(error, "create the bootstrap directory"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let refuse = |why: String| {
-            JsError::new(format!("refusing the Node bootstrap directory {}: {why}", dir.display()))
+    for path in [base, &dir] {
+        crate::cache_dir::private_dir(path).map_err(|error| {
+            JsError::new(format!("refusing the Node bootstrap directory {}: {error}", path.display()))
                 .with_code("ERR_PI_NODE_START")
-        };
-        let metadata =
-            std::fs::symlink_metadata(dir).map_err(|error| io_error(error, "check the bootstrap directory"))?;
-        if !metadata.is_dir() {
-            return Err(refuse("it is not a directory".into()));
-        }
-        if metadata.mode() & 0o077 != 0 {
-            return Err(refuse(format!("its permissions are {:o}; they must be 700", metadata.mode() & 0o777)));
-        }
-        let probe = tempfile::tempfile_in(dir).map_err(|error| io_error(error, "check the bootstrap directory"))?;
-        let user = probe.metadata().map_err(|error| io_error(error, "check the bootstrap directory"))?.uid();
-        if metadata.uid() != user {
-            return Err(refuse(format!("it belongs to user {}", metadata.uid())));
-        }
+        })?;
     }
-    Ok(())
+    Ok((dir, None))
 }
 
 /// Write the scripts to `dir`; each file is written to a temporary name and renamed, so

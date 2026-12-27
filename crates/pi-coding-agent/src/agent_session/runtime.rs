@@ -413,11 +413,17 @@ impl AgentSessionRuntime {
         };
         if let Some(model) = current.model().filter(|m| m.api == pi_ai::providers::acp::API) {
             let (tip, point) = current.acp_branch_point(&model.provider, target_leaf.as_deref());
-            let remote =
-                pi_ai::providers::acp::fork_session(&model.provider, &current.session_id(), tip, point.as_deref())
-                    .await
-                    .map_err(anyhow::Error::msg)?;
-            crate::acp_client::host::bind_session(&model.provider, session_manager.session_id(), remote);
+            let remote = current.fork_acp_session(&model.provider, tip, point.as_deref()).await;
+            if let Some(id) = remote
+                && let Err(error) = crate::acp_client::host::bind_session(
+                    &self.agent_dir,
+                    &model.provider,
+                    session_manager.session_id(),
+                    Some(id),
+                )
+            {
+                current.notify(&format!("Using local history: {error}"), super::NotifyLevel::Warning);
+            }
         }
         self.replace(session_manager, SessionStartReason::Fork, previous).await?;
         Ok(ForkResult { cancelled: false, selected_text })

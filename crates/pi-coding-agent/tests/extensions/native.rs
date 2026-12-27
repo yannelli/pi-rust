@@ -131,7 +131,11 @@ impl ExtensionUi for NativeUi {
 
     fn footer_data(&self, kind: &str) -> Value {
         self.footer_reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        if kind == "gitBranch" { self.git_branch.lock().unwrap().clone() } else { Value::Null }
+        match kind {
+            "gitBranch" => self.git_branch.lock().unwrap().clone(),
+            "statuses" => json!({"build": "2 jobs"}),
+            _ => Value::Null,
+        }
     }
 
     fn add_autocomplete_provider(&self, factory: ComponentFactory) {
@@ -366,8 +370,10 @@ async fn aborting_a_tool_call_cancels_the_request() {
     eventually(|| !h.events_of("tool_execution_update").is_empty()).await;
     h.session.abort().await;
     let _ = run.await.unwrap();
+    // The child's own error can come after `ABORT_GRACE`, when the result already is an abort error.
+    eventually(|| entry_data(&h, "native-cancelled") == Some(json!({"toolCallId": "c1"}))).await;
     let ends = texts(&h, "tool_execution_end");
-    assert!(ends.iter().any(|end| end.contains("cancelled by host")), "{ends:?}");
+    assert!(ends.iter().any(|end| end.contains(r#""isError":true"#)), "{ends:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -577,7 +583,9 @@ async fn footer_changes_reach_footer_changed_subscribers() {
     eventually(|| ui.widget("native").is_some()).await;
     *ui.git_branch.lock().unwrap() = json!("feature-x");
     eventually(|| entry_data(&h, "native-footer").is_some()).await;
-    assert_eq!(entry_data(&h, "native-footer").unwrap()["gitBranch"], json!("feature-x"));
+    let footer = entry_data(&h, "native-footer").unwrap();
+    assert_eq!(footer["gitBranch"], json!("feature-x"));
+    assert_eq!(footer["extensionStatuses"], json!({"build": "2 jobs"}));
 }
 
 #[tokio::test(flavor = "multi_thread")]

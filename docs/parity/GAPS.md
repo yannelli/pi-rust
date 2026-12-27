@@ -79,7 +79,7 @@ These commits are older than the synced commit, so the report no longer lists th
 
 ## Extension runtime (pi-js)
 
-QuickJS implements `Intl.ListFormat` with English (`en`, `en-US`) list patterns. The Node backend uses the locales available in the installed Node runtime.
+QuickJS uses Node 22.22.2 (ICU 78.2) list patterns for `Intl.ListFormat`. Other formatters use English rules. `String.prototype.localeCompare` validates locales but compares normalized code points.
 
 QuickJS handles these DNS record queries locally, including when an extension calls `setServers()`. Names under `localhost` resolve to loopback. Loopback PTR queries return `localhost`, or the hosts-file aliases when the system checks that file first. The `onion` and `invalid` zones return `ENOTFOUND`. These rules apply after decoding DNS labels. A hostname that fails IDNA conversion returns `EBADNAME`. The root name `.` remains valid.
 
@@ -123,6 +123,7 @@ These exports are present, but they throw `ERR_PI_UNSUPPORTED`:
 - `@earendil-works/pi-ai/compat`: `setBedrockProviderModule` and `setBedrockProviderLoader`. Amazon Bedrock streams in Rust, so there is no Node Bedrock module to inject.
 - `@earendil-works/pi-coding-agent`, run modes and CLI: `InteractiveMode`, `RpcClient`, `main`, `runPrintMode`, `runRpcMode`, `resolveModelScopeWithDiagnostics`.
 - `@earendil-works/pi-coding-agent`, sessions and extensions: `AgentSession` and `AgentSessionRuntime` as constructors, `createAgentSessionFromServices`, `createAgentSessionRuntime`, `createAgentSessionServices`, `ExtensionRunner`, `discoverAndLoadExtensions`.
+- `InteractiveMode.prototype` exposes `showPackageUpdateNotification` and `setExtensionWidget` so `@bismawy/pi-arnative` can wrap them at load time. Calling either original throws `ERR_PI_UNSUPPORTED`. The Rust UI does not call the wrappers.
 - `AgentSession.prototype` has the 50 public methods of upstream v1.6.0 `AgentSession`, so extensions that read or wrap one, such as pi-subagents with `compact`, load. Each call throws `ERR_PI_UNSUPPORTED`. Sessions of pi-rust do not inherit from this class, so a method that an extension replaces there does not run.
 
 Other limits of the exports that work:

@@ -233,3 +233,42 @@ async fn models_json_still_applies_over_dynamic_catalogs() {
     assert!(runtime.all_providers().contains(&("local".into(), "local".into())));
     assert!(runtime.all_models().len() > 100, "the bundled catalog stays");
 }
+
+struct PendingAuth(AtomicUsize);
+
+#[async_trait]
+impl pi_coding_agent::agent_session::ProviderAuth for PendingAuth {
+    async fn check(&self, _stored: Option<&Credential>) -> bool {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        std::future::pending().await
+    }
+
+    async fn resolve(&self, _stored: Option<&Credential>) -> Result<Option<pi_ai::auth::ResolvedAuth>, String> {
+        unreachable!("an offline refresh only checks auth")
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn startup_checks_stop_at_the_offline_deadline_and_keep_responsive_providers() {
+    let dir = tempfile::tempdir().unwrap();
+    let credentials = Arc::new(InMemoryCredentialStore::new(BTreeMap::new()));
+    let runtime = Arc::new(
+        ModelRuntime::create(ModelRuntimeOptions {
+            credentials: credentials.clone(),
+            credential_env: crate::offline_guard::credential_free_env(),
+            ..ModelRuntimeOptions::for_agent_dir(dir.path())
+        })
+        .await,
+    );
+    let pending = Arc::new(PendingAuth(AtomicUsize::new(0)));
+    runtime.register_provider_auth("anthropic", Some(pending.clone()));
+    let key = Credential::ApiKey(ApiKeyCredential { key: Some("test".into()), env: None });
+    credentials.update("openai", Box::new(move |_| Box::pin(async move { Ok(Some(key)) }))).await.unwrap();
+
+    runtime.refresh_offline_in_background();
+    let limit = pi_coding_agent::catalog::MODEL_REFRESH_TIMEOUT + Duration::from_secs(1);
+    tokio::time::timeout(limit, runtime.wait_for_offline_refreshes()).await.expect("offline refresh timed out");
+    assert_eq!(pending.0.load(Ordering::SeqCst), 1);
+    assert!(!runtime.has_configured_auth("anthropic"));
+    assert!(runtime.has_configured_auth("openai"));
+}

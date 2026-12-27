@@ -9,7 +9,9 @@ mod mcp_fake;
 #[path = "offline_guard/mod.rs"]
 mod offline_guard;
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use pi_ai::auth::InMemoryCredentialStore;
 use pi_ai::{ContentBlock, Message};
@@ -24,6 +26,8 @@ use serde_json::json;
 
 const AGENT_ENV: &str = "PI_TEST_FAKE_ACP_AGENT";
 const TEST_NAME: &str = "fake_acp_agent_process";
+/// The ACP host is global to the process, so sessions in this binary run one at a time.
+static GLOBAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The fake agent, when this binary runs as one; a no-op test otherwise.
 #[test]
@@ -42,15 +46,15 @@ fn last_reply(session: &AgentSession) -> String {
     reply.content.iter().filter_map(ContentBlock::as_text).collect()
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn acp_turns_undo_agent_edits_and_survive_compaction() {
-    let root = tempfile::tempdir().unwrap();
-    let (cwd, agent_dir) = (root.path().join("work"), root.path().join("agent"));
+/// A session in `<root>/work` whose model is the fake ACP agent, with its agent dir in
+/// `<root>/agent`. `configure` adjusts the options before the session starts.
+async fn fake_agent_session(
+    root: &Path,
+    configure: impl FnOnce(&mut CreateAgentSessionOptions),
+) -> (PathBuf, PathBuf, Arc<AgentSession>) {
+    let (cwd, agent_dir) = (root.join("work"), root.join("agent"));
     std::fs::create_dir_all(&cwd).unwrap();
     std::fs::create_dir_all(&agent_dir).unwrap();
-    for (name, text) in [("b.txt", "old b\n"), ("same.txt", "ABC\n"), ("gone.txt", "bye\n"), ("keep.txt", "mine\n")] {
-        std::fs::write(cwd.join(name), text).unwrap();
-    }
     let exe = std::env::current_exe().unwrap();
     let settings = Arc::new(SettingsManager::in_memory(json!({
         "defaultProvider": "fake-acp", "defaultModel": "default",
@@ -61,15 +65,31 @@ async fn acp_turns_undo_agent_edits_and_survive_compaction() {
         settings: Some(settings),
         credentials: Some(Arc::new(InMemoryCredentialStore::default())),
         credential_env: Some(offline_guard::credential_free_env()),
-        resources: ResourceOptions { home: Some(root.path().to_path_buf()), ..ResourceOptions::default() },
+        resources: ResourceOptions { home: Some(root.to_path_buf()), ..ResourceOptions::default() },
         ..CreateServicesOptions::new(&cwd, &agent_dir)
     })
     .await;
     let manager = SessionManager::in_memory(&cwd);
     let mut options = CreateAgentSessionOptions::new(services, manager);
-    let docs = mcp_fake::Fake::new(mcp_fake::FakeOptions::default());
-    options.mcp = docs.session_options("docs", json!({"url": "https://docs.invalid/mcp"}), json!({}));
+    configure(&mut options);
     let session = create_agent_session(options).await.unwrap().session;
+    (cwd, agent_dir, session)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn acp_turns_undo_agent_edits_and_survive_compaction() {
+    let _global = GLOBAL.lock().await;
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    for (name, text) in [("b.txt", "old b\n"), ("same.txt", "ABC\n"), ("gone.txt", "bye\n"), ("keep.txt", "mine\n")] {
+        std::fs::write(work.join(name), text).unwrap();
+    }
+    let docs = mcp_fake::Fake::new(mcp_fake::FakeOptions::default());
+    let (cwd, agent_dir, session) = fake_agent_session(root.path(), |options| {
+        options.mcp = docs.session_options("docs", json!({"url": "https://docs.invalid/mcp"}), json!({}));
+    })
+    .await;
     assert_eq!(session.model().map(|model| model.provider).as_deref(), Some("fake-acp"));
 
     session.prompt("own-edit", Vec::new()).await.unwrap();
@@ -112,4 +132,32 @@ async fn acp_turns_undo_agent_edits_and_survive_compaction() {
 
     let state = host::read_state(&agent_dir);
     assert_eq!(state.sessions.len(), 1, "the summary session is not recorded: {:?}", state.sessions);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_aborted_acp_turn_keeps_unreported_edits_for_undo() {
+    let _global = GLOBAL.lock().await;
+    let root = tempfile::tempdir().unwrap();
+    let (cwd, _agent_dir, session) = fake_agent_session(root.path(), |_| {}).await;
+    std::fs::write(cwd.join("c.txt"), "before\n").unwrap();
+
+    let running = session.clone();
+    let prompt = tokio::spawn(async move { running.prompt("edit-then-wait", Vec::new()).await });
+    let edited = cwd.join("c.txt");
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while std::fs::read_to_string(&edited).unwrap_or_default() != "shell edit\n" {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the agent edits c.txt");
+    session.abort().await;
+    let _ = tokio::time::timeout(Duration::from_secs(30), prompt).await.expect("the aborted prompt ends");
+
+    let work = cwd.canonicalize().unwrap();
+    let candidates: Vec<(PathBuf, bool)> =
+        session.undo_candidates().into_iter().map(|c| (c.path, c.detected)).collect();
+    assert_eq!(candidates, [(work.join("c.txt"), true)], "the edit the agent did not report");
+    session.undo_file_changes_with(true).unwrap();
+    assert_eq!(std::fs::read_to_string(&edited).unwrap(), "before\n");
 }

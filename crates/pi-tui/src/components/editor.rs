@@ -269,6 +269,16 @@ impl Editor {
         self.with(|core| core.set_autocomplete_provider(provider));
     }
 
+    /// Asks for completions of the text before the cursor, as typing it does.
+    pub fn request_autocomplete(&self) {
+        self.with(|core| core.try_trigger_autocomplete());
+    }
+
+    /// Whether the completion list is open or loading.
+    pub fn is_autocompleting(&self) -> bool {
+        self.read(|core| core.autocomplete_mode.is_some() || core.autocomplete_request.is_some())
+    }
+
     pub fn is_showing_autocomplete(&self) -> bool {
         self.read(|core| core.autocomplete_mode.is_some())
     }

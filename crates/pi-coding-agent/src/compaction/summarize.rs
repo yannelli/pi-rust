@@ -1,6 +1,8 @@
 //! Summary generation for compaction, including split turns, and the entry points the app
 //! calls. Prompts match upstream `compaction.ts`.
 
+mod chunks;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -79,7 +81,7 @@ pub fn summarization_failure(response: &AssistantMessage, label: &str) -> Option
 
 /// Summary requests set no `max_tokens`: the provider sizes output from the request, as for normal turns.
 pub(crate) fn request_options(model: &Model, options: &SummarizationOptions) -> StreamOptions {
-    // A summary is one request, so a thinking mode reasons at its effort.
+    // Each checkpoint request reasons at the selected effort.
     let reasoning = options
         .thinking_level
         .map(|level| pi_ai::simple_options::effort_thinking_level(model, level))
@@ -150,29 +152,26 @@ pub async fn generate_summary_with_usage(
     previous_summary: Option<&str>,
     options: &SummarizationOptions,
 ) -> anyhow::Result<(String, Usage)> {
-    let mut instructions =
-        String::from(if previous_summary.is_some() { UPDATE_SUMMARIZATION_PROMPT } else { SUMMARIZATION_PROMPT });
-    instructions.push_str(SUMMARY_FORMAT_TAIL);
-    if let Some(focus) = custom_instructions.filter(|focus| !focus.is_empty()) {
-        instructions.push_str(&format!("\n\nAdditional focus: {focus}"));
-    }
     let conversation = serialize_conversation(&convert_to_llm(messages));
-    let mut prompt = format!("<conversation>\n{conversation}\n</conversation>\n\n");
-    if let Some(previous) = previous_summary {
-        prompt.push_str(&format!("<previous-summary>\n{previous}\n</previous-summary>\n\n"));
+    chunks::summarize_in_parts(&conversation, previous_summary, model, options, "Summarization", |part, previous| {
+        let mut prompt = format!("<conversation>\n{part}\n</conversation>\n\n");
+        if let Some(previous) = previous {
+            prompt.push_str(&format!("<previous-summary>\n{previous}\n</previous-summary>\n\n"));
+            prompt.push_str(UPDATE_SUMMARIZATION_PROMPT);
+        } else {
+            prompt.push_str(SUMMARIZATION_PROMPT);
+        }
+        prompt.push_str(SUMMARY_FORMAT_TAIL);
+        with_focus(prompt, custom_instructions)
+    })
+    .await
+}
+
+fn with_focus(mut prompt: String, custom_instructions: Option<&str>) -> String {
+    if let Some(focus) = custom_instructions.filter(|focus| !focus.is_empty()) {
+        prompt.push_str(&format!("\n\nAdditional focus: {focus}"));
     }
-    prompt.push_str(&instructions);
-    let request = request_options(model, options);
-    let response = complete_summarization(
-        model,
-        &summarization_context(prompt),
-        request,
-        options.stream_fn.as_ref(),
-        options.retry.as_ref(),
-        options.on_retry.as_ref(),
-    )
-    .await;
-    checked_text(&response, "Summarization")
+    prompt
 }
 
 /// [`generate_summary_with_usage`] without the usage.
@@ -193,21 +192,15 @@ async fn generate_turn_prefix_summary(
     options: &SummarizationOptions,
 ) -> anyhow::Result<(String, Usage)> {
     let conversation = serialize_conversation(&convert_to_llm(messages));
-    let mut prompt = format!("# Conversation\n{conversation}\n\n# Instructions\n{TURN_PREFIX_SUMMARIZATION_PROMPT}");
-    if let Some(focus) = custom_instructions.filter(|focus| !focus.is_empty()) {
-        prompt.push_str(&format!("\n\nAdditional focus: {focus}"));
-    }
-    let request = request_options(model, options);
-    let response = complete_summarization(
-        model,
-        &summarization_context(prompt),
-        request,
-        options.stream_fn.as_ref(),
-        options.retry.as_ref(),
-        options.on_retry.as_ref(),
-    )
-    .await;
-    checked_text(&response, "Turn prefix summarization")
+    chunks::summarize_in_parts(&conversation, None, model, options, "Turn prefix summarization", |part, previous| {
+        let mut prompt = String::new();
+        if let Some(previous) = previous {
+            prompt.push_str(&format!("# Earlier turn checkpoint\n{previous}\n\n"));
+        }
+        prompt.push_str(&format!("# Conversation\n{part}\n\n# Instructions\n{TURN_PREFIX_SUMMARIZATION_PROMPT}"));
+        with_focus(prompt, custom_instructions)
+    })
+    .await
 }
 
 /// Generate the compaction summary for `preparation` (upstream `compact`). A split turn gets

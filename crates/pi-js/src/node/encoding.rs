@@ -204,9 +204,8 @@ pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
         })
     })?;
     set_fn(&object, "pathToFileUrl", |ctx: Ctx<'js>, path: String| {
-        let absolute = crate::resolve::normalize(
-            &std::path::Path::new(&crate::runtime::state::state().cwd.borrow().clone()).join(&path),
-        );
+        let absolute =
+            crate::resolve::normalize(&std::path::Path::new(&crate::runtime::state::state().cwd().clone()).join(&path));
         let mut url = Url::from_file_path(&absolute).map_err(|_| throw(&ctx, &JsError::type_error("Invalid path")))?;
         if (path.ends_with('/') || path.ends_with(std::path::MAIN_SEPARATOR)) && !url.path().ends_with('/') {
             url.set_path(&format!("{}/", url.path()));

@@ -176,6 +176,19 @@ fn username() -> String {
 
 pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     let object = Object::new(ctx.clone())?;
+    #[cfg(windows)]
+    set_fn(&object, "userLocale", || {
+        use winsafe::{HKEY, RegistryValue, co, prelude::advapi_Hkey};
+
+        // ICU uses the user's regional format and defaults to en-US if unavailable.
+        let locale = HKEY::RegOpenCurrentUser(co::KEY::QUERY_VALUE).and_then(|user| {
+            user.RegGetValue(Some(r"Control Panel\International"), Some("LocaleName"), co::RRF::RT_REG_SZ)
+        });
+        match locale {
+            Ok(RegistryValue::Sz(name)) => name,
+            _ => "en-US".to_string(),
+        }
+    })?;
     set_fn(&object, "hostname", hostname)?;
     set_fn(&object, "homedir", homedir)?;
     set_fn(&object, "tmpdir", tmpdir)?;

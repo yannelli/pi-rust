@@ -47,6 +47,36 @@ async fn native_harness(body: &str) -> Harness {
     h
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn startup_checks_registered_providers_once_and_concurrently() {
+    let source = r#"export default function (pi) {
+        const checks = [];
+        let release;
+        const bothStarted = new Promise(resolve => { release = resolve; });
+        for (const id of ["first", "second"]) {
+            pi.registerProvider({
+                id, name: id,
+                getModels: () => [chat("alpha", { provider: id })],
+                auth: { apiKey: { name: id, async check() {
+                    checks.push(id);
+                    if (checks.length === 2) release();
+                    await bothStarted;
+                    return { type: "api_key", source: "test" };
+                } } },
+                stream: noStream, streamSimple: noStream,
+            });
+        }
+        pi.on("session_start", () => pi.appendEntry("checks", checks.sort()));
+    }"#;
+    let h = tokio::time::timeout(std::time::Duration::from_secs(10), native_harness(source))
+        .await
+        .expect("both provider checks must start before either returns");
+    assert_eq!(entry_data(&h, "checks"), json!(["first", "second"]));
+    for id in ["first", "second"] {
+        assert!(h.session.model_runtime().has_configured_auth(id), "{id}");
+    }
+}
+
 /// Answers prompts in order and records prompts and notifications.
 #[derive(Default)]
 struct Interaction {

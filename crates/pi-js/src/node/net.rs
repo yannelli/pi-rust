@@ -48,11 +48,8 @@ pub(super) enum Kind {
         /// Set for a TLS socket.
         exporter: Option<Exporter>,
     },
-    Listener {
-        path: Option<String>,
-        /// A TCP listener's socket, kept so it can be sent to another process.
-        socket: Option<socket2::Socket>,
-    },
+    TcpListener(super::net_server::TcpServer),
+    PipeListener(String),
 }
 
 pub(super) struct Entry {
@@ -66,7 +63,7 @@ impl Entry {
     pub(super) fn exporter(&self) -> Option<Exporter> {
         match &self.kind {
             Kind::Stream { exporter, .. } => exporter.clone(),
-            Kind::Listener { .. } => None,
+            Kind::TcpListener(_) | Kind::PipeListener(_) => None,
         }
     }
 }
@@ -186,8 +183,13 @@ pub(super) fn post(sender: &Sender, id: u64, event: Event) {
 }
 
 pub(super) fn insert<'js>(ctx: &Ctx<'js>, kind: Kind, callback: Option<Function<'js>>) -> u64 {
+    insert_with(ctx, callback, |_| kind)
+}
+
+pub(super) fn insert_with<'js>(ctx: &Ctx<'js>, callback: Option<Function<'js>>, make: impl FnOnce(u64) -> Kind) -> u64 {
     let state = state();
     let id = state.next_id();
+    let kind = make(id);
     state.add_busy();
     state.resources.borrow_mut().insert(id, Box::new(Entry { referenced: true, task: None, kind }));
     if let Some(callback) = callback {
@@ -273,7 +275,7 @@ pub(super) fn socket_of(id: u64, mark_exported: bool) -> Option<std::io::Result<
             }
             Some(copy)
         }
-        Kind::Listener { socket: Some(socket), .. } => Some(private_copy(socket)),
+        Kind::TcpListener(server) => server.socket_copy(),
         _ => None,
     });
     result.ok().flatten()
@@ -378,9 +380,8 @@ pub(super) fn close(id: u64) {
     let Entry { task, kind, .. } = *entry;
     if let Some(task) = task {
         task.abort();
-        // The accept task owns the listener. Node closes it at once; without the wait, a connect right after
-        // `close` can still land in the backlog and then be reset.
-        if matches!(kind, Kind::Listener { .. }) {
+        // The pipe accept task still owns its OS handle.
+        if matches!(kind, Kind::PipeListener(_)) {
             let deadline = std::time::Instant::now() + Duration::from_secs(1);
             while !task.is_finished() && std::time::Instant::now() < deadline {
                 std::thread::sleep(Duration::from_micros(200));
@@ -409,10 +410,10 @@ pub(super) fn close(id: u64) {
                 discard_unread(&socket);
             });
         }
-        Kind::Listener { path: Some(path), .. } if cfg!(unix) => {
+        Kind::PipeListener(path) if cfg!(unix) => {
             let _ = std::fs::remove_file(path);
         }
-        Kind::Listener { .. } => {}
+        Kind::TcpListener(_) | Kind::PipeListener(_) => {}
     }
 }
 
@@ -433,7 +434,7 @@ pub(super) fn parse_ip(ctx: &Ctx<'_>, address: &str, port: u16) -> rquickjs::Res
 fn writer(ctx: &Ctx<'_>, id: u64) -> rquickjs::Result<Writer> {
     let found = state().with_resource(id, |entry: &mut Entry| match &entry.kind {
         Kind::Stream { writer, .. } => Some(writer.clone()),
-        Kind::Listener { .. } => None,
+        Kind::TcpListener(_) | Kind::PipeListener(_) => None,
     });
     found.ok().flatten().ok_or_else(|| throw(ctx, &JsError::new("This socket is closed").with_code("EPIPE")))
 }
@@ -496,9 +497,6 @@ pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     set_fn(&object, "connect", super::net_connect::connect)?;
     set_fn(&object, "listen", super::net_server::listen)?;
     super::handles::natives(&object)?;
-    set_fn(&object, "stopAccepting", |id: u64| {
-        let _ = state().with_resource(id, |entry: &mut Entry| entry.task.take().map(|task| task.abort()));
-    })?;
     set_fn(&object, "start", |ctx: Ctx<'js>, id: u64, callback: Function<'js>| {
         state().callbacks.borrow_mut().insert(id, Persistent::save(&ctx, callback));
         start(id);

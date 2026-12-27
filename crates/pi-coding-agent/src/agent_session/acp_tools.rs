@@ -6,9 +6,6 @@ use pi_ai::{AssistantMessage, ToolCall};
 use serde_json::{Value, json};
 
 fn instructions(options: &crate::system_prompt::BuildSystemPromptOptions) -> String {
-    if let Some(forced) = &options.force_system_prompt {
-        return forced.clone();
-    }
     let mut parts: Vec<&str> = Vec::new();
     parts.extend(options.custom_prompt.as_deref());
     parts.push(&options.append_system_prompt);
@@ -19,7 +16,23 @@ fn instructions(options: &crate::system_prompt::BuildSystemPromptOptions) -> Str
         }
     }
     parts.retain(|part| !part.trim().is_empty());
-    parts.join("\n\n")
+    let curated = parts.join("\n\n");
+    let Some(forced) = &options.force_system_prompt else { return curated };
+    // The JS prompt.build bridge renders the extension options without host-only context.
+    let mut original = options.clone();
+    original.force_system_prompt = None;
+    original.context_entries.clear();
+    original.context_exposure.clear();
+    if let Ok(rendered) = crate::system_prompt::render_system_prompt(&original)
+        && forced.contains(&rendered)
+    {
+        return forced.replace(&rendered, &curated);
+    }
+    // Another handler may have changed the options after the first one copied pi's prompt.
+    if forced.contains("<tools>") || forced.contains("<cwd>") {
+        return curated;
+    }
+    forced.clone()
 }
 
 fn allowed_tools(registry: &ToolRegistry, names: &[Value]) -> Vec<SharedTool> {
@@ -38,15 +51,19 @@ fn allowed_tools(registry: &ToolRegistry, names: &[Value]) -> Vec<SharedTool> {
 }
 
 impl AgentSession {
-    pub(crate) fn acp_options(&self, provider: &str) -> SessionOptions {
+    pub(crate) fn acp_options(&self, provider: &str, initial: bool) -> SessionOptions {
         let config = crate::acp_client::store::session_config(self.settings(), provider).unwrap_or_default();
-        let state = super::lock(&self.state);
-        let instructions = match &state.run_prompt {
-            Some(options) => instructions(options),
-            None => {
-                drop(state);
-                instructions(&super::lock(&self.tools).base_prompt)
+        let base = || instructions(&super::lock(&self.tools).base_prompt);
+        let instructions = if initial {
+            let stable = base();
+            if stable.trim().is_empty() && config["systemPrompt"] == "override" {
+                super::lock(&self.state).run_prompt.as_ref().map(instructions).unwrap_or(stable)
+            } else {
+                stable
             }
+        } else {
+            let current = super::lock(&self.state).run_prompt.as_ref().map(instructions);
+            current.unwrap_or_else(base)
         };
         SessionOptions { instructions, config }
     }
@@ -139,6 +156,14 @@ mod tests {
         options.append_system_prompt = "Append".into();
         options.sections = vec![("extension".into(), "Extra".into()), ("codemode".into(), "Hidden".into())];
         assert_eq!(instructions(&options), "Custom\n\nAppend\n\nExtra");
+        let rendered = crate::system_prompt::render_system_prompt(&options).unwrap();
+        options.force_system_prompt = Some(format!("{rendered}\nUse blue"));
+        assert_eq!(instructions(&options), "Custom\n\nAppend\n\nExtra\nUse blue");
+        options.custom_prompt = None;
+        options.force_system_prompt = None;
+        let rendered = crate::system_prompt::render_system_prompt(&options).unwrap();
+        options.force_system_prompt = Some(format!("First\n{rendered}\nLast"));
+        assert_eq!(instructions(&options), "First\nAppend\n\nExtra\nLast");
         options.force_system_prompt = Some("Forced".into());
         assert_eq!(instructions(&options), "Forced");
     }

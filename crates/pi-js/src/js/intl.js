@@ -1,7 +1,15 @@
 // Intl: the subset extensions and pi-tui use. Segmenter follows Unicode segmentation (UAX #29);
-// formatters, PluralRules, and Collator implement en-US behavior only.
+// NumberFormat, DateTimeFormat, PluralRules, and Collator implement en-US behavior only.
 const encoding = native.encoding;
 const WORD_LIKE = /[\p{L}\p{N}]/u;
+
+function getCanonicalLocales(locales) {
+  return locales === undefined ? [] : require("internal/intl_locale").canonicalizeLocaleList(locales);
+}
+
+function validateLocales(locales) {
+  if (locales !== undefined) getCanonicalLocales(locales);
+}
 
 function segmentsOf(input, granularity) {
   const text = String(input);
@@ -33,7 +41,8 @@ class Segments {
 
 class Segmenter {
   #granularity;
-  constructor(_locales, options = {}) {
+  constructor(locales = undefined, options = {}) {
+    validateLocales(locales);
     const granularity = options.granularity ?? "grapheme";
     if (!["grapheme", "word", "sentence"].includes(granularity)) {
       throw new RangeError(`Value ${granularity} out of range for Intl.Segmenter options property granularity`);
@@ -46,68 +55,6 @@ class Segmenter {
   resolvedOptions() {
     return { locale: "en-US", granularity: this.#granularity };
   }
-  static supportedLocalesOf() {
-    return ["en-US"];
-  }
-}
-
-class ListFormat {
-  #locale;
-  #type;
-  #style;
-  constructor(locales = [], options = {}) {
-    this.#locale = ListFormat.supportedLocalesOf(locales)[0] ?? "en-US";
-    if (Object(options) !== options) throw new TypeError("invalid_argument");
-    const option = (key, values) => {
-      const value = options[key];
-      if (value === undefined) return values[0];
-      const text = String(value);
-      if (!values.includes(text)) {
-        throw new RangeError(`Value ${text} out of range for Intl.ListFormat options property ${key}`);
-      }
-      return text;
-    };
-    option("localeMatcher", ["best fit", "lookup"]);
-    this.#type = option("type", ["conjunction", "disjunction", "unit"]);
-    this.#style = option("style", ["long", "short", "narrow"]);
-  }
-  format(list) {
-    return this.formatToParts(list).map((part) => part.value).join("");
-  }
-  formatToParts(list = []) {
-    const items = [];
-    for (const item of list) {
-      if (typeof item !== "string") throw new TypeError(`Iterable yielded ${item} which is not a string`);
-      items.push(item);
-    }
-    const separator = this.#type === "unit" && this.#style === "narrow" ? " " : ", ";
-    let word;
-    if (this.#type === "disjunction") word = "or";
-    if (this.#type === "conjunction" && this.#style !== "narrow") word = this.#style === "short" ? "&" : "and";
-    const parts = [];
-    for (let i = 0; i < items.length; i++) {
-      if (i > 0) {
-        let value = separator;
-        if (word && i === items.length - 1) value = (i > 1 ? ", " : " ") + word + " ";
-        const last = parts.at(-1);
-        if (last?.type === "literal") last.value += value;
-        else parts.push({ type: "literal", value });
-      }
-      if (items[i]) parts.push({ type: "element", value: items[i] });
-    }
-    return parts;
-  }
-  resolvedOptions() {
-    return { locale: this.#locale, type: this.#type, style: this.#style };
-  }
-  static supportedLocalesOf(locales = []) {
-    const supported = new Set();
-    for (const locale of [].concat(locales)) {
-      const tag = String(locale).toLowerCase();
-      if (tag === "en" || tag === "en-us") supported.add(tag === "en" ? "en" : "en-US");
-    }
-    return [...supported];
-  }
 }
 
 function group(digits) {
@@ -116,7 +63,8 @@ function group(digits) {
 
 class NumberFormat {
   #options;
-  constructor(_locales, options = {}) {
+  constructor(locales = undefined, options = {}) {
+    validateLocales(locales);
     this.#options = { ...options };
   }
   format(value) {
@@ -151,9 +99,6 @@ class NumberFormat {
   resolvedOptions() {
     return { locale: "en-US", numberingSystem: "latn", style: "decimal", ...this.#options };
   }
-  static supportedLocalesOf() {
-    return ["en-US"];
-  }
 }
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
@@ -162,7 +107,8 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 
 class DateTimeFormat {
   #options;
-  constructor(_locales, options = {}) {
+  constructor(locales = undefined, options = {}) {
+    validateLocales(locales);
     this.#options = { ...options };
   }
   format(value) {
@@ -193,12 +139,12 @@ class DateTimeFormat {
     const timeZone = process.env.TZ || "UTC";
     return { locale: "en-US", calendar: "gregory", numberingSystem: "latn", timeZone, ...this.#options };
   }
-  static supportedLocalesOf() {
-    return ["en-US"];
-  }
 }
 
 class PluralRules {
+  constructor(locales = undefined) {
+    validateLocales(locales);
+  }
   select(value) {
     return Number(value) === 1 ? "one" : "other";
   }
@@ -209,7 +155,8 @@ class PluralRules {
 
 class Collator {
   #options;
-  constructor(_locales, options = {}) {
+  constructor(locales = undefined, options = {}) {
+    validateLocales(locales);
     this.#options = options;
   }
   compare = (left, right) => {
@@ -233,11 +180,32 @@ class Collator {
 
 module.exports = {
   Segmenter,
-  ListFormat,
   NumberFormat,
   DateTimeFormat,
   PluralRules,
   Collator,
-  getCanonicalLocales: (locales) => (locales === undefined ? [] : [].concat(locales)),
+  getCanonicalLocales,
   supportedValuesOf: () => [],
 };
+
+[Segmenter, NumberFormat, DateTimeFormat, PluralRules, Collator].forEach((ctor) => {
+  const name = ctor.name;
+  let available;
+  const method = {
+    supportedLocalesOf(locales) {
+      if (!available) {
+        available = new Set();
+        require("internal/intl_supported")[name].split(" ").forEach((tag) => available.add(tag));
+      }
+      return require("internal/intl_locale").supportedLocalesOf("Intl." + name, available, locales, arguments[1]);
+    },
+  };
+  Object.defineProperty(ctor, "supportedLocalesOf", { value: method.supportedLocalesOf, writable: true, configurable: true });
+});
+
+// Defining the constructor must also work before Object.freeze(Intl).
+Object.defineProperty(module.exports, "ListFormat", {
+  value: require("internal/intl_list").ListFormat,
+  writable: true,
+  configurable: true,
+});

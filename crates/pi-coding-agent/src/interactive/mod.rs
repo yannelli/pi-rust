@@ -33,6 +33,7 @@ mod layout;
 mod llama;
 mod mcp;
 mod message_display;
+mod message_patches;
 mod mode;
 mod model_refresh;
 mod moved_features;

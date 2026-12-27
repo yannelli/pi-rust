@@ -168,8 +168,23 @@ impl AgentSession {
         *self.request_hooks.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::downgrade(runner));
     }
 
+    /// Live steering can overlap the loop. Keep its reserved entry ID with its own message.
+    pub(super) async fn extension_message_end(&self, message: &Message) -> (Option<String>, Option<Message>) {
+        let Some(runner) = self.extension_runner().filter(|r| r.has_handlers("message_end")) else {
+            return (None, None);
+        };
+        let entry_id = (!matches!(message, Message::Custom(_))).then(|| self.session_manager().new_entry_id());
+        let event = json!({"type": "message_end", "message": message});
+        let replaced = runner
+            .call_json("emitMessageEnd", vec![event, json!(entry_id)])
+            .await
+            .ok()
+            .and_then(crate::extensions::convert::message_from_json);
+        (entry_id, replaced)
+    }
+
     /// Loop events in upstream extension form; `message_end` handlers may replace the message.
-    async fn emit_agent_event(&self, event: AgentEvent) -> Option<Message> {
+    pub(super) async fn emit_agent_event(&self, event: AgentEvent) -> Option<Message> {
         let runner = self.extension_runner()?;
         // Only these events change state here; skip the JSON of the others when nothing listens.
         let stateful =
@@ -213,17 +228,9 @@ impl AgentSession {
                 return None;
             }
             AgentEvent::MessageEnd { message } => {
-                let handled = runner.has_handlers("message_end");
-                // The id of the `message` entry that `persist_message_end` appends; custom roles get none.
-                let entry_id =
-                    (handled && !matches!(message, Message::Custom(_))).then(|| self.session_manager().new_entry_id());
-                *lock(&state.message_entry_id) = entry_id.clone();
-                if !handled {
-                    return None;
-                }
-                let event = json!({"type": "message_end", "message": message});
-                let replaced = runner.call_json("emitMessageEnd", vec![event, json!(entry_id)]).await.ok()?;
-                return crate::extensions::convert::message_from_json(replaced);
+                let (entry_id, replaced) = self.extension_message_end(&message).await;
+                *lock(&state.message_entry_id) = entry_id;
+                return replaced;
             }
             AgentEvent::ToolExecutionStart { tool_call_id, tool_name, args, .. } => json!({
                 "type": "tool_execution_start",

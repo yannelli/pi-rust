@@ -14,6 +14,8 @@ Search checks names, descriptions, and tags. Results show the release tag of eac
 
 In interactive mode, `/extensions` shows the installed extensions and the marketplace. You can search, install, update, remove, enable, and disable extensions there. The [/extensions](commands.md#extensions) section gives the keys.
 
+The Installed tab shows **Native port** for a running npm extension when the signed marketplace index lists its exact installed version under `npmParity` and a compatible binary is available. Pi doesn't suggest partial ports or ports you already installed. To switch, disable the npm package, install the suggested extension from Marketplace, and reload. Pi never switches automatically.
+
 ## Install an extension
 
 ```sh

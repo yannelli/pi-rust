@@ -70,6 +70,7 @@ async function executeTool(id, { toolCallId, name, params }) {
 	if (!params.wait) return text(`echo: ${params.text}`);
 	await new Promise((resolve) => cancels.set(id, resolve));
 	console.error("tool cancelled by host");
+	append("native-cancelled", { toolCallId }).catch(() => {});
 	throw Object.assign(new Error("cancelled by host"), { code: -32800 });
 }
 
@@ -205,6 +206,7 @@ async function runCommand({ name, args, ctx }) {
 		await request("ui.setHiddenThinkingLabel", { label: "Thought" });
 		await request("ui.setChatStyle", {
 			userPrefix: "› ",
+			userMessageStyle: "framed",
 			assistantPrefix: 7,
 			collapseThinking: true,
 			roundedEditor: "yes",
