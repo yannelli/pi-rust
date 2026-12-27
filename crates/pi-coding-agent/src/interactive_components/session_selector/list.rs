@@ -287,6 +287,12 @@ impl SessionList {
             }
         }
         self.refilter();
+        if !self.search_input.get_value().trim().is_empty() {
+            // A query selects the top row, the best match. Untouched, sessions that still load keep it there.
+            self.selected_index = 0;
+            self.selection_touched = false;
+            self.pending_selected_path = None;
+        }
     }
 
     fn call(callback: &mut Callback) {
