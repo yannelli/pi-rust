@@ -272,3 +272,31 @@ async fn shows_extension_updates_from_package_changelogs_once() {
     })
     .await;
 }
+
+// Upstream #11508: fullscreen must not print the notice to the shell's main screen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fullscreen_shows_the_model_scope_in_the_header() {
+    local(async {
+        let options = |quiet: bool| Options {
+            tui_mode: TuiMode::Fullscreen,
+            settings: serde_json::json!({"enabledModels": ["local/tiny:high", "local/other"], "quietStartup": quiet,
+                "fullscreenExitOutput": "resume-hint"}),
+            ..Options::default()
+        };
+        let ui = start(options(false)).await;
+        ui.wait_until("model scope", |ui| ui.screen().contains(" Model scope: tiny:high, other (Ctrl+P to cycle)"))
+            .await;
+        ui.terminal.borrow_mut().resize(40, 30);
+        ui.wait_until("wrapped scope", |ui| ui.screen().contains(" Model scope: tiny:high, other (Ctrl+P\n to cycle)"))
+            .await;
+        ui.submit("/quit").await;
+        ui.wait_until("exit", |ui| ui.mode.is_exited()).await;
+        let writes = ui.writes();
+        let (_, shell) = writes.split_once("\x1b[?1049l").expect("return to main screen");
+        assert!(!shell.contains("Model scope"), "{shell:?}");
+
+        let quiet = start(options(true)).await;
+        assert!(!quiet.history().contains("Model scope"), "{}", quiet.history());
+    })
+    .await;
+}

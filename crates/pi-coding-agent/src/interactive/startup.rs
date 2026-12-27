@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use pi_tui::{Spacer, Text, component};
 
-use super::components::ExpandableText;
 use super::components::pi_logo::{pi_logo_lines, pi_wordmark, supports_pi_logo};
+use super::components::{ExpandableText, ThemedText};
 use super::mode::InteractiveMode;
 use crate::interactive_components::{DynamicBorder, key_hint, key_text, raw_key_hint};
 use crate::platform::changelog::{ExtensionChangelogUpdate, condensed_changelog_notice, extension_changelog_updates};
@@ -68,6 +68,7 @@ impl InteractiveMode {
             self.pump_until(wait, Duration::from_millis(500)).await;
         }
         self.build_header();
+        self.show_fullscreen_model_scope();
         self.show_managed_tool_warnings();
         self.setup_key_handlers();
         self.setup_autocomplete_provider();
@@ -124,10 +125,11 @@ impl InteractiveMode {
         }
     }
 
-    fn print_model_scope(&self) {
+    /// The models of the scope and the key that cycles them, unless startup details are hidden.
+    fn model_scope_notice(&self) -> Option<String> {
         let scoped = self.session().scoped_models();
-        if scoped.is_empty() || !self.should_show_startup_details() || !self.uses_process_terminal {
-            return;
+        if scoped.is_empty() || !self.should_show_startup_details() {
+            return None;
         }
         let list: Vec<String> = scoped
             .iter()
@@ -143,12 +145,32 @@ impl InteractiveMode {
             let text = crate::interactive_components::format_key_display_text(&keys.join("/"));
             theme().fg(ThemeColor::Muted, &format!(" ({text} to cycle)"))
         };
-        let scope = theme().fg(ThemeColor::Dim, &format!("Model scope: {}{hint}", list.join(", ")));
+        Some(theme().fg(ThemeColor::Dim, &format!("Model scope: {}{hint}", list.join(", "))))
+    }
+
+    /// Regular mode prints the model scope above the UI. Fullscreen draws on the alternate screen,
+    /// so text printed here would stay in the shell after exit; its header shows the notice.
+    fn print_model_scope(&self) {
+        if self.tui().is_viewport() || !self.uses_process_terminal {
+            return;
+        }
+        let Some(scope) = self.model_scope_notice() else { return };
         if self.state.borrow().startup_editor_active {
             self.add_to_chat(component(Text::new(&scope, 0, 0)));
         } else {
             println!("{scope}");
         }
+    }
+
+    fn show_fullscreen_model_scope(&self) {
+        if !self.tui().is_viewport() || self.model_scope_notice().is_none() {
+            return;
+        }
+        let weak = self.weak.clone();
+        let build = move || weak.upgrade().and_then(|mode| mode.model_scope_notice()).unwrap_or_default();
+        let mut header = self.ui.header.borrow_mut();
+        header.add_child(component(ThemedText::new(build, 1, 0)));
+        header.add_child(component(Spacer::new(1)));
     }
 
     fn build_header(&self) {
