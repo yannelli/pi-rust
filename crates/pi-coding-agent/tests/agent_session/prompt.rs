@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pi_ai::providers::faux::FauxResponse;
-use pi_ai::{ContentBlock, Message, StopReason};
+use pi_ai::{ContentBlock, Message, StopReason, UserContent};
 use pi_coding_agent::agent_session::{PromptDisposition, PromptOptions, StreamingBehavior};
 use pi_coding_agent::model_resolver::ScopedModel;
 use pi_coding_agent::session::SessionManager;
@@ -264,6 +264,30 @@ async fn delivers_follow_ups_after_the_run_and_aborts_cleanly() {
     assert_eq!(h.events().last().unwrap(), &json!({"type": "agent_settled", "aborted": true}));
     let entries = h.entries();
     assert!(entries.iter().any(|entry| entry["message"]["stopReason"] == "aborted"));
+}
+
+// Upstream #8581: the queue kept an image without text after its delivery.
+#[tokio::test]
+async fn delivered_image_only_messages_leave_the_queue() {
+    let h = harness(Options {
+        responses: vec![
+            FauxResponse::tool_call("call-1", "bash", json!({"command": "sleep 0.5"})),
+            FauxResponse::text("done"),
+        ],
+        ..Options::default()
+    })
+    .await;
+    let session = h.session.clone();
+    let running = tokio::spawn(async move { session.prompt("go", Vec::new()).await });
+    wait_until(|| !h.events_of("tool_execution_start").is_empty()).await;
+    let image = ContentBlock::Image { data: PNG.into(), mime_type: "image/png".into() };
+    h.session.steer("", vec![image]).await.unwrap();
+    assert_eq!(h.session.pending_message_count(), 1);
+    running.await.unwrap().unwrap();
+    let Message::User(delivered) = h.requests()[1].messages.last().unwrap().clone() else { panic!("a user message") };
+    let UserContent::Blocks(blocks) = delivered.content else { panic!("content blocks") };
+    assert!(blocks.iter().any(|block| matches!(block, ContentBlock::Image { .. })));
+    assert_eq!(h.session.pending_message_count(), 0);
 }
 
 #[tokio::test]
