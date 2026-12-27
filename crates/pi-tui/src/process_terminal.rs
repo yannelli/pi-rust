@@ -379,6 +379,13 @@ pub fn save_terminal_mode_for_crash() {
     tty::save_baseline_mode();
 }
 
+/// An extension can exit the process on a thread that does not own the TUI.
+pub fn restore_active_terminal() {
+    if tty::is_raw_mode_enabled() {
+        restore_terminal_after_crash();
+    }
+}
+
 /// After a crash that left the terminal raw, resets screen modes and the input mode, including
 /// Windows raw mode set outside a TUI. Without a TUI, only a terminal stdout gets the escapes.
 pub fn restore_terminal_after_crash() {

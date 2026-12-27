@@ -55,12 +55,24 @@ pub fn find_executable() -> Option<PathBuf> {
 
 /// Run `node --version` and check it is at least [`MIN_NODE_MAJOR`].
 pub fn probe(executable: &Path) -> Result<NodeVersion, JsError> {
-    let output =
-        Command::new(executable).arg("--version").stdin(Stdio::null()).stderr(Stdio::null()).output().map_err(
-            |error| {
-                JsError::new(format!("cannot run {}: {error}", executable.display())).with_code("ERR_PI_NODE_MISSING")
-            },
-        )?;
+    probe_tracked(executable, None)
+}
+
+pub(super) fn probe_tracked(
+    executable: &Path,
+    track: Option<&crate::runtime::NodeChildTracker>,
+) -> Result<NodeVersion, JsError> {
+    let missing =
+        |error| JsError::new(format!("cannot run {}: {error}", executable.display())).with_code("ERR_PI_NODE_MISSING");
+    let mut command = Command::new(executable);
+    command.arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    #[cfg(unix)]
+    if track.is_some() {
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    }
+    let child = command.spawn().map_err(missing)?;
+    let _guard = track.map(|track| track(child.id()));
+    let output = child.wait_with_output().map_err(missing)?;
     let text = String::from_utf8_lossy(&output.stdout);
     let version = NodeVersion::parse(&text).ok_or_else(|| {
         JsError::new(format!("{} --version printed {:?}", executable.display(), text.trim()))

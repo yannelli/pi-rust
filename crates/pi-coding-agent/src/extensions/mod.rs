@@ -40,6 +40,7 @@ mod session;
 #[cfg(test)]
 mod session_entries_tests;
 pub(crate) mod shell;
+pub(crate) mod startup_output;
 pub mod tool;
 mod tui_hooks;
 pub mod vendor;

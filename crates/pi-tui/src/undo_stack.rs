@@ -28,6 +28,10 @@ impl<S: Clone> UndoStack<S> {
         self.stack.pop()
     }
 
+    pub(crate) fn snapshots(&self) -> &[S] {
+        &self.stack
+    }
+
     /// Removes all snapshots.
     pub fn clear(&mut self) {
         self.stack.clear();

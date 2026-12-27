@@ -26,6 +26,7 @@ use crate::interactive_components::{ExternalEditorResult, edit_in_external_edito
 #[derive(Default)]
 pub(super) struct UiMirror {
     pub editor_text: Mutex<String>,
+    pub editor_event_pending: AtomicBool,
     pub tools_expanded: AtomicBool,
     pub fullscreen: AtomicBool,
     pub size: Mutex<(u16, u16)>,
@@ -52,6 +53,10 @@ impl UiMirror {
 
     fn overlay(&self, id: u64) -> Option<super::extension_overlay::OverlayMirror> {
         lock(&self.overlays).get(&id).cloned()
+    }
+
+    pub fn editor_text(&self) -> String {
+        lock(&self.editor_text).clone()
     }
 
     pub fn set_editor_text(&self, text: &str) {
@@ -271,7 +276,7 @@ impl ExtensionUi for TuiExtensionUi {
     }
 
     fn get_editor_text(&self) -> String {
-        lock(&self.mirror.editor_text).clone()
+        self.mirror.editor_text()
     }
 
     fn set_working_message(&self, message: Option<&str>) {
@@ -476,6 +481,7 @@ impl ExtensionUi for TuiExtensionUi {
         }
         let (kind, value) = (kind.to_string(), value.map(str::to_string));
         self.run(move |mode| mode.handle_custom_editor_event(&kind, value));
+        self.mirror.editor_event_pending.store(true, Ordering::Release);
     }
 
     fn editor_actions(&self) -> Vec<String> {

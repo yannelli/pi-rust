@@ -219,7 +219,7 @@ pub(super) fn create_tui(
     terminal: TerminalRef,
     settings: &SettingsManager,
     agent_dir: &Path,
-    owner: Weak<InteractiveMode>,
+    owner: impl Fn() -> Option<Rc<InteractiveMode>> + 'static,
 ) -> Tui {
     let options = TuiOptions {
         show_hardware_cursor: Some(settings.show_hardware_cursor()),
@@ -249,7 +249,7 @@ pub(super) fn create_tui(
             })),
             open_url: Some(Rc::new(|url: &str| pi_ai::auth::oauth::open_browser(url))),
             on_right_click_paste: Some(Rc::new(move || {
-                if let Some(mode) = owner.upgrade() {
+                if let Some(mode) = owner() {
                     mode.handle_right_click_paste();
                 }
             })),

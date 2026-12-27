@@ -271,8 +271,11 @@ impl TrustCache {
     }
 }
 
+type StartupSettings = tokio::sync::oneshot::Sender<Arc<SettingsManager>>;
+
 async fn create_runtime_parts(
     options: &AppOptions,
+    startup: Option<StartupSettings>,
     trust: &TrustCache,
     target: RuntimeTarget,
 ) -> anyhow::Result<RuntimeParts> {
@@ -290,17 +293,20 @@ async fn create_runtime_parts(
     let (model_runtime, preloaded) = pass.map(PreTrustExtensions::into_parts).unzip();
     let mut resources = options.resources.clone();
     resources.output_schema_prompt = options.output_schema.as_ref().map(|schema| schema.instruction());
-    let services = create_agent_session_services(CreateServicesOptions {
-        cwd: target.cwd.clone(),
-        agent_dir: target.agent_dir.clone(),
-        settings: options.settings.clone(),
-        project_trusted: Some(project_trusted),
-        model_runtime,
-        credentials: options.credentials.clone(),
-        oauth: options.oauth.clone(),
-        credential_env: options.credential_env.clone(),
-        resources,
-    })
+    let services = crate::agent_session::services::create_services_with_settings(
+        CreateServicesOptions {
+            cwd: target.cwd.clone(),
+            agent_dir: target.agent_dir.clone(),
+            settings: options.settings.clone(),
+            project_trusted: Some(project_trusted),
+            model_runtime,
+            credentials: options.credentials.clone(),
+            oauth: options.oauth.clone(),
+            credential_env: options.credential_env.clone(),
+            resources,
+        },
+        startup,
+    )
     .await;
     let mut diagnostics: Vec<RuntimeDiagnostic> = trust_diagnostics;
     diagnostics.extend(services.diagnostics.iter().cloned());
@@ -435,13 +441,19 @@ pub fn package_trust_extensions(agent_dir: PathBuf) -> crate::packages::TrustExt
 
 /// The factory that applies `options` to every session the runtime creates.
 pub fn runtime_factory(options: AppOptions) -> RuntimeFactory {
+    runtime_factory_with_settings(options, None)
+}
+
+fn runtime_factory_with_settings(options: AppOptions, startup: Option<StartupSettings>) -> RuntimeFactory {
+    let startup = Mutex::new(startup);
     let decided = options.project_trust_decisions.iter().cloned().collect();
     let trust =
         Arc::new(TrustCache { store: ProjectTrustStore::new(&options.agent_dir), decided: Mutex::new(decided) });
     let options = Arc::new(options);
     Arc::new(move |target: RuntimeTarget| {
         let (options, trust) = (options.clone(), trust.clone());
-        async move { create_runtime_parts(&options, &trust, target).await }.boxed()
+        let startup = lock(&startup).take();
+        async move { create_runtime_parts(&options, startup, &trust, target).await }.boxed()
     })
 }
 
@@ -450,7 +462,16 @@ pub async fn create_app_runtime(
     options: AppOptions,
     session_manager: SessionManager,
 ) -> anyhow::Result<AgentSessionRuntime> {
+    create_runtime_with_settings(options, session_manager, None).await
+}
+
+pub(crate) async fn create_runtime_with_settings(
+    options: AppOptions,
+    session_manager: SessionManager,
+    startup: Option<StartupSettings>,
+) -> anyhow::Result<AgentSessionRuntime> {
     let cwd = session_manager.cwd().to_path_buf();
     let agent_dir = options.agent_dir.clone();
-    AgentSessionRuntime::create(runtime_factory(options), &cwd, &agent_dir, session_manager).await
+    let factory = runtime_factory_with_settings(options, startup);
+    AgentSessionRuntime::create(factory, &cwd, &agent_dir, session_manager).await
 }
