@@ -237,6 +237,49 @@ async fn completions_shortcuts_and_renderers_come_from_the_registry() {
     assert_eq!(transformed[1].as_deref(), Some("bar(assistant entry-abc 2025-01-15T10:30:00.000Z)"));
 }
 
+// Upstream #4748: the host passes its own key hints to renderers, with the user's keybindings.
+#[tokio::test(flavor = "multi_thread")]
+async fn renderers_receive_the_hosts_key_hints() {
+    let extension = r#"import { Text } from "@earendil-works/pi-tui";
+export default function (pi) {
+	const plain = (text) => text.replace(/\x1b\[[0-9;]*m/g, "");
+	const hints = ({ keyText, keyHint }) =>
+		new Text(`${keyText("app.tools.expand")}|${plain(keyHint("app.tools.expand", "to expand"))}`, 0, 0);
+	pi.registerMessageRenderer("hints", (_message, options) => hints(options));
+	pi.registerEntryRenderer("hints", (_entry, options) => hints(options));
+	pi.registerTool({
+		name: "hints",
+		label: "Hints",
+		description: "Shows key hints",
+		parameters: { type: "object", properties: {} },
+		execute: async () => ({ content: [] }),
+		renderCall: (_args, _theme, context) => hints(context),
+		renderResult: (_result, _options, _theme, context) => hints(context),
+	});
+}
+"#;
+    let h = harness(Setup { files: vec![("hints.ts", extension.into())], load: vec!["hints.ts"], ..Setup::default() })
+        .await;
+    let runner = h.runner.clone();
+    let rendered = tokio::task::spawn_blocking(move || {
+        let request = pi_coding_agent::extensions::ToolRenderRequest {
+            tool_call_id: "call-1".into(),
+            output_pad: 1,
+            ..Default::default()
+        };
+        [
+            runner.render_message("hints", &json!({"customType": "hints"}), false, 1),
+            runner.render_entry(&json!({"customType": "hints"}), false).unwrap(),
+            runner.render_tool_call("hints", &request),
+            runner.render_tool_result("hints", &json!({"content": []}), &request),
+        ]
+        .map(|component| component.expect("rendered").render(40)[0].trim_end().to_string())
+    })
+    .await
+    .unwrap();
+    assert_eq!(rendered, ["ctrl+o|ctrl+o to expand"; 4]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn messages_from_extensions_trigger_turns_or_wait_for_the_next_one() {
     let source = r#"export default function (pi) {

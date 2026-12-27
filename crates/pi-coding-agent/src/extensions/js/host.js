@@ -17,6 +17,7 @@ import { sessionStream } from "./stream.js";
 import { currentTheme } from "./theme.js";
 import * as ui from "./ui.js";
 import { setTranscriptHost } from "./transcript.js";
+import { keyHint, keyText } from "../pi-coding-agent/src/modes/interactive/components/keybinding-hints.ts";
 
 export function toolDescriptor(definition, sourceInfo, extensionPath) {
 	return {
@@ -435,11 +436,11 @@ export function createHost(config) {
 		},
 		renderMessage(customType, message, options) {
 			const renderer = firstPerName("messageRenderers").get(customType);
-			return renderer ? (renderer(message, options, currentTheme()) ?? null) : null;
+			return renderer ? (renderer(message, { ...options, keyText, keyHint }, currentTheme()) ?? null) : null;
 		},
 		renderEntry(customType, entry, options) {
 			const renderer = firstPerName("entryRenderers").get(customType);
-			return renderer ? (renderer(entry, options, currentTheme()) ?? null) : null;
+			return renderer ? (renderer(entry, { ...options, keyText, keyHint }, currentTheme()) ?? null) : null;
 		},
 		/** Renderers of calls to `toolName`: extension resolvers in load order, then the tool's own. */
 		toolRenderers(toolName) {
@@ -527,6 +528,8 @@ function toolRenderContext(context, slot) {
 		state: entry.state,
 		lastComponent: entry.last[slot],
 		invalidate: () => call("ui.invalidateTool", context.toolCallId),
+		keyText,
+		keyHint,
 	};
 	const keep = (component) => {
 		entry.last[slot] = component ?? undefined;
