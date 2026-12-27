@@ -144,7 +144,12 @@ fn detect_from_environment(
     if set("WT_SESSION") {
         return capabilities(None, true, true);
     }
-    if matches!(term_program.as_str(), "alacritty" | "vscode" | "zed") {
+    // Alacritty does not set TERM_PROGRAM. It sets TERM=alacritty when its terminfo entry is
+    // installed (otherwise xterm-256color) and ALACRITTY_WINDOW_ID on Unix and macOS.
+    if matches!(term_program.as_str(), "alacritty" | "vscode" | "zed")
+        || term.starts_with("alacritty")
+        || set("ALACRITTY_WINDOW_ID")
+    {
         return capabilities(None, true, true);
     }
     if terminal_emulator == "jetbrains-jediterm" {

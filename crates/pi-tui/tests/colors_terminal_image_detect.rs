@@ -228,6 +228,15 @@ fn enables_hyperlinks_for_iterm2_vscode_and_zed() {
 }
 
 #[test]
+fn enables_hyperlinks_for_alacritty_without_term_program() {
+    let expected = caps(None, true, true);
+    assert_eq!(detect(&[("TERM", "alacritty"), ("COLORTERM", "truecolor")]), expected);
+    assert_eq!(detect(&[("TERM", "xterm-256color"), ("ALACRITTY_WINDOW_ID", "1")]), expected);
+    let tmux = [("TERM", "xterm-256color"), ("TMUX", TMUX), ("ALACRITTY_WINDOW_ID", "1")];
+    assert!(!detect_with_probe(&tmux, false).hyperlinks);
+}
+
+#[test]
 fn enables_truecolor_and_hyperlinks_for_windows_terminal_outside_multiplexers() {
     let detected = detect(&[("WT_SESSION", "session"), ("TERM", "xterm-256color")]);
     assert_eq!(detected, caps(None, true, true));
