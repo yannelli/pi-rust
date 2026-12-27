@@ -2,6 +2,17 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.32] - 2026-12-27
+
+### Added
+
+- **pi-js:** support cli module input ([78cf264](https://github.com/yannelli/pi-rust/commit/78cf264f5bca57268c29c4cfc8d144bec4e80508))
+
+### Fixed
+
+- **durable:** Preserve due sleep timers ([fe344a7](https://github.com/yannelli/pi-rust/commit/fe344a796c7bcd1e6e12f6e9f746c700d349fa24))
+- **pi-js:** preserve CLI input across preloads ([95a1b92](https://github.com/yannelli/pi-rust/commit/95a1b92c8a3d71d76adfb05f660d771d93d26169))
+
 ## [0.13.31] - 2026-12-27
 
 ### Fixed
