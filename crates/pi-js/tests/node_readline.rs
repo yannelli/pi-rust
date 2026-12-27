@@ -6,6 +6,8 @@ use crate::common;
 
 use common::*;
 
+mod editing;
+
 const READLINE_SCRIPT: &str = r##"
 process.env.TERM = "xterm-256color";
 const readline = require("readline");

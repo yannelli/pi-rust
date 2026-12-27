@@ -43,6 +43,7 @@ mod tls;
 mod tls_session;
 mod tls_sni;
 mod tls_wrap;
+mod tty_width;
 pub(crate) mod vm;
 mod wasm;
 mod wasm_objects;

@@ -1,11 +1,44 @@
-// internal/readline_keys: emitKeypressEvents and the escape sequence parser behind it, ported
-// from Node's internal/readline/utils.js and emitKeypressEvents.js.
-const { StringDecoder } = require("string_decoder");
+// internal/readline_keys: emitKeypressEvents, the escape sequence parser behind it, and the
+// helpers of Node's internal/readline/utils.js, plus getStringWidth with ICU's widths.
+const { stripVTControlCharacters } = require("util");
+
+// Node captures the public export at import. If not loaded yet, only the original can be visible.
+const decoderLoaded = internal.StringDecoder !== undefined;
+const capturedDecoder = decoderLoaded && require("string_decoder").StringDecoder;
 
 const kEscape = "\x1b";
 const kKeypressDecoder = Symbol("keypress-decoder");
 const kEscapeDecoder = Symbol("escape-decoder");
+const kSawKeyPress = Symbol("_sawKeyPress");
+const kSubstringSearch = Symbol("kSubstringSearch");
 const ESCAPE_CODE_TIMEOUT = 500;
+
+// Node's getStringWidth with full ICU: ASCII directly, the rest through the width table in NFC.
+function getStringWidth(str) {
+  let width = 0;
+  str = stripVTControlCharacters(str);
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code >= 127) {
+      width += native.io.stringWidth(str.slice(i).normalize("NFC").toWellFormed());
+      break;
+    }
+    width += code >= 32 ? 1 : 0;
+  }
+  return width;
+}
+
+function commonPrefix(strings) {
+  if (strings.length === 0) return "";
+  if (strings.length === 1) return strings[0];
+  const sorted = [...strings].sort();
+  const min = sorted[0];
+  const max = sorted[sorted.length - 1];
+  for (let i = 0; i < min.length; i++) {
+    if (min[i] !== max[i]) return min.slice(0, i);
+  }
+  return min;
+}
 
 function charLengthLeft(str, i) {
   if (i <= 0) return 0;
@@ -123,10 +156,16 @@ function* emitKeys(stream) {
   }
 }
 
+function createDecoder() {
+  if (!internal.StringDecoder) require("string_decoder");
+  const Decoder = decoderLoaded ? capturedDecoder : internal.StringDecoder;
+  return new Decoder("utf8");
+}
+
 // Make `stream` emit 'keypress' events for its 'data' while anything listens for them.
 function emitKeypressEvents(stream, iface = {}) {
   if (stream[kKeypressDecoder]) return;
-  stream[kKeypressDecoder] = new StringDecoder("utf8");
+  stream[kKeypressDecoder] = createDecoder();
   stream[kEscapeDecoder] = emitKeys(stream);
   stream[kEscapeDecoder].next();
   const triggerEscape = () => stream[kEscapeDecoder].next("");
@@ -141,6 +180,7 @@ function emitKeypressEvents(stream, iface = {}) {
     const string = typeof input === "string" ? input : stream[kKeypressDecoder].write(input);
     if (!string) return;
     clearTimeout(timeoutId);
+    iface[kSawKeyPress] = charLengthAt(string, 0) === string.length;
     iface.isCompletionEnabled = false;
     let length = 0;
     for (const character of string) {
@@ -165,4 +205,13 @@ function emitKeypressEvents(stream, iface = {}) {
   else stream.on("newListener", onNewListener);
 }
 
-module.exports = { emitKeypressEvents, charLengthAt, charLengthLeft };
+module.exports = {
+  createDecoder,
+  emitKeypressEvents,
+  charLengthAt,
+  charLengthLeft,
+  commonPrefix,
+  getStringWidth,
+  kSawKeyPress,
+  kSubstringSearch,
+};

@@ -51,6 +51,14 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, native: &Object<'js>) -> rquickjs::Re
     })?;
     set_fn(&io, "isTTY", |name: String| state().shared.output.is_tty(stream(&name)))?;
     set_fn(&io, "size", || state().shared.output.terminal_size().map(|(columns, rows)| vec![columns, rows]))?;
+    set_fn(&io, "stringWidth", |text: String| super::tty_width::string_width(&text))?;
+    set_fn(&io, "displayPosition", |ctx: Ctx<'js>, text: String, columns: f64, tab_size: f64| {
+        let (cols, rows) = super::tty_width::display_position(&text, columns, tab_size);
+        let position = Object::new(ctx)?;
+        position.set("cols", cols)?;
+        position.set("rows", rows)?;
+        Ok::<_, rquickjs::Error>(position)
+    })?;
     native.set("io", io)?;
 
     let host = Object::new(ctx.clone())?;

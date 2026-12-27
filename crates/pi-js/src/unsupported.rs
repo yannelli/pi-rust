@@ -93,8 +93,7 @@ pub const DIFFERENCES: &[&str] = &[
      built-in modules, with this runtime's JavaScript sources",
     "os.freemem and os.totalmem come from /proc, sysctl, or vm_stat; os.cpus reports zero times on \
      platforms other than Linux, macOS, and Windows",
-    "readline: terminal mode has no tab completion, kill ring (Ctrl+Y), undo (Ctrl+_), or Ctrl+Z \
-     suspend, and display widths come from Node's fallback width tables rather than ICU",
+    "readline: Ctrl+Z emits SIGTSTP on Unix but does not suspend the host or emit SIGCONT",
     "module.register: CommonJS source returned by a load hook can require an ES module here; \
      Node 22.22.2 throws a TypeError reading exports",
     "import of a CommonJS file, as with jiti: a name Node's export scan misses still imports when the file \
