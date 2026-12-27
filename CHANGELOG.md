@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.33] - 2026-12-27
+
+### Added
+
+- **extensions:** add pre-import extension loaders (#585) ([30fab9a](https://github.com/yannelli/pi-rust/commit/30fab9a69fdda389f4f1eedb1bcc9a15689fc940))
+
 ## [0.13.32] - 2026-12-27
 
 ### Added
