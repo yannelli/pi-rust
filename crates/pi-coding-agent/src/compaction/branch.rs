@@ -1,7 +1,7 @@
 //! Branch summaries for `/tree` navigation: summarize the branch being left so its context
 //! carries over. Port of upstream `branch-summarization.ts` and `AgentSession.navigateTree`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use pi_ai::{ContentBlock, Message, Model, StopReason, Usage};
 use serde_json::Value;
@@ -16,6 +16,7 @@ use super::utils::{
 use crate::messages::{
     convert_to_llm, create_branch_summary_message, create_compaction_summary_message, create_custom_message,
 };
+use crate::session::context::project_entry;
 use crate::session::{Entry, EntryData, SessionManager};
 
 const BRANCH_SUMMARY_PREAMBLE: &str =
@@ -68,9 +69,12 @@ pub fn collect_entries_for_branch_summary<'a>(
     (entries, ancestor.map(String::from))
 }
 
-fn branch_message(entry: &Entry) -> Option<Message> {
+fn branch_message(entry: &Entry, edit: Option<&Entry>) -> Option<Message> {
     match entry.data() {
         EntryData::Message(Message::ToolResult(_)) => None,
+        EntryData::Message(_) | EntryData::CustomMessage(_) if edit.is_some() => {
+            project_entry(entry, edit).into_iter().next()
+        }
         EntryData::Message(message) => Some(message.clone()),
         EntryData::CustomMessage(custom) => Some(create_custom_message(
             &custom.custom_type,
@@ -103,9 +107,17 @@ pub fn prepare_branch_entries(entries: &[&Entry], token_budget: u64) -> BranchPr
             preparation.file_ops.edited.extend(details.modified_files);
         }
     }
+    // Context edits hide or replace earlier entries in model context; the latest edit of an entry counts.
+    let edits: HashMap<&str, &Entry> = entries
+        .iter()
+        .filter_map(|entry| match entry.data() {
+            EntryData::ContextEdit { target_id, .. } => Some((target_id.as_str(), *entry)),
+            _ => None,
+        })
+        .collect();
     let mut messages = Vec::new();
     for entry in entries.iter().rev() {
-        let Some(message) = branch_message(entry) else { continue };
+        let Some(message) = branch_message(entry, edits.get(entry.id()).copied()) else { continue };
         extract_file_ops_from_message(&message, &mut preparation.file_ops);
         let tokens = estimate_tokens(&message);
         if token_budget > 0 && preparation.total_tokens + tokens > token_budget {

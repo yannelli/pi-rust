@@ -121,6 +121,20 @@ fn collects_the_abandoned_branch_and_budgets_newest_first() {
     assert!(preparation.file_ops.edited.contains("b.rs"));
 }
 
+#[test]
+fn applies_context_edits_to_branch_entries() {
+    let mut session = memory();
+    session.append_message(&user("Investigate login")).unwrap();
+    let failed = session.append_message(&assistant("FAILED_ATTEMPT")).unwrap();
+    session.append_context_edit(&failed, None).unwrap();
+    let ok = session.append_message(&assistant("ORIGINAL_TEXT")).unwrap();
+    session.append_context_edit(&ok, Some(json!("REPLACED_TEXT"))).unwrap();
+    let entries: Vec<&Entry> = session.entries().iter().collect();
+    let messages = prepare_branch_entries(&entries, 0).messages;
+    let texts: Vec<String> = messages.iter().map(text).collect();
+    assert_eq!(texts, ["Investigate login", "REPLACED_TEXT"]);
+}
+
 fn tool_call_message(name: &str, path: &str) -> pi_ai::Message {
     let mut message = assistant("");
     if let pi_ai::Message::Assistant(assistant) = &mut message {
