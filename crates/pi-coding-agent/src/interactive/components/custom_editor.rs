@@ -30,6 +30,8 @@ struct Handlers {
     on_extension_shortcut: Option<ShortcutHandler>,
 }
 
+pub(crate) const SUBMIT_KEYS: [&str; 3] = ["tui.input.submit", "app.message.followUp", "app.message.interrupt"];
+
 /// Shared state of one custom editor.
 #[derive(Clone)]
 pub struct EditorHandle {
@@ -201,9 +203,10 @@ impl EditorHandle {
             self.editor.handle_input(data);
             return;
         }
-        let submits = ["tui.input.submit", "app.message.followUp", "app.message.interrupt"]
-            .iter()
-            .any(|id| keys.matches(data, id));
+        let submits = SUBMIT_KEYS.iter().any(|id| keys.matches(data, id));
+        if submits && self.editor.disable_submit() {
+            return;
+        }
         self.leading_space.set(submits && self.editor.get_text().starts_with(' '));
         if keys.matches(data, "app.clipboard.pasteImage") {
             let handler = self.handlers.borrow().on_paste_image.clone();

@@ -69,6 +69,13 @@ pub struct Ui {
 
 /// Starts the mode on a 100x30 terminal and waits for the footer. Call inside a `LocalSet`.
 pub async fn start(options: Options) -> Ui {
+    let ui = start_before_ready(options).await;
+    ui.wait_until("startup", |ui| ui.mode.is_ready()).await;
+    ui.wait_for("tiny").await;
+    ui
+}
+
+pub async fn start_before_ready(options: Options) -> Ui {
     let root = tempfile::tempdir().unwrap();
     let cwd = root.path().join("work");
     let agent_dir = options.agent_dir.clone().unwrap_or_else(|| root.path().join("agent"));
@@ -106,9 +113,9 @@ pub async fn start(options: Options) -> Ui {
         ..AppOptions::default()
     };
     let manager = SessionManager::create(&cwd, Some(&agent_dir.join("sessions")));
+    KeybindingsManager::create(&agent_dir).install();
     let runtime = crate::offline_guard::app_runtime(app, manager).await;
     crate::offline_guard::assert_faux_model(runtime.session().model().as_ref(), &api);
-    KeybindingsManager::create(&agent_dir).install();
     let terminal = VirtualTerminal::shared(100, 30);
     let interactive = InteractiveOptions {
         terminal: Some(terminal.clone()),
@@ -122,10 +129,7 @@ pub async fn start(options: Options) -> Ui {
     tokio::task::spawn_local(async move {
         let _ = running.run().await;
     });
-    let ui = Ui { _root: root, agent_dir, provider, terminal, mode };
-    ui.wait_until("startup", |ui| ui.mode.is_ready()).await;
-    ui.wait_for("tiny").await;
-    ui
+    Ui { _root: root, agent_dir, provider, terminal, mode }
 }
 
 impl Ui {
@@ -176,6 +180,16 @@ impl Ui {
     pub async fn send(&self, keys: &str) {
         self.terminal.borrow().send_input(keys);
         self.settle(60).await;
+    }
+
+    pub async fn undo(&self) {
+        let key = match pi_tui::get_keybindings().get_keys("tui.editor.undo")[0].as_str() {
+            "ctrl+z" => "\x1a",
+            "alt+z" => "\x1bz",
+            "ctrl+-" => "\x1f",
+            other => panic!("unexpected undo binding: {other}"),
+        };
+        self.send(key).await;
     }
 
     /// Types `text` and presses Enter.

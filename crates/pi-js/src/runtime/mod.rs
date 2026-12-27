@@ -101,6 +101,9 @@ pub enum UncaughtKind {
 pub type UncaughtCallback = Arc<dyn Fn(UncaughtKind, &JsError) + Send + Sync>;
 pub type ExitCallback = Arc<dyn Fn(i32) + Send + Sync>;
 
+/// Register a Node child until its startup step finishes. Dropping the guard unregisters it.
+pub type NodeChildTracker = Arc<dyn Fn(u32) -> Box<dyn Send> + Send + Sync>;
+
 /// The engine that runs the JavaScript.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum JsBackend {
@@ -115,6 +118,8 @@ pub enum JsBackend {
 #[derive(Clone)]
 pub struct JsRuntimeOptions {
     pub backend: JsBackend,
+    /// Track the version probe and the pending handshake for cancellation before a handle exists.
+    pub track_node_start: Option<NodeChildTracker>,
     /// Thread name, also used for the owned tokio runtime's threads.
     pub name: String,
     pub cwd: PathBuf,
@@ -143,6 +148,7 @@ impl JsRuntimeOptions {
         let exe = std::env::current_exe().map(|path| path.display().to_string()).unwrap_or_else(|_| "pi".into());
         Self {
             backend: JsBackend::QuickJs,
+            track_node_start: None,
             name: "pi-js".into(),
             cwd: cwd.into(),
             argv: vec![exe],

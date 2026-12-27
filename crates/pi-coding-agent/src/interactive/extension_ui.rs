@@ -32,6 +32,7 @@ struct CursorState {
 #[derive(Default)]
 pub(super) struct UiMirror {
     pub editor_text: Mutex<String>,
+    pub editor_event_pending: AtomicBool,
     pub tools_expanded: AtomicBool,
     pub fullscreen: AtomicBool,
     cursor: Mutex<CursorState>,
@@ -66,6 +67,10 @@ impl UiMirror {
         if cursor.pending == 0 {
             cursor.enabled = enabled;
         }
+    }
+
+    pub fn editor_text(&self) -> String {
+        lock(&self.editor_text).clone()
     }
 
     pub fn set_editor_text(&self, text: &str) {
@@ -285,7 +290,7 @@ impl ExtensionUi for TuiExtensionUi {
     }
 
     fn get_editor_text(&self) -> String {
-        lock(&self.mirror.editor_text).clone()
+        self.mirror.editor_text()
     }
 
     fn set_working_message(&self, message: Option<&str>) {
@@ -517,6 +522,7 @@ impl ExtensionUi for TuiExtensionUi {
         }
         let (kind, value) = (kind.to_string(), value.map(str::to_string));
         self.run(move |mode| mode.handle_custom_editor_event(&kind, value));
+        self.mirror.editor_event_pending.store(true, Ordering::Release);
     }
 
     fn editor_actions(&self) -> Vec<String> {

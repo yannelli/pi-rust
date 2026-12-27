@@ -75,7 +75,8 @@ pub(crate) fn start(
     executable: &Path,
     shared: Arc<Shared>,
 ) -> Result<(JsHandle, JoinHandle<()>), JsError> {
-    super::probe(executable)?;
+    let tracker = options.track_node_start.as_ref();
+    super::executable::probe_tracked(executable, tracker)?;
     let (dir, temp) = bootstrap_dir(options.cache_dir.as_deref())?;
     write_bootstrap(&dir)?;
     let listener = Listener::bind()?;
@@ -91,7 +92,9 @@ pub(crate) fn start(
         command.env_clear().envs(env);
     }
     command.env(PORT_ENV, listener.port()?.to_string()).env(TOKEN_ENV, listener.token());
+    // Unlike the short-lived probe, Node and its tools must stay in pi's foreground group.
     let mut child = command.spawn().map_err(|error| io_error(error, &format!("run {}", executable.display())))?;
+    let _guard = tracker.map(|track| track(child.id()));
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         return Err(JsError::new("node started without piped stdio").with_code("ERR_PI_NODE_START"));
     };

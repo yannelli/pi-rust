@@ -15,6 +15,33 @@ async fn within<T>(future: impl std::future::Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(15), future).await.expect("the call returned in time")
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn startup_tracking_preserves_the_foreground_group() {
+    use std::sync::{Arc, Mutex};
+
+    fn group(pid: u32) -> String {
+        let output = std::process::Command::new("ps").args(["-o", "pgid=", "-p", &pid.to_string()]).output().unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    let (_dir, root) = tempdir();
+    let tracked = Arc::new(Mutex::new(Vec::new()));
+    let mut opts = options(&root, &Arc::new(Capture::default()));
+    let children = Arc::clone(&tracked);
+    opts.track_node_start = Some(Arc::new(move |pid| {
+        children.lock().unwrap().push(pid);
+        Box::new(())
+    }));
+    let Some(runtime) = node_runtime_with(opts) else { return };
+    let pid = within(runtime.eval("process.pid")).await.unwrap().into_json().as_u64().unwrap() as u32;
+    let children = tracked.lock().unwrap();
+    assert_eq!(children.len(), 2, "the probe and the handshake");
+    assert_eq!(children[1], pid);
+    assert_eq!(group(pid), group(std::process::id()));
+}
+
 #[tokio::test]
 async fn raw_writes_to_stdout_do_not_break_calls() {
     let (_dir, root) = tempdir();
