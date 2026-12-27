@@ -153,11 +153,11 @@ pub(crate) fn needs_authorization(status: u16, headers: &HeaderMap) -> bool {
 
 /// Reads the body in chunks and stops after `limit` bytes, so an oversized body is never buffered
 /// whole. Returns the bytes read and whether the body was longer than `limit`.
-async fn read_body_limited(
+pub(crate) async fn read_body_limited<E>(
     response: &mut Response,
     limit: usize,
-    network_error: impl Fn(reqwest::Error) -> McpError,
-) -> Result<(Vec<u8>, bool), McpError> {
+    network_error: impl Fn(reqwest::Error) -> E,
+) -> Result<(Vec<u8>, bool), E> {
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(&network_error)? {
         if chunk.len() > limit - body.len() {
