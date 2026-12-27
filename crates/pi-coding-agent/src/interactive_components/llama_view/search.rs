@@ -272,7 +272,8 @@ impl Component for HuggingFaceSearch {
             return;
         }
         if keybindings.matches(data, "tui.select.confirm") {
-            let exact = is_exact_model_query(&self.query).then(|| self.query.clone());
+            // A typed owner/repository wins only until the user moves the selection to a result.
+            let exact = (!self.selection_touched && is_exact_model_query(&self.query)).then(|| self.query.clone());
             let selected = exact.or_else(|| self.filtered.get(self.selected).map(|model| model.id.clone()));
             if selected.is_some() {
                 self.close(selected);
