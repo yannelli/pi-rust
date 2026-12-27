@@ -181,6 +181,13 @@ fn enables_hyperlinks_and_kitty_images_for_rex() {
 }
 
 #[test]
+fn enables_images_for_orca_only_with_its_kitty_signal() {
+    assert_eq!(detect(&[("TERM_PROGRAM", "Orca")]).images, None);
+    let detected = detect(&[("TERM_PROGRAM", "Orca"), ("ORCA_IMAGE_PROTOCOL", "kitty")]);
+    assert_eq!(detected, caps(Some(ImageProtocol::Kitty), true, true));
+}
+
+#[test]
 fn enables_kitty_images_and_hyperlinks_for_kitty_compatible_terminals() {
     let ghostty = detect(&[("TERM_PROGRAM", "ghostty")]);
     assert!(ghostty.hyperlinks);

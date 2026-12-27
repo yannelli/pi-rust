@@ -120,6 +120,11 @@ fn detect_from_environment(
     if term_program == "rex" {
         return kitty;
     }
+    // Orca advertises its Kitty graphics only through ORCA_IMAGE_PROTOCOL. Releases without it
+    // keep the text fallback instead of reserving image rows that nothing renders.
+    if term_program == "orca" && env.var("ORCA_IMAGE_PROTOCOL").as_deref() == Some("kitty") {
+        return kitty;
+    }
     if set("KITTY_WINDOW_ID") || term_program == "kitty" {
         return kitty;
     }
