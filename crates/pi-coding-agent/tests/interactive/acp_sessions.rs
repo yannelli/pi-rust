@@ -1,11 +1,11 @@
 //! ACP session lifecycle through the interactive client and an offline stdio agent.
-use pi_ai::Message;
 use pi_ai::providers::acp;
+use pi_ai::{Message, ThinkingLevel};
 use pi_coding_agent::acp_client::host;
 use pi_coding_agent::agent_session::NavigateTreeOptions;
 use serde_json::Value;
 
-use super::support::{PROVIDER, serialize, shut_down, start_variant, wait_discovered};
+use super::support::{PROVIDER, remote_value, serialize, shut_down, start_variant};
 use crate::harness::{Ui, local};
 
 const EXTENSION: &str = r#"export default function (pi) {
@@ -26,12 +26,48 @@ fn requests(ui: &Ui, method: &str) -> Vec<Value> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn model_switch_before_a_prompt_preserves_default_levels_and_sends_wire_ids() {
+    local(async {
+        let _serial = serialize().await;
+        let ui = start_variant("per-model", "append", None).await;
+        ui.submit("/model controls-acp/smart").await;
+        ui.wait_until("smart's thinking levels", |ui| {
+            ui.session().available_thinking_levels() == [ThinkingLevel::Off, ThinkingLevel::Xhigh]
+        })
+        .await;
+        let model = |id: &str| ui.session().model_runtime().get_model(PROVIDER, id).unwrap();
+        assert_eq!(model("default").thinking_level_map, model("fast").thinking_level_map);
+        assert_eq!(
+            pi_ai::simple_options::supported_thinking_levels(&model("fast")),
+            [ThinkingLevel::Low, ThinkingLevel::High]
+        );
+        for (level, wire) in [("xhigh", "extra_high"), ("off", "none")] {
+            ui.submit(&format!("/thinking {level}")).await;
+            ui.send("\r").await;
+            ui.wait_for(&format!("Thinking level: {level}")).await;
+            assert_eq!(remote_value(&ui, "effort").as_deref(), Some(wire));
+        }
+        // The default alias leaves the agent's current selection alone.
+        ui.submit("/model controls-acp/default").await;
+        ui.send("\r").await;
+        ui.wait_until("the agent default on smart", |ui| {
+            ui.session().model().is_some_and(|m| m.id == acp::DEFAULT_MODEL)
+                && ui.session().available_thinking_levels() == [ThinkingLevel::Off, ThinkingLevel::Xhigh]
+        })
+        .await;
+        assert_eq!(remote_value(&ui, "model").as_deref(), Some("smart"));
+        assert!(ui.session().messages().is_empty());
+        shut_down(&ui).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn acp_turn_rules_do_not_restart_the_agent_or_expose_pi_instructions() {
     local(async {
         let _serial = serialize().await;
         for mode in ["append", "override", "off"] {
             let ui = start_variant("lifecycle", mode, Some(EXTENSION)).await;
-            wait_discovered(&ui).await;
             for input in ["one", "two", "two"] {
                 ui.session().prompt(input, vec![]).await.unwrap();
             }
@@ -61,12 +97,36 @@ async fn acp_turn_rules_do_not_restart_the_agent_or_expose_pi_instructions() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn acp_status_opens_one_session_without_a_prompt() {
+    local(async {
+        let _serial = serialize().await;
+        let ui = start_variant("lifecycle", "append", None).await;
+        ui.submit("/acp auto-approve status").await;
+        ui.wait_for("Auto-approve off").await;
+        assert!(!ui.cwd().join("acp.jsonl").exists(), "a local setting should not start an agent");
+        ui.submit("/acp status").await;
+        ui.wait_until("agent status", |ui| {
+            ui.history().contains("Control test") && remote_value(ui, "model").is_some()
+        })
+        .await;
+        ui.submit("/acp context").await;
+        ui.wait_for("The active agent does not offer this action.").await;
+        ui.submit("/context").await;
+        ui.wait_for("Context Usage").await;
+        assert_eq!(requests(&ui, "initialize").len(), 1);
+        assert_eq!(requests(&ui, "session/new").len(), 1);
+        assert!(requests(&ui, "session/prompt").is_empty());
+        shut_down(&ui).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn acp_clone_keeps_the_local_branch_on_remote_failure() {
     local(async {
         let _serial = serialize().await;
         for fail in [false, true] {
             let ui = start_variant("lifecycle", "append", Some(EXTENSION)).await;
-            wait_discovered(&ui).await;
             ui.session().prompt("before clone", vec![]).await.unwrap();
             let parent = ui.session().session_id();
             if fail {
@@ -97,7 +157,6 @@ async fn acp_tree_resumes_the_selected_remote_message() {
     local(async {
         let _serial = serialize().await;
         let ui = start_variant("lifecycle", "append", None).await;
-        wait_discovered(&ui).await;
         let session = ui.session();
         session.prompt("first", vec![]).await.unwrap();
         let point = session.session_manager().leaf_id().unwrap().to_string();
@@ -119,13 +178,14 @@ async fn acp_import_rejects_a_second_link_before_loading_history() {
     local(async {
         let _serial = serialize().await;
         let ui = start_variant("lifecycle", "append", None).await;
-        wait_discovered(&ui).await;
         for expected in ["Agent session loaded", "linked to a pi session"] {
             ui.submit("/acp sessions").await;
-            ui.wait_until("session picker", |ui| ui.screen().contains("Older session")).await;
+            // After the first import the footer also contains the session title.
+            ui.wait_until("session picker", |ui| ui.screen().contains("→ 1. Older session")).await;
             ui.send("\r").await;
             ui.wait_for(expected).await;
         }
+        assert!(requests(&ui, "session/new").is_empty(), "history browsing should not create a session");
         let state = host::read_state(&ui.agent_dir);
         assert_eq!(state.sessions.values().filter(|id| *id == "older").count(), 1);
         assert_eq!(requests(&ui, "session/load").len(), 1);
@@ -139,7 +199,6 @@ async fn acp_cleared_steering_returns_to_the_editor_without_delivery() {
     local(async {
         let _serial = serialize().await;
         let ui = start_variant("steering-clear", "append", None).await;
-        wait_discovered(&ui).await;
         ui.submit("start").await;
         ui.wait_for("Ready for steering").await;
         let pi = ui.session().session_id();
@@ -169,7 +228,6 @@ async fn acp_cleared_steering_keeps_the_custom_editor_draft() {
     local(async {
         let _serial = serialize().await;
         let ui = start_variant("steering-clear", "append", Some(EDITOR)).await;
-        wait_discovered(&ui).await;
         ui.wait_for("Draft: \"\"").await;
         ui.submit("start").await;
         ui.wait_for("Ready for steering").await;
@@ -199,7 +257,6 @@ async fn acp_injected_steering_runs_both_extension_hooks_once() {
     local(async {
         let _serial = serialize().await;
         let ui = start_variant("steering", "append", Some(HOOKS)).await;
-        wait_discovered(&ui).await;
         ui.submit("start").await;
         ui.wait_for("Ready for steering").await;
         ui.submit("use blue").await;

@@ -28,6 +28,12 @@ pub fn options(variant: &str, model: &str, effort: &str, mode: &str) -> Option<V
              "options": [{"value": "ask", "name": "Ask"}, {"value": "auto", "name": "Auto"}]},
             {"id": "verbose", "name": "Verbose", "type": "boolean", "currentValue": false},
         ]),
+        "per-model" if model == "smart" => json!([
+            model_option(model, models()),
+            {"id": "effort", "name": "Effort", "category": "thought_level", "type": "select",
+             "currentValue": if effort == "extra_high" { "extra_high" } else { "none" },
+             "options": [{"value": "none", "name": "Disabled"}, {"value": "extra_high", "name": "Maximum"}]},
+        ]),
         "grouped" => json!([
             model_option(model, json!([
                 {"group": "quick", "name": "Quick", "options": [{"value": "fast", "name": "Fast"}]},
