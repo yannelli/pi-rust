@@ -9,7 +9,7 @@ use super::git_url::GitSource;
 use super::manifest::has_missing_dependencies;
 use super::paths::{ensure_git_ignore, prune_empty_parents, sibling_marker};
 use super::runner::{CommandSpec, git_dependency_install_args};
-use super::{NETWORK_TIMEOUT, PackageManager, ProgressAction};
+use super::{NETWORK_TIMEOUT, PackageManager, ProgressAction, ProgressEvent, ProgressKind};
 use crate::resources::SourceScope;
 
 /// What an unpinned checkout updates to: the ref to reset to and how to fetch it.
@@ -155,14 +155,26 @@ impl PackageManager {
     }
 
     async fn clean_and_install_git_dependencies(&self, dir: &Path, marker: &Path) -> anyhow::Result<()> {
-        if let Err(error) = self.git(&["clean", "-fdx"], dir).await {
-            let _ = self.repair_missing_git_dependencies(dir).await;
-            return Err(error);
+        // Windows cannot delete files that another pi session loaded, such as a native module. The
+        // marker then stays, so the next update cleans again.
+        let cleaned = self.git(&["clean", "-fdx"], dir).await;
+        if let Err(error) = &cleaned {
+            let dir = dir.display();
+            self.emit_progress(ProgressEvent {
+                kind: ProgressKind::Progress,
+                action: ProgressAction::Update,
+                source: dir.to_string(),
+                message: Some(format!(
+                    "Could not remove all untracked files in {dir} ({error}). Files may be in use by another pi session; close it and run the update again."
+                )),
+            });
         }
         if dir.join("package.json").exists() {
             self.install_git_dependencies(dir).await?;
         }
-        let _ = std::fs::remove_file(marker);
+        if cleaned.is_ok() {
+            let _ = std::fs::remove_file(marker);
+        }
         Ok(())
     }
 

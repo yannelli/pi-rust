@@ -69,6 +69,8 @@ pub struct MockRunner {
     pub calls: Mutex<Vec<Call>>,
     handler: Handler,
     git_env: Option<Vec<(String, String)>>,
+    /// A git subcommand that fails instead of running.
+    pub failing_git: Mutex<Option<&'static str>>,
     /// With a delay, each command waits and the peak number running per program is kept.
     delay: Option<std::time::Duration>,
     active: Mutex<std::collections::HashMap<String, (usize, usize)>>,
@@ -85,7 +87,14 @@ impl MockRunner {
         delay: Option<std::time::Duration>,
     ) -> Arc<Self> {
         let calls = Mutex::new(Vec::new());
-        Arc::new(Self { calls, handler: Box::new(handler), git_env, delay, active: Mutex::default() })
+        Arc::new(Self {
+            calls,
+            handler: Box::new(handler),
+            git_env,
+            failing_git: Mutex::default(),
+            delay,
+            active: Mutex::default(),
+        })
     }
 
     pub fn delayed(
@@ -123,6 +132,9 @@ impl MockRunner {
     async fn dispatch(&self, kind: CallKind, spec: &CommandSpec) -> anyhow::Result<String> {
         self.calls.lock().unwrap().push(Call { kind, spec: spec.clone() });
         if let Some(env) = self.git_env.as_ref().filter(|_| spec.program == "git") {
+            if *self.failing_git.lock().unwrap() == spec.args.first().map(String::as_str) {
+                anyhow::bail!("{} failed with code 1", spec.display());
+            }
             let mut spec = spec.clone();
             spec.env.extend(env.iter().cloned());
             let output = ProcessRunner::default().capture(&spec).await;
