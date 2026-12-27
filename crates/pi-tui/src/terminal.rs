@@ -148,9 +148,16 @@ pub fn refresh_terminal_dimensions_with(is_windows: bool, signal_self: impl FnOn
 
 const NATIVE_SHIFT_ENTER_SEQUENCE: &str = "\x1b[13;2u";
 
-/// Rewrites Return to CSI-u Shift+Enter when native Shift detection is enabled and Shift is held.
+/// Whether `data` may be a Shift+Enter that lost its Shift. Some Apple Terminal setups send
+/// ESC+CR (Alt+Enter) for it (upstream #11559).
+pub(crate) fn is_native_shift_enter_candidate(data: &str) -> bool {
+    matches!(data, "\r" | "\x1b\r")
+}
+
+/// Rewrites Return and ESC+Return to CSI-u Shift+Enter when native Shift detection is enabled and
+/// Shift is held.
 pub fn normalize_native_shift_enter_input(data: &str, detect_native_shift_enter: bool, shift_pressed: bool) -> String {
-    if detect_native_shift_enter && data == "\r" && shift_pressed {
+    if detect_native_shift_enter && is_native_shift_enter_candidate(data) && shift_pressed {
         NATIVE_SHIFT_ENTER_SEQUENCE.to_string()
     } else {
         data.to_string()

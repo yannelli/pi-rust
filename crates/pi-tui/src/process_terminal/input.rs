@@ -11,7 +11,7 @@ use crate::program_status::{
 use crate::stdin_buffer::{StdinBuffer, StdinBufferEvent, StdinBufferOptions};
 use crate::terminal::{
     KeyboardProtocolNegotiationSequence, is_keyboard_protocol_negotiation_sequence_prefix,
-    normalize_native_shift_enter_input, parse_keyboard_protocol_negotiation_sequence,
+    is_native_shift_enter_candidate, normalize_native_shift_enter_input, parse_keyboard_protocol_negotiation_sequence,
 };
 
 const DESIRED_KITTY_KEYBOARD_PROTOCOL_FLAGS: u32 = 7;
@@ -235,7 +235,7 @@ impl Core {
         if self.handler.is_none() {
             return;
         }
-        let detect = sequence == "\r" && self.detect_native_shift_enter;
+        let detect = is_native_shift_enter_candidate(&sequence) && self.detect_native_shift_enter;
         let shift = detect && is_native_modifier_pressed(ModifierKey::Shift);
         let input = normalize_native_shift_enter_input(&sequence, detect, shift);
         if let Some(handler) = self.handler.as_mut() {
