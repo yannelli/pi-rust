@@ -11,7 +11,7 @@ use super::components::BashExecutionComponent;
 use super::mode::{CompactionQueued, InteractiveMode};
 use super::util::quote_if_needed;
 use crate::agent_session::{PromptOptions, StreamingBehavior};
-use crate::interactive_components::{ExternalEditorResult, edit_in_external_editor, key_display_text};
+use crate::interactive_components::{ExternalEditorResult, edit_in_external_editor, key_display_text, key_text};
 use crate::settings::schema::DoubleEscapeAction;
 use crate::theme::{ThemeColor, theme};
 
@@ -503,7 +503,8 @@ impl InteractiveMode {
             };
             if !command.is_empty() {
                 if self.session().is_bash_running() {
-                    self.show_warning("A bash command is already running. Press Esc to cancel it first.");
+                    let key = key_text("app.interrupt");
+                    self.show_warning(&format!("A bash command is already running. Press {key} to cancel it first."));
                     self.set_extension_editor_text(&text);
                     return;
                 }
