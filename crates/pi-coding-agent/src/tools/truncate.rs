@@ -129,8 +129,8 @@ pub fn truncate_head(content: &str, opts: TruncationOptions) -> TruncationResult
     }
 }
 
-/// Keep the last lines/bytes. May return a partial line when the last line alone exceeds
-/// the byte limit (`last_line_partial`).
+/// Keep the last lines/bytes. Returns the end of an over-long last line, also when blank lines
+/// follow it (`last_line_partial`).
 pub fn truncate_tail(content: &str, opts: TruncationOptions) -> TruncationResult {
     let lines = split_lines_for_counting(content);
     let total_lines = lines.len();
@@ -149,9 +149,12 @@ pub fn truncate_tail(content: &str, opts: TruncationOptions) -> TruncationResult
         let line_bytes = line.len() + usize::from(!kept.is_empty());
         if bytes + line_bytes > opts.max_bytes {
             truncated_by = TruncatedBy::Bytes;
-            if kept.is_empty() {
-                let partial = truncate_str_to_bytes_from_end(line, opts.max_bytes);
-                bytes = partial.len();
+            // With only blank lines after it, the end of the line says more than the blank lines.
+            let remaining = opts.max_bytes.saturating_sub(bytes + usize::from(!kept.is_empty()));
+            let only_blank_lines = remaining > 0 && !line.trim().is_empty() && kept.iter().all(|l| l.trim().is_empty());
+            if kept.is_empty() || only_blank_lines {
+                let partial = truncate_str_to_bytes_from_end(line, remaining);
+                bytes += usize::from(!kept.is_empty()) + partial.len();
                 kept.push(partial);
                 last_line_partial = true;
             }

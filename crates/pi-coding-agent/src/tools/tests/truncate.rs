@@ -43,6 +43,15 @@ fn tail_keeps_last_lines_and_partial_line() {
 }
 
 #[test]
+fn tail_lines_that_fill_the_limit_leave_no_room_for_the_line_before() {
+    for kept in ["ab\ncd", "cdefg", "\n\n\n\n ", "  \n  "] {
+        let r = truncate_tail(&format!("a long line\n{kept}"), opts(100, 5));
+        assert_eq!((r.content.as_str(), r.output_bytes), (kept, 5));
+        assert_eq!((r.truncated_by, r.last_line_partial), (Some(TruncatedBy::Bytes), false), "{kept:?}");
+    }
+}
+
+#[test]
 fn format_size_and_truncate_line() {
     assert_eq!(format_size(512), "512B");
     assert_eq!(format_size(2048), "2.0KB");
