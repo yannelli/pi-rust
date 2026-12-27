@@ -234,7 +234,7 @@ impl Handler {
     fn handle(&self, target: &str) -> (u16, CallbackPage) {
         let failed = |message: &str, details: Option<String>| CallbackPage::Failed { message: message.into(), details };
         let Ok(url) = Url::parse(&self.redirect_url).and_then(|base| base.join(target)) else {
-            return (404, failed("Not found", None));
+            return (400, failed("Bad request", None));
         };
         if !self.paths.iter().any(|path| path == url.path()) {
             return (404, failed("Not found", None));
