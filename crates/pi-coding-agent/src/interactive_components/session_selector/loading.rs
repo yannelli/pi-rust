@@ -145,7 +145,7 @@ impl SessionSelector {
             if let Some(partial) = update.partial {
                 *self.scope_sessions_mut(update.scope) = Some(partial.clone());
                 if update.scope == self.scope {
-                    self.session_list.borrow_mut().set_sessions(partial, update.scope == SessionScope::All);
+                    self.session_list.borrow_mut().set_sessions(partial, update.scope == SessionScope::All, true);
                 }
             }
             if update.scope != self.scope {
@@ -170,7 +170,7 @@ impl SessionSelector {
                     return;
                 }
                 self.header.borrow_mut().set_loading(false);
-                self.session_list.borrow_mut().set_sessions(sessions, show_cwd);
+                self.session_list.borrow_mut().set_sessions(sessions, show_cwd, false);
             }
             Err(error) => {
                 *self.scope_sessions_mut(scope) = None;
@@ -183,7 +183,7 @@ impl SessionSelector {
                     header.set_loading(false);
                     header.set_status_message(Some(message), Some(4000));
                 }
-                self.session_list.borrow_mut().set_sessions(Vec::new(), show_cwd);
+                self.session_list.borrow_mut().set_sessions(Vec::new(), show_cwd, false);
             }
         }
         self.render_now();
@@ -232,7 +232,7 @@ impl SessionSelector {
             sessions.retain(|session| session.path != path);
         }
         let sessions = self.scope_sessions(self.scope).clone().unwrap_or_default();
-        self.session_list.borrow_mut().set_sessions(sessions, self.scope == SessionScope::All);
+        self.session_list.borrow_mut().set_sessions(sessions, self.scope == SessionScope::All, false);
         let message = if method == DeleteMethod::Trash { "Session moved to trash" } else { "Session deleted" };
         self.header.borrow_mut().set_status_message(Some(StatusMessage::info(message)), Some(2000));
         self.refresh_sessions_after_mutation()

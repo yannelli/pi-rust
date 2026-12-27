@@ -347,7 +347,8 @@ impl SessionSelector {
             header.set_loading(loading);
         }
         let show_cwd = self.scope == SessionScope::All;
-        self.session_list.borrow_mut().set_sessions(sessions.clone().unwrap_or_default(), show_cwd);
+        let partial = loading || sessions.is_none();
+        self.session_list.borrow_mut().set_sessions(sessions.clone().unwrap_or_default(), show_cwd, partial);
         self.render_now();
         if sessions.is_none() && !loading {
             self.load_scope(self.scope);

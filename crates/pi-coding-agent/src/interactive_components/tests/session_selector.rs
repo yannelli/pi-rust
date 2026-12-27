@@ -315,3 +315,60 @@ fn ctrl_r_enters_rename_mode_and_enter_submits() {
     assert_eq!(renames.get(), [(session.path, "OldX".to_string())]);
     assert!(text(&selector, 120).contains("Resume Session (Current Folder)"));
 }
+
+/// Five sessions, newest first, whose loader reports only the oldest one before a later load ends.
+fn reloading_sessions(dir: &Path) -> (Vec<SessionInfo>, Loader) {
+    let sessions: Vec<SessionInfo> = (1..=5)
+        .map(|n| {
+            let path = dir.join(format!("s{n}.jsonl"));
+            std::fs::write(&path, "session\n").unwrap();
+            SessionInfo { path, modified: 10_000 - n * 1000, ..make_session(&format!("s{n}")) }
+        })
+        .collect();
+    let (listed, mut loads) = (sessions.clone(), 0);
+    let loader: Loader = Box::new(move |report: SessionListProgress, _| {
+        let remaining: Vec<SessionInfo> = listed.iter().filter(|session| session.path.exists()).cloned().collect();
+        loads += 1;
+        if loads > 1 {
+            report(1, remaining.len(), Some(&remaining[remaining.len() - 1..]));
+        }
+        Box::pin(async move { Ok(remaining) })
+    });
+    (sessions, loader)
+}
+
+fn selected_path(selector: &Rc<RefCell<SessionSelector>>) -> Option<PathBuf> {
+    selector.borrow().session_list().borrow().selected_session_path()
+}
+
+// Upstream #12106: a partial list without the selected session moved the selection.
+#[tokio::test(flavor = "current_thread")]
+async fn a_progressive_reload_keeps_the_selection_after_a_delete_and_a_rename() {
+    local(async {
+        let _kb = setup();
+        let dir = tempfile::tempdir().unwrap();
+        let (sessions, loader) = reloading_sessions(dir.path());
+        let renames = Calls::new();
+        let selector = build(loader, ready(Vec::new()), rename_options(true, Some(&renames)), None);
+        for key in [keys::DOWN, keys::UP, CTRL_D, "\r"] {
+            send(&selector, key);
+        }
+        for _ in 0..400 {
+            if selected_path(&selector).is_some_and(|path| path != sessions[0].path) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        settle().await;
+        assert!(!sessions[0].path.exists());
+        assert_eq!(selected_path(&selector), Some(sessions[1].path.clone()));
+
+        for key in [keys::DOWN, CTRL_R, "X", "\r"] {
+            send(&selector, key);
+        }
+        settle().await;
+        assert_eq!(renames.len(), 1);
+        assert_eq!(selected_path(&selector), Some(sessions[2].path.clone()));
+    })
+    .await;
+}
