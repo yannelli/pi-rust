@@ -377,6 +377,10 @@ impl InteractiveMode {
         let (steering, follow_up) = self.queued_messages();
         let mut pending = self.ui.pending.borrow_mut();
         pending.clear();
+        // `!` output shown while the agent works stays here until it moves to the chat.
+        for bash in &self.state.borrow().pending_bash_components {
+            pending.add_child(bash.clone());
+        }
         if steering.is_empty() && follow_up.is_empty() {
             return;
         }
@@ -528,7 +532,7 @@ impl InteractiveMode {
         self.queue_prompt(text, Vec::new());
     }
 
-    fn flush_pending_bash_components(&self) {
+    pub(super) fn flush_pending_bash_components(&self) {
         let components = std::mem::take(&mut self.state.borrow_mut().pending_bash_components);
         for bash in components {
             let bash: pi_tui::ComponentRef = bash;
@@ -541,7 +545,9 @@ impl InteractiveMode {
     fn handle_bash_command(&self, command: String, exclude_from_context: bool) {
         let session = self.session();
         let pad = self.state.borrow().output_pad;
-        let bash = Rc::new(RefCell::new(BashExecutionComponent::new(&command, &self.tui(), exclude_from_context, pad)));
+        let mut bash = BashExecutionComponent::new(&command, &self.tui(), exclude_from_context, pad);
+        bash.set_expanded(self.state.borrow().tool_output_expanded);
+        let bash = Rc::new(RefCell::new(bash));
         if session.is_streaming() {
             self.ui.pending.borrow_mut().add_child(bash.clone());
             self.state.borrow_mut().pending_bash_components.push(bash.clone());

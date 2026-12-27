@@ -52,6 +52,39 @@ export default function (pi) {
 }
 "#;
 
+// Upstream #11875: `!` output shown while the agent works follows ctrl+o and survives queue updates.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bash_output_during_a_run_expands_and_moves_to_the_chat_when_it_settles() {
+    local(async {
+        let words = |text: &str| FauxResponse::text(text.repeat(40));
+        let ui = start(Options {
+            responses: vec![words("first "), words("second ")],
+            chunk_delay: std::time::Duration::from_millis(100),
+            ..Options::default()
+        })
+        .await;
+        ui.submit("start").await;
+        ui.wait_for("first first").await;
+        ui.submit("!!printf 'row-%s\\n' $(seq 1 24)").await;
+        ui.wait_for("to expand").await;
+        assert!(!ui.screen().contains("row-1\n"), "{}", ui.screen());
+        ui.send("\x0f").await;
+        ui.wait_until("expanded rows", |ui| ui.history().contains(" row-1\n")).await;
+
+        ui.submit("queued").await;
+        ui.wait_for("Steering: queued").await;
+        assert!(ui.screen().contains(" row-24\n"), "{}", ui.screen());
+
+        ui.wait_until("settled", |ui| !ui.session().is_streaming()).await;
+        ui.wait_until("bash output in the chat", |ui| ui.screen().contains(" row-24\n")).await;
+        ui.submit("!!echo later").await;
+        ui.wait_until("later output", |ui| ui.screen().contains(" later\n")).await;
+        let screen = ui.screen();
+        assert!(screen.find("row-24") < screen.find("$ echo later"), "{screen}");
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn consecutive_cache_warms_share_one_notice() {
     local(async {

@@ -494,6 +494,7 @@ impl InteractiveMode {
             state.compaction_queue.clear();
             state.streaming_component = None;
             state.pending_tools.clear();
+            state.pending_bash_components.clear();
             state.last_status = None;
         }
         self.render_initial_messages();
@@ -509,7 +510,7 @@ impl InteractiveMode {
         if let Some(header) = header {
             header.borrow_mut().set_expanded(expanded);
         }
-        for container in [&self.ui.loaded_resources, &self.ui.chat] {
+        for container in [&self.ui.loaded_resources, &self.ui.chat, &self.ui.pending] {
             let children = container.borrow().children.clone();
             for child in &children {
                 set_component_expanded(child, expanded);

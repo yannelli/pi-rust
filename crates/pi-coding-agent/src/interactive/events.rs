@@ -98,6 +98,8 @@ impl InteractiveMode {
             }
             UiEvent::AgentSettled { .. } => {
                 self.update_prompt_layout(false);
+                // The session records deferred `!` results when the run settles.
+                self.flush_pending_bash_components();
                 self.notify_run_finished();
                 self.check_shutdown_requested();
             }
