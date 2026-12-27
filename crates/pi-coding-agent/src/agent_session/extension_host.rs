@@ -657,8 +657,15 @@ impl AgentSession {
         }
     }
 
-    /// Unload and load the extensions again (upstream `reload`).
+    /// Unload and load the extensions again (upstream `reload`). Fails while a run or a compaction
+    /// is active, whose tools and hooks still use the contexts of the loaded extensions.
     pub async fn reload_extensions(&self) -> anyhow::Result<()> {
+        if self.is_streaming() {
+            anyhow::bail!("Wait for the current response to finish before reloading.");
+        }
+        if self.is_compacting() {
+            anyhow::bail!("Wait for compaction to finish before reloading.");
+        }
         let old = self.extension_runner();
         let bindings = self.extension_bindings();
         let inline = old.as_ref().map(|runner| lock(&runner.inline).clone()).unwrap_or_default();
