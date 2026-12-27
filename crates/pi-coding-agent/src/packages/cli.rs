@@ -152,10 +152,11 @@ async fn run_parsed(parsed: Parsed, options: &PackageCommandOptions, io: &Io) ->
     });
     let (out, style) = (io.out.clone(), io.style);
     manager.set_progress_callback(Some(Arc::new(move |event| {
-        if event.kind == ProgressKind::Start
-            && let Some(message) = &event.message
-        {
-            out.line(&style.dim(message));
+        let Some(message) = &event.message else { return };
+        match event.kind {
+            ProgressKind::Start => out.line(&style.dim(message)),
+            ProgressKind::Progress => out.line(&style.yellow(message)),
+            _ => {}
         }
     })));
     match run_command(&parsed, &manager, options, io).await {
