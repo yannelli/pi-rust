@@ -151,6 +151,9 @@ impl Agent {
         let call = json!({"toolCallId": "e1", "title": "Edit b.txt", "kind": "edit"});
         let options = json!([{"optionId": "yes", "name": "Allow", "kind": "allow_once"}]);
         self.call("session/request_permission", json!({"sessionId": "s1", "toolCall": call, "options": options}));
+        // File times follow a coarse clock that can lag pi's turn snapshot, so a file created
+        // right after it looks older and is not counted as new.
+        std::thread::sleep(std::time::Duration::from_millis(20));
         let _ = std::fs::write(&edited, "agent edit\n");
         let _ = std::fs::write(&shell, "shell edit\n");
         let _ = std::fs::remove_file(format!("{cwd}/gone.txt"));
