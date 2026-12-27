@@ -479,7 +479,7 @@ async fn sanitizes_it_like_the_retained_output() {
     assert!(output_of(&value).starts_with("red\nx\n"));
 }
 
-/// A call api that replaces `secret` in the output and so keeps no window, as a wrapper that transforms it must.
+/// Use a single-character marker because the shell can split a word across reads.
 struct Redacting(ToolExecutionApi);
 
 #[async_trait]
@@ -497,7 +497,7 @@ impl ToolCallApi for Redacting {
     }
 
     fn output(&self, chunk: &str, skipped: Option<ShellOutputSkip>) -> DurableResult<()> {
-        ToolCallApi::output(&self.0, &chunk.replace("secret", "[redacted]"), skipped)
+        ToolCallApi::output(&self.0, &chunk.replace('x', "[redacted]"), skipped)
     }
 
     fn retained_output(&self) -> DurableResult<(String, bool)> {
@@ -524,7 +524,7 @@ async fn keeps_the_retained_tail_when_a_wrapper_transforms_the_output_whose_file
             async move { execute_bash(&BashToolOptions::default(), args, Arc::new(Redacting(api)), context).await },
         )
     });
-    let value = cat("secret\n".repeat(3000).as_bytes(), redacting).await;
+    let value = cat("x\n".repeat(3000).as_bytes(), redacting).await;
     assert_eq!(value["truncated"], json!(true));
     assert_eq!(output_of(&value), "[redacted]\n".repeat(2000));
 }
