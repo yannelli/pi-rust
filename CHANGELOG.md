@@ -2,6 +2,13 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.36] - 2026-12-27
+
+### Fixed
+
+- **mcp:** saturate oauth token expiry ([bbefd28](https://github.com/yannelli/pi-rust/commit/bbefd28123f19f706662be9f41ce13b28a9c3aec))
+- **acp:** separate leading prompt blocks ([d956636](https://github.com/yannelli/pi-rust/commit/d9566368b2856fd6ae4993adb979d8917e3477f5))
+
 ## [0.13.35] - 2026-12-27
 
 ### Added
