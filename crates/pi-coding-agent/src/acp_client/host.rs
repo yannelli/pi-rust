@@ -295,7 +295,9 @@ impl AcpHost for PiAcpHost {
     fn turn_ended(&self, pi_session: &str, cwd: &Path) {
         let turn = self.turns.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(pi_session);
         let (Some(Turn { before, mut reported }), Some(session)) = (turn, session(pi_session)) else { return };
-        match workspace::compare(cwd, before, || session.abort_requested()) {
+        // A cancelled turn still ends here with the abort set; its edits must reach /undo, so
+        // only the scan timeout bounds this comparison.
+        match workspace::compare(cwd, before, || false) {
             Ok(Some((before, changes))) => {
                 for difference in changes {
                     let detected = reported.remove(&difference.path).is_none();

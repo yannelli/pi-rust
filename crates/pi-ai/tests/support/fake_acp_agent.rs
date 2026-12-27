@@ -2,8 +2,8 @@
 //! edits a file with permission, `wait` runs until `session/cancel`, anything else echoes.
 //! `own-edit` edits files with the agent's own tools, `probe` tries what a read-only session
 //! refuses, `mcp` lists the MCP servers, `proxy-call` calls a tool of pi's MCP proxy,
-//! `wait-child` starts a `sleep` child and waits for `session/cancel`, and `/name` echoes a
-//! slash command. `FAKE_ACP_CONFIG` picks the config options (`fake_acp_config.rs`).
+//! `wait-child` starts a `sleep` child and waits for `session/cancel`, `edit-then-wait` changes a
+//! file without reporting it and waits for `session/cancel`, and `/name` echoes a slash command. `FAKE_ACP_CONFIG` picks the config options (`fake_acp_config.rs`).
 
 #[path = "fake_acp_config.rs"]
 mod fake_acp_config;
@@ -129,6 +129,17 @@ impl Agent {
         chunk("agent_message_chunk", &format!("exit={} outside-rejected={rejected}", output["exitStatus"]["exitCode"]));
     }
 
+    /// Reads messages until `session/cancel` or the end of input.
+    fn wait_for_cancel(&mut self) {
+        while !self.cancelled {
+            match self.lines.next() {
+                Some(Ok(line)) if line.contains("session/cancel") => self.cancelled = true,
+                Some(Ok(_)) => {}
+                _ => break,
+            }
+        }
+    }
+
     /// Changes files with the agent's own tools: an edit it announces, and a shell command that
     /// names no file.
     fn own_edit(&mut self, cwd: &str) {
@@ -239,25 +250,18 @@ impl Agent {
             "wait-child" => {
                 let child = std::process::Command::new("sleep").arg("30").spawn().map(|child| child.id());
                 chunk("agent_message_chunk", &format!("child={}", child.unwrap_or_default()));
-                while !self.cancelled {
-                    match self.lines.next() {
-                        Some(Ok(line)) if line.contains("session/cancel") => self.cancelled = true,
-                        Some(Ok(_)) => {}
-                        _ => break,
-                    }
-                }
+                self.wait_for_cancel();
                 return json!({"stopReason": "cancelled"});
             }
             command if command.starts_with('/') => chunk("agent_message_chunk", &format!("command={command}")),
             "tools" => self.tools(cwd),
+            "edit-then-wait" => {
+                std::fs::write(format!("{cwd}/c.txt"), "shell edit\n").unwrap();
+                self.wait_for_cancel();
+                return json!({"stopReason": "cancelled"});
+            }
             "wait" => {
-                while !self.cancelled {
-                    match self.lines.next() {
-                        Some(Ok(line)) if line.contains("session/cancel") => self.cancelled = true,
-                        Some(Ok(_)) => {}
-                        _ => break,
-                    }
-                }
+                self.wait_for_cancel();
                 return json!({"stopReason": "cancelled"});
             }
             _ => {}
