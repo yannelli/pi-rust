@@ -21,7 +21,9 @@ pub fn browser_command(target: &str) -> (&'static str, Vec<String>) {
 pub fn open_browser(target: &str) {
     let (program, args) = browser_command(target);
     let mut command = Command::new(program);
-    command.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    // On WSL, xdg-open runs explorer.exe, which cannot start from a directory whose
+    // `\\wsl.localhost\...` path exceeds MAX_PATH. The target is a URL, so no launcher needs pi's.
+    command.args(args).current_dir("/").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     detach(&mut command);
     if let Ok(mut child) = command.spawn() {
         // Reap the launcher so it does not linger as a zombie process.

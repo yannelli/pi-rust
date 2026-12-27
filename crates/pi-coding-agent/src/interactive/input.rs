@@ -264,9 +264,9 @@ impl InteractiveMode {
         self.spawn(move |mode| async move {
             let tui = mode.tui();
             tui.stop(pi_tui::TuiStopOptions::default());
-            let result = edit_in_external_editor(&command, &content).await;
-            if let ExternalEditorResult::Complete(text) = result {
-                mode.set_extension_editor_text(&text);
+            match edit_in_external_editor(&command, &content).await {
+                ExternalEditorResult::Complete(text) => mode.set_extension_editor_text(&text),
+                ExternalEditorResult::Failed(message) => mode.show_status(&message),
             }
             tui.start();
             mode.request_full_render();

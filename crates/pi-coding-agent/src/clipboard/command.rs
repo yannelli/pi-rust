@@ -31,6 +31,10 @@ pub fn run_clipboard_command(
 ) -> Option<Vec<u8>> {
     let mut cmd = Command::new(command);
     cmd.args(args)
+        // Clipboard tools ignore the working directory, and WSL cannot start Windows programs from
+        // one whose `\\wsl.localhost\...` path exceeds MAX_PATH. The root also keeps a daemon from
+        // pinning pi's directory.
+        .current_dir("/")
         .stdin(Stdio::piped())
         .stdout(if input.is_some() { Stdio::null() } else { Stdio::piped() })
         .stderr(Stdio::null());
