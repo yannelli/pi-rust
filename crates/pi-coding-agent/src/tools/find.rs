@@ -70,7 +70,9 @@ pub(crate) fn native_glob(
 ) -> anyhow::Result<Vec<String>> {
     // Like fd --glob: match the basename, or the path when the pattern contains '/'. Full paths
     // never contain "/./", so "./src/*.ts" would find nothing; drop the "./".
-    let mut pattern = pattern;
+    // Windows patterns can use its own separator; elsewhere `\` escapes a glob character.
+    let pattern = if cfg!(windows) { pattern.replace('\\', "/") } else { pattern.to_string() };
+    let mut pattern = pattern.as_str();
     while let Some(rest) = pattern.strip_prefix("./") {
         pattern = rest;
     }

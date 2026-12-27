@@ -166,6 +166,38 @@ async fn find_anchors_path_patterns_at_the_search_path() {
     assert_eq!(find_sorted(&project, &absolute).await, ["lib/b.ts"]);
 }
 
+/// Upstream `3302-find-path-glob.test.ts`.
+#[tokio::test]
+async fn find_path_patterns_match_like_fd_globs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for rel in ["some/parent/child/file.ext", "some/parent/child/test.spec.ts", "src/foo/bar/example.spec.ts"] {
+        write(root, rel, "");
+    }
+    write(root, "src/direct.spec.ts", "");
+    write(root, "src/a&b (1).ts", "");
+    write(root, "package.json", "");
+    write(root, "src/b.json", "");
+    let both = ["src/direct.spec.ts", "src/foo/bar/example.spec.ts"];
+    assert_eq!(find_sorted(root, "src/**/*.spec.ts").await, both);
+    assert_eq!(find_sorted(root, "src/*.spec.ts").await, ["src/direct.spec.ts"]);
+    let child = ["some/parent/child/file.ext", "some/parent/child/test.spec.ts"];
+    assert_eq!(find_sorted(root, "some/parent/child/**").await, child, "not the directory itself");
+    let nested = ["some/parent/child/test.spec.ts", "src/foo/bar/example.spec.ts"];
+    assert_eq!(find_sorted(root, "{src,some}/**/[et]*.spec.ts").await, nested);
+    assert_eq!(find_sorted(root, "src/[!x]&b (1).ts").await, ["src/a&b (1).ts"]);
+    // Without a "/" left, "./*.json" matches file names at any depth, like "*.json".
+    assert_eq!(find_sorted(root, "./*.json").await, ["package.json", "src/b.json"]);
+    if cfg!(windows) {
+        assert_eq!(find_sorted(root, r"src\**\*.spec.ts").await, both);
+        assert_eq!(find_sorted(root, r".\src\*.spec.ts").await, ["src/direct.spec.ts"]);
+        assert_eq!(find_sorted(root, r"**\parent\child\*").await, child);
+    } else {
+        write(root, "src/*.ts", "");
+        assert_eq!(find_sorted(root, r"src/\*.ts").await, ["src/*.ts"]);
+    }
+}
+
 #[tokio::test]
 async fn find_treats_glob_characters_in_the_search_path_literally() {
     // `*` and `?` are not allowed in Windows file names.
