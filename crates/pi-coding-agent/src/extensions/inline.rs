@@ -102,7 +102,7 @@ impl ExtensionRunner {
             entries.push(LoadEntry { path, resolved_path: file, source_info: None, native: None });
         }
         self.js().register_source_files(files);
-        self.load_prefetched(&entries).await;
+        self.load_prefetched(&entries, None).await;
     }
 
     /// Tools of the inline extensions by extension path.

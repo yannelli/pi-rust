@@ -79,7 +79,7 @@ These commits are older than the synced commit, so the report no longer lists th
 
 ## Extension runtime (pi-js)
 
-The optional [pi-rust-compile](https://github.com/yannelli/pi-rust-compile) package enables a Rust-only pre-import path. Only an enabled user installation activates it. After normal trust and discovery, supported files run as in-memory native handlers through the existing registration and event bridge. Other files keep the selected JavaScript runtime.
+[Pre-import loaders](../extensions/loaders.md) are a pi-rust addition for user packages. Unclaimed files use the configured runtime.
 
 QuickJS uses Node 22.22.2 (ICU 78.2) list patterns for `Intl.ListFormat`. Other formatters use English rules. `String.prototype.localeCompare` validates locales but compares normalized code points.
 

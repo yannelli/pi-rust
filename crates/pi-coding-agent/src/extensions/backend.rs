@@ -190,7 +190,6 @@ pub(crate) async fn start_runner(
     services: &AgentSessionServices,
     requested: Option<ExtensionRuntime>,
     entries: &[LoadEntry],
-    flags: &std::collections::BTreeMap<String, serde_json::Value>,
 ) -> (anyhow::Result<Arc<ExtensionRunner>>, Vec<RuntimeDiagnostic>) {
     let (runtime, env_warning) = requested_runtime(services, requested);
     let mut diagnostics: Vec<RuntimeDiagnostic> = env_warning.into_iter().map(RuntimeDiagnostic::warning).collect();
@@ -200,9 +199,6 @@ pub(crate) async fn start_runner(
         diagnostics.push(fallback_warning(&reason));
         JsBackend::QuickJs
     });
-    let compiler = super::compiler::Compiler::start(&services.agent_dir, entries, flags, &mut diagnostics);
-    let imports = compiler.as_ref().map(|c| c.imports(entries));
-    let entries = imports.as_deref().unwrap_or(entries);
     let start = |backend| {
         ExtensionRunner::start(&services.cwd, &services.agent_dir, services.model_runtime.clone(), backend, entries)
     };
@@ -214,9 +210,6 @@ pub(crate) async fn start_runner(
         started => started,
     };
     if let Ok(runner) = &started {
-        if let Some(compiler) = compiler {
-            let _ = runner.compiler.set(std::sync::Mutex::new(compiler));
-        }
         runner.set_wants_node(node);
         if let Some(requested) = requested {
             runner.set_requested_runtime(requested);

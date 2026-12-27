@@ -87,6 +87,7 @@ pub struct ExtensionRunner {
     js: JsHandle,
     runtime: Mutex<Option<JsRuntime>>,
     host: OnceLock<JsRef>,
+    loaders: Vec<PathBuf>,
     backend: JsBackend,
     /// The `--extension-runtime` choice, passed on to the runner a reload starts.
     requested_runtime: OnceLock<ExtensionRuntime>,
@@ -124,7 +125,6 @@ pub struct ExtensionRunner {
     pub(crate) apis: Mutex<HashMap<String, ReplacedApi>>,
     pub(crate) logins: Mutex<HashMap<u64, mpsc::UnboundedSender<LoginRequest>>>,
     pub(crate) native: super::native_provider::NativeState,
-    pub(super) compiler: OnceLock<Mutex<super::compiler::Compiler>>,
     pub(crate) virtual_models: Mutex<Vec<(String, String)>>,
     pub(crate) inline: Mutex<Vec<Arc<dyn InlineExtension>>>,
     /// Extension paths that registered tools with the session.
@@ -167,8 +167,10 @@ impl ExtensionRunner {
         entries: &[super::loader::LoadEntry],
     ) -> BoxFuture<'static, anyhow::Result<Arc<Self>>> {
         let (cwd, agent_dir) = (cwd.to_path_buf(), agent_dir.to_path_buf());
-        let files = extension_files(entries);
-        Box::pin(async move { Self::start_at(cwd, agent_dir, model_runtime, backend, files).await })
+        let loaders: Vec<_> = entries.iter().filter(|e| e.is_loader()).map(|e| e.resolved_path.clone()).collect();
+        // With loaders, defer prefetch until they have declined a file.
+        let files = if loaders.is_empty() { extension_files(entries) } else { loaders.clone() };
+        Box::pin(async move { Self::start_at(cwd, agent_dir, model_runtime, backend, files, loaders).await })
     }
 
     async fn start_at(
@@ -177,6 +179,7 @@ impl ExtensionRunner {
         model_runtime: Arc<ModelRuntime>,
         backend: JsBackend,
         files: Vec<PathBuf>,
+        loaders: Vec<PathBuf>,
     ) -> anyhow::Result<Arc<Self>> {
         let mut options = JsRuntimeOptions::new(&cwd);
         options.backend = backend.clone();
@@ -220,6 +223,7 @@ impl ExtensionRunner {
                 js: js.clone(),
                 runtime: Mutex::new(Some(runtime)),
                 host: OnceLock::new(),
+                loaders,
                 backend,
                 requested_runtime: OnceLock::new(),
                 wants_node: OnceLock::new(),
@@ -249,7 +253,6 @@ impl ExtensionRunner {
                 apis: Mutex::default(),
                 logins: Mutex::default(),
                 native: Default::default(),
-                compiler: OnceLock::new(),
                 virtual_models: Mutex::default(),
                 inline: Mutex::default(),
                 tool_paths: Mutex::default(),
@@ -359,18 +362,15 @@ impl ExtensionRunner {
 
     /// Load extension files in order. Failures are kept as [`Self::load_errors`].
     pub async fn load_entries(&self, entries: &[super::loader::LoadEntry]) {
-        self.prefetch(entries);
-        self.load_prefetched(entries).await;
-        self.end_prefetch();
+        self.load_batch(entries, &Default::default()).await;
     }
 
-    /// Compile `entries` and what they import on background threads until [`Self::end_prefetch`].
-    pub(crate) fn prefetch(&self, entries: &[super::loader::LoadEntry]) {
-        let mut files = extension_files(entries);
-        if let Some(compiler) = self.compiler.get() {
-            lock(compiler).prepare(entries, &mut files);
+    pub(super) async fn load_batch(&self, entries: &[super::loader::LoadEntry], options: &super::LoadOptions) {
+        if self.loaders.is_empty() {
+            self.js.prefetch_modules(extension_files(entries));
         }
-        self.js.prefetch_modules(files);
+        self.load_prefetched(entries, Some(options)).await;
+        self.end_prefetch();
     }
 
     pub(crate) fn end_prefetch(&self) {
@@ -378,12 +378,19 @@ impl ExtensionRunner {
     }
 
     /// [`Self::load_entries`] during a prefetch.
-    pub(crate) async fn load_prefetched(&self, entries: &[super::loader::LoadEntry]) {
-        let entries: Vec<Value> = match self.compiler.get() {
-            Some(compiler) => lock(compiler).descriptors(entries),
-            None => entries.iter().map(super::loader::LoadEntry::to_json).collect(),
-        };
-        let errors = match self.call_json("load", vec![Value::Array(entries)]).await {
+    pub(crate) async fn load_prefetched(
+        &self,
+        entries: &[super::loader::LoadEntry],
+        options: Option<&super::LoadOptions>,
+    ) {
+        let entries: Vec<Value> = entries.iter().map(super::loader::LoadEntry::to_json).collect();
+        let mut args = vec![Value::Array(entries)];
+        if let Some(options) = options
+            && !self.loaders.is_empty()
+        {
+            args.extend([json!(self.loaders), json!(options.flag_values)]);
+        }
+        let errors = match self.call_json("load", args).await {
             Ok(Value::Array(errors)) => errors
                 .iter()
                 .map(|error| ExtensionLoadError {

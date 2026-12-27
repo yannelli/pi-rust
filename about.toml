@@ -18,9 +18,3 @@ accepted = [
 ignore-dev-dependencies = true
 ignore-build-dependencies = true
 private = { ignore = true }
-
-[dynasm]
-accepted = ["MPL-2.0"]
-
-[dynasmrt]
-accepted = ["MPL-2.0"]

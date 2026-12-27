@@ -13,22 +13,26 @@ use crate::agent_session::{
 };
 use crate::cli::FlagValue;
 use crate::extensions::{
-    ExtensionBindings, ExtensionRunner, LoadOptions, LoadedExtensions, load_extensions_after,
-    load_extensions_unfinished,
+    ExtensionBindings, ExtensionRunner, LoadOptions, LoadedExtensions, load_extensions_unfinished, load_with_flags,
 };
 use crate::output_schema::OutputSchema;
 use crate::resources::trust::ExtensionTrustDecision;
 
-/// Compiler overrides must be available before the first extension import, including the trust pass.
-fn compiler_flags(options: &AppOptions) -> std::collections::BTreeMap<String, Value> {
-    options
-        .extension_flags
-        .iter()
-        .filter_map(|(name, value)| match (name.as_str(), value) {
-            ("compile" | "compile-bypass", FlagValue::String(value)) => Some((name.clone(), json!(value))),
-            _ => None,
-        })
-        .collect()
+/// Before registration, loaders see raw extension flags. `apply_flags` still validates them.
+fn load_options(options: &AppOptions) -> LoadOptions {
+    let flags = options.extension_flags.iter().map(|(name, value)| {
+        let value = match value {
+            FlagValue::Bool => json!(true),
+            FlagValue::String(text) => json!(text),
+        };
+        (name.clone(), value)
+    });
+    LoadOptions {
+        flag_values: flags.collect(),
+        runtime: options.extension_runtime,
+        mode: options.bind_mode,
+        ..LoadOptions::default()
+    }
 }
 
 /// Load the extensions of `services` with the program's inline extensions, on the runner of
@@ -38,14 +42,8 @@ pub(super) async fn load(
     services: &AgentSessionServices,
     preloaded: LoadedExtensions,
 ) -> LoadedExtensions {
-    let load_options = LoadOptions {
-        inline: options.inline_extensions.clone(),
-        flag_values: compiler_flags(options),
-        runtime: options.extension_runtime,
-        mode: options.bind_mode,
-        ..LoadOptions::default()
-    };
-    let mut loaded = load_extensions_after(services, &load_options, preloaded).await;
+    let load_options = LoadOptions { inline: options.inline_extensions.clone(), ..load_options(options) };
+    let mut loaded = load_with_flags(services, &load_options, preloaded, &Default::default()).await;
     if let Some(runner) = &loaded.runner {
         let listed = services.resources().resources().extensions.clone();
         let registry = runner.registry();
@@ -144,13 +142,7 @@ pub(super) async fn trust_pass(
     })
     .await;
     let inline: Vec<_> = options.inline_extensions.iter().filter(|extension| !extension.builtin()).cloned().collect();
-    let load_options = LoadOptions {
-        inline,
-        flag_values: compiler_flags(options),
-        runtime: options.extension_runtime,
-        mode: options.bind_mode,
-        ..LoadOptions::default()
-    };
+    let load_options = LoadOptions { inline, ..load_options(options) };
     let loaded = load_extensions_unfinished(&services, &load_options).await;
     let (decision, diagnostics) = match &loaded.runner {
         Some(runner) if runner.has_handlers("project_trust") => emit_project_trust(options, runner, cwd).await,

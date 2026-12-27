@@ -50,7 +50,6 @@ pi-chord = { path = "../pi-chord", features = ["js"] }
 pi-codemode = { path = "../pi-codemode" }
 pi-durable = { path = "../pi-durable" }
 pi-js = { path = "../pi-js" }
-pi-rust-compile = { git = "https://github.com/yannelli/pi-rust-compile", rev = "6f6d9532153ead81074c9918b63c4563df6465f8" }
 pi-mcp = { path = "../pi-mcp" }
 pi-protocol = { path = "../pi-protocol" }
 pi-server = { path = "../pi-server" }
