@@ -2,7 +2,7 @@
 //! upstream `exportFromFile` (dark theme) and `exportSessionToHtml` (light theme, system
 //! prompt, tools, and the mock renderer below) run on the same fixture, updated for upstream
 //! 41da1a524, which inserts the `$$` and `$&` of the embedded scripts as is, and for the
-//! `computeStats` of upstream ef2c4592f in `template.js`.
+//! `computeStats` of upstream ef2c4592f and the link check of upstream 0e1e3fc81 in `template.js`.
 
 use std::path::{Path, PathBuf};
 
@@ -60,8 +60,8 @@ fn export_from_file_matches_upstream_bytes() {
     let written = export_from_file(fixture().to_str().unwrap(), out.to_str(), &ExportTheme::dark()).unwrap();
     assert_eq!(written, out);
     let bytes = std::fs::read(&out).unwrap();
-    assert_eq!(bytes.len(), 290_125);
-    assert_eq!(fnv1a(&bytes), 0xba0e_c196_1f52_74e1);
+    assert_eq!(bytes.len(), 290_152);
+    assert_eq!(fnv1a(&bytes), 0xfb62_76c7_874d_59db);
 }
 
 #[test]
@@ -87,8 +87,8 @@ fn session_export_with_state_matches_upstream_bytes() {
     };
     export_session_html(&fixture(), out.to_str(), &options).unwrap();
     let bytes = std::fs::read(&out).unwrap();
-    assert_eq!(bytes.len(), 290_829);
-    assert_eq!(fnv1a(&bytes), 0x5cd6_841e_2ea3_5ff9);
+    assert_eq!(bytes.len(), 290_856);
+    assert_eq!(fnv1a(&bytes), 0x4741_88d1_c38d_7d93);
 
     let data = session_data(&String::from_utf8(bytes).unwrap());
     let rendered = &data["renderedTools"];
