@@ -26,19 +26,19 @@ fn settings(dir: &Path) -> SettingsManager {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn first_time_setup_saves_theme_and_analytics() {
+async fn first_time_setup_saves_the_analytics_choice() {
     let _theme = global_state();
     local(async {
         let dir = tempfile::tempdir().unwrap();
         let manager = settings(dir.path());
         let terminal = VirtualTerminal::shared(90, 30);
-        feed(&terminal, &["\x1b[B", "\r", "\x1b[B", "\r"]);
+        feed(&terminal, &["\x1b[B", "\r"]);
         assert!(show_first_time_setup_on(terminal.clone(), &manager).await);
-        assert!(terminal.borrow().writes().contains("Pick a theme."));
-        assert_eq!(manager.theme_setting().as_deref(), Some("dark"));
+        assert!(!terminal.borrow().writes().contains("Pick a theme."));
+        assert_eq!(manager.theme_setting(), None);
         assert!(!manager.enable_analytics());
         let saved = std::fs::read_to_string(dir.path().join("settings.json")).unwrap();
-        assert!(saved.contains("\"theme\": \"dark\""), "{saved}");
+        assert!(saved.contains("\"enableAnalytics\": false"), "{saved}");
 
         let skipped = settings(&dir.path().join("other"));
         let terminal = VirtualTerminal::shared(90, 30);

@@ -1,5 +1,5 @@
-//! [`FirstTimeSetupComponent`]: theme choice and analytics opt-in on first start
-//! (upstream `first-time-setup.ts`), plus the startup checks from upstream `startup-ui.ts`.
+//! [`FirstTimeSetupComponent`]: the analytics opt-in on first start (upstream
+//! `first-time-setup.ts`), plus the startup checks from upstream `startup-ui.ts`.
 
 use std::path::Path;
 
@@ -7,58 +7,37 @@ use pi_tui::{Component, Container, get_keybindings};
 
 use super::common::{border, spacer, text};
 use super::{key_hint, raw_key_hint};
-use crate::interactive::components::pi_logo::pi_logo_large_lines;
+use crate::interactive::components::pi_logo::{pi_logo_lines, pi_wordmark, supports_pi_logo};
 use crate::resources::brand::{APP_NAME, CONFIG_DIR_NAME};
 use crate::settings::SettingsManager;
-use crate::theme::{SYSTEM_THEME_NAME, ThemeColor, theme};
+use crate::theme::{ThemeColor, theme};
 
 /// What the user picked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FirstTimeSetupResult {
-    pub theme: String,
     pub share_analytics: bool,
 }
 
-const THEME_OPTIONS: [(&str, &str); 3] =
-    [(SYSTEM_THEME_NAME, "System (matches your terminal colors)"), ("dark", "Dark"), ("light", "Light")];
-
-/// The question the analytics step asks.
+/// The question the dialog asks.
 pub const FIRST_TIME_SETUP_QUESTION: &str = "Opt-in to anonymous usage data sharing?";
 
 const ANALYTICS_OPTIONS: [(bool, &str); 2] = [(true, "Share anonymous usage data"), (false, "Don't share")];
 
 const ANALYTICS_DESCRIPTION: &str = "Opting in stores a tracking identifier in settings.json and enables anonymous\nusage analytics. This helps us to better debug, reproduce, and resolve issues\nand bugs within Pi. You can observe what is shared using /privacy and make\nchanges anytime in settings.json.";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Step {
-    Theme,
-    Analytics,
-}
-
-/// First-time setup dialog: theme choice and analytics opt-in.
+/// First-time setup dialog: analytics opt-in.
 pub struct FirstTimeSetupComponent {
     container: Container,
-    step: Step,
-    theme_index: usize,
     analytics_index: usize,
-    on_theme_preview: Box<dyn FnMut(&str)>,
     on_submit: Box<dyn FnMut(FirstTimeSetupResult)>,
     on_cancel: Box<dyn FnMut()>,
 }
 
 impl FirstTimeSetupComponent {
-    /// `on_theme_preview` gets the theme name whenever the highlighted theme changes; the host applies it.
-    pub fn new(
-        on_theme_preview: impl FnMut(&str) + 'static,
-        on_submit: impl FnMut(FirstTimeSetupResult) + 'static,
-        on_cancel: impl FnMut() + 'static,
-    ) -> Self {
+    pub fn new(on_submit: impl FnMut(FirstTimeSetupResult) + 'static, on_cancel: impl FnMut() + 'static) -> Self {
         let mut component = Self {
             container: Container::new(),
-            step: Step::Theme,
-            theme_index: 0,
             analytics_index: 0,
-            on_theme_preview: Box::new(on_theme_preview),
             on_submit: Box::new(on_submit),
             on_cancel: Box::new(on_cancel),
         };
@@ -66,38 +45,30 @@ impl FirstTimeSetupComponent {
         component
     }
 
-    // Rebuild the whole dialog on every change so theme previews recolor all text.
     fn update(&mut self) {
         let theme = theme();
         let container = &mut self.container;
         container.clear();
         container.add_child(border());
         container.add_child(spacer(1));
-        container.add_child(text(&pi_logo_large_lines().join("\n"), 1, 0));
+        let logo = if supports_pi_logo() { pi_logo_lines().join("\n") } else { pi_wordmark() };
+        container.add_child(text(&logo, 1, 0));
         container.add_child(spacer(1));
         let welcome = format!("Welcome to {APP_NAME}, the minimal coding agent.");
         container.add_child(text(&theme.fg(ThemeColor::Accent, &theme.bold(&welcome)), 1, 0));
         container.add_child(spacer(1));
 
-        if self.step == Step::Theme {
-            container.add_child(text(&theme.fg(ThemeColor::Text, "Pick a theme."), 1, 0));
-            container.add_child(spacer(1));
-            let labels: Vec<&str> = THEME_OPTIONS.iter().map(|(_, label)| *label).collect();
-            add_option_list(container, &labels, self.theme_index);
-        } else {
-            container.add_child(text(&theme.fg(ThemeColor::Text, FIRST_TIME_SETUP_QUESTION), 1, 0));
-            container.add_child(text(&theme.fg(ThemeColor::Muted, ANALYTICS_DESCRIPTION), 1, 0));
-            container.add_child(spacer(1));
-            let labels: Vec<&str> = ANALYTICS_OPTIONS.iter().map(|(_, label)| *label).collect();
-            add_option_list(container, &labels, self.analytics_index);
-        }
+        container.add_child(text(&theme.fg(ThemeColor::Text, FIRST_TIME_SETUP_QUESTION), 1, 0));
+        container.add_child(text(&theme.fg(ThemeColor::Muted, ANALYTICS_DESCRIPTION), 1, 0));
+        container.add_child(spacer(1));
+        let labels: Vec<&str> = ANALYTICS_OPTIONS.iter().map(|(_, label)| *label).collect();
+        add_option_list(container, &labels, self.analytics_index);
 
         container.add_child(spacer(1));
-        let confirm = if self.step == Step::Theme { "continue" } else { "finish" };
         let hints = format!(
             "{}  {}  {}",
             raw_key_hint("↑↓", "navigate"),
-            key_hint("tui.select.confirm", confirm),
+            key_hint("tui.select.confirm", "finish"),
             key_hint("tui.select.cancel", "skip setup"),
         );
         container.add_child(text(&hints, 1, 0));
@@ -106,15 +77,7 @@ impl FirstTimeSetupComponent {
     }
 
     fn move_selection(&mut self, delta: isize) {
-        if self.step == Step::Theme {
-            let next = self.theme_index.saturating_add_signed(delta).min(THEME_OPTIONS.len() - 1);
-            if next != self.theme_index {
-                self.theme_index = next;
-                (self.on_theme_preview)(THEME_OPTIONS[next].0);
-            }
-        } else {
-            self.analytics_index = self.analytics_index.saturating_add_signed(delta).min(ANALYTICS_OPTIONS.len() - 1);
-        }
+        self.analytics_index = self.analytics_index.saturating_add_signed(delta).min(ANALYTICS_OPTIONS.len() - 1);
         self.update();
     }
 }
@@ -141,15 +104,7 @@ impl Component for FirstTimeSetupComponent {
         } else if kb.matches(data, "tui.select.down") || data == "j" {
             self.move_selection(1);
         } else if kb.matches(data, "tui.select.confirm") || data == "\n" {
-            if self.step == Step::Theme {
-                self.step = Step::Analytics;
-                self.update();
-            } else {
-                (self.on_submit)(FirstTimeSetupResult {
-                    theme: THEME_OPTIONS[self.theme_index].0.to_string(),
-                    share_analytics: ANALYTICS_OPTIONS[self.analytics_index].0,
-                });
-            }
+            (self.on_submit)(FirstTimeSetupResult { share_analytics: ANALYTICS_OPTIONS[self.analytics_index].0 });
         } else if kb.matches(data, "tui.select.cancel") {
             (self.on_cancel)();
         }
@@ -168,7 +123,6 @@ impl Component for FirstTimeSetupComponent {
 
 /// Persists a setup result the way upstream `showFirstTimeSetup` does.
 pub fn apply_first_time_setup_result(settings: &SettingsManager, result: &FirstTimeSetupResult) {
-    settings.set_theme(&result.theme);
     settings.set_enable_analytics(result.share_analytics);
     settings.flush();
 }
