@@ -486,3 +486,31 @@ async fn thinking_modes_add_their_prompt_section_and_cycling_skips_them() {
     session.set_thinking_level(High, false);
     assert_eq!(session.cycle_thinking_level(false), Some(Off), "cycling wraps before the mode");
 }
+
+/// Upstream #12119: `/copy` after Esc or a provider error.
+#[tokio::test]
+async fn the_last_assistant_text_skips_turns_that_ended_without_an_answer() {
+    let responses = vec![
+        FauxResponse::text("the answer"),
+        FauxResponse::tool_call("t1", "read", json!({"path": "missing.txt"})),
+        FauxResponse::Hang,
+        FauxResponse::Error("400 Bad Request".into()),
+        FauxResponse::Message { content: Vec::new(), stop: pi_ai::StopReason::Stop },
+    ];
+    let h = harness(Options { responses, ..Options::default() }).await;
+    h.session.prompt("one", Vec::new()).await.unwrap();
+
+    let session = h.session.clone();
+    let hanging = tokio::spawn(async move { session.prompt("two", Vec::new()).await });
+    wait_until(|| h.requests().len() == 3).await;
+    h.session.abort().await;
+    let _ = hanging.await.unwrap();
+    assert_eq!(h.session.last_assistant_text().as_deref(), Some("the answer"));
+
+    let _ = h.session.prompt("three", Vec::new()).await;
+    assert_eq!(h.session.last_assistant_text().as_deref(), Some("the answer"));
+
+    // A reply that ended normally stays the last one, even without text.
+    h.session.prompt("four", Vec::new()).await.unwrap();
+    assert_eq!(h.session.last_assistant_text(), None);
+}

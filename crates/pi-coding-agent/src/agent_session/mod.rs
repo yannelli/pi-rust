@@ -469,12 +469,17 @@ impl AgentSession {
         self.wait_for_idle().await;
     }
 
-    /// Text of the last assistant message, skipping aborted empty ones.
+    /// Text of the last assistant reply. Messages without text from a turn that did not end
+    /// normally (aborted, failed, or only calling tools) are skipped.
     pub fn last_assistant_text(&self) -> Option<String> {
         self.with_state(|state| {
             let last = state.messages.iter().rev().find_map(|message| match message {
                 Message::Assistant(assistant)
-                    if !(assistant.stop_reason == pi_ai::StopReason::Aborted && assistant.content.is_empty()) =>
+                    if assistant.stop_reason == pi_ai::StopReason::Stop
+                        || assistant
+                            .content
+                            .iter()
+                            .any(|block| block.as_text().is_some_and(|text| !text.trim().is_empty())) =>
                 {
                     Some(assistant)
                 }
