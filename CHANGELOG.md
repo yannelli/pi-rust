@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.30] - 2026-12-27
+
+### Fixed
+
+- **acp:** keep cancelled turn edits for undo ([a0daa6e](https://github.com/yannelli/pi-rust/commit/a0daa6ec46d65b769637d5207298bda6847218eb))
+
 ## [0.13.29] - 2026-12-26
 
 ### Fixed
