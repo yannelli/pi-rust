@@ -253,6 +253,45 @@ fn alpha_models() -> Vec<Model> {
     ]
 }
 
+// Upstream #9109: a refresh that lands keeps the model the user browsed to.
+#[tokio::test(flavor = "current_thread")]
+async fn the_catalog_refresh_keeps_the_browsed_model() {
+    // The query and keys sent before the refresh, the ids it lists, and the selection after it.
+    type Case = (&'static str, usize, &'static [&'static str], &'static str);
+    let cases: [Case; 4] = [
+        ("", 2, &["alpha-1", "alpha-2", "alpha-3", "beta-1"], "alpha-3"),
+        ("alpha", 1, &["alpha-1", "alpha-2", "alpha-3", "beta-1"], "alpha-2"),
+        ("", 1, &["added-model", "alpha-1", "alpha-2", "alpha-3", "beta-1"], "alpha-2"),
+        ("", 1, &["alpha-1", "alpha-3", "beta-1"], "alpha-1"),
+    ];
+    local(async {
+        let _kb = setup();
+        for (query, browse, listed, expected) in cases {
+            let models = alpha_models();
+            let fake = source(models.clone());
+            let late = fake.clone();
+            let refresh: crate::interactive_components::model_selector::ModelRefreshFn = Box::new(move |_| {
+                Box::pin(async move {
+                    *late.models.borrow_mut() = listed.iter().map(|id| model("faux", id, id)).collect();
+                    Ok(ModelsRefreshResult::default())
+                })
+            });
+            let options = ModelSelectorOptions { refresh: Some(refresh), ..Default::default() };
+            let harness = Harness::new_shared(120, 30, |tui| {
+                ModelSelector::new(tui, Some(models[0].clone()), fake, Vec::new(), |_| {}, || {}, options)
+            });
+            harness.type_text(query);
+            harness.send_all(&vec![keys::DOWN; browse]);
+            assert!(harness.screen().contains("Refreshing model catalogs…"));
+            flush(&harness).await;
+            let text = rendered(&harness.component);
+            assert!(text.contains("Model catalogs refreshed."), "{text}");
+            assert_eq!(selected_model_id(&text).as_deref(), Some(expected), "{text}");
+        }
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn typing_a_query_moves_the_selection_to_the_first_row_in_all() {
     local(async {
