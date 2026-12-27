@@ -17,8 +17,8 @@ use crate::resources::skills::{SkillFileReader, escape_xml, format_skills_for_pr
 use crate::tools::{DEFAULT_TOOLS, tool_info};
 use pi_codemode::TOOL_SEARCH_TOOL_NAME;
 
-const PREAMBLE: &str = "You are an expert coding assistant operating inside pi, a coding agent harness. You help users by reading files, executing commands, editing code, and writing new files.";
-const DOCS: &str = "Pi documentation (read only when the user asks about pi itself): this is pi-rust, a Rust port of the pi coding agent. See https://github.com/yannelli/pi-rust for usage, configuration, skills, prompt templates, and supported providers.";
+const PREAMBLE: &str = "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.";
+const DOCS: &str = "Pi documentation (read only when the user asks about the harness itself): this is pi-rust, a Rust port of the pi coding agent. See https://github.com/yannelli/pi-rust for usage, configuration, skills, prompt templates, and supported providers.";
 
 /// The prompt section that carries the instructions of a thinking mode (pi-rust extension).
 pub const THINKING_MODE_SECTION: &str = "thinking_mode";
@@ -238,9 +238,7 @@ pub fn build_system_prompt_sections(options: &BuildSystemPromptOptions) -> anyho
                 })
                 .collect();
             let tools = if visible.is_empty() { "(none)".to_string() } else { visible.join("\n") };
-            let tools = format!(
-                "{tools}\n\nIn addition to the tools above, you may have access to other custom tools depending on the project."
-            );
+            let tools = format!("{tools}\n\nAdditional tools may be available.");
             sections.push(("tools".into(), tools));
             sections
                 .push(("rules".into(), build_rules(&declared, &options.tool_guidelines, &options.prompt_guidelines)));
