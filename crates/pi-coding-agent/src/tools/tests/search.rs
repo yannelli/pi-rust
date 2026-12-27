@@ -181,6 +181,32 @@ async fn find_limit_and_missing_path() {
     assert!(err.to_string().starts_with("Path not found: "));
 }
 
+// Upstream #7121: exactly `limit` results must not report that the limit was reached.
+#[tokio::test]
+async fn find_and_ls_report_their_limit_only_when_more_results_exist() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        write(dir.path(), name, "");
+    }
+    for tool in ["find", "ls"] {
+        let args = |limit: f64| json!({ "pattern": "*.txt", "limit": limit });
+        let exact = run(tool, dir.path(), args(3.0)).await.unwrap();
+        assert_eq!((text(&exact).as_str(), exact.details), ("a.txt\nb.txt\nc.txt", None), "{tool}");
+        for limit in [0.0, -5.0, 0.5, 1.9] {
+            let result = run(tool, dir.path(), args(limit)).await.unwrap();
+            let (notice, details) = match tool {
+                "find" => (
+                    "[1 results limit reached. Use limit=2 for more, or refine pattern]",
+                    json!({ "resultLimitReached": 1 }),
+                ),
+                _ => ("[1 entries limit reached. Use limit=2 for more]", json!({ "entryLimitReached": 1 })),
+            };
+            assert_eq!(text(&result), format!("a.txt\n\n{notice}"), "{tool} {limit}");
+            assert_eq!(result.details, Some(details));
+        }
+    }
+}
+
 #[tokio::test]
 async fn ls_sorts_marks_dirs_and_limits() {
     let dir = tempfile::tempdir().unwrap();

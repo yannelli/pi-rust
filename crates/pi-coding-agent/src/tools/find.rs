@@ -150,7 +150,8 @@ fn run_find(args: FindArgs, search_path: PathBuf, cancel: &CancellationToken) ->
         bail!("Not a directory: {}", search_path.display());
     }
     let limit = as_count(args.limit).unwrap_or(DEFAULT_LIMIT).max(1) as usize;
-    let results = native_glob(&args.pattern, &search_path, limit, &[], cancel)?;
+    // One result past the limit tells "exactly N matches" apart from "more than N".
+    let results = native_glob(&args.pattern, &search_path, limit + 1, &[], cancel)?;
     let more = format!(". Use limit={} for more, or refine pattern", limit * 2);
     Ok(find_result(&results, limit, &more))
 }
@@ -179,22 +180,26 @@ async fn run_custom_find(
         bail!("Path not found: {}", search_path.display());
     }
     check_aborted(cancel)?;
-    let options = FindGlobOptions { ignore: vec!["**/node_modules/**".into(), "**/.git/**".into()], limit };
+    let options = FindGlobOptions { ignore: vec!["**/node_modules/**".into(), "**/.git/**".into()], limit: limit + 1 };
     let results = ops.glob(&args.pattern, &search_path, options).await?;
     check_aborted(cancel)?;
-    let results: Vec<String> = results.iter().map(|path| relativize_find_result_path(path, &search_path)).collect();
+    let results: Vec<String> =
+        results.iter().take(limit + 1).map(|path| relativize_find_result_path(path, &search_path)).collect();
     Ok(find_result(&results, limit, ""))
 }
 
+/// `results` holds one more than `limit` when more matches exist.
 fn find_result(results: &[String], limit: usize, more: &str) -> AgentToolResult {
     if results.is_empty() {
         return AgentToolResult::text("No files found matching pattern");
     }
+    let limit_reached = results.len() > limit;
+    let results = &results[..results.len().min(limit)];
     let truncation = truncate_head(&results.join("\n"), TruncationOptions::bytes_only());
     let mut output = truncation.content.clone();
     let mut details = Map::new();
     let mut notices = Vec::new();
-    if results.len() >= limit {
+    if limit_reached {
         notices.push(format!("{limit} results limit reached{more}"));
         details.insert("resultLimitReached".into(), json!(limit));
     }
