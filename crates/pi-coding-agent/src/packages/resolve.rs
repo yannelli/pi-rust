@@ -425,8 +425,8 @@ impl PackageManager {
                         if !self.install_missing(&parsed, &resolved_source, resolved_scope, on_missing).await? {
                             continue;
                         }
-                    } else if resolved_scope == SourceScope::Temporary && !git.pinned {
-                        self.refresh_temporary_git_source(git, &resolved_source).await;
+                    } else if resolved_scope == SourceScope::Temporary {
+                        self.refresh_temporary_git_source(git, &resolved_source, &path).await;
                     }
                     path
                 }

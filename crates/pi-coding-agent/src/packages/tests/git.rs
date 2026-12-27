@@ -124,3 +124,24 @@ async fn temporary_git_sources_refresh_unless_offline() {
     manager.resolve_extension_sources(&source, false, true).await.unwrap();
     assert_eq!(git(&["rev-parse", "HEAD"], &checkout), second);
 }
+
+#[tokio::test]
+async fn temporary_git_refs_refresh_unless_the_commit_is_checked_out() {
+    let Some(Remote { fixture, repo, runner }) = remote() else { return };
+    let manager = fixture.manager(runner.clone());
+    let resolve = async |git_ref: &str| {
+        let source = vec![format!("git:github.com/test/extension@{git_ref}")];
+        let resolved = manager.resolve_extension_sources(&source, false, true).await.unwrap();
+        resolved.extensions[0].path.parent().unwrap().parent().unwrap().to_path_buf()
+    };
+    let checkout = resolve("main").await;
+    let second = commit(&repo, "extensions/index.ts", "// v2", "Second commit");
+    assert_eq!(resolve("main").await, checkout);
+    assert_eq!(git(&["rev-parse", "HEAD"], &checkout), second);
+
+    let commit_ref = second[..7].to_uppercase();
+    resolve(&commit_ref).await;
+    let runs = runner.argvs(CallKind::Run).len();
+    resolve(&commit_ref).await;
+    assert_eq!(runner.argvs(CallKind::Run).len(), runs, "the commit is checked out");
+}

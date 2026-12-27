@@ -29,6 +29,10 @@ fn branch_fetch_args(branch: &str) -> Vec<String> {
     ["fetch", "--prune", "--no-tags", "origin", &refspec].iter().map(|arg| arg.to_string()).collect()
 }
 
+fn is_commit_hash(git_ref: &str) -> bool {
+    (7..=64).contains(&git_ref.len()) && git_ref.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 fn first_hash(text: &str, suffix: Option<&str>) -> Option<String> {
     text.lines().find_map(|line| {
         let (hash, rest) = line.split_once(char::is_whitespace)?;
@@ -169,10 +173,17 @@ impl PackageManager {
         self.install_git_dependencies(dir).await
     }
 
-    /// Refresh an unpinned `-e` checkout; a failed refresh keeps the cached checkout.
-    pub(crate) async fn refresh_temporary_git_source(&self, source: &GitSource, source_text: &str) {
+    /// Refresh an `-e` checkout; a failed refresh keeps the cached checkout. A ref can name a moving
+    /// branch, so only a commit hash that is already checked out skips the fetch.
+    pub(crate) async fn refresh_temporary_git_source(&self, source: &GitSource, source_text: &str, installed: &Path) {
         if self.is_offline() {
             return;
+        }
+        if let Some(commit) = source.git_ref.as_ref().filter(|git_ref| is_commit_hash(git_ref)) {
+            let Ok(head) = self.git_capture(&["rev-parse", "HEAD"], installed).await else { return };
+            if head.trim().to_ascii_lowercase().starts_with(&commit.to_ascii_lowercase()) {
+                return;
+            }
         }
         let message = format!("Refreshing {source_text}...");
         let refresh = self.update_git(source, SourceScope::Temporary);
