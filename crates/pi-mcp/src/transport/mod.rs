@@ -1,6 +1,7 @@
 //! Transports carry JSON-RPC messages between the client and a server.
 
 pub mod http;
+mod lines;
 pub mod memory;
 pub mod process;
 pub mod sse;

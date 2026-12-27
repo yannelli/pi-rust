@@ -12,6 +12,7 @@ use tokio::process::{ChildStdin, Command};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
+use super::lines::JsonRpcLineReader;
 use super::process::{self, StopSignal};
 use super::{DEFAULT_MAX_MESSAGE_BYTES, McpTransport, TransportSink};
 use crate::error::McpError;
@@ -267,44 +268,19 @@ impl Drop for StdioTransport {
 }
 
 async fn read_stdout(mut stdout: impl AsyncRead + Unpin, sink: TransportSink, max_message_bytes: usize) {
-    let too_large = || McpError::other(format!("MCP stdio message exceeds {max_message_bytes} bytes"));
-    let mut buffer: Vec<u8> = Vec::new();
+    let mut lines = JsonRpcLineReader::new(sink.clone(), max_message_bytes);
     let mut chunk = vec![0u8; 64 * 1024];
     loop {
-        let read = match stdout.read(&mut chunk).await {
+        match stdout.read(&mut chunk).await {
             Ok(0) => break,
-            Ok(read) => read,
+            Ok(read) => lines.read(&chunk[..read]),
             Err(error) => {
                 sink.error(McpError::other(error.to_string()));
                 break;
             }
-        };
-        buffer.extend_from_slice(&chunk[..read]);
-        while let Some(newline) = buffer.iter().position(|byte| *byte == b'\n') {
-            let line: Vec<u8> = buffer.drain(..=newline).collect();
-            let line = &line[..line.len() - 1];
-            if line.len() > max_message_bytes {
-                sink.error(too_large());
-                continue;
-            }
-            let text = String::from_utf8_lossy(line);
-            let text = text.strip_suffix('\r').unwrap_or(&text);
-            if text.trim().is_empty() {
-                continue;
-            }
-            match JsonRpcMessage::from_json(text) {
-                Ok(message) => sink.message(message),
-                Err(error) => sink.error(error),
-            }
-        }
-        if buffer.len() > max_message_bytes {
-            buffer.clear();
-            sink.error(too_large());
         }
     }
-    if !String::from_utf8_lossy(&buffer).trim().is_empty() {
-        sink.error(McpError::other("MCP stdio server closed with an incomplete JSON-RPC message"));
-    }
+    lines.end();
 }
 
 async fn read_stderr(
