@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use super::{SelectionGranularity, compose, images, scrollbar, selection, viewport, with_alt};
 use crate::component::{CURSOR_MARKER, ComponentRef};
-use crate::layout::{OSC133_ZONE_PREFIX, render_layout_frame};
+use crate::layout::{render_layout_frame, strip_osc133_zones};
 use crate::terminal_image::{
     ImageProtocol, delete_all_kitty_images, delete_all_kitty_placements, get_capabilities,
     get_kitty_image_placement_rows, is_image_line, set_capabilities,
@@ -145,7 +145,7 @@ pub(crate) fn after_terminal_stop(inner: &TuiInner, options: TuiStopOptions) {
         let show_hardware_cursor = inner.state.borrow().show_hardware_cursor;
         let lines = resolve_fake_cursors(inner.render_root(width), show_hardware_cursor);
         let mut document: Vec<String> =
-            lines.iter().map(|line| OSC133_ZONE_PREFIX.replace(line, "").replace(CURSOR_MARKER, "")).collect();
+            lines.iter().map(|line| strip_osc133_zones(line).replace(CURSOR_MARKER, "")).collect();
         normalize_line_resets(&mut document);
         let document: Vec<String> = document
             .into_iter()
@@ -198,7 +198,7 @@ pub(crate) fn do_render(inner: &TuiInner) -> Result<(), TuiError> {
         layout = render_layout_frame(&root, width, height, request_render);
     }
     let show_hardware_cursor = inner.state.borrow().show_hardware_cursor;
-    let stripped = layout.lines.iter().map(|line| OSC133_ZONE_PREFIX.replace(line, "").into_owned()).collect();
+    let stripped = layout.lines.iter().map(|line| strip_osc133_zones(line).to_string()).collect();
     let mut screen = resolve_fake_cursors(stripped, show_hardware_cursor);
     screen = compose::apply_search_highlights(inner, screen, &layout);
     screen = compose::composite_scroll_to_end_indicator(inner, screen, &layout, width);
