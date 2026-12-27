@@ -381,7 +381,7 @@ impl InteractiveMode {
             self.add_mcp_servers_section();
         }
         let sections = [
-            ("[Skill conflicts]", &resources.skill_diagnostics),
+            ("[Skill warnings]", &resources.skill_diagnostics),
             ("[Prompt conflicts]", &resources.prompt_diagnostics),
             ("[Extension issues]", &resources.extension_diagnostics),
             ("[Theme conflicts]", &resources.theme_diagnostics),

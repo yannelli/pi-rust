@@ -300,3 +300,19 @@ async fn fullscreen_shows_the_model_scope_in_the_header() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reload_shows_skill_warnings_with_quiet_startup() {
+    local(async {
+        let ui = start(Options {
+            settings: serde_json::json!({"quietStartup": true}),
+            files: vec![(".pi/skills/Bad_Name/SKILL.md", "---\nname: Bad_Name\ndescription: Loads\n---\nbody\n")],
+            ..Options::default()
+        })
+        .await;
+        ui.submit("/reload").await;
+        ui.wait_for("[Skill warnings]").await;
+        assert!(!ui.history().contains("[Skills]"), "{}", ui.history());
+    })
+    .await;
+}
