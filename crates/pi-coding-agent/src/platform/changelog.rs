@@ -42,6 +42,7 @@ pub const PI_RUST_CHANGELOG_REPO: ChangelogRepo =
 
 static VERSION_HEADER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"##\s+\[?(\d+)\.(\d+)\.(\d+)\]?").expect("valid pattern"));
+static LAST_VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^v?(\d+)\.(\d+)\.(\d+)").expect("valid pattern"));
 static URL_SCHEME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[a-z][a-z0-9+.-]*:").expect("valid pattern"));
 static INLINE_LINK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(!?\[[^\]\n]+\]\()([^\s)]+)((?:\s+[^)]*)?\))").expect("valid pattern"));
@@ -84,11 +85,14 @@ fn version_key(entry: &ChangelogEntry) -> (u64, u64, u64) {
     (entry.major, entry.minor, entry.patch)
 }
 
-/// Entries newer than `last_version`; unparsable parts count as 0.
-pub fn get_new_entries(entries: &[ChangelogEntry], last_version: &str) -> Vec<ChangelogEntry> {
-    let mut parts = last_version.split('.').map(|part| part.parse::<u64>().unwrap_or(0));
-    let last = (parts.next().unwrap_or(0), parts.next().unwrap_or(0), parts.next().unwrap_or(0));
-    entries.iter().filter(|entry| version_key(entry) > last).cloned().collect()
+/// Entries newer than `last_version`, or `None` when it has no `major.minor.patch` to compare with.
+/// Only these three numbers count, as in the changelog headings: `0.1.5-20261020.7` is `0.1.5`, so
+/// its notes are not shown again on every launch (upstream #11703).
+pub fn get_new_entries(entries: &[ChangelogEntry], last_version: &str) -> Option<Vec<ChangelogEntry>> {
+    let captures = LAST_VERSION.captures(last_version.trim())?;
+    let number = |index: usize| captures[index].parse::<u64>().ok();
+    let last = (number(1)?, number(2)?, number(3)?);
+    Some(entries.iter().filter(|entry| version_key(entry) > last).cloned().collect())
 }
 
 /// What startup does with the changelog (upstream `getChangelogForDisplay`).
@@ -115,7 +119,10 @@ pub fn startup_changelog(
     let Some(last_version) = last_version.filter(|version| !version.is_empty()) else {
         return StartupChangelog { markdown: None, record_version: true, report_install: true };
     };
-    let new_entries = get_new_entries(entries, last_version);
+    let Some(new_entries) = get_new_entries(entries, last_version) else {
+        // An unreadable saved version: record the running one, so later updates compare again.
+        return StartupChangelog { record_version: true, ..StartupChangelog::default() };
+    };
     if new_entries.is_empty() {
         return StartupChangelog::default();
     }
@@ -295,7 +302,11 @@ pub fn extension_changelog_updates<'a>(
             continue;
         };
         let content = std::fs::read_to_string(changelog_path).unwrap_or_default();
-        let new_entries = get_new_entries(&parse_changelog(&content), &last_version);
+        let Some(new_entries) = get_new_entries(&parse_changelog(&content), &last_version) else {
+            // An unreadable saved version: record the installed one, so later updates compare again.
+            settings.set_extension_changelog_version(&key, &version);
+            continue;
+        };
         if new_entries.is_empty() {
             continue;
         }

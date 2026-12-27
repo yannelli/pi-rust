@@ -32,10 +32,24 @@ fn embedded_changelog_parses() {
 #[test]
 fn new_entries_compare_numerically() {
     let entries = parse_changelog(SAMPLE);
-    assert_eq!(versions(&get_new_entries(&entries, "0.2.9")), ["0.3.1", "0.3.0", "0.2.10"]);
-    assert_eq!(versions(&get_new_entries(&entries, "0.3.0")), ["0.3.1"]);
-    assert!(get_new_entries(&entries, "0.3.1").is_empty());
-    assert_eq!(versions(&get_new_entries(&entries, "0.3.1-beta")), ["0.3.1"]);
+    let newer = |last: &str| get_new_entries(&entries, last).map(|entries| versions(&entries).join(" "));
+    assert_eq!(newer("0.2.9").as_deref(), Some("0.3.1 0.3.0 0.2.10"));
+    assert_eq!(newer("0.3.0").as_deref(), Some("0.3.1"));
+    // Prerelease and build suffixes are ignored.
+    for current in ["0.3.1", "v0.3.1", "0.3.1-20261020.7", "0.3.1+build.3"] {
+        assert_eq!(newer(current).as_deref(), Some(""), "{current}");
+    }
+    assert_eq!(newer("0.3.0-beta.1").as_deref(), Some("0.3.1"));
+    for unreadable in ["latest", "0.1", ""] {
+        assert_eq!(newer(unreadable), None, "{unreadable}");
+    }
+}
+
+#[test]
+fn an_unreadable_last_version_shows_nothing_and_is_replaced() {
+    let entries = parse_changelog(SAMPLE);
+    let update = startup_changelog(&entries, Some("latest"), false);
+    assert_eq!(update, StartupChangelog { markdown: None, record_version: true, report_install: false });
 }
 
 #[test]
@@ -201,6 +215,21 @@ mod extension_changelog {
         );
         assert_eq!(package.seen_version().as_deref(), Some("1.2.0"));
         assert_eq!(package.display(), []);
+    }
+
+    #[test]
+    fn prerelease_versions_show_once_and_unreadable_ones_are_replaced() {
+        let package = Package::new();
+        package.write_package("1.0.0");
+        package.display();
+        package.write_package("1.2.0-20261020.7");
+        assert_eq!((package.display().len(), package.display().len()), (1, 0));
+
+        package.write_package("1.0.0");
+        let key = get_source_package_key(&package.source_info.source, package.source_info.scope);
+        package.settings.set_extension_changelog_version(&key, "latest");
+        assert_eq!(package.display(), []);
+        assert_eq!(package.seen_version().as_deref(), Some("1.0.0"));
     }
 
     #[test]
