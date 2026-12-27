@@ -74,6 +74,13 @@ pub const DIFFERENCES: &[&str] = &[
     "child_process.fork, and spawning process.execPath, run the script in this binary's JavaScript runner \
      (PI_JS_FORK) on the QuickJS backend, with IPC over a Unix socket or Windows named pipe; the Node \
      backend runs them on real Node",
+    "child_process.fork: the QuickJS runner drops all inherited eval and print options. Node 22 \
+     can replay the parent instead of the child file with inline or repeated eval options",
+    "PI_JS_FORK: unsettled module input exits with code 13. QuickJS cannot locate the suspended \
+     statement for Node's warning when a dependency or a for-await loop is pending",
+    "PI_JS_FORK: --input-type supports explicit JavaScript and TypeScript modes. TypeScript uses oxc, \
+     so parser diagnostics and the source printed for errors can differ from Node. Without an explicit \
+     input type the runner evaluates strings as scripts rather than detecting ESM and TypeScript",
     "CompressionStream and DecompressionStream reject a chunk that is not a string, TypedArray, DataView, \
      or ArrayBuffer (ERR_INVALID_ARG_TYPE, null as ERR_STREAM_NULL_VALUES) and accept an ArrayBuffer, as \
      Node 24 does; Node 22 leaves the write of such a chunk, and of an ArrayBuffer, pending",

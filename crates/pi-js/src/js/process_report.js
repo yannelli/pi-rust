@@ -7,7 +7,7 @@ module.exports = function setup(process, evalSources) {
   // other value, then the inspected error or the value as a string, then the version.
   function report(error, site) {
     if (site === null) site = creationSite(error);
-    const header = site === undefined ? undefined : exceptionLine(site);
+    const header = typeof site === "string" ? site : site === undefined ? undefined : exceptionLine(site);
     const isObject = error !== null && (typeof error === "object" || typeof error === "function");
     let arrow;
     if (header !== undefined) {
@@ -21,7 +21,10 @@ module.exports = function setup(process, evalSources) {
       } catch {}
       trace = afterInspector(error, trace);
       // QuickJS places frames in the code the loader ran, which it may have wrapped or transpiled.
-      if (typeof trace === "string") trace = native.process.remapStack(trace);
+      if (typeof trace === "string") {
+        if (evalSources.size && trace.startsWith("SyntaxError: ")) arrow = syntaxLine(trace) ?? arrow;
+        trace = native.process.remapStack(trace);
+      }
     }
     let text;
     if (trace !== undefined && String(trace).length > 0) {
@@ -61,19 +64,43 @@ module.exports = function setup(process, evalSources) {
     }
   }
 
+  // A compile error has a bare source location rather than a frame that threw.
+  function syntaxLine(trace) {
+    const match = /^SyntaxError: (.+)\n    at (.+):(\d+):(\d+)(?:\n|$)/.exec(trace);
+    if (!match || !evalSources.has(match[2])) return;
+    const [, message, file] = match;
+    const site = native.process.sourcePosition(file, Number(match[3]), Number(match[4]));
+    if (!site) return;
+    const source = evalSources.get(file).split("\n")[site[1] - 1];
+    if (source === undefined) return;
+    const bytes = Buffer.from(source);
+    if (message === "Missing initializer in const declaration") {
+      const name = /[$\p{ID_Continue}]+$/u.exec(bytes.subarray(0, site[2] - 1).toString())?.[0];
+      if (name) {
+        site[2] -= Buffer.byteLength(name);
+        return exceptionLine(site, name.length);
+      }
+    }
+    if (message === "Unexpected reserved word") {
+      const word = /^\w+/.exec(bytes.subarray(site[2] - 1).toString())?.[0];
+      if (word) return exceptionLine(site, word.length);
+    }
+    return exceptionLine(site, message === "Unexpected end of input" ? 0 : 1, true);
+  }
+
   // GetErrorSource: `file:line`, the line, and a caret under the column.
-  function exceptionLine([file, line, column]) {
+  function exceptionLine([file, line, column], width = 1, syntax = false) {
     const source = sourceText(file);
     let sourceLine = source?.split("\n")[line - 1];
     if (sourceLine === undefined) return undefined;
     if (sourceLine.endsWith("\r")) sourceLine = sourceLine.slice(0, -1);
     if (sourceLine.includes("node-do-not-add-exception-line")) return undefined;
-    const header = `${displayName(file, source)}:${line}\n${sourceLine}\n`;
+    const header = `${displayName(file, source, syntax)}:${line}\n${sourceLine}\n`;
     // V8 counts the column in UTF-16 units and Node walks that many bytes of the UTF-8 line;
     // QuickJS counts bytes.
     const bytes = Buffer.from(sourceLine, "utf8");
     const start = bytes.subarray(0, column - 1).toString("utf8").length;
-    const end = start + 1;
+    const end = start + width;
     if (end > bytes.length) return header;
     let underline = "";
     for (let i = 0; i < start && bytes[i] !== 0 && underline.length < kUnderlineBufsize; i++) {
@@ -95,8 +122,12 @@ module.exports = function setup(process, evalSources) {
   }
 
   // V8 names an ES module by its URL.
-  function displayName(file, source) {
-    if (evalSources.has(file) || file.startsWith("node:")) return file;
+  function displayName(file, source, syntax = false) {
+    if (evalSources.has(file)) {
+      if (internal.commandLine?.stripped != null && !syntax) return "[eval]";
+      return file.endsWith("[eval1]") ? require("url").pathToFileURL(file).href : file;
+    }
+    if (file.startsWith("node:")) return file;
     try {
       if (native.modules.detectFormat(file, source) === "module") return require("url").pathToFileURL(file).href;
     } catch {}
@@ -123,6 +154,12 @@ module.exports = function setup(process, evalSources) {
     return undefined;
   }
 
+  report.unsettled = (file, offset) => {
+    const before = Buffer.from(evalSources.get(file)).subarray(0, offset);
+    const line = before.toString().split("\n").length;
+    const column = offset - before.lastIndexOf(10);
+    write(`Warning: Detected unsettled top-level await at ${exceptionLine([file, line, column])}\n\n\n`);
+  };
   return report;
 };
 

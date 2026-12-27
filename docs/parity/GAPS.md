@@ -89,6 +89,8 @@ System DNS settings and the hosts file each have a five-second cache. A read aft
 
 Windows uses the system route table and adapter metrics to rank servers and uses adapter metrics alone if the route table is unavailable. The registry hosts directory may be absolute or start with `%SystemRoot%` or `%windir%`. QuickJS skips directories that depend on other environment variables. If the registry utility is unavailable, it uses the default hosts directory.
 
+QuickJS child processes run `--eval` and stdin as scripts unless `--input-type` selects a module or TypeScript. Node 22 also detects these formats automatically. TypeScript diagnostics can differ because QuickJS uses oxc. Unsettled top-level await exits with code 13, but QuickJS can omit the warning when a dependency or a `for await` loop is pending. `fork()` drops all inherited eval and print options because Node 22 can replay the parent with inline or repeated eval options.
+
 IPC handle retries use a flat wrapper instead of Node's nested `net.Native` wrapper. Internal listeners receive descriptors with only `close()`, stray acknowledgements are ignored, and failed retries release their copies and queues. A cluster connection queued to a worker that disconnects is not reclaimed. These limits are listed in `crates/pi-js/src/unsupported.rs`.
 
 `crates/pi-js/src/unsupported.rs` is the full list. Open items that need a decision:
