@@ -197,7 +197,7 @@ impl OAuthClientProvider for McpOAuthProvider {
     }
 
     async fn save_tokens(&self, tokens: OAuthTokens) -> Result<(), OAuthError> {
-        let expires_at = tokens.expires_in.map(|seconds| pi_ai::now_ms() + (seconds * 1000.0) as i64);
+        let expires_at = tokens.expires_in.map(|seconds| expires_at(pi_ai::now_ms(), seconds));
         self.update(|state| {
             state.tokens = Some(tokens);
             state.tokens_expire_at = expires_at;
@@ -321,5 +321,23 @@ impl AuthProvider for OAuthProviderAuth {
         }
         result?;
         Ok(true)
+    }
+}
+
+/// The casts saturate, so a huge `expires_in` from a server ends at `i64::MAX` instead of overflowing.
+fn expires_at(now_ms: i64, expires_in_seconds: f64) -> i64 {
+    now_ms.saturating_add((expires_in_seconds * 1000.0) as i64)
+}
+
+#[cfg(test)]
+mod expiry_tests {
+    use super::expires_at;
+
+    #[test]
+    fn expiry_saturates_for_huge_expires_in() {
+        assert_eq!(expires_at(1_000, 3_600.0), 3_601_000);
+        assert_eq!(expires_at(1_000, 1e300), i64::MAX);
+        assert_eq!(expires_at(1_000, 9.3e15), i64::MAX);
+        assert_eq!(expires_at(1_000, -1e300), i64::MIN + 1_000);
     }
 }
