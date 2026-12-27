@@ -71,6 +71,9 @@ pub(crate) fn sync(runner: &ExtensionRunner, name: &str, args: &Args) -> Result<
         let trigger = pi_tui::autocomplete::default_should_trigger_file_completion(&lines, line, col);
         return Ok(HostValue::Json(json!(trigger)));
     }
+    if name == "builtinRenderer" {
+        return super::builtin_render::render(args);
+    }
     if name == "messagePatches" {
         runner.bindings().ui.set_message_patches(args.bool(0), args.bool(1));
         return Ok(HostValue::Undefined);
@@ -96,6 +99,19 @@ pub(crate) fn sync(runner: &ExtensionRunner, name: &str, args: &Args) -> Result<
             json!(runner.target_runner(target).dispatch_shortcut(&args.str(1)?, empty))
         }
         "editorActions" => json!(ui.editor_actions()),
+        "flash" => {
+            ui.flash(&args.str(1)?, args.json(2).as_u64().map(Duration::from_millis));
+            Value::Null
+        }
+        "getShowHardwareCursor" => json!(ui.show_hardware_cursor()),
+        "setShowHardwareCursor" => {
+            ui.set_show_hardware_cursor(args.bool(1));
+            Value::Null
+        }
+        "invalidate" => {
+            ui.invalidate();
+            Value::Null
+        }
         "requestRender" => {
             ui.request_render(args.bool(1));
             Value::Null

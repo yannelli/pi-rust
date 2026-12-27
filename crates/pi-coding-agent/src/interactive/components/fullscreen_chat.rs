@@ -11,6 +11,7 @@ use super::{AssistantMessageComponent, ToolExecutionComponent, UserMessageCompon
 /// Lives on the row so insertions, removals and session switches cannot alias cached output.
 #[derive(Default)]
 pub(super) struct RowCache {
+    revision: u64,
     width: usize,
     height: usize,
     chunks: LineChunks,
@@ -18,9 +19,14 @@ pub(super) struct RowCache {
 
 impl RowCache {
     pub(super) fn clear(&mut self) {
+        self.revision += 1;
         self.width = 0;
         self.chunks.clear();
     }
+}
+
+pub(in crate::interactive) fn row_revision(row: &mut dyn Component) -> Option<u64> {
+    row_cache(row).map(|cache| cache.revision)
 }
 
 fn row_cache(row: &mut dyn Component) -> Option<&mut RowCache> {

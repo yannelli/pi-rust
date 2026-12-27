@@ -4,6 +4,7 @@ import { createEventBus, createExtension, createExtensionAPI, createRuntime } fr
 import * as bridge from "./bridge.js";
 import { call, callAsync, errorMessage, optional, registerCallback, releaseCallback, signalFor, streamEvents } from "./bridge.js";
 import { hasSelectorPatch, renderPatchedComponent, syncMessagePatches } from "./component_patches.js";
+import { builtinRenderer, isBuiltinRenderer } from "./builtin_render.js";
 import { nativeFactory } from "./native.js";
 import { nativeCallbacks, setHostRuntime } from "./native_provider.js";
 import { Runner } from "./runner.js";
@@ -15,6 +16,7 @@ import { routeStderr } from "./stderr_route.js";
 import { sessionStream } from "./stream.js";
 import { currentTheme } from "./theme.js";
 import * as ui from "./ui.js";
+import { setTranscriptHost } from "./transcript.js";
 
 export function toolDescriptor(definition, sourceInfo, extensionPath) {
 	return {
@@ -444,7 +446,8 @@ export function createHost(config) {
 			const resolvers = runner.extensions.flatMap((ext) => ext.toolRenderers);
 			const base = () => {
 				const tool = findTool(toolName);
-				return tool ? { renderShell: tool.renderShell, renderCall: tool.renderCall, renderResult: tool.renderResult } : undefined;
+				if (tool) return { renderShell: tool.renderShell, renderCall: tool.renderCall, renderResult: tool.renderResult };
+				return resolvers.length ? builtinRenderer(toolName) : undefined;
 			};
 			const resolve = (index) => (index < resolvers.length ? resolvers[index](toolName, () => resolve(index + 1)) : base());
 			return resolve(0) ?? null;
@@ -452,7 +455,7 @@ export function createHost(config) {
 		/** Which renderers `toolName` has: `{ call, result, shell }`, or null. */
 		toolRendererInfo(toolName) {
 			const renderers = host.toolRenderers(toolName);
-			if (!renderers?.renderCall && !renderers?.renderResult) return null;
+			if (isBuiltinRenderer(renderers) || (!renderers?.renderCall && !renderers?.renderResult)) return null;
 			return { call: Boolean(renderers.renderCall), result: Boolean(renderers.renderResult), shell: renderers.renderShell ?? "default" };
 		},
 		renderToolCall(toolName, args, context) {
@@ -505,6 +508,7 @@ export function createHost(config) {
 		},
 		theme: () => currentTheme(),
 	};
+	setTranscriptHost(host, toolRenderState);
 	return host;
 }
 

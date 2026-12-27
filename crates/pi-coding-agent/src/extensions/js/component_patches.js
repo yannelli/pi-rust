@@ -14,11 +14,15 @@ export function trackComponents(User, Assistant, Model, Settings) {
 	};
 }
 
+export function hasUserPatch() {
+	return !!components && components.User.prototype.render !== components.user;
+}
+
 let active = false;
 export function syncMessagePatches() {
 	if (!components) return;
-	const { User, Assistant } = components;
-	const user = User.prototype.render !== components.user;
+	const { Assistant } = components;
+	const user = hasUserPatch();
 	const assistant = Assistant.prototype.render !== components.assistant || Assistant.prototype.updateContent !== components.update;
 	// The same wrapper can now refer to different settings. Refresh existing rows as well.
 	if (user || assistant || active) call("ui.messagePatches", user, assistant);

@@ -230,19 +230,12 @@ impl InteractiveMode {
         let previous = {
             let mut state = self.state.borrow_mut();
             state.active_status_embedded = false;
-            state.active_status.replace(indicator.clone())
+            state.active_status.replace(indicator)
         };
         if let Some(previous) = previous {
             previous.borrow_mut().dispose();
         }
-        self.ui.status.borrow_mut().clear();
-        self.editor.set_working_status_indicator(None);
-        if self.embeds_working_status() {
-            self.editor.set_working_status_indicator(Some(indicator));
-            self.state.borrow_mut().active_status_embedded = true;
-        } else {
-            self.ui.status.borrow_mut().add_child(indicator);
-        }
+        self.place_status_indicator();
         self.request_render();
     }
 

@@ -53,7 +53,8 @@ impl<T: Any> AsAny for T {
 }
 
 /// Mouse event kinds delivered to components.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum TuiMouseEventType {
     Press,
     Release,
@@ -64,7 +65,8 @@ pub enum TuiMouseEventType {
 }
 
 /// Mouse button of an event. Wheel and move events use `None`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum TuiMouseButton {
     Left,
     Middle,
@@ -73,8 +75,10 @@ pub enum TuiMouseButton {
 }
 
 /// Normalized cell-based mouse event. Coordinates are zero-based.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TuiMouseEvent {
+    #[serde(rename = "type")]
     pub kind: TuiMouseEventType,
     pub button: TuiMouseButton,
     /// Column local to the receiving component. Negative while a captured drag leaves it.
@@ -93,13 +97,16 @@ pub struct TuiMouseEvent {
     pub alt: bool,
     pub ctrl: bool,
     /// Logical lines for wheel events. Negative values scroll up.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub wheel_delta: Option<i32>,
     /// Consecutive click count for click events.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub click_count: Option<u32>,
 }
 
 /// What a component did with a mouse event.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(default)]
 pub struct TuiMouseEventResult {
     /// Stop propagation and suppress renderer-level fallback behavior.
     pub handled: bool,

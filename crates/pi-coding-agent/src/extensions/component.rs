@@ -5,7 +5,7 @@
 use std::sync::{Arc, Weak};
 
 use pi_js::{HostValue, JsError, JsRef};
-use pi_tui::{Component, ComponentRef};
+use pi_tui::{Component, ComponentRef, MouseResponse, TuiMouseEvent};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -129,6 +129,7 @@ pub struct CustomRequest {
 pub struct JsComponent {
     component: JsRef,
     handles_input: bool,
+    handles_mouse: bool,
     wants_key_release: bool,
     focusable: bool,
 }
@@ -136,8 +137,13 @@ pub struct JsComponent {
 impl JsComponent {
     pub fn new(component: JsRef) -> Self {
         let has = |name: &str| component.blocking_get(name).is_ok_and(|value| !value.is_undefined());
-        let flags = (has("handleInput"), has("wantsKeyRelease"), has("focused"));
-        Self { component, handles_input: flags.0, wants_key_release: flags.1, focusable: flags.2 }
+        Self {
+            handles_input: has("handleInput"),
+            handles_mouse: has("handleMouse"),
+            wants_key_release: has("wantsKeyRelease"),
+            focusable: has("focused"),
+            component,
+        }
     }
 
     /// The JavaScript object, for calling other methods.
@@ -183,6 +189,14 @@ impl Component for JsComponent {
         if self.handles_input {
             self.call("handleInput", vec![json!(data).into()]);
         }
+    }
+
+    fn handle_mouse(&mut self, event: &TuiMouseEvent) -> Option<MouseResponse> {
+        if !self.handles_mouse {
+            return None;
+        }
+        let result = self.call("handleMouse", vec![json!(event).into()])?;
+        serde_json::from_value(result).ok().map(MouseResponse::Handled)
     }
 
     fn handles_input(&self) -> bool {

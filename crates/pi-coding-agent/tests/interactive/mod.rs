@@ -9,6 +9,7 @@ mod context;
 mod custom_abort;
 mod dialogs;
 mod diff;
+mod extension_components;
 mod extension_dialogs;
 mod extensions;
 mod gaps;

@@ -18,6 +18,7 @@ const HOST_FILES: &[(&str, &str)] = &[
     ("api.js", include_str!("js/api.js")),
     ("bridge.js", include_str!("js/bridge.js")),
     ("builtin_extensions.js", include_str!("js/builtin_extensions.js")),
+    ("builtin_render.js", include_str!("js/builtin_render.js")),
     ("child_wait.js", include_str!("js/child_wait.js")),
     ("builtin_providers.js", include_str!("js/builtin_providers.js")),
     ("cli_args.js", include_str!("js/cli_args.js")),
@@ -56,6 +57,7 @@ const HOST_FILES: &[(&str, &str)] = &[
     ("stderr_route.js", include_str!("js/stderr_route.js")),
     ("stream.js", include_str!("js/stream.js")),
     ("theme.js", include_str!("js/theme.js")),
+    ("transcript.js", include_str!("js/transcript.js")),
     ("tui.js", include_str!("js/tui.js")),
     ("ui.js", include_str!("js/ui.js")),
 ];
