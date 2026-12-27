@@ -135,7 +135,8 @@ async fn start(
         resource_loader: reload.loader.clone(),
         diagnostics: Vec::new(),
     };
-    let (started, diagnostics) = start_runner(&services, Some(ExtensionRuntime::QuickJs), &reload.entries).await;
+    let (started, diagnostics) =
+        start_runner(&services, Some(ExtensionRuntime::QuickJs), &reload.entries, &Default::default()).await;
     warnings.extend(diagnostics.into_iter().map(|warning| json!({"path": "<runtime>", "warning": warning.message})));
     let child = started?;
     let link = ParentLink {

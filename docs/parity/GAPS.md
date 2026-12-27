@@ -79,6 +79,8 @@ These commits are older than the synced commit, so the report no longer lists th
 
 ## Extension runtime (pi-js)
 
+The optional [pi-rust-compile](https://github.com/yannelli/pi-rust-compile) package enables a Rust-only pre-import path. Only an enabled user installation activates it. After normal trust and discovery, supported files run as in-memory native handlers through the existing registration and event bridge. Other files keep the selected JavaScript runtime.
+
 QuickJS uses Node 22.22.2 (ICU 78.2) list patterns for `Intl.ListFormat`. Other formatters use English rules. `String.prototype.localeCompare` validates locales but compares normalized code points.
 
 QuickJS handles these DNS record queries locally, including when an extension calls `setServers()`. Names under `localhost` resolve to loopback. Loopback PTR queries return `localhost`, or the hosts-file aliases when the system checks that file first. The `onion` and `invalid` zones return `ENOTFOUND`. These rules apply after decoding DNS labels. A hostname that fails IDNA conversion returns `EBADNAME`. The root name `.` remains valid.

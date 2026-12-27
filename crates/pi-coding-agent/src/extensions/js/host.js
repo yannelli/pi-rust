@@ -201,7 +201,9 @@ export function createHost(config) {
 				loading = { path: entry.path, resolvedPath: entry.resolvedPath };
 				try {
 					const native = entry.native && { ...entry.native, extensionPath: entry.path };
-					const module = native ? { default: nativeFactory(native) } : await import(entry.resolvedPath);
+					const module = entry.compiled
+						? { default: (await import("./compiled.js")).factory(entry.compiled) }
+						: native ? { default: nativeFactory(native) } : await import(entry.resolvedPath);
 					call("timing", `${entry.path} module import`);
 					const factory = typeof module.default === "function" ? module.default : module;
 					if (typeof factory !== "function") {

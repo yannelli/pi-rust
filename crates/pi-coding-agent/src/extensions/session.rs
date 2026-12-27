@@ -104,7 +104,8 @@ async fn start_and_load(
         return LoadedExtensions::default();
     }
     crate::diagnostics::reset_timings(crate::diagnostics::timings::EXTENSIONS);
-    let (started, mut diagnostics) = super::backend::start_runner(services, options.runtime, &entries).await;
+    let (started, mut diagnostics) =
+        super::backend::start_runner(services, options.runtime, &entries, &options.flag_values).await;
     let runner = match started {
         Ok(runner) => runner,
         Err(error) => {

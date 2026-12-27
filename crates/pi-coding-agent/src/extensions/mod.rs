@@ -4,6 +4,7 @@
 
 pub mod autocomplete;
 pub mod backend;
+mod compiler;
 pub mod component;
 pub(crate) mod convert;
 pub mod inline;

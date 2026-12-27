@@ -19,6 +19,18 @@ use crate::extensions::{
 use crate::output_schema::OutputSchema;
 use crate::resources::trust::ExtensionTrustDecision;
 
+/// Compiler overrides must be available before the first extension import, including the trust pass.
+fn compiler_flags(options: &AppOptions) -> std::collections::BTreeMap<String, Value> {
+    options
+        .extension_flags
+        .iter()
+        .filter_map(|(name, value)| match (name.as_str(), value) {
+            ("compile" | "compile-bypass", FlagValue::String(value)) => Some((name.clone(), json!(value))),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Load the extensions of `services` with the program's inline extensions, on the runner of
 /// `preloaded`, the `project_trust` pass of the same cwd, when the list still has its files.
 pub(super) async fn load(
@@ -28,6 +40,7 @@ pub(super) async fn load(
 ) -> LoadedExtensions {
     let load_options = LoadOptions {
         inline: options.inline_extensions.clone(),
+        flag_values: compiler_flags(options),
         runtime: options.extension_runtime,
         mode: options.bind_mode,
         ..LoadOptions::default()
@@ -131,8 +144,13 @@ pub(super) async fn trust_pass(
     })
     .await;
     let inline: Vec<_> = options.inline_extensions.iter().filter(|extension| !extension.builtin()).cloned().collect();
-    let load_options =
-        LoadOptions { inline, runtime: options.extension_runtime, mode: options.bind_mode, ..LoadOptions::default() };
+    let load_options = LoadOptions {
+        inline,
+        flag_values: compiler_flags(options),
+        runtime: options.extension_runtime,
+        mode: options.bind_mode,
+        ..LoadOptions::default()
+    };
     let loaded = load_extensions_unfinished(&services, &load_options).await;
     let (decision, diagnostics) = match &loaded.runner {
         Some(runner) if runner.has_handlers("project_trust") => emit_project_trust(options, runner, cwd).await,

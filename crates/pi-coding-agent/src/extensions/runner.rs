@@ -124,6 +124,7 @@ pub struct ExtensionRunner {
     pub(crate) apis: Mutex<HashMap<String, ReplacedApi>>,
     pub(crate) logins: Mutex<HashMap<u64, mpsc::UnboundedSender<LoginRequest>>>,
     pub(crate) native: super::native_provider::NativeState,
+    pub(super) compiler: OnceLock<Mutex<super::compiler::Compiler>>,
     pub(crate) virtual_models: Mutex<Vec<(String, String)>>,
     pub(crate) inline: Mutex<Vec<Arc<dyn InlineExtension>>>,
     /// Extension paths that registered tools with the session.
@@ -248,6 +249,7 @@ impl ExtensionRunner {
                 apis: Mutex::default(),
                 logins: Mutex::default(),
                 native: Default::default(),
+                compiler: OnceLock::new(),
                 virtual_models: Mutex::default(),
                 inline: Mutex::default(),
                 tool_paths: Mutex::default(),
@@ -364,7 +366,11 @@ impl ExtensionRunner {
 
     /// Compile `entries` and what they import on background threads until [`Self::end_prefetch`].
     pub(crate) fn prefetch(&self, entries: &[super::loader::LoadEntry]) {
-        self.js.prefetch_modules(extension_files(entries));
+        let mut files = extension_files(entries);
+        if let Some(compiler) = self.compiler.get() {
+            lock(compiler).prepare(entries, &mut files);
+        }
+        self.js.prefetch_modules(files);
     }
 
     pub(crate) fn end_prefetch(&self) {
@@ -373,7 +379,10 @@ impl ExtensionRunner {
 
     /// [`Self::load_entries`] during a prefetch.
     pub(crate) async fn load_prefetched(&self, entries: &[super::loader::LoadEntry]) {
-        let entries: Vec<Value> = entries.iter().map(super::loader::LoadEntry::to_json).collect();
+        let entries: Vec<Value> = match self.compiler.get() {
+            Some(compiler) => lock(compiler).descriptors(entries),
+            None => entries.iter().map(super::loader::LoadEntry::to_json).collect(),
+        };
         let errors = match self.call_json("load", vec![Value::Array(entries)]).await {
             Ok(Value::Array(errors)) => errors
                 .iter()

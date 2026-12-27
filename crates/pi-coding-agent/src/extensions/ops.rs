@@ -92,6 +92,7 @@ pub(crate) fn dispatch_sync(runner: &ExtensionRunner, args: Vec<HostValue>) -> R
     let (op, args) = split(args)?;
     let (group, name) = op.split_once('.').unwrap_or((op.as_str(), ""));
     match group {
+        "compile" => super::compiler::sync(runner, name, &args),
         "sdk" => super::ops_sdk::sync(runner, name, &args),
         "builtins" => super::ops_builtins::sync(runner, name, &args),
         "packages" => super::ops_sdk_packages::sync(runner, name, &args),
