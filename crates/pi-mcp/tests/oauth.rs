@@ -366,6 +366,20 @@ async fn token_and_registration_requests_do_not_follow_redirects() {
 }
 
 #[tokio::test]
+async fn registration_refuses_plain_http_outside_loopback() {
+    let client_metadata = OAuthClientMetadata::default();
+    let discovered = AuthorizationServerMetadata {
+        registration_endpoint: Some("http://idp.example/register".into()),
+        ..metadata("https://idp.example")
+    };
+    let error =
+        register_client("https://idp.example", Some(&discovered), &client_metadata, None, &http()).await.unwrap_err();
+    assert!(matches!(&error, OAuthError::InsecureEndpoint(url) if url == "http://idp.example/register"), "{error:?}");
+    let error = register_client("http://idp.example", None, &client_metadata, None, &http()).await.unwrap_err();
+    assert!(matches!(&error, OAuthError::InsecureEndpoint(url) if url == "http://idp.example/register"), "{error:?}");
+}
+
+#[tokio::test]
 async fn rejects_authorization_metadata_whose_issuer_does_not_match_discovery() {
     let origin = serve(|request, origin| async move {
         if request.path() != "/.well-known/oauth-authorization-server" {

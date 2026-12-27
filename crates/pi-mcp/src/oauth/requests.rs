@@ -219,10 +219,10 @@ pub async fn register_client(
 ) -> Result<OAuthClientInformation, OAuthError> {
     let url = match metadata {
         Some(metadata) => match &metadata.registration_endpoint {
-            Some(endpoint) => Url::parse(endpoint).map_err(|_| OAuthError::other("Invalid registration endpoint"))?,
+            Some(endpoint) => secure_endpoint(endpoint)?,
             None => return Err(OAuthError::other("Authorization server does not support dynamic client registration")),
         },
-        None => endpoint(authorization_server_url, "/register")?,
+        None => secure_endpoint(endpoint(authorization_server_url, "/register")?.as_str())?,
     };
     let mut body = json!(client_metadata);
     if client_metadata.application_type.is_none() {
