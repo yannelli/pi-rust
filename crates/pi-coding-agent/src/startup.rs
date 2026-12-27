@@ -172,7 +172,7 @@ pub async fn run_startup_benchmark(
     let local = tokio::task::LocalSet::new();
     local
         .run_until(async move {
-            let mode = InteractiveMode::new(runtime, options);
+            let mode = InteractiveMode::new(runtime.clone(), options);
             mode.init().await;
             crate::diagnostics::time("interactiveMode.init");
             let _ = tokio::time::timeout(Duration::from_millis(150), async {
@@ -182,6 +182,8 @@ pub async fn run_startup_benchmark(
             })
             .await;
             mode.stop(None);
+            // Extensions clean up in `session_shutdown`; without it, their timers keep pi running.
+            runtime.dispose().await;
             crate::theme::stop_theme_watcher();
             crate::diagnostics::print_timings();
             std::io::stdout().flush()?;
