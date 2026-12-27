@@ -2,6 +2,7 @@
 //!
 //! Two independent limits apply (lines and bytes); whichever is hit first wins.
 
+use pi_codemode::js::{utf16_len, utf16_slice};
 use serde::Serialize;
 
 pub const DEFAULT_MAX_LINES: usize = 2000;
@@ -187,10 +188,10 @@ pub(crate) fn truncate_str_to_bytes_from_end(s: &str, max_bytes: usize) -> &str 
     &s[start..]
 }
 
-/// Truncate a single line to `max_chars` characters, adding a `... [truncated]` suffix.
+/// Truncate a single line to `max_chars` UTF-16 units, adding a `... [truncated]` suffix.
 pub fn truncate_line(line: &str, max_chars: usize) -> (String, bool) {
-    match line.char_indices().nth(max_chars) {
-        None => (line.to_string(), false),
-        Some((idx, _)) => (format!("{}... [truncated]", &line[..idx]), true),
+    if utf16_len(line) <= max_chars {
+        return (line.to_string(), false);
     }
+    (format!("{}... [truncated]", utf16_slice(line, 0, max_chars)), true)
 }

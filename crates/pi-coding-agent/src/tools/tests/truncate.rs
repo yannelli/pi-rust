@@ -49,6 +49,9 @@ fn format_size_and_truncate_line() {
     assert_eq!(format_size(3 * 1024 * 1024), "3.0MB");
     assert_eq!(truncate_line("abcdef", 3), ("abc... [truncated]".to_string(), true));
     assert_eq!(truncate_line("abc", 3), ("abc".to_string(), false));
+    // Upstream #7121: the limit counts UTF-16 units, and a character on it stays whole or goes.
+    assert_eq!(truncate_line("aa😀b", 3).0, "aa... [truncated]");
+    assert_eq!(truncate_line("a😀bc", 3).0, "a😀... [truncated]");
 }
 
 #[test]

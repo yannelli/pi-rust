@@ -174,10 +174,15 @@ pub fn utf16_slice(text: &str, start: usize, end: usize) -> &str {
     &text[from..to]
 }
 
-/// The last `count` UTF-16 code units of `text`, like `text.slice(-count)`.
+/// At most the last `count` UTF-16 code units of `text`, never splitting a character.
 pub fn utf16_tail(text: &str, count: usize) -> &str {
-    let len = utf16_len(text);
-    utf16_slice(text, len.saturating_sub(count), len)
+    let mut units = 0;
+    let first = text.char_indices().rev().take_while(|(_, c)| {
+        units += c.len_utf16();
+        units <= count
+    });
+    let start = first.last().map_or(text.len(), |(offset, _)| offset);
+    &text[start..]
 }
 
 /// `a.localeCompare(b)` approximated for identifiers: punctuation before digits before letters,
@@ -248,6 +253,7 @@ mod tests {
         assert_eq!(utf16_slice("a😀b", 0, 2), "a");
         assert_eq!(utf16_slice("a😀b", 0, 3), "a😀");
         assert_eq!(utf16_tail("abcdef", 2), "ef");
+        assert_eq!(["", "", "😀", "b😀", "b😀"], [0, 1, 2, 3, 4].map(|count| utf16_tail("😀b😀", count)));
     }
 
     #[test]
