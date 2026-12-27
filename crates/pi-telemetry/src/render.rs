@@ -1,5 +1,6 @@
 //! Plain-text trace rendering over stored spans (upstream `render.ts`, the `/render` subpath).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt::Write;
 
@@ -16,6 +17,22 @@ fn js_number(value: f64) -> String {
     } else {
         value.to_string()
     }
+}
+
+/// `text` with every control character (C0, C1, and DEL) written as a `\uXXXX` escape. A stored ID, name, or message may
+/// come from another process (a carrier), so none reaches a terminal or a viewer raw.
+fn escaped(text: &str) -> Cow<'_, str> {
+    if !text.contains(char::is_control) {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(text.chars().fold(String::with_capacity(text.len()), |mut out, char| {
+        if char.is_control() {
+            let _ = write!(out, "\\u{:04x}", u32::from(char));
+        } else {
+            out.push(char);
+        }
+        out
+    }))
 }
 
 fn json_string(value: &str) -> String {
@@ -43,13 +60,14 @@ fn json_value(value: &AttributeValue) -> String {
 
 fn format_attributes(attributes: &SpanAttributes) -> String {
     attributes.iter().fold(String::new(), |mut text, (key, value)| {
-        let _ = write!(text, " {key}={}", json_value(value));
+        let _ = write!(text, " {}={}", escaped(key), json_value(value));
         text
     })
 }
 
 /// Render stored spans as a chronological forest, treating absent parents as roots. Spans are deduplicated by
-/// ID, attributes print in key order, and links are printed but never followed.
+/// ID, attributes print in key order, and links are printed but never followed. Control characters in IDs, names,
+/// attribute keys, and error messages are escaped (attribute values are JSON).
 pub fn render_trace(spans: &[StoredSpan]) -> String {
     let mut positions: HashMap<&str, usize> = HashMap::new();
     let mut unique: Vec<&StoredSpan> = Vec::new();
@@ -80,18 +98,20 @@ pub fn render_trace(spans: &[StoredSpan]) -> String {
         if let SpanStatus::Error { error: details } = &span.status {
             error.push_str(" error");
             if let Some(details) = details {
-                let _ = write!(error, " {}: {}", details.name, details.message);
+                let _ = write!(error, " {}: {}", escaped(&details.name), escaped(&details.message));
             }
         }
         let duration = js_number(span.ended_ms - span.started_ms);
-        lines.push(format!("{indent}{}{} ({duration}ms){error}", span.name, format_attributes(&span.attributes)));
+        let name = escaped(&span.name);
+        lines.push(format!("{indent}{name}{} ({duration}ms){error}", format_attributes(&span.attributes)));
         for event in &span.events {
             let attributes = format_attributes(&event.attributes);
-            lines.push(format!("{indent}  · {}{attributes} (+{}ms)", event.name, js_number(event.time_ms)));
+            lines.push(format!("{indent}  · {}{attributes} (+{}ms)", escaped(&event.name), js_number(event.time_ms)));
         }
         for link in &span.links {
             let attributes = link.attributes.as_ref().map(format_attributes).unwrap_or_default();
-            lines.push(format!("{indent}  → link trace {} span {}{attributes}", link.trace_id, link.span_id));
+            let (trace, span) = (escaped(&link.trace_id), escaped(&link.span_id));
+            lines.push(format!("{indent}  → link trace {trace} span {span}{attributes}"));
         }
         for child in children.get(span.id.as_str()).into_iter().flatten().rev() {
             pending.push((child, depth + 1));
