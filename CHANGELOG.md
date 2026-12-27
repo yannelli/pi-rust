@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.34] - 2026-12-27
+
+### Fixed
+
+- **mcp:** refuse plain http for client registration ([6b30fc2](https://github.com/yannelli/pi-rust/commit/6b30fc23ab36e9537564ecaea845b468c8c8a5c4))
+
 ## [0.13.33] - 2026-12-27
 
 ### Added
