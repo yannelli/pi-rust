@@ -216,10 +216,7 @@ async fn run(
     let inputs = host::host().and_then(|h| h.prompt_input_count(pi_session));
     let mut blocks = prompt::build(messages, runtime.seen, inputs, runtime.capabilities, &runtime.client.cwd);
     if let Some(extra) = runtime.turn_instructions(&current) {
-        blocks.insert(
-            0,
-            serde_json::json!({"type":"text","text":format!("# Instructions for this turn only\n\n{extra}")}),
-        );
+        blocks.insert(0, prompt::leading_text(&format!("# Instructions for this turn only\n\n{extra}")));
     }
     out.start();
     for notice in std::mem::take(&mut runtime.notices) {
