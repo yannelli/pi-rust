@@ -83,7 +83,7 @@ impl InteractiveMode {
                 }
             }
             UiEvent::AgentEnd => {
-                self.refresh_acp_commands();
+                self.refresh_acp_session();
                 self.set_terminal_progress(false);
                 self.clear_status_indicator(Some(StatusKind::Working));
                 let streaming = {

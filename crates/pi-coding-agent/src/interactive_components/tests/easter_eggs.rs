@@ -329,6 +329,8 @@ fn escape_plays_the_exit_and_a_second_escape_skips_it() {
         EasterEgg3dAnimation::with_clock(tui, screen(), model, DARK, clock, on_done)
     });
     now.set(4000.0);
+    // A due timer in send() would see three seconds without a frame and finish the animation.
+    harness.tui.render_now(false).unwrap();
     harness.send(keys::ESCAPE);
     assert!(harness.component.borrow().is_closing());
     assert!(done.is_empty());

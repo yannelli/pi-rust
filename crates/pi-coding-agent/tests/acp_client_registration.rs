@@ -141,3 +141,52 @@ async fn advertised_thought_levels_become_the_thinking_level_map() {
     let model = runtime.get_model("kiro-acp", acp::DEFAULT_MODEL).unwrap();
     assert!(!model.reasoning && model.thinking_level_map.is_none());
 }
+
+#[tokio::test]
+async fn thought_levels_survive_model_switches_and_restart() {
+    let _guard = GLOBAL.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let settings = SettingsManager::in_memory(json!({"acpAgents": [{"id":"test","name":"Test","command":"test"}]}));
+    let runtime = runtime(dir.path()).await;
+    let provider = "test-acp";
+    std::fs::create_dir_all(dir.path().join("acp")).unwrap();
+    let legacy = json!({"sessions":{"test-acp p1":"s1"}, "thoughtLevels":{"test-acp":[{"id":"1","name":"Low"}]}});
+    std::fs::write(host::state_path(dir.path()), legacy.to_string()).unwrap();
+    register::sync(&runtime, &settings, dir.path());
+    let installed = host::install(dir.path(), &runtime);
+    let model = |id: &str| runtime.get_model(provider, id).unwrap();
+    assert_eq!(model("default").thinking_level_map.unwrap()["low"].as_deref(), Some("1"));
+    let choice = |id: &str, name: &str| Choice { id: id.into(), name: name.into(), description: None };
+    let report = |previous: &str, current: &str, choices: Vec<Choice>| {
+        let mut selectors = vec![Selector {
+            category: "model".into(),
+            current: Some(current.into()),
+            choices: vec![choice("neon", "Neon"), choice("carbon", "Carbon")],
+            ..Selector::default()
+        }];
+        if !choices.is_empty() {
+            selectors.push(Selector { category: "thought_level".into(), choices, ..Selector::default() });
+        }
+        installed.session_changed(&SessionInfo {
+            provider: provider.into(),
+            pi_session: "p2".into(),
+            acp_session: "s2".into(),
+            pi_model: previous.into(),
+            selectors,
+            ..SessionInfo::default()
+        });
+    };
+    report("default", "neon", vec![choice("none", "None"), choice("extra_high", "Extra")]);
+    assert!(!model("carbon").reasoning);
+    report("neon", "carbon", vec![choice("3", "High")]);
+    register::sync(&runtime, &settings, dir.path());
+    assert_eq!(installed.recall_session(provider, "p1").as_deref(), Some("s1"));
+    let neon = model("neon").thinking_level_map.unwrap();
+    assert_eq!(neon["off"].as_deref(), Some("none"));
+    assert_eq!(neon["xhigh"].as_deref(), Some("extra_high"));
+    assert_eq!(model("default").thinking_level_map.as_ref(), Some(&neon));
+    assert_eq!(pi_ai::simple_options::supported_thinking_levels(&model("carbon")), [ThinkingLevel::High]);
+    report("carbon", "carbon", vec![]);
+    assert!(!model("carbon").reasoning);
+    assert_eq!(model("neon").thinking_level_map, Some(neon));
+}
