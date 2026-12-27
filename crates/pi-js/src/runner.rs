@@ -256,7 +256,7 @@ pub(crate) fn worker_options(args: Vec<String>) -> Vec<Option<String>> {
 
 /// The state of the command line: whether an error stopped it, the code of -e, -p or stdin for an
 /// error's source line, and the module for Node's handling of uncaught errors (js/process_fatal.js).
-const COMMAND_LINE: &str = "__pi_internal.commandLine = { stopped: false, evalSources: new Map(), fatal: null, \
+const COMMAND_LINE: &str = "__pi_internal.commandLine = { stopped: false, source: process._eval, evalSources: new Map(), fatal: null, \
     errors() { return (this.fatal ??= __pi_internal.processFatal(this)); }, \
     fail(error) { this.errors().uncaught('uncaughtException', error); this.stopped = true; } }; void 0";
 
@@ -272,13 +272,12 @@ async fn run_step(runtime: &JsRuntime, code: &str) -> Result<bool, JsError> {
 }
 
 /// The step that runs -e code, -p code or stdin. Node prints the result of -p at the 'exit' event.
-fn eval_step(code: &str, name: &str, print: bool, display: Option<&str>) -> String {
-    let display = display.map(json).unwrap_or_else(|| "code".into());
+fn eval_step(name: &str, print: bool) -> String {
     let print = if print { " process.on('exit', () => console.log(result));" } else { "" };
     format!(
-        "const code = {}; __pi_internal.setupScript({name}); __pi_internal.commandLine.evalSources.set({name}, {display}); \
-         const result = __pi_internal.runScript(0, code, {name}, undefined, false);{print}",
-        json(code),
+        "const cli = __pi_internal.commandLine; __pi_internal.setupScript({name}); \
+         cli.evalSources.set({name}, cli.display ?? cli.source); \
+         const result = __pi_internal.runScript(0, cli.text ?? cli.source, {name}, undefined, false);{print}",
         name = json(name),
     )
 }
@@ -289,7 +288,7 @@ fn json(text: &str) -> String {
 
 /// Run `node [options] [script | -e code | -p code] [args]` and return the exit code.
 pub fn run_node_cli(args: Vec<String>) -> i32 {
-    let cli = parse(args);
+    let mut cli = parse(args);
     if let Some(error) = &cli.error {
         let program = std::env::args().next().unwrap_or_else(|| "node".into());
         crate::OutputSink::write(&StdOutput, OutputStream::Stderr, format!("{program}: {error}\n").as_bytes());
@@ -317,10 +316,32 @@ pub fn run_node_cli(args: Vec<String>) -> i32 {
         Ok(runtime) => runtime,
         Err(error) => return fail(&error),
     };
-    let base = json(&cwd.join("[eval]").display().to_string());
+    // Keep the runner's require private for string inputs. Preloads can install their own globals.
+    let load = if script.is_some() { "globalThis.require" } else { "__pi_internal.commandLine.require" };
+    let require = if script.is_some() || !cli.preload.is_empty() {
+        let base = json(&cwd.join("[eval]").display().to_string());
+        format!("{load} ??= __pi_internal.createRequire({base});")
+    } else {
+        String::new()
+    };
     let result = futures::executor::block_on(async {
-        runtime.post(|_| crate::runtime::state::state().emit_before_exit.set(true))?;
-        let exec_argv = serde_json::to_string(&cli.exec_argv)?;
+        // Send strings directly instead of parsing the source again as a JS string literal.
+        let exec_argv = std::mem::take(&mut cli.exec_argv);
+        let eval = cli.eval.clone();
+        runtime
+            .with(move |scope| {
+                crate::runtime::state::state().emit_before_exit.set(true);
+                let install = || -> rquickjs::Result<()> {
+                    let process: rquickjs::Object = scope.ctx().globals().get("process")?;
+                    process.set("execArgv", exec_argv)?;
+                    if let Some(code) = eval {
+                        process.prop("_eval", rquickjs::object::Property::from(code).enumerable().configurable())?;
+                    }
+                    Ok(())
+                };
+                install().map_err(|error| scope.caught(error))
+            })
+            .await?;
         let typescript = if cli.transform_types {
             "'transform'"
         } else if cli.no_strip_types {
@@ -328,20 +349,11 @@ pub fn run_node_cli(args: Vec<String>) -> i32 {
         } else {
             "'strip'"
         };
-        let eval = cli
-            .eval
-            .as_deref()
-            .map(|source| {
-                format!(
-                    "Object.defineProperty(process, '_eval', {{ value: {}, enumerable: true, configurable: true }});",
-                    json(source)
-                )
-            })
-            .unwrap_or_default();
         runtime
             .eval(format!(
-                "process.execArgv = {exec_argv}; globalThis.require ??= __pi_internal.createRequire({base}); {COMMAND_LINE}; \
-                 process.features.typescript = {typescript}; {eval} __pi_internal.commandLine.noWarnings = {}; void 0", cli.no_warnings
+                "{COMMAND_LINE}; {require} process.features.typescript = {typescript}; \
+                 __pi_internal.commandLine.noWarnings = {}; void 0",
+                cli.no_warnings
             ))
             .await?;
         if let Some(mode) = &cli.unhandled_rejections {
@@ -353,7 +365,7 @@ pub fn run_node_cli(args: Vec<String>) -> i32 {
         }
         let mut stopped = false;
         for module in &cli.preload {
-            stopped = run_step(&runtime, &format!("require({});", json(module))).await?;
+            stopped = run_step(&runtime, &format!("{load}({});", json(module))).await?;
             if stopped {
                 break;
             }

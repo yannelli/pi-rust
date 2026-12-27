@@ -51,11 +51,7 @@ pub(super) async fn run(runtime: &JsRuntime, cli: &NodeCli, cwd: &Path, script: 
     } else {
         let (source, name) = match &cli.eval {
             Some(code) => (code.clone(), "[eval]"),
-            None => {
-                let source = std::io::read_to_string(std::io::stdin())?;
-                runtime.eval(format!("process._eval = {}; void 0", json(&source))).await?;
-                (source, "[stdin]")
-            }
+            None => (read_stdin(runtime).await?, "[stdin]"),
         };
         let (module, compiled) = match prepare(cli, cwd, &source) {
             Ok(input) => input,
@@ -74,14 +70,19 @@ pub(super) async fn run(runtime: &JsRuntime, cli: &NodeCli, cwd: &Path, script: 
         if module {
             (module_step(runtime, cli, cwd, source, compiled).await?, false)
         } else {
-            let step = if let Some(input) = compiled {
-                let display = input.stripped.as_deref().or(input.generated.as_deref());
-                let step = eval_step(&input.module.code, name, cli.print, display);
-                runtime.post(move |_| input.register(name))?;
-                step
-            } else {
-                eval_step(&source, name, cli.print, None)
-            };
+            if let Some(input) = compiled {
+                with_command(runtime, move |command| {
+                    command.set("text", input.module.code.as_str())?;
+                    command.set(
+                        "display",
+                        input.stripped.as_deref().or(input.generated.as_deref()).unwrap_or(&input.module.code),
+                    )?;
+                    input.register(name);
+                    Ok(())
+                })
+                .await?;
+            }
+            let step = eval_step(name, cli.print);
             if cli.imports.is_empty() {
                 run_step(runtime, &step).await?;
                 return Ok(());
@@ -91,14 +92,42 @@ pub(super) async fn run(runtime: &JsRuntime, cli: &NodeCli, cwd: &Path, script: 
     };
     // --import preloads and the entry share the loader's fatal-error path.
     let imports = serde_json::to_string(&cli.imports)?;
+    let globals = if cli.eval.is_some() { "globalThis.module = __pi_internal.builtin('module');" } else { "" };
     runtime
         .eval(format!(
-            "(async () => {{ let running = false; try {{ for (const specifier of {imports}) \
+            "(async () => {{ let running = false; try {{ {globals} for (const specifier of {imports}) \
              await import(specifier); running = true; {{ {entry} }} }} catch (error) \
              {{ __pi_internal.commandLine.errors().loaderError(error, {evaluated} && running); }} }})(); void 0"
         ))
         .await?;
     Ok(())
+}
+
+async fn with_command<T: Send + 'static>(
+    runtime: &JsRuntime,
+    install: impl FnOnce(rquickjs::Object<'_>) -> rquickjs::Result<T> + Send + 'static,
+) -> Result<T, JsError> {
+    runtime
+        .with(move |scope| {
+            crate::runtime::state::state()
+                .internal(scope.ctx())
+                .and_then(|internal| internal.get("commandLine"))
+                .and_then(install)
+                .map_err(|error| scope.caught(error))
+        })
+        .await
+}
+
+async fn read_stdin(runtime: &JsRuntime) -> Result<String, JsError> {
+    let source = std::io::read_to_string(std::io::stdin())?;
+    with_command(runtime, move |command| {
+        let text = rquickjs::String::from_str(command.ctx().clone(), &source)?;
+        let process: rquickjs::Object = command.ctx().globals().get("process")?;
+        process.set("_eval", text.clone())?;
+        command.set("source", text)?;
+        Ok(source)
+    })
+    .await
 }
 
 fn prepare(cli: &NodeCli, cwd: &Path, source: &str) -> Result<(bool, Option<CliInput>), JsError> {
@@ -145,42 +174,30 @@ async fn module_step(
 ) -> Result<String, JsError> {
     let file = cwd.join("[eval1]").display().to_string();
     let transformed = cli.transform_types && cli.input_type == Some(InputType::ModuleTypeScript);
-    runtime
-        .with(move |scope| {
-            let ctx = scope.ctx();
-            let install = || -> rquickjs::Result<()> {
-                let internal = crate::runtime::state::state().internal(ctx)?;
-                let command: rquickjs::Object = internal.get("commandLine")?;
-                let text = compiled.as_ref().map_or(code.as_str(), |input| &input.module.code);
-                command.set("text", crate::modules::embeddable(text).as_ref())?;
-                if let Some(input) = compiled {
-                    command.set("stripped", input.stripped.as_deref())?;
-                    if transformed {
-                        command.set("source", input.generated.as_deref().unwrap_or(&input.module.code))?;
-                    }
-                    input.register(&file);
-                }
-                if !transformed {
-                    command.set("source", code)?;
-                }
-                command.set("filename", file)?;
-                command.set("evaluate", rquickjs::Function::new(ctx.clone(), evaluate)?)
-            };
-            install().map_err(|error| scope.caught(error))
-        })
-        .await?;
-    let globals = if cli.eval.is_some() { "globalThis.module = __pi_internal.builtin('module');" } else { "" };
-    Ok(format!(
-        "const cli = __pi_internal.commandLine; {globals} delete globalThis.require; \
+    with_command(runtime, move |command| {
+        let text = compiled.as_ref().map_or(code.as_str(), |input| &input.module.code);
+        command.set("text", crate::modules::embeddable(text).as_ref())?;
+        if let Some(input) = compiled {
+            command.set("stripped", input.stripped.as_deref())?;
+            if transformed {
+                command.set("source", input.generated.as_deref().unwrap_or(&input.module.code))?;
+            }
+            input.register(&file);
+        }
+        command.set("filename", file)?;
+        command.set("evaluate", rquickjs::Function::new(command.ctx().clone(), evaluate)?)
+    })
+    .await?;
+    Ok("const cli = __pi_internal.commandLine; \
          cli.evalSources.set(cli.filename, cli.stripped ?? cli.source); \
-         cli.wait = (offset, value) => {{ cli.awaitOffset = offset; return __pi_aw(value); }}; \
+         cli.wait = (offset, value) => { cli.awaitOffset = offset; return __pi_aw(value); }; \
          const text = cli.text; \
          const run = () => cli.evaluate(cli.filename, text, s => __pi_internal.resolveUrl(s, cli.filename)); \
-         cli.pending = cli.filename; try {{ \
+         cli.pending = cli.filename; try { \
            if (__pi_internal.evaluateWithHooks) await __pi_internal.evaluateWithHooks(cli.filename, text, run); \
            else await run(); \
-         }} finally {{ cli.pending = undefined; }}"
-    ))
+         } finally { cli.pending = undefined; }"
+        .to_owned())
 }
 
 // A dynamic import would resolve a promise with the namespace and call an exported then().

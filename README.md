@@ -128,6 +128,7 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
 
   To run extensions on Node 22 or later, set `extensionRuntime` to `"node"` or `"auto"`, or use `--extension-runtime` or `PI_EXTENSION_RUNTIME`. On Node, native addons, `child_process.fork`, and V8-only modules work. If Node is missing, pi uses QuickJS. See [Node backend](docs/agents/node-compat.md#node-backend).
   The [extension package audit](docs/parity/extension-packages.md) compares the 70 most downloaded npm extension packages with upstream pi and lists the engine each one needs.
+- QuickJS child processes need `--input-type` for ES modules or TypeScript passed through `--eval` or stdin. `fork()` drops inherited eval and print options to run the child file. See [Extension runtime](docs/parity/GAPS.md#extension-runtime-pi-js).
 - QuickJS uses the ICU 78.2 list patterns from Node 22.22.2 for `Intl.ListFormat`. The Node backend uses the ICU data installed with Node.
 - QuickJS comes from a vendored copy of `rquickjs-sys` 0.14.0 with changes to `quickjs.c` for module loading and evaluation, `require()` of ES modules, CommonJS files that ES modules import, and V8's wording for runtime errors. See `[patch.crates-io]` in `Cargo.toml`.
 - `VERSION` of `@earendil-works/pi-coding-agent` is the upstream pi version that pi-rust has parity with, so version checks written for upstream releases pass. `PI_RUST_VERSION` is the pi-rust release. Upstream has no such export.

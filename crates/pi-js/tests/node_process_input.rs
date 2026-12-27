@@ -9,6 +9,46 @@ console.log(path.basename(import.meta.filename), import.meta.main, typeof requir
 
 pub(super) const CASES: &[Case] = &[
     Case {
+        args: &[
+            "--input-type=module",
+            "-r",
+            "./globals.cjs",
+            "--import",
+            "./globals.mjs",
+            "-e",
+            "console.log(globalThis.require, typeof module)",
+        ],
+        stdout: "undefined undefined\nundefined function\n23 function\n",
+        stderr: "",
+        code: 0,
+    },
+    Case {
+        args: &[
+            "--input-type=module",
+            "--import",
+            "./register.mjs",
+            "-e",
+            r#"import 'alias';
+export function then() { console.log('called') }
+console.log(globalThis.imported, import.meta.resolve('./missing.mjs') === new URL('./missing.mjs', import.meta.url).href);"#,
+        ],
+        stdout: "1 true\n",
+        stderr: "",
+        code: 0,
+    },
+    // Node 22 can replay inherited eval flags. Always run the requested child instead.
+    Case {
+        args: &[
+            "-e",
+            "console.log('stale')",
+            "--no-warnings",
+            "--eval=if(process.env.PI_EVAL_CHILD) console.log('replayed'); else require('child_process').fork('./argv.js', ['marker'], {env:{...process.env,PI_EVAL_CHILD:'1'}})",
+        ],
+        stdout: "[[\"--no-warnings\"],[\"marker\"]]\n",
+        stderr: "",
+        code: 0,
+    },
+    Case {
         args: &["--input-type=module", "-e", r#"throw Object.assign(new Error("mine"),{code:"ERR_MODULE_NOT_FOUND"})"#],
         stdout: "",
         stderr: "{url}[eval1]:1\nthrow Object.assign(new Error(\"mine\"),{code:\"ERR_MODULE_NOT_FOUND\"})\n                    ^\n\nError: mine\n    at <frames> {\n  code: 'ERR_MODULE_NOT_FOUND'\n}\n\nNode.js v22.22.2\n",
@@ -302,6 +342,23 @@ console.log(path.basename(import.meta.filename), import.meta.main, import.meta.u
         args: &["--input-type=module", "-e", "await 0;\n  await (async () => await new Promise(() => {}))();"],
         stdout: "",
         stderr: "Warning: Detected unsettled top-level await at {url}[eval1]:2\n  await (async () => await new Promise(() => {}))();\n  ^\n\n\n\n",
+        code: 13,
+    },
+    Case {
+        args: &["--input-type=module", "--no-warnings", "-e", "import './pending.mjs'; console.log('unreachable')"],
+        stdout: "",
+        stderr: "",
+        code: 13,
+    },
+    Case {
+        args: &[
+            "--input-type=module-typescript",
+            "--no-warnings",
+            "-e",
+            "for await (const x of [new Promise(() => {})]) {}",
+        ],
+        stdout: "",
+        stderr: "",
         code: 13,
     },
     Case {

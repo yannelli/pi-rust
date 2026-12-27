@@ -797,7 +797,7 @@
     },
     {
       "item": "pi-js",
-      "reason": "pi-rust runs extensions on its own embedded QuickJS runtime. Upstream runs them on Node and has no package for this."
+      "reason": "pi-rust runs extensions on its own embedded QuickJS runtime. Upstream runs them on Node and has no package for this. QuickJS fork() drops all inherited eval and print options to avoid replaying the parent instead of running the child file."
     },
     {
       "item": "pi-protocol",
