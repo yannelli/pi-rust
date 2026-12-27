@@ -59,7 +59,7 @@ impl InteractiveMode {
         }
         self.state.borrow_mut().bug_hint_shown = true;
         let pad = self.state.borrow().output_pad;
-        let text = format!("If this looks like a {APP_NAME} bug, /bug reports it to the pi-rust developers.");
+        let text = format!("If this looks like a {APP_NAME} bug, use /bug to send a report to the pi-rust developers.");
         self.add_to_chat(component(ThemedText::new(move || theme().fg(ThemeColor::Muted, &text), pad, 0)));
         self.request_render();
     }
