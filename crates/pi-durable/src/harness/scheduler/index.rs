@@ -156,13 +156,20 @@ impl SchedState {
         }
     }
 
-    /// Make every sleeping task whose time has come a reservation candidate.
-    pub fn wake_due(&mut self, now: f64) {
+    /// Pick up due tasks and keep the earliest remaining deadline from the same clock reading.
+    pub fn wake_due(&mut self, now: f64) -> Option<f64> {
+        let mut next: Option<f64> = None;
         for id in &self.sleeping {
-            if self.live.get(id).is_some_and(|record| !not_due(record, now)) {
+            let Some(record) = self.live.get(id) else { continue };
+            if !not_due(record, now) {
                 self.runnable.insert(*id);
+            } else if !self.gate_wakes.contains(id)
+                && let TaskState::Sleeping { until, .. } = record.state
+            {
+                next = Some(next.map_or(until, |at| at.min(until)));
             }
         }
+        next
     }
 
     /// The nearest live task above ended ordinary work may be free now: one holding its outcome, or an aborting one.

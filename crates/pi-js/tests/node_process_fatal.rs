@@ -18,6 +18,8 @@ mod fixtures;
 use fixtures::FIXTURES;
 #[path = "node_process_context.rs"]
 mod context;
+#[path = "node_process_input.rs"]
+mod input;
 #[path = "node_process_options.rs"]
 mod options;
 
@@ -337,7 +339,16 @@ fn main() {
     let exe = std::env::current_exe().expect("test binary");
     let (version, _, _) = run(&exe, &root, &["-p", "process.version"]);
     let mut failures: Vec<String> = Vec::new();
-    for case in CASES.iter().chain(options::CASES).chain(context::CASES) {
+    let file = root.join("stdin");
+    std::fs::write(&file, input::STDIN).unwrap();
+    let stdin = Stdio::from(std::fs::File::open(&file).unwrap());
+    let result = run_with_stdin(&exe, &root, &["--input_type", "module", "-", "value"], stdin);
+    assert_eq!(result, ("[eval1] true undefined undefined -:value\n".into(), String::new(), Some(0)));
+    std::fs::write(&file, r#"const n: number = 2; console.log(module.id, __filename, __dirname, exports === module.exports, process._eval.includes("n: number"));"#).unwrap();
+    let stdin = Stdio::from(std::fs::File::open(file).unwrap());
+    let result = run_with_stdin(&exe, &root, &["--input-type=commonjs-typescript", "-"], stdin);
+    assert_eq!(result, ("[stdin] [stdin] . true true\n".into(), String::new(), Some(0)));
+    for case in CASES.iter().chain(options::CASES).chain(context::CASES).chain(input::CASES) {
         let expected = (case.stdout.to_string(), expand(case.stderr, &root, &exe, version.trim_end()), Some(case.code));
         let (stdout, stderr, code) = run(&exe, &root, case.args);
         let actual = (stdout, collapse_frames(&stderr), code);
@@ -363,6 +374,10 @@ fn main() {
 
 /// Run the runner in `cwd`; the stdout, stderr and exit code, or a failure after a minute.
 fn run(exe: &Path, cwd: &Path, args: &[&str]) -> (String, String, Option<i32>) {
+    run_with_stdin(exe, cwd, args, Stdio::null())
+}
+
+fn run_with_stdin(exe: &Path, cwd: &Path, args: &[&str], stdin: Stdio) -> (String, String, Option<i32>) {
     let child = Command::new(exe)
         .args(args)
         .current_dir(cwd)
@@ -370,7 +385,7 @@ fn run(exe: &Path, cwd: &Path, args: &[&str]) -> (String, String, Option<i32>) {
         .env_remove("FORCE_COLOR")
         .env_remove("NO_COLOR")
         .env_remove("NODE_OPTIONS")
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

@@ -8,6 +8,7 @@ use super::selector::SelectorSpec;
 use super::shutdown::joined;
 use crate::agent_session::SessionImportFileNotFound;
 use crate::interactive_components::DynamicBorder;
+use crate::interactive_components::settings_selector::SettingsMenu;
 use crate::platform::changelog::{changelog_command_markdown, embedded_changelog_entries};
 use crate::session::branching::MissingSessionCwd;
 use crate::theme::{ThemeColor, theme};
@@ -42,7 +43,10 @@ impl InteractiveMode {
         let clear = || self.editor.set_text("");
         if text == "/settings" {
             clear();
-            self.show_settings_selector();
+            self.show_settings_selector(SettingsMenu::Standard);
+        } else if text == "/experimental" {
+            clear();
+            self.show_settings_selector(SettingsMenu::Experimental);
         } else if text == "/extensions" {
             clear();
             self.handle_extensions_command();
@@ -95,9 +99,7 @@ impl InteractiveMode {
             self.handle_diff_command(args);
             clear();
         } else if text == "/context" {
-            if !self.agent_control("context", "") {
-                self.handle_context_command();
-            }
+            self.agent_control("context", "", Self::handle_context_command);
             clear();
         } else if let Some(provider) = argument(text, "usage") {
             clear();
@@ -283,7 +285,7 @@ impl InteractiveMode {
             self.show_error(&error.to_string());
             return;
         }
-        self.agent_control("rename", name);
+        self.agent_control("rename", name, |_| {});
         let stored = session.session_name();
         if stored.as_deref() != Some(name) {
             let normalized = serde_json::Value::from(stored.clone().unwrap_or_default());
@@ -360,12 +362,12 @@ impl InteractiveMode {
 
     fn handle_compact_command(&self, instructions: Option<String>) {
         self.clear_status_indicator(None);
-        if self.agent_control("compact", instructions.as_deref().unwrap_or("")) {
-            return;
-        }
-        let session = self.session();
-        tokio::spawn(async move {
-            let _ = session.compact(instructions.as_deref()).await;
+        let arg = instructions.as_deref().unwrap_or("").to_owned();
+        self.agent_control("compact", &arg, move |mode| {
+            let session = mode.session();
+            tokio::spawn(async move {
+                let _ = session.compact(instructions.as_deref()).await;
+            });
         });
     }
 

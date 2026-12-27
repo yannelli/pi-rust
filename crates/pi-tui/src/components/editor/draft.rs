@@ -44,12 +44,12 @@ impl Frame {
             units += ch.len_utf16();
             col += ch.len_utf8();
         }
-        if self.paste_counter as usize != self.pastes.len() {
+        if units != self.cursor_col || self.paste_counter as usize != self.pastes.len() {
             return None;
         }
         let mut pastes = PasteRegistry::default();
         for (id, text) in self.pastes {
-            if id == 0 || id > self.paste_counter {
+            if id == 0 || id > self.paste_counter || pastes.get(id).is_some() {
                 return None;
             }
             pastes.set(id, text);

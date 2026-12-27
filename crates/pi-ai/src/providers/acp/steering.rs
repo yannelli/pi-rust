@@ -7,6 +7,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use tokio::sync::broadcast;
 
 use super::connection::Connection;
 use crate::types::{ContentBlock, Message, UserContent};
@@ -48,11 +49,19 @@ fn protocol(initialize: &Value) -> Option<Protocol> {
     Some(Protocol::Steering { images: capabilities["promptCapabilities"]["image"] == true })
 }
 
+#[derive(Clone)]
+enum Delivery {
+    Injected(String),
+    Cleared(String),
+    End,
+}
+
 struct Turn {
     connection: Arc<Connection>,
     session_id: String,
     protocol: Protocol,
     deliveries: tokio::sync::RwLock<()>,
+    outcomes: broadcast::Sender<Delivery>,
 }
 
 type Key = (String, String);
@@ -70,6 +79,24 @@ pub(super) struct Guard {
 }
 
 impl Guard {
+    pub(super) fn observe(&self, params: &Value) {
+        let update = &params["update"];
+        let kiro = &update["_meta"]["kiro"];
+        if params["sessionId"] != self.turn.session_id
+            || update["sessionUpdate"] != "session_info_update"
+            || kiro["replay"] == true
+        {
+            return;
+        }
+        let Some(id) = kiro["messageId"].as_str() else { return };
+        let outcome = match kiro["kind"].as_str() {
+            Some("steering_injected") => Delivery::Injected(id.into()),
+            Some("steering_cleared") => Delivery::Cleared(id.into()),
+            _ => return,
+        };
+        let _ = self.turn.outcomes.send(outcome);
+    }
+
     /// Stop accepting input before waiting for the acknowledgements already in flight.
     pub(super) async fn finish(self) {
         let turn = self.turn.clone();
@@ -81,6 +108,7 @@ impl Guard {
 impl Drop for Guard {
     fn drop(&mut self) {
         let mut turns = active();
+        let _ = self.turn.outcomes.send(Delivery::End);
         if turns.get(&self.key).is_some_and(|turn| Arc::ptr_eq(turn, &self.turn)) {
             turns.remove(&self.key);
         }
@@ -96,8 +124,13 @@ pub(super) fn activate(
 ) -> Option<Guard> {
     let protocol = protocol(initialize)?;
     let key = (provider.to_string(), pi_session.to_string());
-    let turn =
-        Arc::new(Turn { connection, session_id: session_id.to_string(), protocol, deliveries: Default::default() });
+    let turn = Arc::new(Turn {
+        connection,
+        session_id: session_id.to_string(),
+        protocol,
+        deliveries: Default::default(),
+        outcomes: broadcast::channel(64).0,
+    });
     active().insert(key.clone(), turn.clone());
     Some(Guard { key, turn })
 }
@@ -162,11 +195,23 @@ pub async fn steer(
     message: &Message,
     record: impl FnOnce() -> Result<(), String>,
 ) -> Result<bool, String> {
+    steer_with(provider, pi_session, message, || std::future::ready(record())).await
+}
+
+/// Like `steer`, but wait for asynchronous message hooks before releasing the turn.
+pub async fn steer_with<F: Future<Output = Result<(), String>>>(
+    provider: &str,
+    pi_session: &str,
+    message: &Message,
+    record: impl FnOnce() -> F,
+) -> Result<bool, String> {
     let key = (provider.to_string(), pi_session.to_string());
     let Some(turn) = active().get(&key).cloned() else { return Ok(false) };
     let Ok(_delivery) = turn.deliveries.try_read() else { return Ok(false) };
     let protocol = turn.protocol;
     let Some((method, params)) = protocol.request(&turn.session_id, message) else { return Ok(false) };
+    // Events may arrive before the RPC reply identifies our queued message.
+    let mut outcomes = turn.outcomes.subscribe();
     let mut request = std::pin::pin!(turn.connection.request(method, params, STEER_TIMEOUT));
     // Connection enqueues on first poll. Keep that poll atomic with unpublishing the turn,
     // then honor the reply even if session/prompt finishes before it arrives.
@@ -185,18 +230,32 @@ pub async fn steer(
         request.as_mut().poll(cx).map(Some)
     })
     .await;
-    match reply {
-        None => Ok(false),
-        Some(Ok(value)) => {
-            let accepted =
-                protocol.accepted(&value).ok_or_else(|| format!("{provider}: unrecognized {method} reply"))?;
-            if accepted {
-                record().map_err(|e| format!("Agent accepted the message but pi could not save it: {e}"))?;
+    let value = match reply {
+        None => return Ok(false),
+        Some(Ok(value)) => value,
+        Some(Err(error)) if matches!(error.code, -32602..=-32600) => return Ok(false),
+        Some(Err(error)) => return Err(format!("{provider}: could not confirm steering delivery: {error}")),
+    };
+    if !protocol.accepted(&value).ok_or_else(|| format!("{provider}: unrecognized {method} reply"))? {
+        return Ok(false);
+    }
+    if matches!(protocol, Protocol::Kiro) {
+        confirm_injection(&mut outcomes, &value["messageId"]).await?;
+    }
+    record().await.map_err(|e| format!("Agent accepted the message but pi could not save it: {e}"))?;
+    Ok(true)
+}
+
+async fn confirm_injection(outcomes: &mut broadcast::Receiver<Delivery>, message_id: &Value) -> Result<(), String> {
+    loop {
+        match outcomes.recv().await {
+            Ok(Delivery::Injected(id)) if message_id == &id => return Ok(()),
+            Ok(Delivery::Cleared(id)) if message_id == &id => {
+                return Err("Kiro cleared the queued message before delivery.".into());
             }
-            Ok(accepted)
+            Ok(Delivery::End) | Err(_) => return Err("Could not confirm Kiro steering delivery.".into()),
+            _ => {}
         }
-        Some(Err(error)) if matches!(error.code, -32602..=-32600) => Ok(false),
-        Some(Err(error)) => Err(format!("{provider}: could not confirm steering delivery: {error}")),
     }
 }
 

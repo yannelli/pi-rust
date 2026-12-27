@@ -3,6 +3,9 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::runtime::{JsRuntime, JsRuntimeOptions};
 
+#[path = "prefetch_cache_tests.rs"]
+mod cache;
+
 fn write(root: &Path, files: &[(&str, &str)]) {
     for (name, source) in files {
         std::fs::write(root.join(name), source).unwrap();
@@ -137,6 +140,51 @@ fn errors_from_bytecode_carry_the_positions_of_the_source() {
     let from_bytecode = stack(true);
     assert!(from_bytecode.contains("boom.ts:4:") && from_bytecode.contains("main.ts:3:"), "{from_bytecode}");
     assert_eq!(from_bytecode, stack(false));
+}
+
+#[tokio::test]
+async fn prefetched_parent_keeps_the_type_from_its_importer() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        &[
+            ("parent.mjs", "export { default } from 'child-alias';"),
+            (
+                "hook.mjs",
+                r#"
+export async function resolve(name, context, next) {
+  if (name === "child-alias") return { url: "test:real", shortCircuit: true };
+  return next(name, context);
+}
+export async function load(url, context, next) {
+  if (url === "test:real") return { format: "module", source: "export default 42", shortCircuit: true };
+  if (url.endsWith("/parent.mjs")) return next(url, { ...context, importAttributes: {} });
+  return next(url, context);
+}
+"#,
+            ),
+        ],
+    );
+    let runtime = JsRuntime::new(JsRuntimeOptions::new(root)).unwrap();
+    let shared = runtime.handle().shared().clone();
+    prefetch_here(&shared, root, &["parent.mjs"]);
+    assert_eq!(shared.prefetch.compiled.ready(), 1);
+    let source = r#"
+import { register } from "node:module";
+import { writeFileSync } from "node:fs";
+const stage = step => writeFileSync(new URL("./stage", import.meta.url), step);
+stage("register");
+register("./hook.mjs", import.meta.url);
+stage("prefetched parent");
+export default (await import("./parent.mjs", { with: { type: "variant" } })).default;
+"#;
+    let module = tokio::time::timeout(Duration::from_secs(20), runtime.eval_module("main.mjs", source))
+        .await
+        .unwrap_or_else(|_| panic!("timeout at {:?}", std::fs::read_to_string(root.join("stage"))))
+        .unwrap();
+    assert_eq!(module.get("default").await.unwrap().into_json(), 42);
+    assert_eq!(shared.prefetch.compiled.ready(), 0);
 }
 
 #[test]

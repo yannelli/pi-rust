@@ -210,6 +210,25 @@ impl ExtensionRunner {
         result.as_array().cloned()
     }
 
+    pub(crate) fn has_selector_patch(&self, kind: &str) -> bool {
+        self.blocking_json("hasSelectorPatch", vec![json!(kind)]) == Some(Value::Bool(true))
+    }
+
+    pub(crate) fn render_patched_component(&self, input: Value, width: usize) -> Result<Vec<String>, String> {
+        let args = values(vec![input, json!(width)]);
+        let output = self
+            .host()
+            .blocking_call_method_within("renderPatchedComponent", args, HOOK_LIMIT)
+            .map_err(|error| error.message)?;
+        let lines: Vec<String> = serde_json::from_value(output.into_json()).map_err(|error| error.to_string())?;
+        if lines.is_empty()
+            || lines.iter().any(|line| line.contains(['\n', '\r']) || pi_tui::visible_width(line) > width)
+        {
+            return Err("Expected rendered rows that fit the terminal width".into());
+        }
+        Ok(lines)
+    }
+
     pub fn has_message_renderer(&self, custom_type: &str) -> bool {
         self.registry().message_renderers.iter().any(|name| name == custom_type)
     }

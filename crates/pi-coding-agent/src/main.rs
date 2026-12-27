@@ -415,7 +415,11 @@ async fn start(raw: Vec<String>) -> anyhow::Result<i32> {
         }
         return Ok(1);
     }
-    if let Some(code) = run_extension_flag(&raw, &args.unknown_flags, &agent_dir) {
+    // `--version` and `--help` stay pi's: a host such as Paseo adds `--version` to its start command.
+    if !args.version
+        && !args.help
+        && let Some(code) = run_extension_flag(&raw, &args.unknown_flags, &agent_dir)
+    {
         return Ok(code);
     }
     time("parseArgs");

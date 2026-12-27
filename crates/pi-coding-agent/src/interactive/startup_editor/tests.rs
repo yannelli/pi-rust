@@ -24,7 +24,10 @@ async fn editing_does_not_wait_for_runtime_creation() {
             }
             Ok(42)
         };
-        let done = timeout(Duration::from_secs(5), prompt.drive(work)).await.expect("render draft").unwrap();
+        let done = timeout(Duration::from_secs(5), prompt.drive(work, std::future::pending()))
+            .await
+            .expect("render draft")
+            .unwrap();
         assert_eq!(done, Some(42));
         assert!(terminal.borrow().writes().contains("Starting pi"));
         assert!(prompt.attach(Weak::new()));
@@ -51,7 +54,8 @@ async fn quitting_during_startup_releases_the_terminal() {
         terminal.borrow().send_input(&keys::ctrl('d'));
         std::future::pending::<anyhow::Result<()>>().await
     };
-    let result = timeout(Duration::from_secs(5), prompt.drive(waiting)).await.expect("Ctrl+D").unwrap();
+    let result =
+        timeout(Duration::from_secs(5), prompt.drive(waiting, std::future::pending())).await.expect("Ctrl+D").unwrap();
     assert!(result.is_none());
     drop(prompt);
     let writes = terminal.borrow().writes();

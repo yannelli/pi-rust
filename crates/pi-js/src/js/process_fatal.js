@@ -8,9 +8,14 @@ const noop = () => {};
 
 module.exports = function setup(process, handlerState, commandLine) {
   let reporter = null;
-  function report(error, site) {
-    reporter ??= require("internal/process_report")(process, commandLine.evalSources);
-    reporter(error, site);
+  function getReporter() {
+    return reporter ??= require("internal/process_report")(process, commandLine.evalSources);
+  }
+
+  function unsettled() {
+    process.exitCode = 13;
+    if (commandLine.awaitOffset === undefined || commandLine.noWarnings) return;
+    getReporter().unsettled(commandLine.pending, commandLine.awaitOffset);
   }
 
   // process._fatalException: false when no capture callback, domain or listener took the error.
@@ -48,12 +53,12 @@ module.exports = function setup(process, handlerState, commandLine) {
       handled = fatalException(error, fromPromise);
     } catch (thrown) {
       if (internal.workerUncaught) return internal.workerUncaught(thrown, true);
-      report(thrown, throwSite(thrown));
+      getReporter()(thrown, throwSite(thrown));
       native.process.exit(kExceptionInFatalExceptionHandler);
     }
     if (handled) return;
     if (internal.workerUncaught) return internal.workerUncaught(error);
-    report(error, site);
+    getReporter()(error, site);
     native.process.exit(process.exitCode ?? kGenericUserError);
   }
 
@@ -99,7 +104,20 @@ module.exports = function setup(process, handlerState, commandLine) {
     trigger(error, true, (evaluated && isObject ? throwSite(error) : undefined) ?? null);
   }
 
-  return { uncaught, loaderError };
+  function rejectPrint() {
+    throw require("internal/errors").codeError(Error, "ERR_EVAL_ESM_CANNOT_PRINT", "--print cannot be used with ESM input");
+  }
+
+  function rejectFile() {
+    throw require("internal/errors").codeError(Error, "ERR_INPUT_TYPE_NOT_ALLOWED",
+      "--input-type can only be used with string input via --eval, --print, or STDIN");
+  }
+
+  function rejectTypeScript(code, message, header) {
+    trigger(require("internal/errors").codeError(SyntaxError, code, message), false, header);
+  }
+
+  return { uncaught, loaderError, rejectPrint, rejectFile, rejectTypeScript, unsettled };
 };
 
 // Node's isErrorLike; V8 gives every error its own 'stack', QuickJS keeps it on Error.prototype.

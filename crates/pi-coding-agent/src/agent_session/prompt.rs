@@ -17,6 +17,10 @@ use crate::messages::{CustomMessage, CustomRole};
 use crate::resources::expand_user_input;
 use crate::session::EntryData;
 
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct AcpSteeringError(String);
+
 /// How a prompt sent while streaming is queued.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StreamingBehavior {
@@ -485,21 +489,23 @@ impl AgentSession {
             return Ok(false);
         };
         let (message, _) = self.queued_user_message(text, images);
-        pi_ai::providers::acp::steer(&provider, &self.session_id(), &message, || {
+        pi_ai::providers::acp::steer_with(&provider, &self.session_id(), &message, || async {
+            let start = pi_agent::AgentEvent::MessageStart { message: message.clone() };
+            self.emit_agent_event(start.clone()).await;
+            self.emit(&super::AgentSessionEvent::Agent(&start));
+            let (entry_id, replacement) = self.extension_message_end(&message).await;
+            let delivered = replacement.unwrap_or_else(|| message.clone());
             if extension {
-                self.note_extension_prompt(&message);
+                self.note_extension_prompt(&delivered);
             }
-            self.session_manager().append_message(&message).map_err(|error| error.to_string())?;
-            self.agent.update_state(|state| state.messages.push(message.clone()));
+            self.session_manager().append_message_as(entry_id, &delivered).map_err(|error| error.to_string())?;
+            self.agent.update_state(|state| state.messages.push(delivered.clone()));
             lock(&self.state).projection_sync = None;
-            self.emit(&super::AgentSessionEvent::Agent(&pi_agent::AgentEvent::MessageStart {
-                message: message.clone(),
-            }));
-            self.emit(&super::AgentSessionEvent::Agent(&pi_agent::AgentEvent::MessageEnd { message: message.clone() }));
+            self.emit(&super::AgentSessionEvent::Agent(&pi_agent::AgentEvent::MessageEnd { message: delivered }));
             Ok(())
         })
         .await
-        .map_err(anyhow::Error::msg)
+        .map_err(|error| AcpSteeringError(error).into())
     }
 
     fn queue_message(&self, text: &str, images: Vec<ContentBlock>, behavior: StreamingBehavior, from_extension: bool) {

@@ -73,7 +73,7 @@ impl InteractiveStartup {
         let terminal = Rc::new(RefCell::new(ProcessTerminal::new()));
         let mut prompt =
             StartupEditor::new(terminal, mode.unwrap_or_else(|| settings.tui_mode()), &settings, &agent_dir);
-        let result = prompt.drive(&mut work).await?;
+        let result = prompt.drive(&mut work, crate::signals::termination_signal()).await?;
         if result.is_some() {
             self.prompt = Some(prompt);
         } else {
@@ -150,7 +150,11 @@ impl StartupEditor {
         }
     }
 
-    async fn drive<T>(&mut self, work: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<Option<T>> {
+    async fn drive<T>(
+        &mut self,
+        work: impl Future<Output = anyhow::Result<T>>,
+        signal: impl Future<Output = i32> + Send + 'static,
+    ) -> anyhow::Result<Option<T>> {
         let quit = Rc::new(Cell::new(false));
         let exit = quit.clone();
         self.editor.set_on_ctrl_d(Some(Rc::new(move || exit.set(true))));
@@ -169,7 +173,7 @@ impl StartupEditor {
         self.tui.add_child(self.component.clone());
         self.tui.add_child(component(Text::new("Starting pi…", 1, 0)));
         self.tui.set_focus(Some(self.component.clone()));
-        let signal = self.signal.insert(Box::pin(crate::signals::termination_signal()));
+        let signal = self.signal.insert(Box::pin(signal));
         self.tui.start();
         self.started = true;
         tokio::pin!(work);

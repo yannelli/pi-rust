@@ -62,6 +62,7 @@ pub use self::llama_api::LlamaProgressFn;
 pub use self::model::ModelCycleResult;
 pub(crate) use self::model::next_cycle_level;
 pub use self::model_runtime::{ModelRuntime, ModelRuntimeOptions};
+pub(crate) use self::prompt::AcpSteeringError;
 pub use self::prompt::{BranchPrompt, PromptDisposition, PromptOptions, StreamingBehavior};
 pub use self::run_limits::{RUN_LIMIT_EXIT_CODE, RunLimitKind, RunLimitStop, RunLimits};
 pub use self::runtime::{

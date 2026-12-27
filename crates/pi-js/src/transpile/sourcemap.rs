@@ -19,7 +19,7 @@ pub struct SourcePosition {
 /// and sorted by generated position.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PositionMap {
-    tokens: Vec<[u32; 4]>,
+    pub(super) tokens: Vec<[u32; 4]>,
 }
 
 impl PositionMap {
@@ -30,6 +30,19 @@ impl PositionMap {
             .collect();
         tokens.sort_unstable();
         Self { tokens }
+    }
+
+    pub(super) fn insertions(tokens: Vec<[u32; 4]>) -> Self {
+        Self { tokens }
+    }
+
+    pub(super) fn remap(&mut self, input: &Self) {
+        for [_, _, line, column] in &mut self.tokens {
+            if let Some(original) = input.original(*line + 1, *column + 1) {
+                *line = original.line - 1;
+                *column = original.column - 1;
+            }
+        }
     }
 
     /// Map a 1-based generated position to the original one.
@@ -56,6 +69,8 @@ struct Registered {
     transpiled: Option<Arc<Transpiled>>,
     /// Characters the loader put before the code on the first line.
     first_line_offset: u32,
+    /// Transformed CLI modules map stack frames one step further than the diagnostic header.
+    stack_map: Option<Box<PositionMap>>,
 }
 
 impl Registered {
@@ -74,23 +89,58 @@ impl Registered {
 
 thread_local! {
     static REGISTRY: RefCell<HashMap<String, Registered>> = RefCell::new(HashMap::new());
+    static TYPED: RefCell<HashMap<String, HashMap<String, Registered>>> = RefCell::new(HashMap::new());
 }
 
 /// Record how the module named `file` maps back to its source, for stack rewriting.
 pub(crate) fn register_source_map(file: &str, transpiled: Option<Arc<Transpiled>>, first_line_offset: u32) {
     REGISTRY.with(|registry| {
-        registry.borrow_mut().insert(file.to_string(), Registered { transpiled, first_line_offset });
+        registry.borrow_mut().insert(file.to_string(), Registered { transpiled, first_line_offset, stack_map: None });
     });
 }
 
-/// Rewrite `file:line:col` locations in QuickJS stack frames to original source positions.
-pub(crate) fn remap_stack(stack: &str) -> String {
+pub(super) fn register_input(file: &str, transpiled: Option<Arc<Transpiled>>, stack_map: Option<PositionMap>) {
     REGISTRY.with(|registry| {
-        let registry = registry.borrow();
-        if registry.is_empty() {
-            return stack.to_string();
-        }
-        stack.lines().map(|line| remap_frame(line, &registry)).collect::<Vec<_>>().join("\n")
+        let entry = Registered { transpiled, first_line_offset: 0, stack_map: stack_map.map(Box::new) };
+        registry.borrow_mut().insert(file.to_string(), entry);
+    });
+}
+
+/// Hook sources can differ for each effective import type at the same URL.
+pub(crate) fn register_module_map(
+    file: &str,
+    kind: Option<&str>,
+    transpiled: Option<Arc<Transpiled>>,
+    first_line_offset: u32,
+) {
+    let Some(kind) = kind else { return register_source_map(file, transpiled, first_line_offset) };
+    TYPED.with_borrow_mut(|maps| {
+        let registry = maps.entry(kind.to_owned()).or_default();
+        registry.insert(file.to_owned(), Registered { transpiled, first_line_offset, stack_map: None });
+    });
+}
+
+pub(crate) fn remap_stack(stack: &str) -> String {
+    remap_typed_stack(stack, &[])
+}
+
+/// Rewrite QuickJS stack frames without changing the filenames visible to JavaScript.
+pub(crate) fn remap_typed_stack(stack: &str, types: &[Option<String>]) -> String {
+    REGISTRY.with_borrow(|registry| {
+        TYPED.with_borrow(|typed| {
+            if registry.is_empty() && typed.is_empty() {
+                return stack.to_owned();
+            }
+            stack
+                .lines()
+                .enumerate()
+                .map(|(index, line)| match types.get(index).and_then(Option::as_deref) {
+                    Some(kind) => typed.get(kind).map_or_else(|| line.to_owned(), |maps| remap_frame(line, maps)),
+                    None => remap_frame(line, registry),
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
     })
 }
 
@@ -109,7 +159,15 @@ fn remap_frame(line: &str, registry: &HashMap<String, Registered>) -> String {
         return line.to_string();
     };
     match entry.original(line_number, column) {
-        Some(position) => format!("{head}{file}:{}:{}{tail}", position.line, position.column),
+        Some(position) => {
+            if let Some(map) = &entry.stack_map
+                && let Some(base) = file.strip_suffix("[eval1]")
+                && let Some(original) = map.original(position.line, position.column)
+            {
+                return format!("{head}{base}[eval]:{}:{}{tail}", original.line, original.column);
+            }
+            format!("{head}{file}:{}:{}{tail}", position.line, position.column)
+        }
         None => line.to_string(),
     }
 }

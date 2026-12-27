@@ -264,6 +264,48 @@ async fn resumes_a_due_sleep_with_its_timer_without_on_wake_with_background_time
     harness.close(&context()).await.unwrap();
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_deadline_crossed_during_idle_reconciliation_keeps_its_wakeup() {
+    // Move the clock across the deadline at successive reads in the reservation and reconcile passes.
+    for before_deadline in 0..=4 {
+        let remaining = Arc::new(Mutex::new(None));
+        let clock = remaining.clone();
+        let now = move || match &mut *clock.lock().unwrap() {
+            None => 1_000.0,
+            Some(0) => 1_500.0,
+            Some(n) => {
+                *n -= 1;
+                1_000.0
+            }
+        };
+        let timers = FakeTimers::default();
+        let runs = Arc::new(AtomicUsize::new(0));
+        let nap = nap_task(500.0, runs.clone());
+        let opened = open(Arc::new(MemoryStorage::new()), vec![nap.clone()], |options| {
+            options.with_now(now).with_set_timer(timers.set_timer())
+        })
+        .await;
+        let harness = opened.harness;
+        let id = start(&harness, &nap, Value::Null).await;
+        harness.resume().unwrap();
+        eventually(|| async { timers.live() == [500.0] }).await;
+
+        *remaining.lock().unwrap() = Some(before_deadline);
+        let waiting = harness.clone();
+        let idle = tokio::spawn(async move { waiting.wait_for_idle(&context()).await });
+        settle().await;
+        *remaining.lock().unwrap() = Some(0);
+        if timers.live().contains(&500.0) {
+            timers.fire(500.0);
+        }
+        // Another resume or wait_for_task would hide a lost wakeup.
+        tokio::time::timeout(Duration::from_secs(1), idle).await.expect("lost sleep timer").unwrap().unwrap();
+        assert_eq!(status_of(&harness, id).await, "terminal");
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        harness.close(&context()).await.unwrap();
+    }
+}
+
 #[tokio::test]
 async fn runs_a_due_sleep_at_any_scheduling_pass_before_its_timer_fires() {
     let now = clock(1_000.0);

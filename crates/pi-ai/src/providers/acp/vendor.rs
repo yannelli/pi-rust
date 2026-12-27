@@ -73,9 +73,6 @@ impl Runtime {
         {
             host.context_percent(pi, used);
         }
-        if kiro["kind"] == "steering_cleared" {
-            self.notice("Kiro cleared the queued message before delivery.");
-        }
         if kiro["kind"] == "turn_completion" {
             let credits: f64 = kiro["promptTurnSummaries"]
                 .as_array()
@@ -91,17 +88,22 @@ impl Runtime {
 }
 
 pub fn supports_command(provider: &str, pi_session: &str, action: &str) -> bool {
+    command_available(provider, pi_session, action).unwrap_or(false)
+}
+
+/// Only a connected idle agent can report whether an action is supported.
+pub fn command_available(provider: &str, pi_session: &str, action: &str) -> Result<bool, &'static str> {
     let shared = slot(provider, pi_session);
-    let Ok(guard) = shared.try_lock() else { return false };
-    let Some(rt) = guard.as_ref() else { return false };
-    match action {
+    let guard = shared.try_lock().map_err(|_| "Wait until the agent turn ends.")?;
+    let rt = guard.as_ref().filter(|rt| rt.connection.closed_reason().is_none()).ok_or("No ACP session is open.")?;
+    Ok(match action {
         "rename" => rt.supports("title") || rt.extension("_kiro/session/rename"),
         "compact" => rt.extension("_kiro/session/compact"),
         "context" => rt.extension("_kiro/session/context"),
         "login-mcp" => rt.extension("_kiro/mcp/resetServer"),
         "status" => true,
         _ => false,
-    }
+    })
 }
 
 pub async fn command(provider: &str, pi_session: &str, action: &str, arg: &str) -> Result<String, String> {

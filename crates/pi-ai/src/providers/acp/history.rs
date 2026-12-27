@@ -142,7 +142,8 @@ pub async fn import_session(provider: &str, cwd: &Path, id: &str) -> Result<Vec<
     if connected.initialize["agentCapabilities"]["loadSession"] != true {
         return Err("Agent does not support session replay".into());
     }
-    let conn = &connected.connection;
+    let connection = connected.connection.clone();
+    let conn = &connection;
     let mut events = conn.incoming.lock().await;
     let params = json!({"sessionId":id,"cwd":agent_path(cwd),"mcpServers":[]});
     let request = conn.request("session/load", params, SESSION_TIMEOUT);
@@ -160,12 +161,8 @@ pub async fn import_session(provider: &str, cwd: &Path, id: &str) -> Result<Vec<
             }
         }
     }
-    if connected.initialize["agentCapabilities"]["sessionCapabilities"]["close"].is_object() {
-        conn.request("session/close", json!({"sessionId":id}), SESSION_TIMEOUT)
-            .await
-            .map_err(|e| rpc(&agent.name, e))?;
-    }
-    connected.process.shutdown().await;
+    drop(events);
+    connected.close_temporary(&agent.name, Some(id)).await;
     Ok(replay.messages(provider))
 }
 

@@ -55,14 +55,17 @@ impl AgentSession {
         if current.provider != info.provider || self.session_id() != info.pi_session {
             return false;
         }
-        let Some(model) = self.model_runtime().get_model(&current.provider, &current.id) else {
+        let Some(mut model) = self.model_runtime().get_model(&current.provider, &current.id) else {
             return false;
         };
-        let remote = info
-            .selectors
-            .iter()
-            .find(|selector| selector.category == "thought_level")
-            .and_then(|selector| selector.current.as_deref());
+        let thought = info.selectors.iter().find(|selector| selector.category == "thought_level");
+        // Returning to the default alias keeps the live agent's model, not necessarily its startup model.
+        if current.id == pi_ai::providers::acp::DEFAULT_MODEL {
+            model.thinking_level_map =
+                thought.and_then(|s| crate::acp_client::register::thinking_level_map(&s.choices));
+            model.reasoning = model.thinking_level_map.is_some();
+        }
+        let remote = thought.and_then(|selector| selector.current.as_deref());
         let level: Option<ThinkingLevel> = model.thinking_level_map.as_ref().and_then(|map| {
             map.iter().find_map(|(level, value)| match value.as_deref() {
                 Some(value) if Some(value) == remote => level.parse().ok(),

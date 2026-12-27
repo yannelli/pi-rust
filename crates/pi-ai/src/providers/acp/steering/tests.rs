@@ -179,11 +179,35 @@ fn image_input_is_never_partially_sent() {
     );
 }
 
+fn kiro_event(id: &str, kind: &str) -> Value {
+    json!({"sessionId":"remote","update":{"sessionUpdate":"session_info_update","_meta":{"kiro":{"kind":kind,"messageId":id}}}})
+}
+
+#[tokio::test]
+async fn kiro_only_records_injection_of_the_matching_message() {
+    for clear in [true, false] {
+        let (client, agent) = pair();
+        let init = json!({"agentCapabilities": {"_meta": {"kiro": {"extensionMethods": ["_session/steer"]}}}});
+        let guard = activate(&init, "kiro", "clear", "remote", client).unwrap();
+        let message = Message::user("try red");
+        let (result, ()) = tokio::join!(super::steer("kiro", "clear", &message, || panic!("not delivered")), async {
+            let request = receive(&agent).await;
+            agent.respond(request.id.unwrap(), json!({"queued":true,"messageId":"a"}));
+            guard.observe(&kiro_event("b", "steering_injected"));
+            if clear {
+                guard.observe(&kiro_event("a", "steering_cleared"));
+            }
+            guard.finish().await;
+        });
+        assert!(result.unwrap_err().contains(if clear { "cleared" } else { "confirm" }));
+    }
+}
+
 #[tokio::test]
 async fn kiro_queues_text_only_on_the_advertised_method() {
     let (client, agent) = pair();
     let init = json!({"agentCapabilities": {"_meta": {"kiro": {"extensionMethods": ["_session/steer"]}}}});
-    let _guard = activate(&init, "kiro", "active", "remote", client);
+    let guard = activate(&init, "kiro", "active", "remote", client).unwrap();
     for message in [with_image(), Message::user("/acp:compact"), Message::user("read @notes.md")] {
         assert!(!steer("kiro", "active", &message).await.unwrap());
     }
@@ -192,6 +216,7 @@ async fn kiro_queues_text_only_on_the_advertised_method() {
         let request = receive(&agent).await;
         assert_eq!(request.method, "_session/steer");
         assert_eq!(request.params, json!({"sessionId": "remote", "message": "try the other one"}));
+        guard.observe(&kiro_event("steer-2", "steering_injected"));
         agent.respond(request.id.unwrap(), json!({"queued": true, "messageId": "steer-2"}));
     });
     assert!(result.unwrap());

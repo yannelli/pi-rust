@@ -158,16 +158,9 @@ impl AgentSession {
             let leaf = self.session_manager().leaf_id().map(str::to_string);
             let (_, point) = self.acp_branch_point(&model.provider, leaf.as_deref());
             let pi = self.session_id();
-            let remote = pi_ai::providers::acp::fork_session(&model.provider, &pi, false, point.as_deref()).await;
+            let remote = self.fork_acp_session(&model.provider, false, point.as_deref()).await;
             pi_ai::providers::acp::close_session(&pi).await;
-            crate::acp_client::host::bind_session(
-                &model.provider,
-                &pi,
-                remote.unwrap_or_else(|e| {
-                    self.notify(&e, super::NotifyLevel::Warning);
-                    None
-                }),
-            );
+            crate::acp_client::host::bind_session(&self.services().agent_dir, &model.provider, &pi, remote)?;
             lock(&self.state).acp_context = None;
         }
         self.refresh_context();
@@ -308,6 +301,16 @@ impl AgentSession {
             }
         }
         Ok(NavigateTreeResult { editor_text, cancelled: false, aborted: false, summary_entry_id })
+    }
+
+    pub(super) async fn fork_acp_session(&self, provider: &str, tip: bool, point: Option<&str>) -> Option<String> {
+        match pi_ai::providers::acp::fork_session(provider, &self.session_id(), tip, point).await {
+            Ok(remote) => remote,
+            Err(error) => {
+                self.notify(&format!("Using local history: {error}"), super::NotifyLevel::Warning);
+                None
+            }
+        }
     }
 
     pub(super) fn acp_branch_point(&self, provider: &str, leaf: Option<&str>) -> (bool, Option<String>) {

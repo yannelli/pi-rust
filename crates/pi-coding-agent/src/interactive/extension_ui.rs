@@ -55,6 +55,10 @@ impl UiMirror {
         lock(&self.overlays).get(&id).cloned()
     }
 
+    pub fn editor_text(&self) -> String {
+        lock(&self.editor_text).clone()
+    }
+
     pub fn set_editor_text(&self, text: &str) {
         *lock(&self.editor_text) = text.to_string();
     }
@@ -272,7 +276,7 @@ impl ExtensionUi for TuiExtensionUi {
     }
 
     fn get_editor_text(&self) -> String {
-        lock(&self.mirror.editor_text).clone()
+        self.mirror.editor_text()
     }
 
     fn set_working_message(&self, message: Option<&str>) {
@@ -286,6 +290,10 @@ impl ExtensionUi for TuiExtensionUi {
 
     fn set_working_indicator(&self, options: Option<WorkingIndicatorOptions>) {
         self.run(move |mode| mode.set_working_indicator(options));
+    }
+
+    fn set_message_patches(&self, user: bool, assistant: bool) {
+        self.run(move |mode| mode.set_message_patches(user, assistant));
     }
 
     fn set_chat_style(&self, style: ChatStyle) {
@@ -478,6 +486,10 @@ impl ExtensionUi for TuiExtensionUi {
 
     fn editor_actions(&self) -> Vec<String> {
         lock(&self.mirror.editor_actions).clone()
+    }
+
+    fn refresh_tool_renderers(&self) {
+        self.run(|mode| mode.refresh_tool_renderers());
     }
 
     fn invalidate_tool(&self, tool_call_id: &str) {

@@ -60,6 +60,27 @@ fn string_property(object: &Object<'_>, key: &str) -> Option<String> {
     value.as_number().map(|number| number.to_string())
 }
 
+fn frame_types<'js>(ctx: &Ctx<'js>, error: &Value<'js>) -> Option<Vec<Option<String>>> {
+    let read = super::state::try_state()?.stack_types.borrow().clone()?;
+    let read = read.restore(ctx).ok()?;
+    match read.call((error.clone(),)) {
+        Ok(types) => types,
+        Err(rquickjs::Error::Exception) => {
+            // A secondary failure at the stack limit must not replace the original exception.
+            ctx.catch();
+            None
+        }
+        Err(_) => None,
+    }
+}
+
+pub(crate) fn remap_error_stack<'js>(ctx: &Ctx<'js>, error: &Value<'js>, stack: &str) -> String {
+    match frame_types(ctx, error) {
+        Some(types) => crate::transpile::sourcemap::remap_typed_stack(stack, &types),
+        None => remap_stack(stack),
+    }
+}
+
 /// Read a thrown value: `name`, `message`, remapped `stack`, `code`, and other own properties.
 pub(crate) fn error_from_value<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> JsError {
     let Some(object) = value.as_object().filter(|_| !value.is_function()) else {
@@ -70,7 +91,9 @@ pub(crate) fn error_from_value<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> JsErro
         string_property(object, "name").unwrap_or_else(|| "Error".into()),
         string_property(object, "message").unwrap_or_default(),
     );
-    error.stack = string_property(object, "stack").map(|stack| remap_stack(&stack)).filter(|stack| !stack.is_empty());
+    error.stack = string_property(object, "stack")
+        .map(|stack| remap_error_stack(ctx, &value, &stack))
+        .filter(|stack| !stack.is_empty());
     error.code = string_property(object, "code");
     // When JSON.stringify fails, its exception is dropped unread: reading it could fail the same
     // way (as every call does after process.exit) and recurse.

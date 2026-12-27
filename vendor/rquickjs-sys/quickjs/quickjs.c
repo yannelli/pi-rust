@@ -651,8 +651,12 @@ struct JSContext {
     struct list_head loaded_modules; /* list of JSModuleDef.link */
     uint64_t module_visit; /* last js_check_module_graph() */
     int import_failure_steps; /* awaits from the failed dependency back to import() */
+    uint32_t next_module_variant;
+    JSAtom stack_types; /* private import types for host stack mapping */
     struct JSImportRequest *loading; /* active loader calls */
     JSValue import_failures; /* failed linking jobs by module name */
+    JSValue import_hook; /* optional asynchronous graph preparation */
+    JSValue import_edge; /* prepared static requests */
     struct list_head import_graphs; /* unlinked roots with dependencies */
 
     /* if NULL, RegExp compilation is not supported */
@@ -930,6 +934,7 @@ typedef struct JSFunctionBytecode {
     int col_num;
     int source_len;
     int pc2line_len;
+    uint32_t module_variant; /* local to the loading context, not serialized */
     uint8_t *pc2line_buf;
     char *source;
     int call_site_count;
@@ -1072,6 +1077,7 @@ typedef enum {
 
 struct JSModuleDef {
     JSAtom module_name;
+    uint32_t variant;
     struct list_head link;
 
     JSReqModuleEntry *req_module_entries;
@@ -1546,7 +1552,7 @@ static int js_module_attributes_equal(JSContext *ctx, JSValueConst attr1,
                                       JSValueConst attr2);
 static void js_mark_module_def(JSRuntime *rt, JSModuleDef *m,
                                JS_MarkFunc *mark_func);
-static JSValue js_import_meta(JSContext *ctx);
+static JSValue js_import_meta(JSContext *ctx, const JSFunctionBytecode *b);
 static JSValue js_dynamic_import(JSContext *ctx, JSValueConst specifier,
                                  JSValueConst options);
 static void free_var_ref(JSRuntime *rt, JSVarRef *var_ref);
@@ -2987,6 +2993,8 @@ JSContext *JS_NewContextRaw(JSRuntime *rt)
     init_list_head(&ctx->loaded_modules);
     init_list_head(&ctx->import_graphs);
     ctx->import_failures = JS_UNDEFINED;
+    ctx->import_hook = JS_UNDEFINED;
+    ctx->import_edge = JS_UNDEFINED;
     // TODO(bnoordhuis) use getrandom() etc.
     ctx->random_state = js__gettimeofday_us();
     // the state must be non zero
@@ -3104,6 +3112,8 @@ static void JS_MarkContext(JSRuntime *rt, JSContext *ctx,
 
     JS_MarkValue(rt, ctx->global_obj, mark_func);
     JS_MarkValue(rt, ctx->import_failures, mark_func);
+    JS_MarkValue(rt, ctx->import_hook, mark_func);
+    JS_MarkValue(rt, ctx->import_edge, mark_func);
     JS_MarkValue(rt, ctx->global_var_obj, mark_func);
 
     JS_MarkValue(rt, ctx->throw_type_error, mark_func);
@@ -3187,6 +3197,9 @@ void JS_FreeContext(JSContext *ctx)
 
     JS_FreeValue(ctx, ctx->global_obj);
     JS_FreeValue(ctx, ctx->import_failures);
+    JS_FreeValue(ctx, ctx->import_hook);
+    JS_FreeValue(ctx, ctx->import_edge);
+    JS_FreeAtom(ctx, ctx->stack_types);
     JS_FreeValue(ctx, ctx->global_var_obj);
 
     JS_FreeValue(ctx, ctx->throw_type_error);
@@ -8391,6 +8404,38 @@ static bool can_store_error_stack(JSValueConst obj)
     return true;
 }
 
+static JSModuleDef *js_frame_module(JSContext *ctx, const JSFunctionBytecode *b)
+{
+    struct list_head *el;
+
+    list_for_each(el, &ctx->loaded_modules) {
+        JSModuleDef *m = list_entry(el, JSModuleDef, link);
+        if (m->module_name == b->filename && m->variant == b->module_variant)
+            return m;
+    }
+    return NULL;
+}
+
+/* The prepared graph uses only the effective type as a cache attribute. */
+static JSValueConst js_frame_type(JSContext *ctx, const JSFunctionBytecode *b)
+{
+    JSModuleDef *m = js_frame_module(ctx, b);
+    JSProperty *pr;
+    JSShapeProperty *prs;
+    JSAtom type;
+
+    if (!m || !JS_IsObject(m->attributes))
+        return JS_UNDEFINED;
+    type = __JS_FindAtom(ctx->rt, "type", 4, JS_ATOM_TYPE_STRING);
+    if (type == JS_ATOM_NULL)
+        return JS_UNDEFINED;
+    prs = find_own_property(&pr, JS_VALUE_GET_OBJ(m->attributes), type);
+    JS_FreeAtom(ctx, type);
+    if (!prs || (prs->flags & JS_PROP_TMASK) || !JS_IsString(pr->u.value))
+        return JS_UNDEFINED;
+    return pr->u.value;
+}
+
 #define JS_BACKTRACE_FLAG_SKIP_FIRST_LEVEL (1 << 0)
 /* only taken into account if filename is provided */
 #define JS_BACKTRACE_FLAG_SINGLE_LEVEL     (1 << 1)
@@ -8410,6 +8455,9 @@ static void build_backtrace(JSContext *ctx, JSValueConst error_val,
     bool backtrace_barrier, has_prepare, has_filter_func;
     JSRuntime *rt;
     JSCallSiteData csd[64];
+    JSValue types[countof(csd)];
+    uint32_t type_count = 0;
+    bool stored_stack = false;
     uint32_t i;
     double d;
     int stack_trace_limit;
@@ -8512,6 +8560,11 @@ static void build_backtrace(JSContext *ctx, JSValueConst error_val,
 
                 pc = sf->cur_pc - b->byte_code_buf - 1;
                 line_num1 = find_line_num(ctx, b, pc, &col_num1);
+                if (unlikely(b->module_variant)) {
+                    while (type_count < i)
+                        types[type_count++] = JS_UNDEFINED;
+                    types[type_count++] = js_dup(js_frame_type(ctx, b));
+                }
                 dbuf_putstr(&dbuf, " (");
                 if (b->filename != JS_ATOM_NULL &&
                     !__JS_AtomIsTaggedInt(b->filename)) {
@@ -8589,13 +8642,17 @@ static void build_backtrace(JSContext *ctx, JSValueConst error_val,
     if (has_filter_func) {
         /* Error.captureStackTrace(target, ...): install an own data property
            on the (possibly non-Error) target, shadowing the accessor */
-        JS_DefinePropertyValue(ctx, error_obj, JS_ATOM_stack, stack,
-                               JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+        stored_stack = JS_DefinePropertyValue(ctx, error_obj, JS_ATOM_stack, stack,
+                                               JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) > 0;
+        /* Deleting the replacement must not expose or regenerate the original stack. */
+        if (stored_stack && JS_IsError(error_obj))
+            set_value(ctx, &JS_VALUE_GET_OBJ(error_obj)->u.object_data, JS_UNINITIALIZED);
     } else if (can_store_error_stack(error_obj)) {
         /* genuine Error instance: store as the [[ErrorData]] stack value */
         p = JS_VALUE_GET_OBJ(error_obj);
         JS_FreeValue(ctx, p->u.object_data);
         p->u.object_data = stack;
+        stored_stack = true;
     } else if (can_add_backtrace(error_obj)) {
         /* DOMException and the like keep an own "stack" data property */
         JS_DefinePropertyValue(ctx, error_obj, JS_ATOM_stack, stack,
@@ -8604,6 +8661,21 @@ static void build_backtrace(JSContext *ctx, JSValueConst error_val,
         JS_FreeValue(ctx, stack);
     }
 
+    /* A rethrow keeps the old frames. captureStackTrace replaces them. */
+    if (!stored_stack || !JS_IsError(error_obj) || ctx->stack_types == JS_ATOM_NULL) {
+        while (type_count)
+            JS_FreeValue(ctx, types[--type_count]);
+    } else if (type_count || has_filter_func) {
+        saved_exception = JS_GetException(ctx);
+        if (!type_count)
+            JS_DeleteProperty(ctx, error_obj, ctx->stack_types, 0);
+        if (type_count) {
+            JSValue frames = JS_NewArrayFrom(ctx, type_count, types);
+            if (!JS_IsException(frames))
+                JS_DefinePropertyValue(ctx, error_obj, ctx->stack_types, frames, JS_PROP_CONFIGURABLE);
+        }
+        JS_Throw(ctx, saved_exception);
+    }
     JS_FreeValue(ctx, error_obj);
     rt->in_build_stack_trace = false;
 }
@@ -19551,7 +19623,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         goto exception;
                     break;
                 case OP_SPECIAL_OBJECT_IMPORT_META:
-                    *sp++ = js_import_meta(ctx);
+                    *sp++ = js_import_meta(ctx, b);
                     if (unlikely(JS_IsException(sp[-1])))
                         goto exception;
                     break;
@@ -36424,6 +36496,31 @@ fail:
 
 #endif // QJS_DISABLE_PARSER
 
+/* A hook may pump the job queue while the outer loader owns a module
+   still under construction. Keep only the nested callers' resolvers. */
+typedef struct JSImportWaiter {
+    JSValue funcs[2];
+    JSAtom name;
+    JSValue attributes;
+    struct JSImportWaiter *next;
+} JSImportWaiter;
+
+typedef struct JSImportRequest {
+    struct JSImportRequest *prev;
+    JSAtom name;
+    JSValueConst attributes;
+    JSImportWaiter *tail;
+    JSAtom failed_name;
+    uint32_t variant;
+} JSImportRequest;
+
+/* The same URL can have several live import.meta objects. Keep the request's
+   identity on its functions without retaining a pointer to a failed module. */
+static uint32_t js_module_variant(JSContext *ctx, JSAtom filename)
+{
+    return ctx->loading && ctx->loading->name == filename ? ctx->loading->variant : 0;
+}
+
 /* 'name' is freed */
 static JSModuleDef *js_new_module_def(JSContext *ctx, JSAtom name)
 {
@@ -36444,6 +36541,12 @@ static JSModuleDef *js_new_module_def(JSContext *ctx, JSAtom name)
     m->resolving_funcs[1] = JS_UNDEFINED;
     m->private_value = JS_UNDEFINED;
     m->attributes = JS_UNDEFINED;
+    /* Both source and bytecode resolve dependencies before the loader returns. */
+    if (!JS_IsUndefined(ctx->import_edge) && ctx->loading &&
+        ctx->loading->name == name && JS_IsObject(ctx->loading->attributes)) {
+        m->attributes = js_dup(ctx->loading->attributes);
+        m->variant = ctx->loading->variant = ++ctx->next_module_variant;
+    }
     list_add_tail(&m->link, &ctx->loaded_modules);
     return m;
 }
@@ -37046,36 +37149,6 @@ static JSModuleDef *js_find_loaded_module(JSContext *ctx, JSAtom name,
     }
     return NULL;
 }
-
-static JSModuleDef *js_find_loaded_module_by_name(JSContext *ctx, JSAtom name)
-{
-    struct list_head *el;
-    JSModuleDef *m;
-
-    list_for_each(el, &ctx->loaded_modules) {
-        m = list_entry(el, JSModuleDef, link);
-        if (m->module_name == name)
-            return m;
-    }
-    return NULL;
-}
-
-/* A hook may pump the job queue while the outer loader owns a module
-   still under construction. Keep only the nested callers' resolvers. */
-typedef struct JSImportWaiter {
-    JSValue funcs[2];
-    JSAtom name;
-    JSValue attributes;
-    struct JSImportWaiter *next;
-} JSImportWaiter;
-
-typedef struct JSImportRequest {
-    struct JSImportRequest *prev;
-    JSAtom name;
-    JSValueConst attributes;
-    JSImportWaiter *tail;
-    JSAtom failed_name;
-} JSImportRequest;
 
 static JSImportRequest *js_import_root(JSImportRequest *request)
 {
@@ -37933,6 +38006,53 @@ static int js_check_import_running(JSContext *ctx, JSModuleDef *m, int idx)
     return -1;
 }
 
+/* A resolve hook may change both a static request's URL and its attributes.
+   Apply them together before normalizing or looking in the module cache. */
+static JSModuleDef *js_resolve_module_request(JSContext *ctx, JSModuleDef *m,
+                                              JSReqModuleEntry *rme)
+{
+    JSModuleDef *child = NULL;
+    JSValue args[4], edge, key, attributes;
+    JSAtom name;
+
+    if (JS_IsUndefined(ctx->import_edge))
+        goto normal;
+    args[0] = JS_AtomToString(ctx, m->module_name);
+    if (JS_IsException(args[0]))
+        return NULL;
+    args[1] = m->attributes;
+    args[2] = JS_AtomToString(ctx, rme->module_name);
+    args[3] = rme->attributes;
+    edge = JS_IsException(args[2]) ? JS_EXCEPTION :
+        JS_Call(ctx, ctx->import_edge, JS_UNDEFINED, 4, vc(args));
+    JS_FreeValue(ctx, args[0]);
+    JS_FreeValue(ctx, args[2]);
+    if (JS_IsException(edge))
+        return NULL;
+    if (JS_IsUndefined(edge))
+        goto normal;
+    key = JS_GetPropertyUint32(ctx, edge, 0);
+    if (JS_IsException(key))
+        goto done;
+    name = JS_ValueToAtom(ctx, key);
+    JS_FreeValue(ctx, key);
+    if (name == JS_ATOM_NULL)
+        goto done;
+    attributes = JS_GetPropertyUint32(ctx, edge, 1);
+    if (!JS_IsException(attributes)) {
+        child = js_host_resolve_imported_module_atom(ctx, m->module_name,
+                                                     name, attributes);
+        JS_FreeValue(ctx, attributes);
+    }
+    JS_FreeAtom(ctx, name);
+ done:
+    JS_FreeValue(ctx, edge);
+    return child;
+ normal:
+    return js_host_resolve_imported_module_atom(ctx, m->module_name, rme->module_name,
+                                                 rme->attributes);
+}
+
 static int js_resolve_module(JSContext *ctx, JSModuleDef *m)
 {
     int i;
@@ -37951,9 +38071,7 @@ static int js_resolve_module(JSContext *ctx, JSModuleDef *m)
     /* resolve each requested module */
     for(i = 0; i < m->req_module_entries_count; i++) {
         JSReqModuleEntry *rme = &m->req_module_entries[i];
-        m1 = js_host_resolve_imported_module_atom(ctx, m->module_name,
-                                                  rme->module_name,
-                                                  rme->attributes);
+        m1 = js_resolve_module_request(ctx, m, rme);
         if (!m1)
             goto fail;
         rme->module = m1;
@@ -38509,25 +38627,12 @@ JSValue JS_GetImportMeta(JSContext *ctx, JSModuleDef *m)
     return js_dup(obj);
 }
 
-static JSValue js_import_meta(JSContext *ctx)
+static JSValue js_import_meta(JSContext *ctx, const JSFunctionBytecode *b)
 {
-    JSAtom filename;
-    JSModuleDef *m;
-
-    filename = JS_GetScriptOrModuleName(ctx, 0);
-    if (filename == JS_ATOM_NULL)
-        goto fail;
-
-    /* XXX: inefficient, need to add a module or script pointer in
-       JSFunctionBytecode */
-    m = js_find_loaded_module_by_name(ctx, filename);
-    JS_FreeAtom(ctx, filename);
-    if (!m) {
-    fail:
-        JS_ThrowTypeError(ctx, "import.meta not supported in this context");
-        return JS_EXCEPTION;
-    }
-    return JS_GetImportMeta(ctx, m);
+    JSModuleDef *m = js_frame_module(ctx, b);
+    if (m)
+        return JS_GetImportMeta(ctx, m);
+    return JS_ThrowTypeError(ctx, "import.meta not supported in this context");
 }
 
 static JSValue JS_NewModuleValue(JSContext *ctx, JSModuleDef *m)
@@ -38847,8 +38952,11 @@ static void JS_LoadModuleInternal(JSContext *ctx, const char *basename,
     bool dynamic = JS_IsUndefined(promise);
 
     ctx->import_failure_steps = 0;
+    /* Prepared imports also own a request while their dependencies compile.
+       A synchronous require has no such root and must not enqueue waiters. */
+    bool track = dynamic || !JS_IsUndefined(ctx->import_edge);
     JSModuleDef *m = js_host_resolve_imported_module(ctx, basename, filename, attributes,
-                                                     dynamic ? &request : NULL);
+                                                     track ? &request : NULL);
     if (m && js_resolve_module(ctx, m) < 0)
         m = NULL;
     int steps = dynamic ? ctx->import_failure_steps : 0;
@@ -38954,20 +39062,24 @@ static bool js_settle_module_load(JSContext *ctx, JSModuleDef *m,
     return true;
 }
 
-/* Return a promise or an exception in case of memory error. Used by
-   os.Worker() */
-JSValue JS_LoadModule(JSContext *ctx, const char *basename,
-                      const char *filename)
+static JSValue js_load_module_with_attributes(JSContext *ctx, const char *basename,
+                                              const char *filename, JSValueConst attributes)
 {
     JSValue promise, resolving_funcs[2];
 
     promise = JS_NewPromiseCapability(ctx, resolving_funcs);
     if (JS_IsException(promise))
         return JS_EXCEPTION;
-    JS_LoadModuleInternal(ctx, basename, filename, vc(resolving_funcs), JS_UNDEFINED, promise);
+    JS_LoadModuleInternal(ctx, basename, filename, vc(resolving_funcs), attributes, promise);
     JS_FreeValue(ctx, resolving_funcs[0]);
     JS_FreeValue(ctx, resolving_funcs[1]);
     return promise;
+}
+
+JSValue JS_LoadModule(JSContext *ctx, const char *basename,
+                      const char *filename)
+{
+    return js_load_module_with_attributes(ctx, basename, filename, JS_UNDEFINED);
 }
 
 static JSValue js_evaluate_module(JSContext *ctx, JSModuleDef *m);
@@ -39047,6 +39159,62 @@ JSValue JS_RequireModule(JSContext *ctx, const char *basename,
     return ret;
 }
 
+/* A loader registered late must consult the same cache as earlier imports. */
+static JSValue js_prepared_module(JSContext *ctx, JSValueConst this_val,
+                                  int argc, JSValueConst *argv)
+{
+    if (JS_ToBool(ctx, argv[2])) {
+        JSAtom name = JS_ValueToAtom(ctx, argv[0]);
+        if (name == JS_ATOM_NULL)
+            return JS_EXCEPTION;
+        JSModuleDef *m = js_find_loaded_module(ctx, name, argv[1]);
+        JS_FreeAtom(ctx, name);
+        if (!m && JS_HasException(ctx))
+            return JS_EXCEPTION;
+        return js_bool(m && m->status >= JS_MODULE_STATUS_LINKED);
+    }
+
+    const char *name = JS_ToCString(ctx, argv[0]);
+    if (!name)
+        return JS_EXCEPTION;
+    JSValue result = js_load_module_with_attributes(ctx, "", name, argv[1]);
+    JS_FreeCString(ctx, name);
+    return result;
+}
+
+static JSValue js_stack_types(JSContext *ctx, JSValueConst this_val,
+                              int argc, JSValueConst *argv)
+{
+    JSProperty *pr;
+    if (JS_IsError(argv[0]) && find_own_property(&pr, JS_VALUE_GET_OBJ(argv[0]), ctx->stack_types))
+        return js_dup(pr->u.value);
+    return JS_UNDEFINED;
+}
+
+static JSValue js_install_import_hook(JSContext *ctx, JSValueConst this_val,
+                                      int argc, JSValueConst *argv)
+{
+    if (!JS_IsFunction(ctx, argv[0]) || !JS_IsFunction(ctx, argv[1]))
+        return JS_ThrowTypeError(ctx, "invalid import hook");
+    if (ctx->stack_types == JS_ATOM_NULL) {
+        ctx->stack_types = __JS_NewAtomInit(ctx->rt, "", 0, JS_ATOM_TYPE_PRIVATE);
+        if (ctx->stack_types == JS_ATOM_NULL)
+            return JS_ThrowOutOfMemory(ctx);
+    }
+    JSValue prepared = JS_NewCFunction(ctx, js_prepared_module, "preparedModule", 3);
+    if (JS_IsException(prepared))
+        return prepared;
+    JSValue types = JS_NewCFunction(ctx, js_stack_types, "stackTypes", 1);
+    if (JS_IsException(types) ||
+        JS_DefinePropertyValueStr(ctx, prepared, "stackTypes", types, 0) < 0) {
+        JS_FreeValue(ctx, prepared);
+        return JS_EXCEPTION;
+    }
+    set_value(ctx, &ctx->import_hook, js_dup(argv[0]));
+    set_value(ctx, &ctx->import_edge, js_dup(argv[1]));
+    return prepared;
+}
+
 static JSValue js_dynamic_import_job(JSContext *ctx,
                                      int argc, JSValueConst *argv)
 {
@@ -39057,6 +39225,12 @@ static JSValue js_dynamic_import_job(JSContext *ctx,
     const char *basename = NULL, *filename;
     JSValue ret, err;
 
+    if (!JS_IsUndefined(ctx->import_hook)) {
+        ret = JS_Call(ctx, ctx->import_hook, JS_UNDEFINED, argc, argv);
+        if (JS_IsException(ret))
+            goto exception;
+        return ret;
+    }
     if (!JS_IsString(basename_val)) {
         JS_ThrowTypeError(ctx, "no function filename for import()");
         goto exception;
@@ -44380,6 +44554,7 @@ static JSValue js_create_function(JSContext *ctx, JSFunctionDef *fd)
        JSFunctionBytecode structure, avoiding allocation overhead
      */
     b->filename = fd->filename;
+    b->module_variant = js_module_variant(ctx, b->filename);
     b->line_num = fd->line_num;
     b->col_num = fd->col_num;
 
@@ -47444,6 +47619,7 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
     bc_read_trace(s, "}\n");
 
  nodebug:
+    b->module_variant = js_module_variant(ctx, b->filename);
     b->realm = JS_DupContext(ctx);
     return obj;
 
@@ -47506,9 +47682,7 @@ static JSValue JS_ReadModule(BCReaderState *s)
             // JS_WriteModule() does not serialize modules transitively
             // because that doesn't work for C modules and is also prone
             // to loading the same JS module twice.
-            *pm = js_host_resolve_imported_module_atom(s->ctx, m->module_name,
-                                                       rme->module_name,
-                                                       rme->attributes);
+            *pm = js_resolve_module_request(s->ctx, m, rme);
             if (!*pm || js_check_import_running(ctx, m, i) < 0)
                 goto fail;
             /* a module that failed to load before loads its requests again */
@@ -50439,7 +50613,7 @@ static JSValue js_error_get_stack(JSContext *ctx, JSValueConst this_val)
     if (JS_VALUE_GET_TAG(this_val) != JS_TAG_OBJECT)
         return JS_ThrowTypeErrorNotAnObject(ctx);
     p = JS_VALUE_GET_OBJ(this_val);
-    if (p->class_id != JS_CLASS_ERROR)
+    if (p->class_id != JS_CLASS_ERROR || JS_IsUninitialized(p->u.object_data))
         return JS_UNDEFINED;
     return js_dup(p->u.object_data);
 }
@@ -50527,8 +50701,14 @@ static JSValue js_error_capture_stack_trace(JSContext *ctx, JSValueConst this_va
                                             int argc, JSValueConst *argv)
 {
     JSValueConst v = argv[0];
-    if (JS_VALUE_GET_TAG(v) != JS_TAG_OBJECT)
-        return JS_ThrowTypeErrorNotAnObject(ctx);
+    if (!JS_IsObject(v) || JS_IsProxy(v))
+        return JS_ThrowTypeError(ctx, "invalid_argument");
+    JSObject *p = JS_VALUE_GET_OBJ(v);
+    if (!p->extensible)
+        return JS_ThrowTypeError(ctx, "Cannot define property stack, object is not extensible");
+    JSShapeProperty *stack = find_own_property1(p, JS_ATOM_stack);
+    if (stack && !(stack->flags & JS_PROP_CONFIGURABLE))
+        return JS_ThrowTypeError(ctx, "Cannot redefine property: stack");
     build_backtrace(ctx, v, argv[1], NULL, 0, 0, JS_BACKTRACE_FLAG_SKIP_FIRST_LEVEL|JS_BACKTRACE_FLAG_FILTER_FUNC);
     return JS_UNDEFINED;
 }
@@ -64730,6 +64910,13 @@ int JS_AddIntrinsicPromise(JSContext *ctx)
     JSCFunctionType ft;
 
     if (!JS_IsRegisteredClass(rt, JS_CLASS_PROMISE)) {
+        if (rt->host_promise_rejection_tracker) {
+            JSValue install = JS_NewCFunction(ctx, js_install_import_hook, "installImportHook", 2);
+            if (JS_IsException(install) ||
+                JS_DefinePropertyValueStr(ctx, ctx->global_obj, "__pi_install_import_hook",
+                                          install, JS_PROP_CONFIGURABLE) < 0)
+                return -1;
+        }
         if (init_class_range(rt, js_async_class_def, JS_CLASS_PROMISE,
                              countof(js_async_class_def)))
             return -1;

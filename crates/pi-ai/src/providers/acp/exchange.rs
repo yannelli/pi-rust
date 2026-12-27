@@ -10,26 +10,27 @@ impl Runtime {
     pub async fn exchange(&mut self, method: &str, params: Value, timeout: Duration) -> Result<Value, RpcError> {
         let connection = self.connection.clone();
         let mut incoming = connection.incoming.lock().await;
+        let restoring = matches!(method, "session/load" | "session/resume");
         let request = connection.request(method, params, timeout);
         tokio::pin!(request);
         let cancel = CancellationToken::new();
         let _end = cancel.clone().drop_guard();
         loop {
             tokio::select! {
-                Some(event)=incoming.recv()=>self.control(event,&cancel),
+                Some(event)=incoming.recv()=>self.control(event,&cancel,restoring),
                 reply=&mut request=>{
-                    while let Ok(event)=incoming.try_recv(){ self.control(event,&cancel); }
+                    while let Ok(event)=incoming.try_recv(){ self.control(event,&cancel,restoring); }
                     return reply;
                 }
             }
         }
     }
 
-    fn control(&mut self, event: Incoming, cancel: &CancellationToken) {
+    fn control(&mut self, event: Incoming, cancel: &CancellationToken, restoring: bool) {
         if event.id.is_some() {
             return self.callback(event, cancel);
         }
-        if self.notification(&event) {
+        if self.notification(&event, restoring) {
             let update = &event.params["update"];
             updates::apply(self, update);
         }
@@ -66,7 +67,7 @@ impl Runtime {
     }
 
     /// Only root transcript updates reach the assistant stream.
-    pub fn notification(&mut self, event: &Incoming) -> bool {
+    pub fn notification(&mut self, event: &Incoming, restoring: bool) -> bool {
         if event.method == "$/cancel_request" {
             if let Some(proxy) = &self.proxy {
                 proxy.cancel(&event.params);
@@ -85,13 +86,18 @@ impl Runtime {
             return false;
         }
         let update = &event.params["update"];
-        if self.client.read_only {
+        let plan = matches!(update["sessionUpdate"].as_str(), Some("plan" | "plan_update" | "plan_removed"));
+        // Maintain plans without surfacing one-shot or historical events as live activity.
+        if self.client.read_only || restoring || update["_meta"]["kiro"]["replay"] == true {
+            if root && plan {
+                self.activity.apply(id, update);
+            }
             return root;
         }
         if self.activity.apply(id, update) {
             if let Some(host) = host::host() {
                 host.activity(&self.client.pi_session, &self.activity.status());
-                if matches!(update["sessionUpdate"].as_str(), Some("plan" | "plan_update" | "plan_removed")) {
+                if plan {
                     host.plan(&self.client.pi_session, &self.activity.plan);
                 }
             }

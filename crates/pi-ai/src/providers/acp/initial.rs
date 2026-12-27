@@ -6,27 +6,31 @@ use super::{
 use serde_json::{Value, json};
 
 impl Runtime {
-    pub(super) async fn apply_pending_options(&mut self, saved: Option<&str>) -> Result<(), String> {
+    pub(super) async fn apply_pending_options(&mut self, setup: &mut Value) -> Result<(), String> {
         let key = (self.agent.provider.clone(), self.client.pi_session.clone());
         let pending = PENDING.lock().unwrap_or_else(|p| p.into_inner()).get(&key).cloned();
         let Some(pending) = pending else { return Ok(()) };
-        let mut params = json!({"cwd":self.setup["cwd"],"mcpServers":self.setup["mcpServers"]});
-        if let Some(roots) = self.setup.get("additionalDirectories") {
+        let mut params = json!({"cwd":setup["cwd"]});
+        if let Some(roots) = setup.get("additionalDirectories") {
             params["additionalDirectories"] = roots.clone();
         }
-        if let Some(id) = saved
-            && (self.supports("resume") || self.initialize["agentCapabilities"]["loadSession"] == true)
-        {
+        let saved = setup["sessionId"].as_str();
+        if let Some(id) = saved {
             params["sessionId"] = json!(id);
         }
         let reply = match self.exchange("session/options", params, SESSION_TIMEOUT).await {
             Ok(reply) => reply,
             // A stale saved id is handled by the normal resume/load fallback.
-            Err(error) if error.code == -32601 || (saved.is_some() && error.code == -32002) => return Ok(()),
+            Err(error)
+                if error.code == -32601
+                    || saved.is_some_and(|id| error.code == -32603 || error.is_missing_session(id)) =>
+            {
+                return Ok(());
+            }
             Err(error) => return Err(rpc(&self.agent.name, error)),
         };
         let boolean = boolean_ids(reply["configOptions"].as_array().map_or(&[], Vec::as_slice));
-        let mut options = self.setup["configOptions"].as_array().cloned().unwrap_or_default();
+        let mut options = setup["configOptions"].as_array().cloned().unwrap_or_default();
         for selector in selectors(&reply, None) {
             if selector.legacy_mode {
                 continue;
@@ -46,7 +50,7 @@ impl Runtime {
             });
         }
         if !options.is_empty() {
-            self.setup["configOptions"] = Value::Array(options);
+            setup["configOptions"] = Value::Array(options);
         }
         Ok(())
     }
