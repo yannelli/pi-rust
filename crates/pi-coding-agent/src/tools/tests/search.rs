@@ -64,6 +64,33 @@ async fn grep_glob_context_limit_and_single_file() {
     assert!(run("grep", dir.path(), json!({ "pattern": "(" })).await.is_err());
 }
 
+// Upstream #11807: a folder glob was matched from pi's working directory.
+#[tokio::test]
+async fn grep_resolves_folder_globs_relative_to_path() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "repo/migrations/main/a.js", "hello\n");
+    write(dir.path(), "repo/nested/migrations/main/b.js", "hello\n");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.path().join("repo"), dir.path().join("link")).unwrap();
+    let paths: &[&str] = if cfg!(unix) { &["repo", "link"] } else { &["repo"] };
+    let (top, nested) = ("migrations/main/a.js:1: hello", "nested/migrations/main/b.js:1: hello");
+    let both = format!("{top}\n{nested}");
+    for path in paths {
+        for (glob, expected) in [
+            ("migrations/main/*.js", top),
+            ("**/migrations/main/*.js", &both),
+            ("./migrations/main/*.js", top),
+            ("!./migrations/**", nested),
+        ] {
+            let args = json!({ "pattern": "hello", "path": path, "glob": glob });
+            assert_eq!(text(&run("grep", dir.path(), args).await.unwrap()), expected, "{path} {glob}");
+        }
+    }
+    let args = json!({ "pattern": "hello", "path": "repo/migrations/main/a.js", "glob": "*.ts" });
+    let out = text(&run("grep", dir.path(), args).await.unwrap());
+    assert_eq!(out, "a.js:1: hello", "a file named directly is searched whatever the glob");
+}
+
 // Upstream #11398: a lone CR shifted every later context line by one.
 #[tokio::test]
 async fn grep_context_lines_stay_aligned_when_a_file_has_a_lone_cr() {
