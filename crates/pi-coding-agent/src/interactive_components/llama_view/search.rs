@@ -52,7 +52,7 @@ pub struct HuggingFaceSearch {
     results: Vec<HuggingFaceModel>,
     filtered: Vec<HuggingFaceModel>,
     selected: usize,
-    /// Whether the user moved the selection since the query last changed.
+    /// Tracks manual selection for the current query.
     selection_touched: bool,
     query: String,
     status: String,
@@ -134,7 +134,6 @@ impl HuggingFaceSearch {
         self.tui.request_render(false);
     }
 
-    /// Keeps `preferred` selected while it is listed, else clamps the position.
     fn filter_results(&mut self, preferred: Option<&str>) {
         self.filtered = if self.query.is_empty() {
             self.results.clone()
@@ -209,7 +208,6 @@ impl HuggingFaceSearch {
         if self.closed || request.is_cancelled() || self.query != query {
             return;
         }
-        // Keep the row the user browsed to while the search ran; otherwise show the best match.
         let browsed = self.filtered.get(self.selected).filter(|_| self.selection_touched && result.is_ok());
         let browsed = browsed.map(|model| model.id.clone());
         match result {
@@ -272,7 +270,6 @@ impl Component for HuggingFaceSearch {
             return;
         }
         if keybindings.matches(data, "tui.select.confirm") {
-            // A typed owner/repository wins only until the user moves the selection to a result.
             let exact = (!self.selection_touched && is_exact_model_query(&self.query)).then(|| self.query.clone());
             let selected = exact.or_else(|| self.filtered.get(self.selected).map(|model| model.id.clone()));
             if selected.is_some() {

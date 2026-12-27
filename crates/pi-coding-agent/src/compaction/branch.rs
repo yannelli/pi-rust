@@ -47,9 +47,7 @@ pub struct BranchPreparation {
     pub total_tokens: u64,
 }
 
-/// Where the leaf moves when the tree is navigated to `entry`, and the text for the editor. A user
-/// or custom message moves the leaf to its parent (`None` for the root) and gives its text; any
-/// other entry becomes the leaf.
+/// Return the new leaf and editor text. Editing a user or custom message resumes at its parent.
 pub fn resolve_tree_navigation_target(entry: &Entry) -> (Option<String>, Option<String>) {
     let content = match entry.data() {
         EntryData::Message(Message::User(user)) => &user.content,
@@ -68,7 +66,7 @@ pub fn collect_entries_for_branch_summary<'a>(
 ) -> (Vec<&'a Entry>, Option<String>) {
     let Some(old_leaf) = old_leaf else { return (Vec::new(), None) };
     let old_path: HashSet<&str> = session.get_branch(Some(old_leaf)).iter().map(|entry| entry.id()).collect();
-    // Without an id, `get_branch` returns the current branch, so the root has an empty path.
+    // `get_branch(None)` means the current branch, not the empty path at the root.
     let new_path = new_leaf.map(|id| session.get_branch(Some(id))).unwrap_or_default();
     let ancestor = new_path.iter().rev().find(|entry| old_path.contains(entry.id())).map(|entry| entry.id());
     let mut entries = Vec::new();
@@ -120,7 +118,7 @@ pub fn prepare_branch_entries(entries: &[&Entry], token_budget: u64) -> BranchPr
             preparation.file_ops.edited.extend(details.modified_files);
         }
     }
-    // Context edits hide or replace earlier entries in model context; the latest edit of an entry counts.
+    // Only the latest edit to each entry affects the summary.
     let edits: HashMap<&str, &Entry> = entries
         .iter()
         .filter_map(|entry| match entry.data() {

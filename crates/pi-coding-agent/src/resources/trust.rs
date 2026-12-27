@@ -292,9 +292,9 @@ pub fn format_project_trust_prompt(cwd: &Path) -> String {
     )
 }
 
-/// The command-line override, then an extension decision, then the closest saved decision, then
-/// `defaultProjectTrust`; `ask` prompts only with a UI. A project without trust-requiring
-/// resources is trusted unless a saved decision says otherwise.
+/// A command-line override takes priority. Projects without resources that require trust use the
+/// saved decision or default to trusted. Other projects use the extension decision, saved decision,
+/// then `defaultProjectTrust`. The `ask` setting prompts only with a UI.
 pub fn resolve_project_trust(
     store: &ProjectTrustStore,
     request: &ProjectTrustRequest<'_>,

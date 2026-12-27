@@ -19,8 +19,7 @@ fn js_number(value: f64) -> String {
     }
 }
 
-/// `text` with every control character (C0, C1, and DEL) written as a `\uXXXX` escape. A stored ID, name, or message may
-/// come from another process (a carrier), so none reaches a terminal or a viewer raw.
+// Trace fields can come from other processes. Keep terminal controls out of the rendered text.
 fn escaped(text: &str) -> Cow<'_, str> {
     if !text.contains(char::is_control) {
         return Cow::Borrowed(text);
@@ -66,8 +65,8 @@ fn format_attributes(attributes: &SpanAttributes) -> String {
 }
 
 /// Render stored spans as a chronological forest, treating absent parents as roots. Spans are deduplicated by
-/// ID, attributes print in key order, and links are printed but never followed. Control characters in IDs, names,
-/// attribute keys, and error messages are escaped (attribute values are JSON).
+/// ID. Attributes appear in key order. Links are shown without following them.
+/// Control characters are escaped in IDs, names, attribute keys, and errors.
 pub fn render_trace(spans: &[StoredSpan]) -> String {
     let mut positions: HashMap<&str, usize> = HashMap::new();
     let mut unique: Vec<&StoredSpan> = Vec::new();

@@ -246,7 +246,7 @@ fn scrolls_long_lists_with_an_item_counter() {
 }
 
 #[test]
-fn the_users_keybindings_apply() {
+fn loads_keybindings_from_the_agent_directory() {
     let _keys = setup_with(&[]);
     let fixture = Fixture::new();
     let remap = json!({"tui.select.up": ["up", "ctrl+p"], "tui.select.down": ["down", "ctrl+n"]});

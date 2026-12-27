@@ -112,7 +112,6 @@ fn navigates_scrolls_filters_and_selects() {
     assert!(harness.screen().contains("No matching providers"));
 }
 
-// Upstream #12245.
 #[test]
 fn a_query_selects_the_best_match_after_scrolling() {
     let selected = Calls::new();

@@ -55,8 +55,7 @@ async fn run_until<T>(tui: &Tui, root: ComponentRef, focus: ComponentRef, done: 
     done.borrow_mut().take()
 }
 
-/// First-time setup on `terminal`: analytics opt-in, saved to `settings` unless cancelled. Returns
-/// whether a choice was saved.
+/// Return whether the user saved an analytics preference during setup.
 pub async fn show_first_time_setup_on(terminal: TerminalRef, settings: &SettingsManager) -> bool {
     report_startup_blocked(&terminal, (BlockedKind::Permission, FIRST_TIME_SETUP_QUESTION.to_string()));
     let tui = startup_tui(terminal, settings);

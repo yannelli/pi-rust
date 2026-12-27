@@ -238,8 +238,7 @@ impl OutputAccumulator {
         }
     }
 
-    /// The retained tail without its partial first line. When the tail is only the end of one
-    /// over-long line (plus blank lines), nothing would be left, so the end of that line stays.
+    /// Keep the partial first line if dropping it would leave only blank lines.
     fn shown_text(&self) -> &str {
         let clipped = self.snapshot_text();
         if clipped.trim().is_empty() { &self.tail_text } else { clipped }

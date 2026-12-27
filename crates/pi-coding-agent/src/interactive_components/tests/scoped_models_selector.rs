@@ -105,7 +105,6 @@ fn restores_the_all_enabled_state_after_re_enabling_the_last_disabled_model() {
     assert!(text(&mut selector).contains("all enabled"));
 }
 
-// Upstream #12245.
 #[test]
 fn a_query_selects_the_best_match_after_scrolling() {
     let _kb = setup();

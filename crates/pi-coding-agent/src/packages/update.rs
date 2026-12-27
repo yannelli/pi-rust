@@ -125,8 +125,7 @@ impl PackageManager {
         Ok(())
     }
 
-    /// npm can resolve stale registry metadata shortly after a publish and install the old
-    /// version without an error. Warn when an announced update left the version unchanged.
+    // Stale registry metadata can cause a successful install to keep the old version.
     fn report_unchanged_npm_update(&self, entry: &NpmUpdateTarget) {
         let (Some(installed), Some(target)) = (&entry.check.installed, &entry.check.target) else { return };
         if self.managed_npm_version(&entry.parsed, entry.scope).as_ref() != Some(installed) {

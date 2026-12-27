@@ -1,6 +1,5 @@
 //! ANSI SGR text to HTML with inline styles (upstream `ansi-to-html.ts`): 16 colors,
 //! the 256-color palette, true color, bold, dim, italic, underline, resets, and OSC 8 hyperlinks.
-//! Other escape sequences are dropped.
 
 const ANSI_COLORS: [&str; 16] = [
     "#000000", "#800000", "#008000", "#808000", "#000080", "#800080", "#008080", "#c0c0c0", "#808080", "#ff0000",
@@ -129,17 +128,14 @@ fn parse_param(param: &str) -> i64 {
     param.parse::<f64>().map_or(0, |v| if v > i64::MAX as f64 { i64::MAX } else { v as i64 })
 }
 
-/// An escape sequence of rendered tool output.
 enum Escape<'a> {
-    /// `ESC [ digits-and-semicolons m` with its parameters.
     Sgr(&'a str),
-    /// `ESC ] payload` up to BEL or ST.
     Osc(&'a str),
-    /// Other CSI sequences and APC sequences, which HTML has no use for.
+    /// Other CSI and APC sequences.
     Other,
 }
 
-/// The payload of an OSC or APC sequence that starts at `from`, and the offset after its BEL or ST.
+/// Return the payload and the offset after its BEL or ST terminator.
 fn string_sequence(text: &str, from: usize) -> Option<(&str, usize)> {
     let end = from + text[from..].find(['\x07', '\x1b'])?;
     match &text.as_bytes()[end..] {
@@ -149,7 +145,6 @@ fn string_sequence(text: &str, from: usize) -> Option<(&str, usize)> {
     }
 }
 
-/// The sequence that starts at the ESC at `esc`, and the offset after it.
 fn escape_at(text: &str, esc: usize) -> Option<(Escape<'_>, usize)> {
     let bytes = text.as_bytes();
     let start = esc + 2;
@@ -170,8 +165,7 @@ fn escape_at(text: &str, esc: usize) -> Option<(Escape<'_>, usize)> {
     }
 }
 
-/// `text` as runs of plain text and the escape sequence after each. An ESC that starts no sequence
-/// is dropped.
+/// Pair each text run with the following escape sequence. Discard stray ESC bytes.
 fn split_escapes(text: &str) -> impl Iterator<Item = (&str, Option<Escape<'_>>)> {
     let mut rest = Some(0);
     std::iter::from_fn(move || {
@@ -186,16 +180,14 @@ fn split_escapes(text: &str) -> impl Iterator<Item = (&str, Option<Escape<'_>>)>
     })
 }
 
-/// `text` without the escape sequences [`ansi_to_html`] converts or drops.
 pub(super) fn strip_ansi_escapes(text: &str) -> String {
     split_escapes(text).map(|(plain, _)| plain).collect()
 }
 
-/// The target of an OSC 8 payload (`8;params;url`): `Some(None)` closes the link. Only web and mail
-/// links stay links.
+/// `None` ignores the sequence. `Some(None)` closes the current link.
 fn hyperlink_target(payload: &str) -> Option<Option<String>> {
     let (_, url) = payload.strip_prefix("8;")?.split_once(';')?;
-    // Browsers strip C0 controls from URLs, so they go before the scheme check.
+    // Strip control characters before validating the URL scheme.
     let url: String = url.trim().chars().filter(|c| !c.is_ascii_control()).collect();
     let scheme = url.split_once(':').map(|(scheme, _)| scheme.to_ascii_lowercase());
     Some(matches!(scheme.as_deref(), Some("http" | "https" | "mailto")).then_some(url))
@@ -227,7 +219,7 @@ pub fn ansi_to_html(text: &str) -> String {
         if std::mem::take(&mut in_span) {
             result.push_str("</span>");
         }
-        // Spans nest inside the link, so the style reopens after a link change.
+        // Reopen styles inside each link to keep tags nested.
         if let Some(target) = link {
             if std::mem::take(&mut in_link) {
                 result.push_str("</a>");

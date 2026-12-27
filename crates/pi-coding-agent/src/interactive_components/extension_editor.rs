@@ -25,7 +25,6 @@ pub struct ExtensionEditor {
     tui: Tui,
     on_cancel: Box<dyn FnMut()>,
     external_editor_command: String,
-    /// The last external editor failure; renders nothing while empty.
     external_editor_status: Rc<RefCell<Text>>,
 }
 

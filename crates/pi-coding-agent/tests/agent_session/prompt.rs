@@ -266,7 +266,6 @@ async fn delivers_follow_ups_after_the_run_and_aborts_cleanly() {
     assert!(entries.iter().any(|entry| entry["message"]["stopReason"] == "aborted"));
 }
 
-// Upstream #8581: the queue kept an image without text after its delivery.
 #[tokio::test]
 async fn delivered_image_only_messages_leave_the_queue() {
     let h = harness(Options {
@@ -487,9 +486,8 @@ async fn thinking_modes_add_their_prompt_section_and_cycling_skips_them() {
     assert_eq!(session.cycle_thinking_level(false), Some(Off), "cycling wraps before the mode");
 }
 
-/// Upstream #12119: `/copy` after Esc or a provider error.
 #[tokio::test]
-async fn the_last_assistant_text_skips_turns_that_ended_without_an_answer() {
+async fn last_assistant_text_skips_empty_interrupted_turns() {
     let responses = vec![
         FauxResponse::text("the answer"),
         FauxResponse::tool_call("t1", "read", json!({"path": "missing.txt"})),
@@ -510,7 +508,7 @@ async fn the_last_assistant_text_skips_turns_that_ended_without_an_answer() {
     let _ = h.session.prompt("three", Vec::new()).await;
     assert_eq!(h.session.last_assistant_text().as_deref(), Some("the answer"));
 
-    // A reply that ended normally stays the last one, even without text.
+    // A normal stop with no text still ends the search.
     h.session.prompt("four", Vec::new()).await.unwrap();
     assert_eq!(h.session.last_assistant_text(), None);
 }

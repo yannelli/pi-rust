@@ -69,7 +69,6 @@ async fn summarizes_the_abandoned_branch_with_custom_instructions() {
     let request = h.requests().pop().unwrap();
     let prompt = crate::agent_session::harness::text(request.messages.last().unwrap());
     assert!(prompt.contains("Mention the answers"), "{prompt}");
-    // Upstream #12576: the selected prompt leaves the context, so the summary covers it.
     assert!(prompt.contains("[User]: second question") && !prompt.contains("first question"), "{prompt}");
 
     let entries = h.entries();
@@ -84,7 +83,7 @@ async fn summarizes_the_abandoned_branch_with_custom_instructions() {
 }
 
 #[tokio::test]
-async fn summarizes_a_selected_prompt_at_the_root_and_at_the_leaf() {
+async fn branch_summary_includes_the_selected_root_or_leaf_prompt() {
     let summaries = vec![FauxResponse::text("root summary"), FauxResponse::text("leaf summary")];
     let h = two_turns(summaries).await;
     let first = user_entry_ids(&h)[0].clone();

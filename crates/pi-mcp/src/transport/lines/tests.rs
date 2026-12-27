@@ -1,5 +1,3 @@
-//! Ported from `packages/mcp/test/lines.test.ts`.
-
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -17,7 +15,6 @@ fn feed(reader: &mut JsonRpcLineReader, bytes: &[u8], chunk_size: usize) {
     }
 }
 
-/// The messages and errors reported so far.
 fn reported(events: &mut UnboundedReceiver<TransportEvent>) -> (Vec<Value>, Vec<String>) {
     let (mut messages, mut errors) = (Vec::new(), Vec::new());
     while let Ok(event) = events.try_recv() {
@@ -44,7 +41,7 @@ fn reads_a_message_split_across_many_chunks() {
 }
 
 #[test]
-fn handles_multi_byte_characters_crlf_blank_lines_and_several_messages_at_any_split() {
+fn parses_utf8_and_mixed_line_endings_at_every_chunk_size() {
     let hello = json!({ "jsonrpc": "2.0", "id": 1, "result": { "text": "héllo 🌍" } });
     let notification = json!({ "jsonrpc": "2.0", "method": "notifications/x" });
     let empty = json!({ "jsonrpc": "2.0", "id": 2, "result": {} });
@@ -61,7 +58,7 @@ fn handles_multi_byte_characters_crlf_blank_lines_and_several_messages_at_any_sp
 }
 
 #[test]
-fn drops_an_oversized_message_and_keeps_reading_the_next_one() {
+fn resumes_after_an_oversized_message() {
     let (mut reader, mut events) = start_reader(64);
     let next = json!({ "jsonrpc": "2.0", "id": 2, "result": {} });
     feed(&mut reader, "a".repeat(50).as_bytes(), 10);
@@ -72,7 +69,7 @@ fn drops_an_oversized_message_and_keeps_reading_the_next_one() {
 }
 
 #[test]
-fn reports_a_message_without_its_newline_at_the_end() {
+fn reports_a_missing_final_newline() {
     let (mut reader, mut events) = start_reader(DEFAULT_MAX_MESSAGE_BYTES);
     feed(&mut reader, br#"{"jsonrpc":"2.0","#, 4);
     reader.end();

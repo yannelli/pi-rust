@@ -181,7 +181,6 @@ fn replace_content(message: Message, replacement: &ContextReplacement) -> Messag
     }
 }
 
-/// The model messages of `entry` with its latest `context_edit` applied.
 pub(crate) fn project_entry(entry: &Entry, edit: Option<&Entry>) -> Vec<Message> {
     let Some(EntryData::ContextEdit { replacement, .. }) = edit.map(Entry::data) else {
         return session_entry_to_context_messages(entry);

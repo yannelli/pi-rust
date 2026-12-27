@@ -13,8 +13,6 @@ use super::source::{NpmSource, max_version, version_gt};
 use super::{NETWORK_TIMEOUT, PackageManager, ProgressAction};
 use crate::resources::SourceScope;
 
-/// Whether `pi update` installs a package, the version installed before, and the version the
-/// registry reports when the lookup succeeded.
 pub(crate) struct NpmUpdateCheck {
     pub should_update: bool,
     pub installed: Option<String>,

@@ -130,7 +130,7 @@ async fn temporary_git_sources_refresh_unless_offline() {
 }
 
 #[tokio::test]
-async fn a_failed_git_clean_still_updates_and_retries_later() {
+async fn update_continues_after_git_clean_fails_and_retries_cleanup() {
     let Some(Remote { fixture, repo, runner }) = remote() else { return };
     commit(&repo, "package.json", r#"{"name":"extension","version":"1.0.0"}"#, "Add package.json");
     let manager = fixture.manager(runner.clone());

@@ -237,9 +237,8 @@ async fn completions_shortcuts_and_renderers_come_from_the_registry() {
     assert_eq!(transformed[1].as_deref(), Some("bar(assistant entry-abc 2025-01-15T10:30:00.000Z)"));
 }
 
-// Upstream #4748: the host passes its own key hints to renderers, with the user's keybindings.
 #[tokio::test(flavor = "multi_thread")]
-async fn renderers_receive_the_hosts_key_hints() {
+async fn renderers_receive_host_key_hints() {
     let extension = r#"import { Text } from "@earendil-works/pi-tui";
 export default function (pi) {
 	const plain = (text) => text.replace(/\x1b\[[0-9;]*m/g, "");

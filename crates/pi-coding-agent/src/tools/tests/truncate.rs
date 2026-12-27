@@ -43,7 +43,7 @@ fn tail_keeps_last_lines_and_partial_line() {
 }
 
 #[test]
-fn tail_lines_that_fill_the_limit_leave_no_room_for_the_line_before() {
+fn exact_byte_limit_keeps_only_complete_tail_lines() {
     for kept in ["ab\ncd", "cdefg", "\n\n\n\n ", "  \n  "] {
         let r = truncate_tail(&format!("a long line\n{kept}"), opts(100, 5));
         assert_eq!((r.content.as_str(), r.output_bytes), (kept, 5));
@@ -58,7 +58,6 @@ fn format_size_and_truncate_line() {
     assert_eq!(format_size(3 * 1024 * 1024), "3.0MB");
     assert_eq!(truncate_line("abcdef", 3), ("abc... [truncated]".to_string(), true));
     assert_eq!(truncate_line("abc", 3), ("abc".to_string(), false));
-    // Upstream #7121: the limit counts UTF-16 units, and a character on it stays whole or goes.
     assert_eq!(truncate_line("aa😀b", 3).0, "aa... [truncated]");
     assert_eq!(truncate_line("a😀bc", 3).0, "a😀... [truncated]");
 }

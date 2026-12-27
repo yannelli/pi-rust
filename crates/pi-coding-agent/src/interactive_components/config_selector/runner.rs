@@ -33,7 +33,6 @@ pub fn config_selector_fn() -> ConfigSelectorFn {
     })
 }
 
-/// Use the user's `keybindings.json`, as interactive mode does (upstream #11651).
 pub(in crate::interactive_components) fn install_keybindings(editor: &ConfigEditor) {
     KeybindingsManager::create(editor.agent_dir()).install();
 }

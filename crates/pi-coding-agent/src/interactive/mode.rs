@@ -53,7 +53,6 @@ pub(super) struct LastStatus {
     pub message: Rc<RefCell<String>>,
 }
 
-/// The last cache warming notice, extended in place while it is the last chat line.
 pub(super) struct CacheWarmingNotice {
     pub text: ComponentRef,
     pub total_cost: Rc<Cell<f64>>,

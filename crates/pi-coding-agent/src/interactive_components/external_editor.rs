@@ -22,7 +22,6 @@ pub fn default_editor_command() -> String {
         .unwrap_or_else(|| if cfg!(windows) { "notepad" } else { "nano" }.to_string())
 }
 
-/// `code N`, else the signal name, as upstream prints `code ?? signal`.
 fn exit_text(status: std::process::ExitStatus) -> String {
     if let Some(code) = status.code() {
         return format!("code {code}");
@@ -34,7 +33,6 @@ fn exit_text(status: std::process::ExitStatus) -> String {
     status.to_string()
 }
 
-/// Node's name of a signal that ends a process.
 #[cfg(unix)]
 fn signal_name(signal: i32) -> String {
     use rustix::process::Signal;
@@ -159,10 +157,9 @@ mod tests {
         assert!(message.ends_with("; prompt unchanged"), "{message}");
     }
 
-    // Upstream #11592: failures must be reported, not silently ignored.
     #[cfg(unix)]
     #[tokio::test]
-    async fn reports_an_editor_that_fails_or_cannot_be_launched() {
+    async fn reports_editor_exit_codes_signals_and_launch_errors() {
         use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let script = root.path().join("killed.sh");

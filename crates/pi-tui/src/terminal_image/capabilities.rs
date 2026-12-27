@@ -120,8 +120,7 @@ fn detect_from_environment(
     if term_program == "rex" {
         return kitty;
     }
-    // Orca advertises its Kitty graphics only through ORCA_IMAGE_PROTOCOL. Releases without it
-    // keep the text fallback instead of reserving image rows that nothing renders.
+    // Reserving image rows without protocol support leaves blank space.
     if term_program == "orca" && env.var("ORCA_IMAGE_PROTOCOL").as_deref() == Some("kitty") {
         return kitty;
     }
@@ -144,8 +143,7 @@ fn detect_from_environment(
     if set("WT_SESSION") {
         return capabilities(None, true, true);
     }
-    // Alacritty does not set TERM_PROGRAM. It sets TERM=alacritty when its terminfo entry is
-    // installed (otherwise xterm-256color) and ALACRITTY_WINDOW_ID on Unix and macOS.
+    // The window ID identifies Alacritty even when TERM is xterm-256color.
     if matches!(term_program.as_str(), "alacritty" | "vscode" | "zed")
         || term.starts_with("alacritty")
         || set("ALACRITTY_WINDOW_ID")

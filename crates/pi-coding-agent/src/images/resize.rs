@@ -126,8 +126,7 @@ pub fn resize_image(input: &[u8], mime_type: &str, options: Option<&ImageResizeO
     let rgba = image.into_rgba8();
     loop {
         let resized = image::imageops::resize(&rgba, width.max(1), height.max(1), FilterType::Lanczos3);
-        // The smaller of PNG and JPEG at the configured quality goes first; lower JPEG qualities
-        // only when neither fits.
+        // Reduce JPEG quality only if neither format fits.
         let jpeg = |quality: &u8| (encode_jpeg(&resized, *quality), "image/jpeg");
         let mut preferred = [(encode_png(&resized), "image/png"), jpeg(&limits.jpeg_quality)];
         preferred.sort_by_key(|(bytes, _)| bytes.as_ref().map_or(usize::MAX, Vec::len));

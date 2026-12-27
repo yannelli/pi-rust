@@ -181,7 +181,7 @@ fn enables_hyperlinks_and_kitty_images_for_rex() {
 }
 
 #[test]
-fn enables_images_for_orca_only_with_its_kitty_signal() {
+fn orca_images_require_the_kitty_protocol() {
     assert_eq!(detect(&[("TERM_PROGRAM", "Orca")]).images, None);
     let detected = detect(&[("TERM_PROGRAM", "Orca"), ("ORCA_IMAGE_PROTOCOL", "kitty")]);
     assert_eq!(detected, caps(Some(ImageProtocol::Kitty), true, true));

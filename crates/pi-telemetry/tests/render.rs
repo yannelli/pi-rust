@@ -145,7 +145,7 @@ fn renders_an_empty_input_as_an_empty_string() {
 }
 
 #[test]
-fn escapes_control_characters_in_ids_names_attribute_keys_and_error_messages() {
+fn escapes_control_characters_in_trace_fields() {
     let hostile = "\u{1b}]0;PWNED\u{7}\u{1b}[2J";
     let rendered = render_trace(&[StoredSpan {
         name: format!("name{hostile}"),

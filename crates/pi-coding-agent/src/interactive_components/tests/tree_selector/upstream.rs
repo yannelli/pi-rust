@@ -311,7 +311,6 @@ fn filter_mode_change_resets_fold_state() {
     assert_eq!(selected_id(&selector).as_deref(), Some("asst-3a"));
 }
 
-/// The rows that hold the cursor, without escape sequences.
 fn cursor_rows(selector: &mut TreeSelector, width: usize) -> Vec<String> {
     let lines = selector.render(width);
     let lines = lines.iter().filter(|line| line.contains(CURSOR_MARKER));
@@ -319,7 +318,7 @@ fn cursor_rows(selector: &mut TreeSelector, width: usize) -> Vec<String> {
 }
 
 #[test]
-fn search_cursor_follows_the_focus_and_the_label_editor() {
+fn cursor_follows_focus_between_search_and_label_editing() {
     let _kb = setup();
     let mut selector = selector(&build_tree(&[user_message("user-1", None, "hello")]), "user-1");
     assert!(cursor_rows(&mut selector, 80).is_empty());

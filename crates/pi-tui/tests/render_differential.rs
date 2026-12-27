@@ -258,8 +258,7 @@ fn clears_stale_content_when_max_lines_rendered_was_inflated_by_a_transient_comp
 }
 
 #[test]
-fn does_not_write_osc_133_prompt_markers_to_the_terminal() {
-    // Terminals read 133;A as a new shell prompt and drop the OSC 7501 program status.
+fn regular_mode_strips_osc_133_prompt_markers() {
     for rows in [1, 10] {
         let terminal = LoggingTerminal::shared(40, rows);
         let tui = main_tui(&terminal);

@@ -175,7 +175,6 @@ impl TreeSelector {
         self.label_input.is_some()
     }
 
-    /// The search query, with the cursor while the selector is focused and no label is edited.
     fn search_line(&self, width: usize) -> String {
         if width == 0 {
             return String::new();

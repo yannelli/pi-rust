@@ -69,7 +69,7 @@ async fn renders_pages_through_render_page() {
 }
 
 #[tokio::test]
-async fn answers_400_to_a_request_target_that_is_no_url() {
+async fn invalid_callback_target_returns_400() {
     let callback = LoopbackCallbackServer::listen(CallbackServerOptions::default()).await.unwrap();
     let address = Url::parse(&callback.redirect_url()).unwrap().socket_addrs(|| None).unwrap()[0];
     let mut socket = TcpStream::connect(address).await.unwrap();

@@ -125,17 +125,13 @@ impl RunTrigger {
     }
 }
 
-/// What [`AgentSession::start_run`] did.
 pub(crate) enum RunStart {
-    /// The run started and settled.
     Ended,
-    /// An abort since `abort_epoch` cancelled the run.
     Cancelled,
-    /// Another run is active. Nothing of the trigger was used.
+    /// The caller can retry the unused trigger against the active run.
     Busy,
 }
 
-/// Counts a prompt in [`super::RunState::prompt_preflights`] until dropped.
 pub(crate) struct PreflightGuard<'a>(&'a AgentSession);
 
 impl<'a> PreflightGuard<'a> {
@@ -233,7 +229,6 @@ impl AgentSession {
                     preflight(PromptDisposition::Queued);
                     return Ok(PromptDisposition::Queued);
                 }
-                // The run is aborting or just ended: start after it, as a prompt sent then would.
                 self.wait_for_aborted_run().await;
                 self.wait_while_settling().await;
             }
@@ -252,7 +247,7 @@ impl AgentSession {
                     preflight(PromptDisposition::Handled);
                     return Ok(PromptDisposition::Handled);
                 }
-                // Another prompt started a run meanwhile: this one joins it (upstream #12186).
+                // Retry with the active run's queue policy.
                 RunStart::Busy => {}
             }
         }
@@ -261,8 +256,7 @@ impl AgentSession {
     /// Start a run from `trigger`. The session counts as busy from here on, so messages sent
     /// while `before_agent_start` handlers run join this run, and an abort requested meanwhile
     /// aborts the run as soon as it exists (upstream `_startRun`). `on_started` runs once the
-    /// run's messages are prepared. `preflight` ends once the run is active, so tree navigation
-    /// cannot start in between.
+    /// run's messages are ready. Keep `preflight` until the run blocks tree navigation.
     pub(crate) async fn start_run(
         &self,
         trigger: &RunTrigger,

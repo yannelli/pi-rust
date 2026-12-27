@@ -136,9 +136,8 @@ fn path_toggle_and_search() {
     assert!(harness.screen().contains("No sessions in current folder. Press Tab to view all."));
 }
 
-// Upstream #12245.
 #[test]
-fn a_query_selects_the_best_match_and_keeps_the_top_row_while_sessions_load() {
+fn search_tracks_the_best_match_as_sessions_load() {
     let sessions: Vec<SessionInfo> = ["fix login", "fix logout", "refactor", "docs"]
         .into_iter()
         .enumerate()

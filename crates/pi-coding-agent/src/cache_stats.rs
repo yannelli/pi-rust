@@ -203,8 +203,7 @@ pub fn cache_miss_notice(miss: &CacheMiss) -> Option<String> {
     Some(format!("{label}: {} tokens re-billed{cost}", format_tokens(miss.missed_tokens)))
 }
 
-/// `Cache warmed (<note>): $<cost>` for the total cost of consecutive cache warms, with at least
-/// three decimals.
+/// Format the cumulative cache warming cost with at least three decimal places.
 pub fn format_cache_warming_usage(total_cost: f64, note: Option<&str>) -> String {
     let note = note.map(|note| format!(" ({note})")).unwrap_or_default();
     let mut cost = format!("{total_cost:.6}");

@@ -182,7 +182,7 @@ pub async fn run_startup_benchmark(
             })
             .await;
             mode.stop(None);
-            // Extensions clean up in `session_shutdown`; without it, their timers keep pi running.
+            // `session_shutdown` lets extensions stop timers that would keep the process alive.
             runtime.dispose().await;
             crate::theme::stop_theme_watcher();
             crate::diagnostics::print_timings();

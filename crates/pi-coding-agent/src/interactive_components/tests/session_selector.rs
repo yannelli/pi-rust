@@ -316,7 +316,7 @@ fn ctrl_r_enters_rename_mode_and_enter_submits() {
     assert!(text(&selector, 120).contains("Resume Session (Current Folder)"));
 }
 
-/// Five sessions, newest first, whose loader reports only the oldest one before a later load ends.
+// Reloads report the oldest session first to simulate a partial list.
 fn reloading_sessions(dir: &Path) -> (Vec<SessionInfo>, Loader) {
     let sessions: Vec<SessionInfo> = (1..=5)
         .map(|n| {
@@ -341,9 +341,8 @@ fn selected_path(selector: &Rc<RefCell<SessionSelector>>) -> Option<PathBuf> {
     selector.borrow().session_list().borrow().selected_session_path()
 }
 
-// Upstream #12106: a partial list without the selected session moved the selection.
 #[tokio::test(flavor = "current_thread")]
-async fn a_progressive_reload_keeps_the_selection_after_a_delete_and_a_rename() {
+async fn partial_reloads_preserve_selection_after_deletes_and_renames() {
     local(async {
         let _kb = setup();
         let dir = tempfile::tempdir().unwrap();

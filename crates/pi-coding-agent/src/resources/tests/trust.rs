@@ -171,7 +171,6 @@ fn resolves_trust_in_upstream_order() {
     std::fs::remove_dir_all(cwd.join(".pi")).unwrap();
     store.set(&cwd, None).unwrap();
     assert_eq!(resolve(&request(DefaultProjectTrust::Never, false)), Some(true), "nothing to protect");
-    // Upstream #10947: a saved decision wins over the automatic trust.
     store.set(&cwd, Some(false)).unwrap();
     assert_eq!(resolve(&request(DefaultProjectTrust::Always, true)), Some(false));
     store.set(&cwd, Some(true)).unwrap();

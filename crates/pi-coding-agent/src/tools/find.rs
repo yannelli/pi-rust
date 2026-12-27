@@ -70,7 +70,7 @@ pub(crate) fn native_glob(
 ) -> anyhow::Result<Vec<String>> {
     // Like fd --glob: match the basename, or the path when the pattern contains '/'. Full paths
     // never contain "/./", so "./src/*.ts" would find nothing; drop the "./".
-    // Windows patterns can use its own separator; elsewhere `\` escapes a glob character.
+    // Outside Windows, `\` escapes glob characters.
     let pattern = if cfg!(windows) { pattern.replace('\\', "/") } else { pattern.to_string() };
     let mut pattern = pattern.as_str();
     while let Some(rest) = pattern.strip_prefix("./") {
@@ -152,7 +152,7 @@ fn run_find(args: FindArgs, search_path: PathBuf, cancel: &CancellationToken) ->
         bail!("Not a directory: {}", search_path.display());
     }
     let limit = as_count(args.limit).unwrap_or(DEFAULT_LIMIT).max(1) as usize;
-    // One result past the limit tells "exactly N matches" apart from "more than N".
+    // Read one extra match to distinguish an exact fit from truncated results.
     let results = native_glob(&args.pattern, &search_path, limit + 1, &[], cancel)?;
     let more = format!(". Use limit={} for more, or refine pattern", limit * 2);
     Ok(find_result(&results, limit, &more))
@@ -190,7 +190,6 @@ async fn run_custom_find(
     Ok(find_result(&results, limit, ""))
 }
 
-/// `results` holds one more than `limit` when more matches exist.
 fn find_result(results: &[String], limit: usize, more: &str) -> AgentToolResult {
     if results.is_empty() {
         return AgentToolResult::text("No files found matching pattern");

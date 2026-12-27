@@ -361,7 +361,6 @@ impl AgentSession {
                 match session.start_run(&RunTrigger::Custom(custom.clone()), Some(epoch), &mut None, || {}).await? {
                     RunStart::Ended => {}
                     RunStart::Cancelled => session.append_custom_message(custom.into_message()),
-                    // Another run started meanwhile, so the message joins it.
                     RunStart::Busy => {
                         let sent = session.send_extension_message_at(raw, &options, epoch);
                         if let Some(run) = sent.map_err(anyhow::Error::msg)? {
@@ -523,9 +522,7 @@ impl AgentSession {
         }
     }
 
-    /// `before_agent_start`: prompt options to run with, the tool loadout to apply, and custom
-    /// messages to send along. Handlers of an ACP run see only the tools its agent can call, and
-    /// the returned options keep that list, because a `systemPrompt` they set was rendered with it.
+    /// Keep the tools used to render the ACP prompt separate from the full session tool list.
     pub(crate) async fn run_before_agent_start(
         &self,
         trigger: &RunTrigger,
@@ -552,7 +549,7 @@ impl AgentSession {
         let loadout = if edited.selected_tools == options.selected_tools {
             self.active_tool_names()
         } else if is_acp {
-            // The handler did not see the other active tools, so its edit does not deactivate them.
+            // Preserve active tools the handler never saw.
             let mut names = self.active_tool_names();
             names.retain(|name| edited.selected_tools.contains(name) || !options.selected_tools.contains(name));
             names.extend(edited.selected_tools.iter().filter(|name| !options.selected_tools.contains(name)).cloned());
@@ -666,8 +663,7 @@ impl AgentSession {
         }
     }
 
-    /// Unload and load the extensions again (upstream `reload`). Fails while a run or a compaction
-    /// is active, whose tools and hooks still use the contexts of the loaded extensions.
+    /// Reject reloads while a run or compaction still uses the extension contexts.
     pub async fn reload_extensions(&self) -> anyhow::Result<()> {
         if self.is_streaming() {
             anyhow::bail!("Wait for the current response to finish before reloading.");

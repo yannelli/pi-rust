@@ -121,7 +121,7 @@ async fn npm_updates_batch_per_scope_and_git_updates_run_in_parallel() {
 }
 
 #[tokio::test]
-async fn an_update_that_leaves_the_npm_version_unchanged_warns() {
+async fn warns_when_npm_leaves_the_installed_version_unchanged() {
     let fixture = Fixture::new();
     let user_npm = fixture.agent_dir.join("npm");
     for name in ["stale-pkg", "fresh-pkg"] {

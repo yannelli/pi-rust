@@ -99,7 +99,7 @@ impl InteractiveMode {
     /// The summary prompt after a tree selection, then the navigation.
     fn start_tree_navigation(&self, entry_id: String) {
         let session = self.session();
-        // A user or custom message at the leaf still moves the leaf to its parent.
+        // Selecting a prompt at the current leaf resumes at its parent.
         let already_there = {
             let manager = session.session_manager();
             let target = manager.get_entry(&entry_id).filter(|_| manager.leaf_id() == Some(entry_id.as_str()));

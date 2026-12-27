@@ -145,7 +145,7 @@ struct PreparedChunk {
     has_images: bool,
 }
 
-/// Rendered chunks of the last frame with prompt markers dropped, fake cursors resolved, and line resets applied, in frame
+/// Last frame with prompt markers removed, cursors resolved, and line resets applied, in frame
 /// order. Chunk lists rarely change order between frames, so chunks are matched by position first.
 #[derive(Default)]
 pub(crate) struct PreparedChunks {

@@ -125,7 +125,6 @@ impl InteractiveMode {
         }
     }
 
-    /// The models of the scope and the key that cycles them, unless startup details are hidden.
     fn model_scope_notice(&self) -> Option<String> {
         let scoped = self.session().scoped_models();
         if scoped.is_empty() || !self.should_show_startup_details() {
@@ -148,8 +147,7 @@ impl InteractiveMode {
         Some(theme().fg(ThemeColor::Dim, &format!("Model scope: {}{hint}", list.join(", "))))
     }
 
-    /// Regular mode prints the model scope above the UI. Fullscreen draws on the alternate screen,
-    /// so text printed here would stay in the shell after exit; its header shows the notice.
+    // In fullscreen, printing before entering the alternate screen leaves the notice in the shell.
     fn print_model_scope(&self) {
         if self.tui().is_viewport() || !self.uses_process_terminal {
             return;

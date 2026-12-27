@@ -50,13 +50,11 @@ fn stringify_orders_keys_and_escapes_like_javascript() {
     assert_eq!(stringify(&big), "[12345678901234567000,9007199254740992]");
 }
 
-/// Upstream `export-html-ansi-links.test.ts`.
 #[test]
 fn ansi_converts_hyperlinks_and_drops_other_escapes() {
     let link = "see \x1b]8;;https://x.io/?a=1&b=2\x1b\\\x1b[4mREADME\x1b[24m\x1b]8;;\x1b\\.";
     let underlined = "<span style=\"text-decoration:underline\">README</span>";
     assert_eq!(ansi_to_html(link), format!("see <a href=\"https://x.io/?a=1&amp;b=2\">{underlined}</a>."));
-    // BEL endings and link params; a style that spans the link nests inside it.
     assert_eq!(
         ansi_to_html("\x1b[1ma\x1b]8;id=1;mailto:a@b.c\x07b\x1b]8;;\x07c\x1b[0m"),
         "<span style=\"font-weight:bold\">a</span><a href=\"mailto:a@b.c\"><span style=\"font-weight:bold\">b</span></a>\

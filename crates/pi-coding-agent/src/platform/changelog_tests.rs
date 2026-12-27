@@ -35,7 +35,6 @@ fn new_entries_compare_numerically() {
     let newer = |last: &str| get_new_entries(&entries, last).map(|entries| versions(&entries).join(" "));
     assert_eq!(newer("0.2.9").as_deref(), Some("0.3.1 0.3.0 0.2.10"));
     assert_eq!(newer("0.3.0").as_deref(), Some("0.3.1"));
-    // Prerelease and build suffixes are ignored.
     for current in ["0.3.1", "v0.3.1", "0.3.1-20261020.7", "0.3.1+build.3"] {
         assert_eq!(newer(current).as_deref(), Some(""), "{current}");
     }
@@ -46,7 +45,7 @@ fn new_entries_compare_numerically() {
 }
 
 #[test]
-fn an_unreadable_last_version_shows_nothing_and_is_replaced() {
+fn invalid_saved_version_resets_without_showing_notes() {
     let entries = parse_changelog(SAMPLE);
     let update = startup_changelog(&entries, Some("latest"), false);
     assert_eq!(update, StartupChangelog { markdown: None, record_version: true, report_install: false });
@@ -218,7 +217,7 @@ mod extension_changelog {
     }
 
     #[test]
-    fn prerelease_versions_show_once_and_unreadable_ones_are_replaced() {
+    fn extension_changelog_shows_prereleases_once_and_replaces_invalid_versions() {
         let package = Package::new();
         package.write_package("1.0.0");
         package.display();

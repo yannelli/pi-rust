@@ -107,7 +107,7 @@ async fn notes_that_a_server_offers_resources_without_listing_them() {
 }
 
 #[tokio::test]
-async fn sends_the_token_of_the_provider_named_by_auth_provider() {
+async fn list_uses_the_configured_provider_token() {
     let server = start_oauth_mcp_server(OAuthServerOptions::default()).await;
     let radius = json!({ "radius": { "url": server.url, "auth": { "provider": "radius" } } });
     let list = async |token: Option<String>| {
@@ -124,7 +124,6 @@ async fn sends_the_token_of_the_provider_named_by_auth_provider() {
     assert_eq!(signed_in.code, 0, "{}", signed_in.output);
     assert!(signed_in.output.contains("radius: connected, 1 tool"), "{}", signed_in.output);
 
-    // Without the provider's credentials the hint names the provider's /login.
     let signed_out = list(None).await;
     assert_eq!(signed_out.code, 1);
     assert!(signed_out.output.contains("radius: needs sign-in (codemode, global)"), "{}", signed_out.output);

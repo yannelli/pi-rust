@@ -336,7 +336,6 @@ fn command_runner_starts_helpers_outside_the_process_group() {
     assert_ne!(helper_group, own_group);
 }
 
-// Upstream #11592: WSL cannot start Windows programs from a directory with a long UNC path.
 #[cfg(unix)]
 #[test]
 fn command_runner_starts_helpers_in_the_filesystem_root() {

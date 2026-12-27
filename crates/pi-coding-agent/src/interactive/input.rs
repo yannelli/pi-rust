@@ -377,7 +377,7 @@ impl InteractiveMode {
         let (steering, follow_up) = self.queued_messages();
         let mut pending = self.ui.pending.borrow_mut();
         pending.clear();
-        // `!` output shown while the agent works stays here until it moves to the chat.
+        // Keep pending `!` output visible when the queue changes.
         for bash in &self.state.borrow().pending_bash_components {
             pending.add_child(bash.clone());
         }

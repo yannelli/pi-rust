@@ -253,10 +253,8 @@ fn alpha_models() -> Vec<Model> {
     ]
 }
 
-// Upstream #9109: a refresh that lands keeps the model the user browsed to.
 #[tokio::test(flavor = "current_thread")]
-async fn the_catalog_refresh_keeps_the_browsed_model() {
-    // The query and keys sent before the refresh, the ids it lists, and the selection after it.
+async fn catalog_refresh_preserves_the_selected_model() {
     type Case = (&'static str, usize, &'static [&'static str], &'static str);
     let cases: [Case; 4] = [
         ("", 2, &["alpha-1", "alpha-2", "alpha-3", "beta-1"], "alpha-3"),

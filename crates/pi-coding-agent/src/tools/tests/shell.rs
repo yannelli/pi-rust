@@ -140,9 +140,8 @@ async fn shows_the_end_of_an_over_long_last_line_after_a_short_line() {
     assert!(output.contains("[Showing last 50.0KB of line 2 "), "{output}");
 }
 
-// Upstream #12350: with a blank line after the over-long line, the tool returned no output.
 #[tokio::test]
-async fn shows_the_end_of_an_over_long_line_before_a_blank_line() {
+async fn trailing_blank_lines_preserve_the_end_of_a_long_line() {
     let dir = tempfile::tempdir().unwrap();
     for (length, eol) in [(60_000, "\n"), (219_000, "\n"), (219_000, "\r\n")] {
         let operations = FakeOperations::new(move |options| {

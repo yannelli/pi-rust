@@ -415,7 +415,7 @@ impl Component for ScopedModelsSelector {
             return;
         }
         self.search_input.borrow_mut().handle_input(data);
-        // A query selects the top row, the best match. Toggles and reorders refresh too and keep the row.
+        // Only typing a query resets the selection. Toggles and reorders keep the current row.
         if !self.search_input.borrow().get_value().is_empty() {
             self.selected_index = 0;
         }

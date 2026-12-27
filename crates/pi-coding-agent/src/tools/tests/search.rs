@@ -64,7 +64,6 @@ async fn grep_glob_context_limit_and_single_file() {
     assert!(run("grep", dir.path(), json!({ "pattern": "(" })).await.is_err());
 }
 
-// Upstream #11807: a folder glob was matched from pi's working directory.
 #[tokio::test]
 async fn grep_resolves_folder_globs_relative_to_path() {
     let dir = tempfile::tempdir().unwrap();
@@ -88,7 +87,7 @@ async fn grep_resolves_folder_globs_relative_to_path() {
     }
     let args = json!({ "pattern": "hello", "path": "repo/migrations/main/a.js", "glob": "*.ts" });
     let out = text(&run("grep", dir.path(), args).await.unwrap());
-    assert_eq!(out, "a.js:1: hello", "a file named directly is searched whatever the glob");
+    assert_eq!(out, "a.js:1: hello", "explicit file paths bypass the glob");
 }
 
 // Upstream #11398: a lone CR shifted every later context line by one.
@@ -166,9 +165,8 @@ async fn find_anchors_path_patterns_at_the_search_path() {
     assert_eq!(find_sorted(&project, &absolute).await, ["lib/b.ts"]);
 }
 
-/// Upstream `3302-find-path-glob.test.ts`.
 #[tokio::test]
-async fn find_path_patterns_match_like_fd_globs() {
+async fn find_matches_globs_with_path_separators_and_escapes() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     for rel in ["some/parent/child/file.ext", "some/parent/child/test.spec.ts", "src/foo/bar/example.spec.ts"] {
@@ -186,7 +184,7 @@ async fn find_path_patterns_match_like_fd_globs() {
     let nested = ["some/parent/child/test.spec.ts", "src/foo/bar/example.spec.ts"];
     assert_eq!(find_sorted(root, "{src,some}/**/[et]*.spec.ts").await, nested);
     assert_eq!(find_sorted(root, "src/[!x]&b (1).ts").await, ["src/a&b (1).ts"]);
-    // Without a "/" left, "./*.json" matches file names at any depth, like "*.json".
+    // Stripping `./` leaves a filename glob that matches at any depth.
     assert_eq!(find_sorted(root, "./*.json").await, ["package.json", "src/b.json"]);
     if cfg!(windows) {
         assert_eq!(find_sorted(root, r"src\**\*.spec.ts").await, both);
@@ -240,9 +238,8 @@ async fn find_limit_and_missing_path() {
     assert!(err.to_string().starts_with("Path not found: "));
 }
 
-// Upstream #7121: exactly `limit` results must not report that the limit was reached.
 #[tokio::test]
-async fn find_and_ls_report_their_limit_only_when_more_results_exist() {
+async fn find_and_ls_show_limit_notices_only_for_truncated_results() {
     let dir = tempfile::tempdir().unwrap();
     for name in ["a.txt", "b.txt", "c.txt"] {
         write(dir.path(), name, "");

@@ -118,8 +118,7 @@ pub(crate) struct RunState {
     pub pending_custom: Vec<Message>,
     pub pending_bash: Vec<Message>,
     pub run_active: bool,
-    /// Prompts between their acceptance and their run, in input handlers or auth checks. Tree
-    /// navigation waits for them, as it would drop the context they are for.
+    /// Pending input and auth checks block tree navigation to preserve the prompt's context.
     pub prompt_preflights: usize,
     /// `pi.sendUserMessage` prompts started in the background and not finished yet.
     pub pending_extension_prompts: usize,
@@ -469,8 +468,7 @@ impl AgentSession {
         self.wait_for_idle().await;
     }
 
-    /// Text of the last assistant reply. Messages without text from a turn that did not end
-    /// normally (aborted, failed, or only calling tools) are skipped.
+    /// Skip empty replies unless the assistant stopped normally.
     pub fn last_assistant_text(&self) -> Option<String> {
         self.with_state(|state| {
             let last = state.messages.iter().rev().find_map(|message| match message {

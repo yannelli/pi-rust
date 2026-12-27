@@ -36,9 +36,7 @@ async fn read_redirect_url(cancel: CancellationToken) -> Option<String> {
     }
 }
 
-/// Reads provider tokens from the agent directory's credentials and refreshes expired OAuth tokens
-/// like a session does. The model runtime is created on the first request, so servers without
-/// `auth.provider` do not load it.
+// Only servers with `auth.provider` need a model runtime to read and refresh credentials.
 fn provider_token_reader(agent_dir: &Path) -> ProviderTokenFn {
     let agent_dir = agent_dir.to_path_buf();
     let runtime = Arc::new(OnceCell::new());

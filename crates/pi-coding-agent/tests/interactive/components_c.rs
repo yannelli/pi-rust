@@ -98,10 +98,9 @@ async fn extension_editor_component_runs_the_external_editor_and_resumes() {
     .await;
 }
 
-// Upstream #11592: the main editor and `ctx.ui.editor()` name the failure and keep their text.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn external_editor_failures_are_shown_and_keep_the_text() {
+async fn editor_errors_preserve_the_draft_and_show_the_exit_code() {
     const NOTE: &str = r#"export default function (pi) {
 	pi.registerCommand("note", { handler: async (_args, ctx) => { await ctx.ui.editor("Edit note", "note draft"); } });
 }"#;

@@ -36,7 +36,6 @@ pub(super) async fn list_templates(
 fn stderr_tail(transport: &SharedTransport) -> Option<String> {
     let stderr = transport.stderr()?;
     let trimmed = stderr.trim();
-    // Counted in UTF-16 units, as upstream does.
     let mut units = 0;
     let kept = trimmed.char_indices().rev().take_while(|(_, character)| {
         units += character.len_utf16();

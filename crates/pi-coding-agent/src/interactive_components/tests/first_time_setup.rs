@@ -117,7 +117,7 @@ fn toggling_analytics_keeps_the_tracking_id() {
 }
 
 #[test]
-fn applying_a_result_persists_the_choice() {
+fn saves_the_analytics_choice_without_setting_a_theme() {
     let manager = SettingsManager::in_memory(json!({}));
     apply_first_time_setup_result(&manager, &FirstTimeSetupResult { share_analytics: true });
     assert_eq!(manager.theme_setting(), None);
@@ -133,7 +133,7 @@ fn mount() -> (Harness<FirstTimeSetupComponent>, Calls<FirstTimeSetupResult>, Ca
 }
 
 #[test]
-fn renders_the_logo_and_the_analytics_opt_in_without_a_theme_picker() {
+fn shows_the_logo_and_analytics_options() {
     let _theme = global_state();
     let (harness, _, _) = mount();
     let logo = if supports_pi_logo() { pi_logo_lines().to_vec() } else { vec![pi_wordmark()] };
@@ -157,7 +157,7 @@ fn renders_the_logo_and_the_analytics_opt_in_without_a_theme_picker() {
 }
 
 #[test]
-fn submits_the_selected_option_and_cancels_with_escape() {
+fn enter_submits_and_escape_cancels() {
     let _theme = global_state();
     for (keys, share_analytics) in [(&["\r"][..], true), (&["j", "\r"][..], false), (&["j", "k", "\n"][..], true)] {
         let (harness, submits, _) = mount();

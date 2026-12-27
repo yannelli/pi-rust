@@ -273,7 +273,6 @@ async fn shows_extension_updates_from_package_changelogs_once() {
     .await;
 }
 
-// Upstream #11508: fullscreen must not print the notice to the shell's main screen.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fullscreen_shows_the_model_scope_in_the_header() {
     local(async {

@@ -388,7 +388,6 @@ impl InteractiveMode {
         self.request_render();
     }
 
-    /// Back-to-back warms share one line with the cumulative cost.
     pub(super) fn add_cache_warming_usage(&self, usage: &crate::session::entry::UsageEntry) {
         if !self.settings().notices().shown(Notice::CacheWarming) {
             return;

@@ -69,7 +69,6 @@ pub struct MockRunner {
     pub calls: Mutex<Vec<Call>>,
     handler: Handler,
     git_env: Option<Vec<(String, String)>>,
-    /// A git subcommand that fails instead of running.
     pub failing_git: Mutex<Option<&'static str>>,
     /// With a delay, each command waits and the peak number running per program is kept.
     delay: Option<std::time::Duration>,
@@ -241,7 +240,6 @@ pub fn install_root(argv: &[String]) -> Option<PathBuf> {
     argv.get(index + 1).map(PathBuf::from)
 }
 
-/// Collects the progress events of `manager`.
 pub fn record_events(manager: &PackageManager) -> Arc<Mutex<Vec<ProgressEvent>>> {
     let events = Arc::new(Mutex::new(Vec::new()));
     let sink = events.clone();

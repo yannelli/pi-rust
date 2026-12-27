@@ -184,9 +184,8 @@ async fn list_rejects_non_router_servers_and_reports_errors() {
     assert_eq!(llama(&missing).unload("x", &cancel).await.unwrap_err().to_string(), "model not found");
 }
 
-// Upstream #11745: a refused connection did not name the server or the cause.
 #[tokio::test]
-async fn names_the_server_and_the_cause_when_it_cannot_be_reached() {
+async fn connection_errors_include_the_server_and_cause() {
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let refused = LlamaClient::new(&format!("http://127.0.0.1:{port}"), None).unwrap().with_http(client());
     let error = refused.list(false, &CancellationToken::new()).await.unwrap_err();

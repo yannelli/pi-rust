@@ -153,7 +153,6 @@ const RELOAD_DURING_TOOL: &str = r#"export default function (pi) {
 }
 "#;
 
-// Upstream #9221: a reload during a tool made the tool's context stale.
 #[tokio::test(flavor = "multi_thread")]
 async fn reload_is_rejected_while_a_tool_runs() {
     let responses = vec![FauxResponse::tool_call("c1", "wait_then_succeed", json!({})), FauxResponse::text("done")];

@@ -200,7 +200,7 @@ Add these optional fields directly to an `acpAgents` entry. They are specific to
 | Field | Meaning |
 | --- | --- |
 | `systemPrompt` | `"append"` (default) adds custom, appended and extension instructions when supported. It omits pi's generic tool instructions. Changes from `before_agent_start` go in the current prompt as turn-specific text rather than restarting the agent. `"override"` requires nonempty instructions and an agent advertising override support. `"off"` skips automatic forwarding. |
-| `piTools` | Explicit tool names, for example `["read", "grep"]`. The default is none. Only active, visible direct tools that do not delegate to other tools qualify. There are no wildcards. `systemPromptOptions.selectedTools` in `before_agent_start` lists only these tools, so extensions can leave out instructions for tools the agent cannot call. |
+| `piTools` | List tools by name, for example `["read", "grep"]`. The default is an empty list. Wildcards are invalid. Tools must be active, visible, and callable without delegating to another tool. In `before_agent_start`, `systemPromptOptions.selectedTools` lists only the tools available to the ACP agent. |
 | `_meta` | Agent-specific session metadata. For example, Kiro accepts `{"kiro":{"modeId":"spec"}}` when that mode is available. Use only documented fields for that agent. |
 | `configOptions` | Defaults for new sessions only, such as `[{"configId":"verbose","type":"boolean","value":true}]`. Use `/acp mode` to change a choice during the session. |
 | `additionalDirectories` | An array of existing absolute directories for agents advertising additional roots. This grants the agent file access and terminal working directories outside the project. |

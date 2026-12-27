@@ -68,8 +68,7 @@ impl Net {
     pub(super) fn ping(&mut self, id: ConnId) {
         let Some(conn) = self.conns.get_mut(&id) else { return };
         let now = Instant::now();
-        // A ping a whole interval late is time this process did not run (a sleeping laptop, a blocked runtime). It is
-        // no silence: what the peer sent meanwhile is still unread. A dead peer is found by the next pings.
+        // A local pause delays reads, so it tells us nothing about peer activity.
         let late = now.duration_since(conn.last_ping).saturating_sub(conn.ping_interval);
         if late >= conn.ping_interval {
             conn.last_seen = (conn.last_seen + late).min(now);

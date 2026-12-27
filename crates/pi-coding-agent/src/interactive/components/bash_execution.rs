@@ -231,9 +231,8 @@ mod tests {
     use crate::agent_session::bash::strip_ansi;
     use crate::interactive_components::test_support::{setup, setup_with};
 
-    // Upstream #12517: the hint names the key that cancels the command.
     #[test]
-    fn the_running_hint_names_the_interrupt_key() {
+    fn running_hint_shows_the_interrupt_key() {
         let hint = || {
             let tui = Tui::new_main_screen(VirtualTerminal::shared(120, 24), TuiOptions::default());
             let mut component = BashExecutionComponent::new("sleep 30", &tui, false, 1);

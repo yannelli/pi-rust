@@ -2,7 +2,7 @@
 //! upstream `exportFromFile` (dark theme) and `exportSessionToHtml` (light theme, system
 //! prompt, tools, and the mock renderer below) run on the same fixture, updated for upstream
 //! 41da1a524, which inserts the `$$` and `$&` of the embedded scripts as is, and for the
-//! `computeStats` of upstream ef2c4592f and the link check of upstream 0e1e3fc81 in `template.js`.
+//! `computeStats` of upstream ef2c4592f in `template.js`.
 
 use std::path::{Path, PathBuf};
 

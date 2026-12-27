@@ -102,9 +102,8 @@ fn reencodes_as_jpeg_with_decreasing_quality_to_fit_bytes() {
     assert!(resize_image(&png, "image/png", Some(&limits(2000, 2000, 1))).is_none());
 }
 
-// Upstream #11551: PNG was returned whenever it fit, even when JPEG was much smaller.
 #[test]
-fn a_resized_photo_is_a_jpeg_and_a_flat_image_stays_a_png() {
+fn resizing_uses_jpeg_for_photos_and_png_for_solid_colors() {
     let grain = noise(1200, 800);
     let photo = RgbaImage::from_fn(1200, 800, |x, y| {
         let grain = grain.get_pixel(x, y)[0] % 6;

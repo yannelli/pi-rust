@@ -1,14 +1,12 @@
-//! Newline-delimited JSON-RPC messages read from byte chunks.
+//! Read newline-delimited JSON-RPC messages from a byte stream.
 
 use super::TransportSink;
 use crate::error::McpError;
 use crate::jsonrpc::JsonRpcMessage;
 
-/// Reports every complete message of a byte stream, or the error parsing it, to `sink`.
 pub(super) struct JsonRpcLineReader {
     sink: TransportSink,
     max_message_bytes: usize,
-    /// The bytes of the incomplete message received so far, which hold no newline.
     pending: Vec<u8>,
 }
 
@@ -17,8 +15,7 @@ impl JsonRpcLineReader {
         Self { sink, max_message_bytes, pending: Vec::new() }
     }
 
-    /// Take the next bytes. Only they are searched for a newline, so a large message that arrives in many chunks is
-    /// scanned once.
+    // Scan only new bytes so each message takes linear time across chunks.
     pub(super) fn read(&mut self, chunk: &[u8]) {
         let mut rest = chunk;
         while let Some(newline) = rest.iter().position(|byte| *byte == b'\n') {
@@ -39,7 +36,7 @@ impl JsonRpcLineReader {
         }
     }
 
-    /// End the stream: a message without its newline is reported as an error and dropped.
+    // A final message still needs its newline terminator.
     pub(super) fn end(&mut self) {
         let pending = std::mem::take(&mut self.pending);
         if !String::from_utf8_lossy(&pending).trim().is_empty() {

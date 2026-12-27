@@ -234,8 +234,6 @@ impl ModelSelector {
         }
     }
 
-    /// Keeps `preferred` selected while it is listed. Otherwise a query selects its best match, the
-    /// top row, and a cleared query keeps the position.
     fn filter_models(&mut self, query: &str, preferred: Option<&Model>) {
         if query.is_empty() {
             self.filtered = self.active.clone();
@@ -329,7 +327,7 @@ impl ModelSelector {
                 errors.join(", ")
             )),
         };
-        // The user can move while the refresh runs, and the refresh can shift rows.
+        // A refresh can move the selected model to a different row.
         let selected = self.filtered.get(self.selected_index).cloned();
         self.load_models_from_snapshot();
         let query = self.search_input.borrow().get_value().to_string();

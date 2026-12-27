@@ -76,7 +76,7 @@ impl AgentSession {
         self.with_tool_registry(|registry| allowed_tools(registry, names))
     }
 
-    /// The pi tools the ACP agent of the current model can call; `None` for other models.
+    /// Returns `None` for non-ACP models and an empty list for ACP agents with no pi tools.
     pub(crate) fn acp_exposed_tools(&self) -> Option<Vec<String>> {
         let provider =
             self.with_state(|s| (s.model.api == pi_ai::providers::acp::API).then(|| s.model.provider.clone()))?;

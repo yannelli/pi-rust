@@ -201,7 +201,7 @@ fn selected_result(harness: &View) -> String {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn a_finished_search_keeps_the_browsed_model() {
+async fn search_results_preserve_manual_selection() {
     local(async {
         let harness = view();
         let (queries, choice) = (Calls::new(), Calls::new());
@@ -223,7 +223,7 @@ async fn a_finished_search_keeps_the_browsed_model() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn enter_confirms_a_typed_repository_only_without_browsing() {
+async fn manual_selection_takes_priority_over_a_typed_repository() {
     local(async {
         for (keys, expected) in
             [(&[keys::DOWN, keys::ENTER][..], "bartowski/Ornith-1.5-9B-GGUF"), (&[keys::ENTER][..], "bartowski/Orn")]

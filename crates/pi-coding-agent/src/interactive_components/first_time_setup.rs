@@ -1,5 +1,4 @@
-//! [`FirstTimeSetupComponent`]: the analytics opt-in on first start (upstream
-//! `first-time-setup.ts`), plus the startup checks from upstream `startup-ui.ts`.
+//! First-run checks and analytics preferences.
 
 use std::path::Path;
 
@@ -18,14 +17,13 @@ pub struct FirstTimeSetupResult {
     pub share_analytics: bool,
 }
 
-/// The question the dialog asks.
 pub const FIRST_TIME_SETUP_QUESTION: &str = "Opt-in to anonymous usage data sharing?";
 
 const ANALYTICS_OPTIONS: [(bool, &str); 2] = [(true, "Share anonymous usage data"), (false, "Don't share")];
 
 const ANALYTICS_DESCRIPTION: &str = "Opting in stores a tracking identifier in settings.json and enables anonymous\nusage analytics. This helps us to better debug, reproduce, and resolve issues\nand bugs within Pi. You can observe what is shared using /privacy and make\nchanges anytime in settings.json.";
 
-/// First-time setup dialog: analytics opt-in.
+/// Ask whether to share anonymous usage data.
 pub struct FirstTimeSetupComponent {
     container: Container,
     analytics_index: usize,

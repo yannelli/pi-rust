@@ -22,8 +22,7 @@ use crate::utils::visible_width;
 static OSC133_ZONE_PREFIX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(?:\x1b\]133;[ABC](?:\x07|\x1b\\))+").expect("valid regex"));
 
-/// `line` without the OSC 133 prompt markers at its start. The markers serve fullscreen prompt
-/// navigation. A terminal reads `133;A` as a new shell prompt, which ends the program status (OSC 7501).
+/// Strip fullscreen navigation markers because OSC 133;A clears the terminal's program status.
 pub(crate) fn strip_osc133_zones(line: &str) -> &str {
     OSC133_ZONE_PREFIX.find(line).map_or(line, |markers| &line[markers.end()..])
 }

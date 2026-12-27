@@ -50,8 +50,7 @@ fn split_leading_whitespace(value: &str) -> (&str, &str) {
     (leading, &value[leading.len()..])
 }
 
-/// Word-level diff of one changed line, with the changed words shown inverted. The indentation both
-/// lines share stays out of the diff, so text inserted before the first word cannot take it.
+/// Exclude shared indentation so a new first word leaves it unhighlighted.
 fn render_intra_line_diff(old: &str, new: &str) -> (String, String) {
     let theme = theme();
     let same = leading_whitespace(old).chars().zip(leading_whitespace(new).chars()).take_while(|(a, b)| a == b);
@@ -168,7 +167,7 @@ mod tests {
     }
 
     #[test]
-    fn keeps_shared_indentation_outside_the_inverse_words() {
+    fn inserted_words_leave_shared_indentation_unhighlighted() {
         let inserted = "-83   await commitRecordingChunk({\n+83   const result = await commitRecordingChunk({";
         for diff in [inserted, "-12     const value = oldValue\n+12     const value = newValue"] {
             assert_eq!(plain(&render_diff(diff)), diff);

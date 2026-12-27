@@ -85,9 +85,8 @@ fn version_key(entry: &ChangelogEntry) -> (u64, u64, u64) {
     (entry.major, entry.minor, entry.patch)
 }
 
-/// Entries newer than `last_version`, or `None` when it has no `major.minor.patch` to compare with.
-/// Only these three numbers count, as in the changelog headings: `0.1.5-20261020.7` is `0.1.5`, so
-/// its notes are not shown again on every launch (upstream #11703).
+/// Compare `major.minor.patch` so prerelease builds show each entry once.
+/// Return `None` if the saved version lacks any of the three numbers.
 pub fn get_new_entries(entries: &[ChangelogEntry], last_version: &str) -> Option<Vec<ChangelogEntry>> {
     let captures = LAST_VERSION.captures(last_version.trim())?;
     let number = |index: usize| captures[index].parse::<u64>().ok();
@@ -120,7 +119,7 @@ pub fn startup_changelog(
         return StartupChangelog { markdown: None, record_version: true, report_install: true };
     };
     let Some(new_entries) = get_new_entries(entries, last_version) else {
-        // An unreadable saved version: record the running one, so later updates compare again.
+        // Use the current version as the baseline for future updates.
         return StartupChangelog { record_version: true, ..StartupChangelog::default() };
     };
     if new_entries.is_empty() {
@@ -303,7 +302,6 @@ pub fn extension_changelog_updates<'a>(
         };
         let content = std::fs::read_to_string(changelog_path).unwrap_or_default();
         let Some(new_entries) = get_new_entries(&parse_changelog(&content), &last_version) else {
-            // An unreadable saved version: record the installed one, so later updates compare again.
             settings.set_extension_changelog_version(&key, &version);
             continue;
         };

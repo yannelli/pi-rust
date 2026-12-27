@@ -155,8 +155,7 @@ impl PackageManager {
     }
 
     async fn clean_and_install_git_dependencies(&self, dir: &Path, marker: &Path) -> anyhow::Result<()> {
-        // Windows cannot delete files that another pi session loaded, such as a native module. The
-        // marker then stays, so the next update cleans again.
+        // Windows locks loaded modules. Keep the marker to retry cleanup on the next update.
         let cleaned = self.git(&["clean", "-fdx"], dir).await;
         if let Err(error) = &cleaned {
             let dir = dir.display();
@@ -185,8 +184,7 @@ impl PackageManager {
         self.install_git_dependencies(dir).await
     }
 
-    /// Refresh an `-e` checkout; a failed refresh keeps the cached checkout. A ref can name a moving
-    /// branch, so only a commit hash that is already checked out skips the fetch.
+    /// Refresh the cached `-e` checkout unless it already has the requested commit. Branches can move.
     pub(crate) async fn refresh_temporary_git_source(&self, source: &GitSource, source_text: &str, installed: &Path) {
         if self.is_offline() {
             return;

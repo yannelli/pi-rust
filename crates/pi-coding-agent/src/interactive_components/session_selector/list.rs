@@ -70,7 +70,7 @@ pub struct SessionList {
     filtered: Vec<ThreadedSession>,
     selected_index: usize,
     selection_touched: bool,
-    /// The selected session while a partial list does not hold it yet; selected when it arrives.
+    /// Session to reselect when it appears in a later batch.
     pending_selected_path: Option<PathBuf>,
     search_input: Input,
     submitted: Rc<Cell<bool>>,
@@ -157,8 +157,7 @@ impl SessionList {
         self.refilter();
     }
 
-    /// Replaces the sessions; keeps a selection the user moved, else selects the first row. In a
-    /// `partial` list, more sessions are still loading.
+    /// Preserve manual selection across partial results until the final batch arrives.
     pub fn set_sessions(&mut self, sessions: Vec<SessionInfo>, show_cwd: bool, partial: bool) {
         let pending = self.pending_selected_path.take();
         let selected_path =
@@ -288,7 +287,7 @@ impl SessionList {
         }
         self.refilter();
         if !self.search_input.get_value().trim().is_empty() {
-            // A query selects the top row, the best match. Untouched, sessions that still load keep it there.
+            // Follow the best match as results arrive until the user selects a row.
             self.selected_index = 0;
             self.selection_touched = false;
             self.pending_selected_path = None;

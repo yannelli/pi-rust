@@ -86,7 +86,6 @@ enum BeforeTree {
     Summary(Box<PendingSummary>),
 }
 
-/// Marks a tree navigation as active until the selected context is installed.
 struct NavigationGuard<'a>(&'a AgentSession);
 
 impl Drop for NavigationGuard<'_> {
@@ -134,12 +133,11 @@ impl AgentSession {
             let old_leaf = session.leaf_id().map(String::from);
             let Some(target) = session.get_entry(target_id) else { anyhow::bail!("Entry {target_id} not found") };
             let (new_leaf, editor_text) = resolve_tree_navigation_target(target);
-            // A user or custom message at the leaf moves the leaf to its parent, and one whose parent
-            // is the leaf still returns its text for the editor.
+            // The editor can receive a prompt even when the leaf stays the same.
             if new_leaf == old_leaf && editor_text.is_none() {
                 return Ok(NavigateTreeResult::default());
             }
-            // A selected user or custom message leaves the context, so it is summarized too.
+            // Include the selected prompt because it leaves the model context.
             let (entries, ancestor) =
                 collect_entries_for_branch_summary(&session, old_leaf.as_deref(), new_leaf.as_deref());
             (old_leaf, entries.into_iter().cloned().collect::<Vec<Entry>>(), ancestor)
@@ -180,7 +178,7 @@ impl AgentSession {
         }
         self.refresh_context();
         self.restore_tools_from_transcript(&[]);
-        // The selected context is installed: `session_tree` handlers may prompt or navigate again.
+        // `session_tree` handlers can prompt or navigate again.
         drop(navigating);
         if let Some(runner) = self.extension_runner() {
             let (new_leaf, summary_entry) = {

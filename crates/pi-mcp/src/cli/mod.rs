@@ -82,7 +82,7 @@ pub struct McpCommandOptions {
     pub project_trusted: bool,
     /// Default: `mcp-auth.json` in the agent directory.
     pub credentials: Option<McpOAuthCredentialStore>,
-    /// Token of a pi provider, for servers with `auth.provider`.
+    /// Resolves credentials for servers configured with `auth.provider`.
     pub provider_token: Option<ProviderTokenFn>,
     /// Opens the authorization URL in a browser. Without it the URL is only printed.
     pub open_url: Option<LineFn>,

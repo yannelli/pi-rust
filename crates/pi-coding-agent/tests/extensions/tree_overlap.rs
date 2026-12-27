@@ -1,5 +1,4 @@
-//! Prompts and tree navigation that would overlap, and two prompts at once (upstream
-//! `9154-prompt-during-tree-navigation.test.ts`).
+//! Concurrent prompts and session tree navigation.
 
 use std::sync::Arc;
 
@@ -36,7 +35,7 @@ fn user_texts(session: &AgentSession) -> Vec<String> {
         .collect()
 }
 
-/// A session with two answered prompts, and the entry of the first answer.
+/// Return the session and the entry ID of its first answer.
 async fn two_turns(extension: &str, answers: usize) -> (Harness, String) {
     let responses = (0..answers).map(|index| FauxResponse::text(format!("answer {index}"))).collect();
     let files = vec![("hooks.ts", extension.to_string())];
@@ -53,7 +52,7 @@ async fn two_turns(extension: &str, answers: usize) -> (Harness, String) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_prompt_during_tree_navigation_is_rejected_until_the_context_is_installed() {
+async fn navigation_blocks_prompts_until_the_new_context_is_ready() {
     let (h, target) = two_turns(HOOKS, 3).await;
     let session: Arc<AgentSession> = h.session.clone();
     let navigation = tokio::spawn(async move { session.navigate_tree(&target, NavigateTreeOptions::default()).await });
@@ -61,14 +60,13 @@ async fn a_prompt_during_tree_navigation_is_rejected_until_the_context_is_instal
     let error = h.session.prompt("during navigation", Vec::new()).await.unwrap_err().to_string();
     assert!(error.contains("compaction is in progress"), "{error}");
     assert!(!navigation.await.unwrap().unwrap().cancelled);
-    // The `session_tree` handler can prompt on the selected branch.
     eventually(|| h.session.messages().len() >= 5 && h.session.is_idle()).await;
     assert_eq!(user_texts(&h.session), ["first", "continue here"]);
     assert_eq!(h.errors(), Vec::<String>::new());
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn tree_navigation_is_rejected_while_a_prompt_waits_for_its_input_handlers() {
+async fn pending_input_handlers_block_tree_navigation() {
     let (h, target) = two_turns(HOOKS, 4).await;
     let session = h.session.clone();
     let prompt = tokio::spawn(async move { session.prompt("slow prompt", Vec::new()).await });
@@ -91,7 +89,6 @@ const HELD_INPUTS: &str = r#"export default function (pi) {
 }
 "#;
 
-// Upstream #12186: both prompts passed the idle check and started a run.
 #[tokio::test(flavor = "multi_thread")]
 async fn prompts_released_together_share_one_run() {
     for behavior in [Some(StreamingBehavior::FollowUp), None] {

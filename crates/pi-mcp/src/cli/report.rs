@@ -34,7 +34,6 @@ struct ServerReport {
     enabled: bool,
     exposure: String,
     transport: String,
-    /// The pi provider whose token the server receives, from `auth.provider`.
     #[serde(skip_serializing_if = "Option::is_none")]
     auth_provider: Option<String>,
     state: String,

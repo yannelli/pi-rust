@@ -52,9 +52,8 @@ export default function (pi) {
 }
 "#;
 
-// Upstream #11875: `!` output shown while the agent works follows ctrl+o and survives queue updates.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn bash_output_during_a_run_expands_and_moves_to_the_chat_when_it_settles() {
+async fn pending_bash_output_expands_and_joins_chat_after_the_run() {
     local(async {
         let words = |text: &str| FauxResponse::text(text.repeat(40));
         let ui = start(Options {

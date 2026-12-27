@@ -141,9 +141,9 @@ impl LlamaProgress {
 #[derive(Clone, Debug, PartialEq)]
 pub enum LlamaError {
     Cancelled,
-    /// The connection failed; the message names the server and the cause.
+    /// Connection failure with a server URL and cause.
     Unreachable(String),
-    /// The request timed out, or the network failed without naming a server.
+    /// Timeout or network failure without a server URL.
     Connection(String),
     /// The server answered with an error or an unexpected payload.
     Server(String),
@@ -238,8 +238,7 @@ pub(crate) async fn cancellable<T>(
     }
 }
 
-/// The network-level cause in Node's words: `connect ECONNREFUSED 127.0.0.1:8080` for an address,
-/// the code alone for a name with several addresses, or `getaddrinfo ENOTFOUND <host>`.
+// A hostname can resolve to several addresses, so report a port only for literal IPs.
 fn connection_error_detail(error: &reqwest::Error, server_url: &str) -> String {
     let url = reqwest::Url::parse(server_url).ok();
     let mut detail = error.to_string();
@@ -293,7 +292,6 @@ impl LlamaClient {
         }
     }
 
-    /// The error of a request that got no response.
     pub(crate) fn unreachable(&self, error: &reqwest::Error) -> LlamaError {
         let detail = connection_error_detail(error, &self.server_url);
         LlamaError::Unreachable(format!("Could not reach llama.cpp server at {}: {detail}", self.server_url))
