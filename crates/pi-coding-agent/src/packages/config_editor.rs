@@ -117,6 +117,10 @@ impl ConfigEditor {
         &self.settings
     }
 
+    pub fn agent_dir(&self) -> &Path {
+        &self.agent_dir
+    }
+
     /// Tab in the selector switches between global and project mode.
     pub fn set_write_scope(&mut self, scope: ConfigWriteScope) {
         self.write_scope = scope;
