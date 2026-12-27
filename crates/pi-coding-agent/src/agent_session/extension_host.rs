@@ -357,7 +357,7 @@ impl AgentSession {
                 ));
             }
             let run = async move {
-                if !session.start_run(RunTrigger::Custom(custom.clone()), Some(epoch), || {}).await? {
+                if !session.start_run(RunTrigger::Custom(custom.clone()), Some(epoch), &mut None, || {}).await? {
                     session.append_custom_message(custom.into_message());
                 }
                 Ok(())

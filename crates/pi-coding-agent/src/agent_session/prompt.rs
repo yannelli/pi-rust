@@ -125,6 +125,28 @@ impl RunTrigger {
     }
 }
 
+/// Counts a prompt in [`super::RunState::prompt_preflights`] until dropped.
+pub(crate) struct PreflightGuard<'a>(&'a AgentSession);
+
+impl<'a> PreflightGuard<'a> {
+    fn begin(session: &'a AgentSession) -> anyhow::Result<Self> {
+        let mut state = lock(&session.state);
+        if state.manual_compaction.is_some() || state.branch_summary.is_some() {
+            anyhow::bail!(
+                "Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry."
+            );
+        }
+        state.prompt_preflights += 1;
+        Ok(Self(session))
+    }
+}
+
+impl Drop for PreflightGuard<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.state).prompt_preflights -= 1;
+    }
+}
+
 fn user_message(text: &str, images: Vec<ContentBlock>) -> Message {
     let mut blocks = vec![ContentBlock::text(text)];
     blocks.extend(images);
@@ -151,11 +173,7 @@ impl AgentSession {
             }
             return Ok(PromptDisposition::Handled);
         }
-        if lock(&self.state).manual_compaction.is_some() {
-            anyhow::bail!(
-                "Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry."
-            );
-        }
+        let mut preflight_guard = Some(PreflightGuard::begin(self)?);
         let preflight = |disposition| {
             if let Some(callback) = &options.preflight_result {
                 callback(disposition);
@@ -212,7 +230,8 @@ impl AgentSession {
         }
         self.ensure_auth().await?;
         let trigger = RunTrigger::User { prompt: expanded, images: input_images, from_extension };
-        if !self.start_run(trigger, options.abort_epoch, || preflight(PromptDisposition::Started)).await? {
+        let started = || preflight(PromptDisposition::Started);
+        if !self.start_run(trigger, options.abort_epoch, &mut preflight_guard, started).await? {
             preflight(PromptDisposition::Handled);
             return Ok(PromptDisposition::Handled);
         }
@@ -222,12 +241,14 @@ impl AgentSession {
     /// Start a run from `trigger`. The session counts as busy from here on, so messages sent
     /// while `before_agent_start` handlers run join this run, and an abort requested meanwhile
     /// aborts the run as soon as it exists (upstream `_startRun`). `on_started` runs once the
-    /// run's messages are prepared. Returns `false` without a run when an abort happened since
+    /// run's messages are prepared. `preflight` ends once the run is active, so tree navigation
+    /// cannot start in between. Returns `false` without a run when an abort happened since
     /// `abort_epoch`.
     pub(crate) async fn start_run(
         &self,
         trigger: RunTrigger,
         abort_epoch: Option<u64>,
+        preflight: &mut Option<PreflightGuard<'_>>,
         on_started: impl FnOnce(),
     ) -> anyhow::Result<bool> {
         {
@@ -239,6 +260,7 @@ impl AgentSession {
             state.run_active = true;
             state.runs_started += 1;
         }
+        drop(preflight.take());
         self.file_checkpoints.begin_prompt(&self.session_id());
         self.notify_idle();
         let messages = self.prepare_run(&trigger).await;
@@ -628,7 +650,7 @@ impl AgentSession {
                 self.wait_while_compacting().await;
                 return Box::pin(self.send_custom_message(custom, true)).await;
             }
-            return self.start_run(RunTrigger::Custom(custom), None, || {}).await.map(|_| ());
+            return self.start_run(RunTrigger::Custom(custom), None, &mut None, || {}).await.map(|_| ());
         }
         self.append_custom_message(message);
         Ok(())

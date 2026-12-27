@@ -118,6 +118,9 @@ pub(crate) struct RunState {
     pub pending_custom: Vec<Message>,
     pub pending_bash: Vec<Message>,
     pub run_active: bool,
+    /// Prompts between their acceptance and their run, in input handlers or auth checks. Tree
+    /// navigation waits for them, as it would drop the context they are for.
+    pub prompt_preflights: usize,
     /// `pi.sendUserMessage` prompts started in the background and not finished yet.
     pub pending_extension_prompts: usize,
     /// `agent_settled` handlers are running; prompts and turn-starting messages wait for them

@@ -86,6 +86,16 @@ enum BeforeTree {
     Summary(Box<PendingSummary>),
 }
 
+/// Marks a tree navigation as active until the selected context is installed.
+struct NavigationGuard<'a>(&'a AgentSession);
+
+impl Drop for NavigationGuard<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.state).branch_summary = None;
+        self.0.notify_idle();
+    }
+}
+
 /// What [`AgentSession::context_usage`] depends on: entries only grow, and every other change of
 /// them starts a new generation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,14 +114,21 @@ impl AgentSession {
         target_id: &str,
         options: NavigateTreeOptions,
     ) -> anyhow::Result<NavigateTreeResult> {
-        if self.is_streaming() {
-            anyhow::bail!("Wait for the current response to finish before navigating the session tree.");
+        let cancel = CancellationToken::new();
+        {
+            let mut state = lock(&self.state);
+            if state.run_active || state.prompt_preflights > 0 {
+                anyhow::bail!("Wait for the current response to finish before navigating the session tree.");
+            }
+            if state.is_compacting() {
+                anyhow::bail!(
+                    "Wait for the current compaction or tree navigation to finish before navigating the session tree."
+                );
+            }
+            state.branch_summary = Some(cancel.clone());
         }
-        if self.is_compacting() {
-            anyhow::bail!(
-                "Wait for the current compaction or tree navigation to finish before navigating the session tree."
-            );
-        }
+        let navigating = NavigationGuard(self);
+        self.notify_idle();
         let (old_leaf, entries, common_ancestor) = {
             let session = self.session_manager();
             let old_leaf = session.leaf_id().map(String::from);
@@ -128,9 +145,6 @@ impl AgentSession {
         if options.summarize && model.is_none() {
             anyhow::bail!("No model available for summarization");
         }
-        let cancel = CancellationToken::new();
-        lock(&self.state).branch_summary = Some(cancel.clone());
-        self.notify_idle();
         let mut options = options;
         let hooked = self
             .before_tree(target_id, old_leaf.as_deref(), common_ancestor.as_deref(), &entries, &mut options, &cancel)
@@ -144,8 +158,6 @@ impl AgentSession {
                 _ => Ok(None),
             },
         };
-        lock(&self.state).branch_summary = None;
-        self.notify_idle();
         let summary = match summary {
             Ok(Some(Ok(summary))) => Some(summary),
             Ok(Some(Err(aborted))) => return Ok(aborted),
@@ -165,6 +177,8 @@ impl AgentSession {
         }
         self.refresh_context();
         self.restore_tools_from_transcript(&[]);
+        // The selected context is installed: `session_tree` handlers may prompt or navigate again.
+        drop(navigating);
         if let Some(runner) = self.extension_runner() {
             let (new_leaf, summary_entry) = {
                 let session = self.session_manager();
