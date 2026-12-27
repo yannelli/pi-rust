@@ -137,6 +137,25 @@ fn path_toggle_and_search() {
 }
 
 #[test]
+fn search_tracks_the_best_match_as_sessions_load() {
+    let sessions: Vec<SessionInfo> = ["fix login", "fix logout", "refactor", "docs"]
+        .into_iter()
+        .enumerate()
+        .map(|(n, message)| SessionInfo { modified: 6000 - n as i64, ..session_with_message(message, message) })
+        .collect();
+    let harness = harness(sessions.clone());
+    harness.send_all(&[keys::DOWN; 3]);
+    assert!(selected_row(&harness).starts_with("› docs"));
+    harness.type_text("fix");
+    assert!(selected_row(&harness).starts_with("› fix login"), "{}", harness.screen());
+
+    let newer = SessionInfo { modified: 7000, ..session_with_message("newer", "fix newer") };
+    let list = harness.component.borrow().session_list();
+    list.borrow_mut().set_sessions([vec![newer], sessions].concat(), false, false);
+    assert_eq!(list.borrow().selected_session_path(), Some(PathBuf::from("/tmp/newer.jsonl")));
+}
+
+#[test]
 fn delete_confirmation_can_be_cancelled() {
     let harness = harness(vec![make_session("a")]);
     harness.send(&keys::ctrl('d'));

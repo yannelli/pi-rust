@@ -169,8 +169,12 @@ fn resolves_trust_in_upstream_order() {
     assert_eq!(resolve(&request(DefaultProjectTrust::Never, false)), Some(true), "saved decisions beat the default");
 
     std::fs::remove_dir_all(cwd.join(".pi")).unwrap();
-    store.set(&cwd, Some(false)).unwrap();
+    store.set(&cwd, None).unwrap();
     assert_eq!(resolve(&request(DefaultProjectTrust::Never, false)), Some(true), "nothing to protect");
+    store.set(&cwd, Some(false)).unwrap();
+    assert_eq!(resolve(&request(DefaultProjectTrust::Always, true)), Some(false));
+    store.set(&cwd, Some(true)).unwrap();
+    assert_eq!(resolve(&request(DefaultProjectTrust::Never, false)), Some(true));
     assert_eq!(DefaultProjectTrust::parse("always"), DefaultProjectTrust::Always);
     assert_eq!(DefaultProjectTrust::parse("bogus"), DefaultProjectTrust::Ask);
 }

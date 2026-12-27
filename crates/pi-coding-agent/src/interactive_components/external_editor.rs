@@ -22,16 +22,42 @@ pub fn default_editor_command() -> String {
         .unwrap_or_else(|| if cfg!(windows) { "notepad" } else { "nano" }.to_string())
 }
 
-/// `code N`, else the signal, as upstream prints `code ?? signal`.
 fn exit_text(status: std::process::ExitStatus) -> String {
     if let Some(code) = status.code() {
         return format!("code {code}");
     }
     #[cfg(unix)]
     if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
-        return format!("signal {signal}");
+        return signal_name(signal);
     }
     status.to_string()
+}
+
+#[cfg(unix)]
+fn signal_name(signal: i32) -> String {
+    use rustix::process::Signal;
+    let names = [
+        (Signal::HUP, "SIGHUP"),
+        (Signal::INT, "SIGINT"),
+        (Signal::QUIT, "SIGQUIT"),
+        (Signal::ILL, "SIGILL"),
+        (Signal::TRAP, "SIGTRAP"),
+        (Signal::ABORT, "SIGABRT"),
+        (Signal::BUS, "SIGBUS"),
+        (Signal::FPE, "SIGFPE"),
+        (Signal::KILL, "SIGKILL"),
+        (Signal::USR1, "SIGUSR1"),
+        (Signal::SEGV, "SIGSEGV"),
+        (Signal::USR2, "SIGUSR2"),
+        (Signal::PIPE, "SIGPIPE"),
+        (Signal::ALARM, "SIGALRM"),
+        (Signal::TERM, "SIGTERM"),
+        (Signal::XCPU, "SIGXCPU"),
+        (Signal::XFSZ, "SIGXFSZ"),
+        (Signal::SYS, "SIGSYS"),
+    ];
+    let name = names.iter().find(|(known, _)| known.as_raw() == signal);
+    name.map_or_else(|| format!("signal {signal}"), |(_, name)| (*name).to_string())
 }
 
 /// A fresh `pi-editor-*` directory under the temp dir, removed on drop.
@@ -129,5 +155,23 @@ mod tests {
         };
         assert!(message.starts_with("External editor failed: ENOENT"), "{message}");
         assert!(message.ends_with("; prompt unchanged"), "{message}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reports_editor_exit_codes_signals_and_launch_errors() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let script = root.path().join("killed.sh");
+        std::fs::write(&script, "#!/bin/sh\nkill -TERM $$\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for (command, message) in [
+            (script.to_str().unwrap(), "External editor exited with SIGTERM; prompt unchanged"),
+            ("false", "External editor exited with code 1; prompt unchanged"),
+            ("pi-no-such-editor --wait", "Failed to launch external editor: pi-no-such-editor --wait"),
+        ] {
+            let result = edit_in(root.path(), command, "original").await;
+            assert_eq!(result, ExternalEditorResult::Failed(message.into()));
+        }
     }
 }

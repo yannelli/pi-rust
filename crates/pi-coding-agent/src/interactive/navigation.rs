@@ -14,6 +14,7 @@ use super::mode::InteractiveMode;
 use super::selector::SelectorSpec;
 use super::status::dialog_blocked_status;
 use crate::agent_session::{NavigateTreeOptions, TrustPromptFn};
+use crate::compaction::resolve_tree_navigation_target;
 use crate::interactive_components::session_selector::{
     SessionSelectorOptions, all_sessions_loader, project_sessions_loader,
 };
@@ -98,9 +99,14 @@ impl InteractiveMode {
     /// The summary prompt after a tree selection, then the navigation.
     fn start_tree_navigation(&self, entry_id: String) {
         let session = self.session();
-        let leaf = session.session_manager().leaf_id().map(String::from);
+        // Selecting a prompt at the current leaf resumes at its parent.
+        let already_there = {
+            let manager = session.session_manager();
+            let target = manager.get_entry(&entry_id).filter(|_| manager.leaf_id() == Some(entry_id.as_str()));
+            target.is_some_and(|target| resolve_tree_navigation_target(target).1.is_none())
+        };
         let skip_prompt = session.settings().branch_summary_settings().1;
-        let (mut flow, mut step) = BranchSummaryFlow::start(&entry_id, leaf.as_deref(), skip_prompt);
+        let (mut flow, mut step) = BranchSummaryFlow::start(&entry_id, already_there, skip_prompt);
         self.spawn(move |mode| async move {
             loop {
                 step = match step {

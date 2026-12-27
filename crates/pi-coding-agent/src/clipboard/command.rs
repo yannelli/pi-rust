@@ -31,6 +31,8 @@ pub fn run_clipboard_command(
 ) -> Option<Vec<u8>> {
     let mut cmd = Command::new(command);
     cmd.args(args)
+        // Avoid long WSL paths and keep clipboard daemons from holding the project directory open.
+        .current_dir("/")
         .stdin(Stdio::piped())
         .stdout(if input.is_some() { Stdio::null() } else { Stdio::piped() })
         .stderr(Stdio::null());

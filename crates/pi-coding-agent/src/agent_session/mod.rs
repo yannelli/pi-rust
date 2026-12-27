@@ -118,6 +118,8 @@ pub(crate) struct RunState {
     pub pending_custom: Vec<Message>,
     pub pending_bash: Vec<Message>,
     pub run_active: bool,
+    /// Pending input and auth checks block tree navigation to preserve the prompt's context.
+    pub prompt_preflights: usize,
     /// `pi.sendUserMessage` prompts started in the background and not finished yet.
     pub pending_extension_prompts: usize,
     /// `agent_settled` handlers are running; prompts and turn-starting messages wait for them
@@ -466,12 +468,16 @@ impl AgentSession {
         self.wait_for_idle().await;
     }
 
-    /// Text of the last assistant message, skipping aborted empty ones.
+    /// Skip empty replies unless the assistant stopped normally.
     pub fn last_assistant_text(&self) -> Option<String> {
         self.with_state(|state| {
             let last = state.messages.iter().rev().find_map(|message| match message {
                 Message::Assistant(assistant)
-                    if !(assistant.stop_reason == pi_ai::StopReason::Aborted && assistant.content.is_empty()) =>
+                    if assistant.stop_reason == pi_ai::StopReason::Stop
+                        || assistant
+                            .content
+                            .iter()
+                            .any(|block| block.as_text().is_some_and(|text| !text.trim().is_empty())) =>
                 {
                     Some(assistant)
                 }

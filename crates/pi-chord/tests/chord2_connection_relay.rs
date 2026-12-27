@@ -198,6 +198,20 @@ async fn a_dead_link_without_pongs_is_closed_and_everything_held_through_it_is_r
 }
 
 #[tokio::test]
+async fn a_process_pause_does_not_time_out_a_live_link() {
+    let _serial = serial().await;
+    let cluster = Cluster::new(pings(10, 200));
+    let browser = cluster.browser(json!({"guest": "g1"}), None);
+    let counter = browser.host.hold(&session_counter(), session("a"), GetOptions::default()).unwrap();
+    call(&counter, "add", json!(1)).await.unwrap();
+    // Blocking the shared runtime pauses both peers.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    sleep_ms(50).await;
+    assert!(!browser.up().closed());
+    assert_eq!(call(&counter, "add", json!(1)).await.unwrap(), json!(2));
+}
+
+#[tokio::test]
 async fn checks_contract_tokens_across_links() {
     let _serial = serial().await;
     let variants = vec![(

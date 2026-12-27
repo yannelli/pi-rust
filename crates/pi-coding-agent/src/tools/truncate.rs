@@ -2,6 +2,7 @@
 //!
 //! Two independent limits apply (lines and bytes); whichever is hit first wins.
 
+use pi_codemode::js::{utf16_len, utf16_slice};
 use serde::Serialize;
 
 pub const DEFAULT_MAX_LINES: usize = 2000;
@@ -128,8 +129,7 @@ pub fn truncate_head(content: &str, opts: TruncationOptions) -> TruncationResult
     }
 }
 
-/// Keep the last lines/bytes. May return a partial line when the last line alone exceeds
-/// the byte limit (`last_line_partial`).
+/// Keep the tail within both limits. A partial last line can precede trailing blank lines.
 pub fn truncate_tail(content: &str, opts: TruncationOptions) -> TruncationResult {
     let lines = split_lines_for_counting(content);
     let total_lines = lines.len();
@@ -148,9 +148,11 @@ pub fn truncate_tail(content: &str, opts: TruncationOptions) -> TruncationResult
         let line_bytes = line.len() + usize::from(!kept.is_empty());
         if bytes + line_bytes > opts.max_bytes {
             truncated_by = TruncatedBy::Bytes;
-            if kept.is_empty() {
-                let partial = truncate_str_to_bytes_from_end(line, opts.max_bytes);
-                bytes = partial.len();
+            let remaining = opts.max_bytes.saturating_sub(bytes + usize::from(!kept.is_empty()));
+            let only_blank_lines = remaining > 0 && !line.trim().is_empty() && kept.iter().all(|l| l.trim().is_empty());
+            if kept.is_empty() || only_blank_lines {
+                let partial = truncate_str_to_bytes_from_end(line, remaining);
+                bytes += usize::from(!kept.is_empty()) + partial.len();
                 kept.push(partial);
                 last_line_partial = true;
             }
@@ -187,10 +189,10 @@ pub(crate) fn truncate_str_to_bytes_from_end(s: &str, max_bytes: usize) -> &str 
     &s[start..]
 }
 
-/// Truncate a single line to `max_chars` characters, adding a `... [truncated]` suffix.
+/// Truncate a single line to `max_chars` UTF-16 units, adding a `... [truncated]` suffix.
 pub fn truncate_line(line: &str, max_chars: usize) -> (String, bool) {
-    match line.char_indices().nth(max_chars) {
-        None => (line.to_string(), false),
-        Some((idx, _)) => (format!("{}... [truncated]", &line[..idx]), true),
+    if utf16_len(line) <= max_chars {
+        return (line.to_string(), false);
     }
+    (format!("{}... [truncated]", utf16_slice(line, 0, max_chars)), true)
 }

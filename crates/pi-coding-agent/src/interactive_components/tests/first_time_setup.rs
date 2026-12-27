@@ -3,8 +3,10 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use pi_tui::Component;
 use serde_json::json;
 
+use crate::interactive::components::pi_logo::{pi_logo_lines, pi_wordmark, supports_pi_logo};
 use crate::interactive_components::first_time_setup::{
     DISTRIBUTION, DistributionMetadata, FirstTimeSetupComponent, FirstTimeSetupResult, apply_first_time_setup_result,
     should_run_first_time_setup_with,
@@ -115,86 +117,54 @@ fn toggling_analytics_keeps_the_tracking_id() {
 }
 
 #[test]
-fn applying_a_result_persists_theme_and_analytics() {
+fn saves_the_analytics_choice_without_setting_a_theme() {
     let manager = SettingsManager::in_memory(json!({}));
-    apply_first_time_setup_result(&manager, &FirstTimeSetupResult { theme: "light".into(), share_analytics: true });
-    assert_eq!(manager.theme_setting().as_deref(), Some("light"));
+    apply_first_time_setup_result(&manager, &FirstTimeSetupResult { share_analytics: true });
+    assert_eq!(manager.theme_setting(), None);
     assert!(manager.enable_analytics());
     assert!(manager.tracking_id().is_some());
 }
 
-fn trimmed(harness: &Harness<FirstTimeSetupComponent>) -> Vec<String> {
-    harness.render(90).into_iter().map(|line| line.trim_end().to_string()).collect()
-}
-
-type Recorders = (Calls<String>, Calls<FirstTimeSetupResult>, Calls<()>);
-
-fn mount() -> (Harness<FirstTimeSetupComponent>, Recorders) {
-    let (previews, submits, cancels) = (Calls::new(), Calls::new(), Calls::new());
-    let (mut preview, submit, cancel) = (previews.recorder(), submits.recorder(), cancels.counter());
-    let harness = Harness::new(90, 30, move |_| {
-        FirstTimeSetupComponent::new(move |name: &str| preview(name.to_string()), submit, cancel)
-    });
-    (harness, (previews, submits, cancels))
+fn mount() -> (Harness<FirstTimeSetupComponent>, Calls<FirstTimeSetupResult>, Calls<()>) {
+    let (submits, cancels) = (Calls::new(), Calls::new());
+    let (submit, cancel) = (submits.recorder(), cancels.counter());
+    let harness = Harness::new(90, 30, move |_| FirstTimeSetupComponent::new(submit, cancel));
+    (harness, submits, cancels)
 }
 
 #[test]
-fn renders_the_theme_step_first() {
+fn shows_the_logo_and_analytics_options() {
     let _theme = global_state();
-    let (harness, _) = mount();
-    let lines = trimmed(&harness);
-    assert!(lines[0].starts_with("────"), "{lines:?}");
-    assert_eq!(&lines[2..6], [" ██████", " ██  ██", " ████  ██", " ██    ██"]);
-    assert!(lines.iter().any(|l| l == " Welcome to pi, the minimal coding agent."), "{lines:?}");
-    assert!(lines.iter().any(|l| l == " Pick a theme."));
-    assert!(lines.iter().any(|l| l == " → System (matches your terminal colors)"));
-    assert!(lines.iter().any(|l| l == "   Dark"));
-    assert!(lines.iter().any(|l| l == "   Light"));
-    assert!(lines.iter().any(|l| l == " ↑↓ navigate  enter continue  escape/ctrl+c skip setup"), "{lines:?}");
+    let (harness, _, _) = mount();
+    let logo = if supports_pi_logo() { pi_logo_lines().to_vec() } else { vec![pi_wordmark()] };
+    for width in [40, 90] {
+        let lines = harness.component.borrow_mut().render(width);
+        for logo_line in &logo {
+            assert!(lines.iter().any(|line| line.contains(logo_line.as_str())), "{lines:?}");
+        }
+    }
+    let lines: Vec<String> = harness.render(90).into_iter().map(|line| line.trim_end().to_string()).collect();
+    for expected in [
+        " Welcome to pi, the minimal coding agent.",
+        " Opt-in to anonymous usage data sharing?",
+        " → Share anonymous usage data",
+        "   Don't share",
+        " ↑↓ navigate  enter finish  escape/ctrl+c skip setup",
+    ] {
+        assert!(lines.iter().any(|line| line == expected), "missing {expected:?}: {lines:?}");
+    }
+    assert!(!lines.iter().any(|line| line.contains("Pick a theme.")), "{lines:?}");
 }
 
 #[test]
-fn moving_previews_themes_and_clamps_at_the_ends() {
+fn enter_submits_and_escape_cancels() {
     let _theme = global_state();
-    let (harness, (previews, _, _)) = mount();
-    harness.send(keys::UP);
-    assert!(previews.is_empty());
-    harness.send(keys::DOWN);
-    assert!(harness.screen().contains("→ Dark"));
-    harness.send("j");
-    harness.send(keys::DOWN);
-    assert_eq!(previews.get(), ["dark", "light"]);
-    harness.send("k");
-    assert_eq!(previews.get(), ["dark", "light", "dark"]);
-}
-
-#[test]
-fn confirm_moves_to_analytics_then_submits() {
-    let _theme = global_state();
-    let (harness, (_, submits, _)) = mount();
-    harness.send(keys::DOWN);
-    harness.send(keys::ENTER);
-    let lines = trimmed(&harness);
-    assert!(lines.iter().any(|l| l == " Opt-in to anonymous usage data sharing?"), "{lines:?}");
-    assert!(lines.iter().any(|l| l.starts_with(" Opting in stores a tracking identifier in settings.json")));
-    assert!(lines.iter().any(|l| l == " → Share anonymous usage data"));
-    assert!(lines.iter().any(|l| l == "   Don't share"));
-    assert!(lines.iter().any(|l| l.contains("enter finish")));
-    assert!(submits.is_empty());
-    harness.send(keys::DOWN);
-    harness.send(keys::DOWN);
-    assert!(harness.screen().contains("→ Don't share"));
-    harness.send("\n");
-    assert_eq!(submits.get(), [FirstTimeSetupResult { theme: "dark".into(), share_analytics: false }]);
-}
-
-#[test]
-fn submits_defaults_and_cancels_with_escape() {
-    let _theme = global_state();
-    let (harness, (previews, submits, cancels)) = mount();
-    harness.send_all(&[keys::ENTER, keys::UP, keys::ENTER]);
-    assert_eq!(submits.get(), [FirstTimeSetupResult { theme: "system".into(), share_analytics: true }]);
-    assert!(previews.is_empty());
+    for (keys, share_analytics) in [(&["\r"][..], true), (&["j", "\r"][..], false), (&["j", "k", "\n"][..], true)] {
+        let (harness, submits, _) = mount();
+        harness.send_all(keys);
+        assert_eq!(submits.get(), [FirstTimeSetupResult { share_analytics }]);
+    }
+    let (harness, submits, cancels) = mount();
     harness.send(keys::ESCAPE);
-    assert_eq!(cancels.len(), 1);
+    assert_eq!((submits.len(), cancels.len()), (0, 1));
 }

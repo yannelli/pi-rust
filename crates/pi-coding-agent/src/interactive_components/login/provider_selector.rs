@@ -169,7 +169,8 @@ impl OAuthSelector {
                 format!("{} {} {} {method}", provider.name, provider.id, auth_type_id(provider.auth_type))
             })
         };
-        self.selected_index = self.selected_index.min(self.filtered.len().saturating_sub(1));
+        self.selected_index =
+            if query.is_empty() { self.selected_index.min(self.filtered.len().saturating_sub(1)) } else { 0 };
         self.update_list();
     }
 

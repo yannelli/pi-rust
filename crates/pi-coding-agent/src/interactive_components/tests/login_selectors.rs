@@ -113,6 +113,22 @@ fn navigates_scrolls_filters_and_selects() {
 }
 
 #[test]
+fn a_query_selects_the_best_match_after_scrolling() {
+    let selected = Calls::new();
+    let on_select = selected.recorder();
+    let harness = Harness::new(100, 24, |_| {
+        let mut on_select = on_select;
+        let on_select = move |id: &str, _| on_select(id.to_string());
+        OAuthSelector::new(AuthSelectorMode::Login, many_providers(), on_select, || {}, None)
+    });
+    harness.send_all(&[keys::DOWN; 6]);
+    harness.type_text("openai");
+    assert!(harness.screen().contains("→ OpenAI"), "{}", harness.screen());
+    harness.send(keys::ENTER);
+    assert_eq!(selected.get(), ["openai"]);
+}
+
+#[test]
 fn initial_search_and_empty_states() {
     let _kb = setup();
     let mut selector =

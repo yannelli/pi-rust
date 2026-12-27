@@ -98,6 +98,38 @@ async fn extension_editor_component_runs_the_external_editor_and_resumes() {
     .await;
 }
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn editor_errors_preserve_the_draft_and_show_the_exit_code() {
+    const NOTE: &str = r#"export default function (pi) {
+	pi.registerCommand("note", { handler: async (_args, ctx) => { await ctx.ui.editor("Edit note", "note draft"); } });
+}"#;
+    local(async {
+        let scripts = tempfile::tempdir().unwrap();
+        let fails = editor_script(scripts.path(), "fails.sh", "exit 3");
+        let ui = start(Options {
+            files: vec![(".pi/extensions/note.ts", NOTE)],
+            settings: serde_json::json!({"externalEditor": fails}),
+            ..Options::default()
+        })
+        .await;
+        ui.send("prompt draft").await;
+        ui.send("\x07").await;
+        ui.wait_for("External editor exited with code 3; prompt unchanged").await;
+        assert!(ui.screen().contains("prompt draft"), "{}", ui.screen());
+        ui.send("\x03").await;
+
+        ui.submit("/note").await;
+        ui.wait_until("editor", |ui| ui.screen().contains("note draft")).await;
+        ui.terminal.borrow_mut().resize(40, 30);
+        ui.send("\x07").await;
+        let message = "note draft\n────────────────────────────────────────\n \
+                       External editor exited with code 3;\n prompt unchanged\n\n enter submit";
+        ui.wait_until("inline message", |ui| ui.screen().contains(message)).await;
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn footer_component_shows_a_child_session_model_and_context() {
     local(async {

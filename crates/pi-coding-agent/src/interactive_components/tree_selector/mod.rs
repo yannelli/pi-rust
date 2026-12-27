@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use pi_tui::components::{Input, Spacer, Text};
 use pi_tui::utils::truncate_to_width;
-use pi_tui::{Component, Container, component, get_keybindings, ui_loop};
+use pi_tui::{CURSOR_MARKER, Component, Container, component, get_keybindings, ui_loop};
 
 pub use self::branch_summary::{
     ALREADY_AT_TARGET_STATUS, BRANCH_SUMMARY_PROMPT_TITLE, BranchSummaryChoice, BranchSummaryFlow, BranchSummaryStep,
@@ -176,15 +176,21 @@ impl TreeSelector {
     }
 
     fn search_line(&self, width: usize) -> String {
+        if width == 0 {
+            return String::new();
+        }
         let theme = theme();
         let prompt = theme.fg(ThemeColor::Muted, "Type to search:");
         let query = self.tree_list.get_search_query();
         let line = if query.is_empty() {
-            format!("  {prompt}")
+            format!("  {prompt} ")
         } else {
             format!("  {prompt} {}", theme.fg(ThemeColor::Accent, query))
         };
-        truncate_to_width(&line, width)
+        if !self.focused || self.label_input.is_some() {
+            return truncate_to_width(&line, width);
+        }
+        format!("{}{CURSOR_MARKER}\x1b[7m \x1b[27m", truncate_to_width(&line, width - 1))
     }
 
     fn submit_label(&mut self, entry_id: &str, label: Option<&str>) {

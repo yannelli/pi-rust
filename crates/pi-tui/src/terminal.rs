@@ -148,9 +148,14 @@ pub fn refresh_terminal_dimensions_with(is_windows: bool, signal_self: impl FnOn
 
 const NATIVE_SHIFT_ENTER_SEQUENCE: &str = "\x1b[13;2u";
 
-/// Rewrites Return to CSI-u Shift+Enter when native Shift detection is enabled and Shift is held.
+// Shift+Enter can arrive as CR or ESC+CR without a Shift modifier.
+pub(crate) fn is_native_shift_enter_candidate(data: &str) -> bool {
+    matches!(data, "\r" | "\x1b\r")
+}
+
+/// Normalize Return and ESC+Return to CSI-u Shift+Enter when native detection confirms Shift.
 pub fn normalize_native_shift_enter_input(data: &str, detect_native_shift_enter: bool, shift_pressed: bool) -> String {
-    if detect_native_shift_enter && data == "\r" && shift_pressed {
+    if detect_native_shift_enter && is_native_shift_enter_candidate(data) && shift_pressed {
         NATIVE_SHIFT_ENTER_SEQUENCE.to_string()
     } else {
         data.to_string()

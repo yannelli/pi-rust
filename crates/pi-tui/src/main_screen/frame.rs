@@ -7,6 +7,7 @@ use std::ops::{Index, Range};
 use std::rc::Rc;
 
 use super::support::KITTY_SEQUENCE_PREFIX;
+use crate::layout::strip_osc133_zones;
 use crate::line_chunks::LineChunks;
 use crate::tui::{normalize_line_reset, resolve_fake_cursor};
 
@@ -144,7 +145,7 @@ struct PreparedChunk {
     has_images: bool,
 }
 
-/// Rendered chunks of the last frame with fake cursors resolved and line resets applied, in frame
+/// Last frame with prompt markers removed, cursors resolved, and line resets applied, in frame
 /// order. Chunk lists rarely change order between frames, so chunks are matched by position first.
 #[derive(Default)]
 pub(crate) struct PreparedChunks {
@@ -178,7 +179,7 @@ impl PreparedChunks {
         let mut offset = 0;
         for (index, chunk) in chunks.iter().enumerate() {
             if offset >= tail_start {
-                tail.extend_from_slice(chunk);
+                extend_tail(&mut tail, chunk);
                 continue;
             }
             let reused = if in_line(&previous, index) {
@@ -200,7 +201,7 @@ impl PreparedChunks {
             let body_end = (tail_start - offset).min(len);
             frame.push(prepared.lines.clone(), 0..body_end, prepared.has_images);
             if body_end < len {
-                tail.extend_from_slice(&chunk[body_end..]);
+                extend_tail(&mut tail, &chunk[body_end..]);
             }
             offset += len;
             self.chunks.push(Some(prepared));
@@ -209,11 +210,15 @@ impl PreparedChunks {
     }
 }
 
+fn extend_tail(tail: &mut Vec<String>, lines: &[String]) {
+    tail.extend(lines.iter().map(|line| strip_osc133_zones(line).to_string()));
+}
+
 fn prepare_chunk(chunk: &Rc<Vec<String>>, show_hardware_cursor: bool) -> PreparedChunk {
     let lines: Vec<String> = chunk
         .iter()
         .map(|line| {
-            let mut line = resolve_fake_cursor(line.clone(), show_hardware_cursor);
+            let mut line = resolve_fake_cursor(strip_osc133_zones(line).to_string(), show_hardware_cursor);
             normalize_line_reset(&mut line);
             line
         })

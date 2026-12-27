@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use pi_ai::{AssistantMessage, Message, Usage};
 
-use crate::session::entry::{Entry, EntryData, UsageEntry};
+use crate::session::entry::{Entry, EntryData};
 
 /// Idle gaps longer than this probably expired the cache (Anthropic's default TTL).
 pub const CACHE_TTL_MS: i64 = 5 * 60 * 1000;
@@ -203,10 +203,10 @@ pub fn cache_miss_notice(miss: &CacheMiss) -> Option<String> {
     Some(format!("{label}: {} tokens re-billed{cost}", format_tokens(miss.missed_tokens)))
 }
 
-/// `Cache warmed (<note>): $<cost>` with at least three decimals.
-pub fn format_cache_warming_usage(entry: &UsageEntry) -> String {
-    let note = entry.note.as_deref().map(|note| format!(" ({note})")).unwrap_or_default();
-    let mut cost = format!("{:.6}", entry.usage.cost.total);
+/// Format the cumulative cache warming cost with at least three decimal places.
+pub fn format_cache_warming_usage(total_cost: f64, note: Option<&str>) -> String {
+    let note = note.map(|note| format!(" ({note})")).unwrap_or_default();
+    let mut cost = format!("{total_cost:.6}");
     while cost.ends_with('0') && cost.split_once('.').is_some_and(|(_, decimals)| decimals.len() > 3) {
         cost.pop();
     }

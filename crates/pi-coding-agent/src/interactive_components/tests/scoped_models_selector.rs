@@ -105,6 +105,16 @@ fn restores_the_all_enabled_state_after_re_enabling_the_last_disabled_model() {
     assert!(text(&mut selector).contains("all enabled"));
 }
 
+#[test]
+fn a_query_selects_the_best_match_after_scrolling() {
+    let _kb = setup();
+    let (mut selector, state) = create(&[("gpt-4o", true), ("gpt-4o-mini", true), ("claude", true), ("gemini", true)]);
+    for key in [keys::DOWN; 3].into_iter().chain(["g", "p", "t", "-", "4", "o", "\r"]) {
+        selector.handle_input(key);
+    }
+    assert_eq!(*state.enabled.borrow(), [false, true, true, true]);
+}
+
 fn harness(persisted: &Calls<EnabledIds>, cancelled: &Calls<()>) -> Harness<ScopedModelsSelector> {
     let all_models = vec![model("a1", "alpha"), model("a2", "alpha"), model("b1", "beta")];
     let enabled = Some(vec!["alpha/a1".to_string(), "gone/old".to_string()]);

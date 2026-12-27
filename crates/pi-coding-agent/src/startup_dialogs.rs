@@ -19,7 +19,7 @@ use crate::interactive_components::session_selector::{
 };
 use crate::session::{SessionManager, session_dir};
 use crate::settings::SettingsManager;
-use crate::theme::{SYSTEM_THEME_NAME, get_terminal_theme, init_theme, resolve_theme_setting, set_theme};
+use crate::theme::{SYSTEM_THEME_NAME, get_terminal_theme, init_theme, resolve_theme_setting};
 
 /// The process terminal as a shared handle.
 pub fn process_terminal() -> TerminalRef {
@@ -55,20 +55,13 @@ async fn run_until<T>(tui: &Tui, root: ComponentRef, focus: ComponentRef, done: 
     done.borrow_mut().take()
 }
 
-/// First-time setup on `terminal`: theme choice with live preview and analytics opt-in, saved
-/// to `settings` unless cancelled. Returns whether a choice was saved.
+/// Return whether the user saved an analytics preference during setup.
 pub async fn show_first_time_setup_on(terminal: TerminalRef, settings: &SettingsManager) -> bool {
     report_startup_blocked(&terminal, (BlockedKind::Permission, FIRST_TIME_SETUP_QUESTION.to_string()));
     let tui = startup_tui(terminal, settings);
-    let _ = set_theme(SYSTEM_THEME_NAME, false);
     let done: Rc<RefCell<Option<Option<_>>>> = Rc::default();
-    let (submitted, cancelled, preview_tui) = (done.clone(), done.clone(), tui.clone());
+    let (submitted, cancelled) = (done.clone(), done.clone());
     let setup = component(FirstTimeSetupComponent::new(
-        move |name| {
-            let _ = set_theme(name, false);
-            preview_tui.invalidate();
-            preview_tui.request_render(false);
-        },
         move |result| *submitted.borrow_mut() = Some(Some(result)),
         move || *cancelled.borrow_mut() = Some(None),
     ));

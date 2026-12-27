@@ -13,6 +13,12 @@ use super::source::{NpmSource, max_version, version_gt};
 use super::{NETWORK_TIMEOUT, PackageManager, ProgressAction};
 use crate::resources::SourceScope;
 
+pub(crate) struct NpmUpdateCheck {
+    pub should_update: bool,
+    pub installed: Option<String>,
+    pub target: Option<String>,
+}
+
 impl PackageManager {
     pub(crate) fn npm_command(&self) -> anyhow::Result<NpmCommand> {
         NpmCommand::from_settings(&self.settings)
@@ -139,15 +145,19 @@ impl PackageManager {
         (spec, source.version.as_deref().filter(|_| source.has_range))
     }
 
+    pub(crate) fn managed_npm_version(&self, source: &NpmSource, scope: SourceScope) -> Option<String> {
+        installed_version(&self.managed_npm_install_path(source, scope).ok()?)
+    }
+
     /// Update when not installed, when the lookup fails, or when a newer version exists.
-    pub(crate) async fn should_update_npm_source(&self, source: &NpmSource, scope: SourceScope) -> bool {
-        let Ok(path) = self.managed_npm_install_path(source, scope) else { return true };
-        let Some(installed) = path.exists().then(|| installed_version(&path)).flatten() else { return true };
+    pub(crate) async fn check_npm_update(&self, source: &NpmSource, scope: SourceScope) -> NpmUpdateCheck {
+        let Some(installed) = self.managed_npm_version(source, scope) else {
+            return NpmUpdateCheck { should_update: true, installed: None, target: None };
+        };
         let (spec, range) = Self::lookup_target(source);
-        match self.latest_npm_version(spec, range).await {
-            Ok(target) => version_gt(&target, &installed).unwrap_or(true),
-            Err(_) => true,
-        }
+        let target = self.latest_npm_version(spec, range).await.ok();
+        let should_update = target.as_ref().is_none_or(|target| version_gt(target, &installed).unwrap_or(true));
+        NpmUpdateCheck { should_update, installed: Some(installed), target }
     }
 
     /// Refresh an unpinned `-e` package when a newer version exists, as git sources refresh; a

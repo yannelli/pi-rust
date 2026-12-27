@@ -1,5 +1,5 @@
 //! ANSI SGR text to HTML with inline styles (upstream `ansi-to-html.ts`): 16 colors,
-//! the 256-color palette, true color, bold, dim, italic, underline, and resets.
+//! the 256-color palette, true color, bold, dim, italic, underline, resets, and OSC 8 hyperlinks.
 
 const ANSI_COLORS: [&str; 16] = [
     "#000000", "#800000", "#008000", "#808000", "#000080", "#800080", "#008080", "#c0c0c0", "#808080", "#ff0000",
@@ -128,48 +128,117 @@ fn parse_param(param: &str) -> i64 {
     param.parse::<f64>().map_or(0, |v| if v > i64::MAX as f64 { i64::MAX } else { v as i64 })
 }
 
-/// Find the next `ESC [ digits-and-semicolons m` sequence: (start, end, params).
-fn next_sgr(text: &str, from: usize) -> Option<(usize, usize, &str)> {
-    let bytes = text.as_bytes();
-    let mut start = from;
-    while let Some(offset) = text[start..].find('\x1b') {
-        let esc = start + offset;
-        if bytes.get(esc + 1) == Some(&b'[') {
-            let params_start = esc + 2;
-            let params_len = bytes[params_start..].iter().take_while(|b| b.is_ascii_digit() || **b == b';').count();
-            let end = params_start + params_len;
-            if bytes.get(end) == Some(&b'm') {
-                return Some((esc, end + 1, &text[params_start..end]));
-            }
-        }
-        start = esc + 1;
-    }
-    None
+enum Escape<'a> {
+    Sgr(&'a str),
+    Osc(&'a str),
+    /// Other CSI and APC sequences.
+    Other,
 }
 
-/// Convert ANSI-styled text to HTML with inline `<span style>` runs.
+/// Return the payload and the offset after its BEL or ST terminator.
+fn string_sequence(text: &str, from: usize) -> Option<(&str, usize)> {
+    let end = from + text[from..].find(['\x07', '\x1b'])?;
+    match &text.as_bytes()[end..] {
+        [b'\x07', ..] => Some((&text[from..end], end + 1)),
+        [_, b'\\', ..] => Some((&text[from..end], end + 2)),
+        _ => None,
+    }
+}
+
+fn escape_at(text: &str, esc: usize) -> Option<(Escape<'_>, usize)> {
+    let bytes = text.as_bytes();
+    let start = esc + 2;
+    match bytes.get(esc + 1)? {
+        b'[' => {
+            let run =
+                |from: usize, accept: fn(&u8) -> bool| from + bytes[from..].iter().take_while(|b| accept(b)).count();
+            let params = run(start, |b| b.is_ascii_digit() || *b == b';');
+            if bytes.get(params) == Some(&b'm') {
+                return Some((Escape::Sgr(&text[start..params]), params + 1));
+            }
+            let end = run(run(start, |b| matches!(b, b'0'..=b'?')), |b| matches!(b, b' '..=b'/'));
+            bytes.get(end).is_some_and(|b| matches!(b, b'@'..=b'~')).then_some((Escape::Other, end + 1))
+        }
+        b']' => string_sequence(text, start).map(|(payload, end)| (Escape::Osc(payload), end)),
+        b'_' => string_sequence(text, start).map(|(_, end)| (Escape::Other, end)),
+        _ => None,
+    }
+}
+
+/// Pair each text run with the following escape sequence. Discard stray ESC bytes.
+fn split_escapes(text: &str) -> impl Iterator<Item = (&str, Option<Escape<'_>>)> {
+    let mut rest = Some(0);
+    std::iter::from_fn(move || {
+        let from = rest?;
+        let Some(esc) = text[from..].find('\x1b').map(|offset| from + offset) else {
+            rest = None;
+            return Some((&text[from..], None));
+        };
+        let (escape, end) = escape_at(text, esc).map_or((None, esc + 1), |(escape, end)| (Some(escape), end));
+        rest = Some(end);
+        Some((&text[from..esc], escape))
+    })
+}
+
+pub(super) fn strip_ansi_escapes(text: &str) -> String {
+    split_escapes(text).map(|(plain, _)| plain).collect()
+}
+
+/// `None` ignores the sequence. `Some(None)` closes the current link.
+fn hyperlink_target(payload: &str) -> Option<Option<String>> {
+    let (_, url) = payload.strip_prefix("8;")?.split_once(';')?;
+    // Strip control characters before validating the URL scheme.
+    let url: String = url.trim().chars().filter(|c| !c.is_ascii_control()).collect();
+    let scheme = url.split_once(':').map(|(scheme, _)| scheme.to_ascii_lowercase());
+    Some(matches!(scheme.as_deref(), Some("http" | "https" | "mailto")).then_some(url))
+}
+
+/// Convert ANSI-styled text to HTML with inline `<span style>` runs and `<a href>` links.
 pub fn ansi_to_html(text: &str) -> String {
     let mut style = TextStyle::default();
     let mut result = String::new();
-    let mut last = 0;
     let mut in_span = false;
-    while let Some((start, end, params)) = next_sgr(text, last) {
-        result.push_str(&escape_html(&text[last..start]));
-        let params: Vec<i64> = if params.is_empty() { vec![0] } else { params.split(';').map(parse_param).collect() };
-        if in_span {
+    let mut in_link = false;
+    for (plain, escape) in split_escapes(text) {
+        result.push_str(&escape_html(plain));
+        let link = match escape {
+            None | Some(Escape::Other) => continue,
+            Some(Escape::Sgr("")) => {
+                style.apply(&[0]);
+                None
+            }
+            Some(Escape::Sgr(params)) => {
+                style.apply(&params.split(';').map(parse_param).collect::<Vec<_>>());
+                None
+            }
+            Some(Escape::Osc(payload)) => match hyperlink_target(payload) {
+                Some(target) => Some(target),
+                None => continue,
+            },
+        };
+        if std::mem::take(&mut in_span) {
             result.push_str("</span>");
-            in_span = false;
         }
-        style.apply(&params);
+        // Reopen styles inside each link to keep tags nested.
+        if let Some(target) = link {
+            if std::mem::take(&mut in_link) {
+                result.push_str("</a>");
+            }
+            if let Some(url) = target {
+                result.push_str(&format!("<a href=\"{}\">", escape_html(&url)));
+                in_link = true;
+            }
+        }
         if style.is_styled() {
             result.push_str(&format!("<span style=\"{}\">", style.css()));
             in_span = true;
         }
-        last = end;
     }
-    result.push_str(&escape_html(&text[last..]));
     if in_span {
         result.push_str("</span>");
+    }
+    if in_link {
+        result.push_str("</a>");
     }
     result
 }

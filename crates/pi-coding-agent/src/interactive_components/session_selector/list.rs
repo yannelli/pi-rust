@@ -70,6 +70,8 @@ pub struct SessionList {
     filtered: Vec<ThreadedSession>,
     selected_index: usize,
     selection_touched: bool,
+    /// Session to reselect when it appears in a later batch.
+    pending_selected_path: Option<PathBuf>,
     search_input: Input,
     submitted: Rc<Cell<bool>>,
     show_cwd: bool,
@@ -110,6 +112,7 @@ impl SessionList {
             filtered: Vec::new(),
             selected_index: 0,
             selection_touched: false,
+            pending_selected_path: None,
             search_input,
             submitted,
             show_cwd,
@@ -154,18 +157,21 @@ impl SessionList {
         self.refilter();
     }
 
-    /// Replaces the sessions; keeps a selection the user moved, else selects the first row.
-    pub fn set_sessions(&mut self, sessions: Vec<SessionInfo>, show_cwd: bool) {
-        let selected_path = if self.selection_touched { self.selected_session_path() } else { None };
+    /// Preserve manual selection across partial results until the final batch arrives.
+    pub fn set_sessions(&mut self, sessions: Vec<SessionInfo>, show_cwd: bool, partial: bool) {
+        let pending = self.pending_selected_path.take();
+        let selected_path =
+            if self.selection_touched { pending.or_else(|| self.selected_session_path()) } else { None };
         self.all_sessions = sessions;
         self.show_cwd = show_cwd;
         self.refilter();
         if !self.selection_touched {
             self.selected_index = 0;
-        } else if let Some(path) = selected_path
-            && let Some(index) = self.filtered.iter().position(|node| node.session.path == path)
-        {
-            self.selected_index = index;
+        } else if let Some(path) = selected_path {
+            match self.filtered.iter().position(|node| node.session.path == path) {
+                Some(index) => self.selected_index = index,
+                None => self.pending_selected_path = partial.then_some(path),
+            }
         }
     }
 
@@ -280,6 +286,12 @@ impl SessionList {
             }
         }
         self.refilter();
+        if !self.search_input.get_value().trim().is_empty() {
+            // Follow the best match as results arrive until the user selects a row.
+            self.selected_index = 0;
+            self.selection_touched = false;
+            self.pending_selected_path = None;
+        }
     }
 
     fn call(callback: &mut Callback) {
@@ -360,6 +372,7 @@ impl Component for SessionList {
             return;
         }
         self.selection_touched = true;
+        self.pending_selected_path = None;
         let last = self.filtered.len().saturating_sub(1);
         if kb.matches(data, "tui.select.up") {
             self.selected_index = self.selected_index.saturating_sub(1);

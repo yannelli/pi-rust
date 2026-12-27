@@ -336,6 +336,13 @@ fn command_runner_starts_helpers_outside_the_process_group() {
     assert_ne!(helper_group, own_group);
 }
 
+#[cfg(unix)]
+#[test]
+fn command_runner_starts_helpers_in_the_filesystem_root() {
+    let output = run_clipboard_command("sh", &args(&["-c", "pwd"]), None, Duration::from_secs(5));
+    assert_eq!(output, Some(b"/\n".to_vec()));
+}
+
 #[test]
 fn reads_copied_file_paths_on_macos_and_windows() {
     let runner = Mock::new(|_, _| Some(b"/Users/me/a.png\n/Users/me/b c.txt\n".to_vec()));

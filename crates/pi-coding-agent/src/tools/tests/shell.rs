@@ -141,6 +141,24 @@ async fn shows_the_end_of_an_over_long_last_line_after_a_short_line() {
 }
 
 #[tokio::test]
+async fn trailing_blank_lines_preserve_the_end_of_a_long_line() {
+    let dir = tempfile::tempdir().unwrap();
+    for (length, eol) in [(60_000, "\n"), (219_000, "\n"), (219_000, "\r\n")] {
+        let operations = FakeOperations::new(move |options| {
+            let data = format!("first line{eol}{}END{eol}{eol}", "y".repeat(length));
+            data.as_bytes().chunks(8192).for_each(|chunk| (options.on_data)(chunk));
+            Ok(Some(0))
+        });
+        let tool = create_bash_tool(dir.path(), BashToolOptions { operations: Some(operations), ..Default::default() });
+        let result = bash(tool.as_ref(), "long-line").await.unwrap();
+        let output = text(&result);
+        assert_eq!(result.details.as_ref().unwrap()["truncation"]["lastLinePartial"], true);
+        assert!(output.trim_start_matches('y').starts_with(&format!("END{eol}")), "{length} {eol:?}");
+        assert!(output.contains("[Showing last 50.0KB of line 2 "), "{length} {eol:?}");
+    }
+}
+
+#[tokio::test]
 async fn timeout_and_abort_errors_name_the_full_output_file() {
     let full_output = regex::Regex::new(r"\[Showing lines \d+-\d+ of \d+\. Full output: ([^\]\n]+)\]").unwrap();
     for (error, expected) in [(0, "Command timed out after 5 seconds"), (1, "Command aborted")] {

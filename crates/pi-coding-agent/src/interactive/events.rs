@@ -98,6 +98,7 @@ impl InteractiveMode {
             }
             UiEvent::AgentSettled { .. } => {
                 self.update_prompt_layout(false);
+                self.flush_pending_bash_components();
                 self.notify_run_finished();
                 self.check_shutdown_requested();
             }
@@ -187,9 +188,8 @@ impl InteractiveMode {
                 );
                 self.add_message_to_chat(&message, false);
             }
-            crate::session::entry::EntryData::Usage(_) => {
-                let items = Self::render_items_of(std::slice::from_ref(&entry));
-                self.render_session_items(items, false, false);
+            crate::session::entry::EntryData::Usage(usage) if usage.kind == "cache_warm" => {
+                self.add_cache_warming_usage(usage);
             }
             crate::session::entry::EntryData::Compaction(_) => self.on_compaction_entry(&entry),
             crate::session::entry::EntryData::Custom { .. } => {

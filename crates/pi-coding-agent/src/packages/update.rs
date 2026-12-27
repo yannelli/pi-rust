@@ -5,14 +5,22 @@
 use futures::FutureExt;
 use futures::future::BoxFuture;
 
+use super::npm::NpmUpdateCheck;
 use super::settings_ops::package_source_text;
 use super::source::{NpmSource, ParsedSource, parse_source};
 use super::{
-    GIT_UPDATE_CONCURRENCY, PackageKind, PackageManager, PackageUpdate, ProgressAction, UPDATE_CHECK_CONCURRENCY,
-    run_with_concurrency,
+    GIT_UPDATE_CONCURRENCY, PackageKind, PackageManager, PackageUpdate, ProgressAction, ProgressEvent, ProgressKind,
+    UPDATE_CHECK_CONCURRENCY, run_with_concurrency,
 };
 use crate::resources::SourceScope;
 use crate::settings::SettingsScope;
+
+struct NpmUpdateTarget {
+    source: String,
+    scope: SourceScope,
+    parsed: NpmSource,
+    check: NpmUpdateCheck,
+}
 
 impl PackageManager {
     /// Update every configured package, or those with the identity of `source`.
@@ -55,15 +63,18 @@ impl PackageManager {
                 _ => {}
             }
         }
-        let checks: Vec<BoxFuture<'_, bool>> =
-            npm.iter().map(|(_, scope, parsed)| self.should_update_npm_source(parsed, *scope).boxed()).collect();
-        let decisions = run_with_concurrency(checks, UPDATE_CHECK_CONCURRENCY).await;
-        let selected: Vec<&(String, SourceScope, NpmSource)> =
-            npm.iter().zip(decisions).filter(|(_, update)| *update).map(|(entry, _)| entry).collect();
+        let checks: Vec<BoxFuture<'_, NpmUpdateCheck>> =
+            npm.iter().map(|(_, scope, parsed)| self.check_npm_update(parsed, *scope).boxed()).collect();
+        let checked = run_with_concurrency(checks, UPDATE_CHECK_CONCURRENCY).await;
+        let selected: Vec<NpmUpdateTarget> = npm
+            .into_iter()
+            .zip(checked)
+            .filter(|(_, check)| check.should_update)
+            .map(|((source, scope, parsed), check)| NpmUpdateTarget { source, scope, parsed, check })
+            .collect();
         let mut tasks: Vec<BoxFuture<'_, anyhow::Result<()>>> = Vec::new();
         for scope in [SourceScope::User, SourceScope::Project] {
-            let batch: Vec<&(String, SourceScope, NpmSource)> =
-                selected.iter().copied().filter(|(_, entry_scope, _)| *entry_scope == scope).collect();
+            let batch: Vec<&NpmUpdateTarget> = selected.iter().filter(|entry| entry.scope == scope).collect();
             if !batch.is_empty() {
                 tasks.push(self.update_npm_batch(batch, scope).boxed());
             }
@@ -93,25 +104,42 @@ impl PackageManager {
         run_with_concurrency(tasks, GIT_UPDATE_CONCURRENCY).await.into_iter().collect()
     }
 
-    async fn update_npm_batch(
-        &self,
-        entries: Vec<&(String, SourceScope, NpmSource)>,
-        scope: SourceScope,
-    ) -> anyhow::Result<()> {
+    async fn update_npm_batch(&self, entries: Vec<&NpmUpdateTarget>, scope: SourceScope) -> anyhow::Result<()> {
         let scope_name = if scope == SourceScope::Project { "project" } else { "user" };
         let (label, message) = match entries.as_slice() {
-            [(source, _, _)] => (source.clone(), format!("Updating {source}...")),
+            [entry] => (entry.source.clone(), format!("Updating {}...", entry.source)),
             _ => (format!("{scope_name} npm packages"), format!("Updating {scope_name} npm packages...")),
         };
         let specs: Vec<String> = entries
             .iter()
             .map(
-                |(_, _, parsed)| {
+                |NpmUpdateTarget { parsed, .. }| {
                     if parsed.version.is_some() { parsed.spec.clone() } else { format!("{}@latest", parsed.name) }
                 },
             )
             .collect();
-        self.with_progress(ProgressAction::Update, &label, message, self.install_npm_batch(&specs, scope)).await
+        self.with_progress(ProgressAction::Update, &label, message, self.install_npm_batch(&specs, scope)).await?;
+        for entry in entries {
+            self.report_unchanged_npm_update(entry);
+        }
+        Ok(())
+    }
+
+    // Stale registry metadata can cause a successful install to keep the old version.
+    fn report_unchanged_npm_update(&self, entry: &NpmUpdateTarget) {
+        let (Some(installed), Some(target)) = (&entry.check.installed, &entry.check.target) else { return };
+        if self.managed_npm_version(&entry.parsed, entry.scope).as_ref() != Some(installed) {
+            return;
+        }
+        let source = &entry.source;
+        self.emit_progress(ProgressEvent {
+            kind: ProgressKind::Progress,
+            action: ProgressAction::Update,
+            source: source.clone(),
+            message: Some(format!(
+                "{source} is still {installed} (registry reports {target}); npm registry metadata may be stale, try again in a few minutes"
+            )),
+        });
     }
 
     /// Installed, unpinned packages with a newer version (project entries win duplicates).

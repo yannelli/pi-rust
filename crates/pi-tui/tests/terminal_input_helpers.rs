@@ -43,6 +43,13 @@ fn rewrites_return_to_csi_u_shift_enter_when_native_shift_detection_is_enabled_a
 }
 
 #[test]
+fn rewrites_esc_return_to_csi_u_shift_enter_when_shift_is_pressed() {
+    assert_eq!(normalize_native_shift_enter_input("\x1b\r", true, true), "\x1b[13;2u");
+    assert_eq!(normalize_native_shift_enter_input("\x1b\r", true, false), "\x1b\r");
+    assert_eq!(normalize_native_shift_enter_input("\x1b\r", false, true), "\x1b\r");
+}
+
+#[test]
 fn leaves_return_unchanged_when_native_shift_detection_is_disabled() {
     assert_eq!(normalize_native_shift_enter_input("\r", false, true), "\r");
 }

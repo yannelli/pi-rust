@@ -36,9 +36,12 @@ pub(super) async fn list_templates(
 fn stderr_tail(transport: &SharedTransport) -> Option<String> {
     let stderr = transport.stderr()?;
     let trimmed = stderr.trim();
-    let skip = trimmed.chars().count().saturating_sub(STDERR_TAIL_CHARS);
-    let tail: String = trimmed.chars().skip(skip).collect();
-    (!tail.is_empty()).then_some(tail)
+    let mut units = 0;
+    let kept = trimmed.char_indices().rev().take_while(|(_, character)| {
+        units += character.len_utf16();
+        units <= STDERR_TAIL_CHARS
+    });
+    kept.last().map(|(start, _)| trimmed[start..].to_string())
 }
 
 fn root(cwd: &Path) -> Root {

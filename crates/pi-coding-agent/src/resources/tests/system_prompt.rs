@@ -68,7 +68,7 @@ fn names_the_model_before_the_working_directory_also_with_a_custom_prompt() {
 #[test]
 fn renders_structure_tools_and_rules() {
     let empty = render(&options(&[]));
-    assert!(empty.starts_with("You are an expert coding assistant operating inside pi"));
+    assert!(empty.starts_with("You are a coding assistant running inside pi"));
     assert!(empty.contains("<tools>\n(none)\n"));
     assert!(empty.contains("Show file paths clearly"));
     assert!(empty.ends_with("<cwd>\n/tmp\n</cwd>"));
@@ -97,7 +97,7 @@ fn renders_structure_tools_and_rules() {
     let with_snippets =
         BuildSystemPromptOptions { tool_snippets: snippets, ..options(&["read", "dynamic_tool", "other"]) };
     let prompt = render(&with_snippets);
-    assert!(prompt.contains("- read: Read files\n- dynamic_tool: Run dynamic test behavior\n\nIn addition"));
+    assert!(prompt.contains("- read: Read files\n- dynamic_tool: Run dynamic test behavior\n\nAdditional tools"));
     assert!(!prompt.contains("- other"));
 
     assert!(render(&options(&["powershell"])).contains("Use PowerShell for file operations"));
@@ -324,10 +324,10 @@ fn snapshots_with_system_and_append_system_files() {
     let cwd_text = cwd.display().to_string().replace('\\', "/");
     let skill_path = agent.join("skills").join("lint").join("SKILL.md").display().to_string();
     let skills = format!(
-        "<skills>\nThe following skills provide specialized instructions for specific tasks.\nUse the read tool to load a skill's file when the task matches its description.\nWhen a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.\n\n<available_skills>\n  <skill>\n    <name>lint</name>\n    <description>Lint &amp; fix.</description>\n    <location>{skill_path}</location>\n  </skill>\n</available_skills>\n</skills>"
+        "<skills>\nThe following skills provide specialized instructions for specific tasks.\nUse the read tool to load a skill's file when the task matches its description.\nResolve relative paths against the skill's directory (parent of SKILL.md). Use absolute paths in tool calls.\n\n<available_skills>\n  <skill>\n    <name>lint</name>\n    <description>Lint &amp; fix.</description>\n    <location>{skill_path}</location>\n  </skill>\n</available_skills>\n</skills>"
     );
     let default_prompt = prompt_from_loader(temp.path(), true);
-    let head = "You are an expert coding assistant operating inside pi, a coding agent harness. You help users by reading files, executing commands, editing code, and writing new files.\n\n<tools>\n- read: Read file contents\n\nIn addition to the tools above, you may have access to other custom tools depending on the project.\n</tools>\n\n<rules>\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>\n\n<docs>\n";
+    let head = "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.\n\n<tools>\n- read: Read file contents\n\nAdditional tools may be available.\n</tools>\n\n<rules>\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>\n\n<docs>\n";
     assert!(default_prompt.starts_with(head), "{default_prompt}");
     let tail = format!("</docs>\n\n<addendum>\nGlobal addendum.\n</addendum>\n\n{skills}\n\n<cwd>\n{cwd_text}\n</cwd>");
     assert!(default_prompt.ends_with(&tail), "{default_prompt}");

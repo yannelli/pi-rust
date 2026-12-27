@@ -70,7 +70,7 @@ impl BashExecutionComponent {
         let border: StyleFn = Rc::new(move |text: &str| theme().fg(color, text));
         let spinner: StyleFn = Rc::new(move |text: &str| theme().fg(color, text));
         let muted: StyleFn = Rc::new(|text: &str| theme().fg(ThemeColor::Muted, text));
-        let message = format!("Running... ({} to cancel)", key_text("tui.select.cancel"));
+        let message = format!("Running... ({} to cancel)", key_text("app.interrupt"));
         let loader = Rc::new(std::cell::RefCell::new(Loader::new(Some(tui), spinner, muted, &message, None)));
         let content = component(Container::new());
         let mut root = Container::new();
@@ -229,7 +229,20 @@ mod tests {
 
     use super::BashExecutionComponent;
     use crate::agent_session::bash::strip_ansi;
-    use crate::interactive_components::test_support::setup;
+    use crate::interactive_components::test_support::{setup, setup_with};
+
+    #[test]
+    fn running_hint_shows_the_interrupt_key() {
+        let hint = || {
+            let tui = Tui::new_main_screen(VirtualTerminal::shared(120, 24), TuiOptions::default());
+            let mut component = BashExecutionComponent::new("sleep 30", &tui, false, 1);
+            [40, 120].map(|width| strip_ansi(&component.render(width).join("\n")))
+        };
+        let _keys = setup();
+        assert!(hint().iter().all(|text| text.contains("Running... (escape to cancel)")), "{:?}", hint());
+        let _keys = setup_with(&[("app.interrupt", "ctrl+g")]);
+        assert!(hint().iter().all(|text| text.contains("Running... (ctrl+g to cancel)")), "{:?}", hint());
+    }
 
     // Upstream #10585: truncated output without a saved file says why.
     #[test]

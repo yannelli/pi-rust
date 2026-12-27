@@ -68,6 +68,10 @@ impl OAuthMcpServer {
         self.state().valid_tokens.clear();
     }
 
+    pub fn issue_access_token(&self) -> String {
+        self.state().issue_tokens()["access_token"].as_str().unwrap().to_string()
+    }
+
     pub fn authorization_param(&self, index: usize, name: &str) -> Option<String> {
         self.state().authorizations.get(index)?.get(name).cloned()
     }

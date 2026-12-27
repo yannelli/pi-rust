@@ -1,6 +1,6 @@
 //! Painting laid-out boxes and scrollbars into screen rows.
 
-use super::{LayoutBox, OSC133_ZONE_PREFIX};
+use super::{LayoutBox, strip_osc133_zones};
 use crate::components::scroll_view::ScrollViewScrollbar;
 use crate::terminal_image::{crop_kitty_image_line, get_kitty_image_metadata, get_max_kitty_image_rows, is_image_line};
 use crate::tui::composite_tui_line;
@@ -131,7 +131,7 @@ pub(super) fn paint_box(layout_box: &LayoutBox, screen: &mut [String], total_wid
         for row in first_row..last_row {
             let index = layout_box.line_offset as i64 + row - rect.y;
             let Some(source) = usize::try_from(index).ok().and_then(|i| lines.get(i)) else { continue };
-            let mut line = OSC133_ZONE_PREFIX.replace(source, "").into_owned();
+            let mut line = strip_osc133_zones(source).to_string();
             if let Some(metadata) = get_kitty_image_metadata(&line) {
                 let clip_bottom = (screen.len() as i64).min(clip.y + clip.height);
                 let visible_rows = (metadata.rows as i64).min(clip_bottom - row);

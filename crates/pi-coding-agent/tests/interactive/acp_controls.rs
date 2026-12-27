@@ -30,7 +30,7 @@ async fn acp_can_only_call_opted_in_pi_tools() {
         ui.wait_for("no proxy").await;
         shut_down(&ui).await;
 
-        let ui = support::start_with_read().await;
+        let ui = support::start_with_read("numeric", None).await;
         std::fs::write(ui.cwd().join("sample.txt"), "delegated read").unwrap();
         ui.submit("proxy-call").await;
         ui.wait_until("the delegated reply", has_reply).await;

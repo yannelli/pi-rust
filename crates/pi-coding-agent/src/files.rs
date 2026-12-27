@@ -112,7 +112,7 @@ mod tests {
         let bytes = base64::engine::general_purpose::STANDARD.decode(data).unwrap();
         let decoded = image::load_from_memory(&bytes).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (2000, 25));
-        assert_eq!(mime_type, "image/png");
+        assert_eq!(mime_type, "image/jpeg");
         assert!(processed.text.contains(
             "[Image: original 2400x30, displayed at 2000x25. Multiply coordinates by 1.20 to map to original image.]"
         ));

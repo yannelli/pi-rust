@@ -2,10 +2,11 @@
 //! and acknowledgements.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use super::conn::{Conn, ConnConfig, Peer, SyncWaiter, fail_waiter, unavailable};
 use super::net::{ConnId, Msg, Net, Reply};
-use super::{AcceptOptions, ConnectOptions, DEFAULT_PING_INTERVAL, LinkOptions, Role};
+use super::{AcceptOptions, ConnectOptions, LinkOptions, Role};
 use crate::host2::link::Link;
 use crate::host2::object::HostCore;
 use crate::host2::wire::{Frame, Hello, PROTOCOL_VERSION, PeerKind};
@@ -16,7 +17,6 @@ impl Net {
     pub(super) fn add(&mut self, link: Arc<dyn Link>, config: ConnConfig) -> Option<ConnId> {
         let host = self.host()?;
         let id = self.conn_id();
-        let interval = config.options.ping_interval.unwrap_or(DEFAULT_PING_INTERVAL);
         let me = self.me.clone();
         link.on_close(Box::new(move |reason| {
             me.post(Msg::Closed { conn: id, reason: reason.to_string() });
@@ -29,6 +29,7 @@ impl Net {
             return None;
         }
         let mut conn = Conn::new(id, link, config);
+        let interval = conn.ping_interval;
         conn.send(&Frame::Hello(Hello {
             protocol: Some(PROTOCOL_VERSION),
             name: host.name().to_string(),
@@ -66,7 +67,14 @@ impl Net {
 
     pub(super) fn ping(&mut self, id: ConnId) {
         let Some(conn) = self.conns.get_mut(&id) else { return };
-        if conn.last_seen.elapsed() > conn.ping_timeout {
+        let now = Instant::now();
+        // A local pause delays reads, so it tells us nothing about peer activity.
+        let late = now.duration_since(conn.last_ping).saturating_sub(conn.ping_interval);
+        if late >= conn.ping_interval {
+            conn.last_seen = (conn.last_seen + late).min(now);
+        }
+        conn.last_ping = now;
+        if now.duration_since(conn.last_seen) > conn.ping_timeout {
             self.close_link(id, "ping timeout");
             return;
         }

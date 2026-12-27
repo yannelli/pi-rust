@@ -120,6 +120,10 @@ fn detect_from_environment(
     if term_program == "rex" {
         return kitty;
     }
+    // Reserving image rows without protocol support leaves blank space.
+    if term_program == "orca" && env.var("ORCA_IMAGE_PROTOCOL").as_deref() == Some("kitty") {
+        return kitty;
+    }
     if set("KITTY_WINDOW_ID") || term_program == "kitty" {
         return kitty;
     }
@@ -139,7 +143,11 @@ fn detect_from_environment(
     if set("WT_SESSION") {
         return capabilities(None, true, true);
     }
-    if matches!(term_program.as_str(), "alacritty" | "vscode" | "zed") {
+    // The window ID identifies Alacritty even when TERM is xterm-256color.
+    if matches!(term_program.as_str(), "alacritty" | "vscode" | "zed")
+        || term.starts_with("alacritty")
+        || set("ALACRITTY_WINDOW_ID")
+    {
         return capabilities(None, true, true);
     }
     if terminal_emulator == "jetbrains-jediterm" {

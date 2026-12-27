@@ -3,7 +3,7 @@ use std::time::Duration;
 use serde_json::json;
 
 use super::*;
-use crate::packages::PackageKind;
+use crate::packages::{PackageKind, ProgressEvent, ProgressKind};
 use crate::resources::SourceScope;
 
 fn view_runner(response: &'static str) -> Arc<MockRunner> {
@@ -118,6 +118,35 @@ async fn npm_updates_batch_per_scope_and_git_updates_run_in_parallel() {
     assert_eq!(clones, 4);
     assert!(runner.peak("npm") > 1, "user and project batches run together");
     assert!(runner.peak("git") > 1, "git updates run in parallel");
+}
+
+#[tokio::test]
+async fn warns_when_npm_leaves_the_installed_version_unchanged() {
+    let fixture = Fixture::new();
+    let user_npm = fixture.agent_dir.join("npm");
+    for name in ["stale-pkg", "fresh-pkg"] {
+        fake_npm_package(&user_npm, name, "1.0.0", &[]);
+    }
+    fixture.set_global(json!({"packages": ["npm:stale-pkg", "npm:fresh-pkg"]}));
+    let runner = MockRunner::new(move |call| {
+        if call.kind == CallKind::Run {
+            fake_npm_package(&user_npm, "fresh-pkg", "1.0.1", &[]);
+        }
+        Ok("\"1.0.1\"".into())
+    });
+    let manager = fixture.manager(runner);
+    let events = record_events(&manager);
+    manager.update(None).await.unwrap();
+    let warnings: Vec<ProgressEvent> =
+        events.lock().unwrap().iter().filter(|event| event.kind == ProgressKind::Progress).cloned().collect();
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].source, "npm:stale-pkg");
+    assert_eq!(
+        warnings[0].message.as_deref(),
+        Some(
+            "npm:stale-pkg is still 1.0.0 (registry reports 1.0.1); npm registry metadata may be stale, try again in a few minutes"
+        )
+    );
 }
 
 #[tokio::test]

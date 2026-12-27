@@ -143,3 +143,26 @@ fn renders_deep_trees_without_recursive_calls() {
 fn renders_an_empty_input_as_an_empty_string() {
     assert_eq!(render_trace(&[]), "");
 }
+
+#[test]
+fn escapes_control_characters_in_trace_fields() {
+    let hostile = "\u{1b}]0;PWNED\u{7}\u{1b}[2J";
+    let rendered = render_trace(&[StoredSpan {
+        name: format!("name{hostile}"),
+        attributes: SpanAttributes::new().with(format!("key{hostile}"), hostile),
+        events: vec![event(&format!("event{hostile}"), 1.0, SpanAttributes::new())],
+        links: vec![link(hostile, &format!("span\u{9b}{hostile}"), None)],
+        status: SpanStatus::error(format!("error{hostile}"), format!("message\u{7f}{hostile}")),
+        ..span("root")
+    }]);
+    assert!(!rendered.split('\n').any(|line| line.contains(char::is_control)), "{rendered:?}");
+    for expected in [
+        "name\\u001b]0;PWNED\\u0007\\u001b[2J",
+        "→ link trace \\u001b]0;PWNED",
+        "span\\u009b",
+        "message\\u007f",
+        "key\\u001b]0;PWNED\\u0007\\u001b[2J=\"\\u001b]0;PWNED\\u0007\\u001b[2J\"",
+    ] {
+        assert!(rendered.contains(expected), "{expected} in {rendered}");
+    }
+}

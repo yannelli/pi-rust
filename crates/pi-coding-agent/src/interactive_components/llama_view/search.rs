@@ -52,6 +52,8 @@ pub struct HuggingFaceSearch {
     results: Vec<HuggingFaceModel>,
     filtered: Vec<HuggingFaceModel>,
     selected: usize,
+    /// Tracks manual selection for the current query.
+    selection_touched: bool,
     query: String,
     status: String,
     debounce: Option<TimerId>,
@@ -89,6 +91,7 @@ impl HuggingFaceSearch {
                 results: Vec::new(),
                 filtered: Vec::new(),
                 selected: 0,
+                selection_touched: false,
                 query: String::new(),
                 status: SEARCH_MIN_CHARS_STATUS.to_string(),
                 debounce: None,
@@ -131,7 +134,7 @@ impl HuggingFaceSearch {
         self.tui.request_render(false);
     }
 
-    fn filter_results(&mut self) {
+    fn filter_results(&mut self, preferred: Option<&str>) {
         self.filtered = if self.query.is_empty() {
             self.results.clone()
         } else {
@@ -141,7 +144,8 @@ impl HuggingFaceSearch {
                 .collect();
             self.results.iter().filter(|model| matches.contains(&model.id)).cloned().collect()
         };
-        self.selected = self.selected.min(self.filtered.len().saturating_sub(1));
+        let preferred = preferred.and_then(|id| self.filtered.iter().position(|model| model.id == id));
+        self.selected = preferred.unwrap_or_else(|| self.selected.min(self.filtered.len().saturating_sub(1)));
         self.update_results();
     }
 
@@ -158,18 +162,18 @@ impl HuggingFaceSearch {
         self.clear_pending();
         if self.query.encode_utf16().count() < 2 {
             self.status = SEARCH_MIN_CHARS_STATUS.to_string();
-            self.filter_results();
+            self.filter_results(None);
             return;
         }
         let cached = self.cache.borrow().get(&self.query.to_lowercase()).cloned();
         if let Some(cached) = cached {
             self.status = if cached.is_empty() { NO_RESULTS_STATUS } else { "" }.to_string();
             self.results = cached;
-            self.filter_results();
+            self.filter_results(None);
             return;
         }
         self.status = SEARCHING_STATUS.to_string();
-        self.filter_results();
+        self.filter_results(None);
         let this = self.this.clone();
         self.debounce = Some(ui_loop::set_timeout(Duration::from_millis(SEARCH_DEBOUNCE_MS), move || {
             if let Some(this) = this.upgrade() {
@@ -204,6 +208,8 @@ impl HuggingFaceSearch {
         if self.closed || request.is_cancelled() || self.query != query {
             return;
         }
+        let browsed = self.filtered.get(self.selected).filter(|_| self.selection_touched && result.is_ok());
+        let browsed = browsed.map(|model| model.id.clone());
         match result {
             Ok(results) => {
                 self.status = if results.is_empty() { NO_RESULTS_STATUS } else { "" }.to_string();
@@ -215,7 +221,7 @@ impl HuggingFaceSearch {
                 self.status = message;
             }
         }
-        self.filter_results();
+        self.filter_results(browsed.as_deref());
     }
 
     fn close(&mut self, model: Option<String>) {
@@ -240,6 +246,7 @@ impl Component for HuggingFaceSearch {
         if keybindings.matches(data, "tui.select.up") {
             if !self.filtered.is_empty() {
                 self.selected = if self.selected == 0 { self.filtered.len() - 1 } else { self.selected - 1 };
+                self.selection_touched = true;
                 self.update_results();
             }
             return;
@@ -247,6 +254,7 @@ impl Component for HuggingFaceSearch {
         if keybindings.matches(data, "tui.select.down") {
             if !self.filtered.is_empty() {
                 self.selected = if self.selected + 1 == self.filtered.len() { 0 } else { self.selected + 1 };
+                self.selection_touched = true;
                 self.update_results();
             }
             return;
@@ -256,12 +264,13 @@ impl Component for HuggingFaceSearch {
         {
             if !self.filtered.is_empty() {
                 self.selected = page_index;
+                self.selection_touched = true;
                 self.update_results();
             }
             return;
         }
         if keybindings.matches(data, "tui.select.confirm") {
-            let exact = is_exact_model_query(&self.query).then(|| self.query.clone());
+            let exact = (!self.selection_touched && is_exact_model_query(&self.query)).then(|| self.query.clone());
             let selected = exact.or_else(|| self.filtered.get(self.selected).map(|model| model.id.clone()));
             if selected.is_some() {
                 self.close(selected);
@@ -279,6 +288,7 @@ impl Component for HuggingFaceSearch {
             return;
         }
         self.query = query;
+        self.selection_touched = false;
         self.schedule_search();
     }
 

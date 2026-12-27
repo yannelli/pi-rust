@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use common::fake_mcp::{Fake, FakeOptions};
 use common::oauth_server::{OAuthServerOptions, start_oauth_mcp_server};
+use futures::FutureExt;
 use pi_mcp::runtime::{InMemoryAuthStorageBackend, McpOAuthCredentialStore};
 use pi_mcp::{McpCommandOptions, run_mcp_command};
 use serde_json::{Value, json};
@@ -103,6 +104,38 @@ async fn notes_that_a_server_offers_resources_without_listing_them() {
     let parsed: Value = serde_json::from_str(&json_run.output).unwrap();
     assert_eq!(parsed["servers"][0]["resources"], json!(true));
     assert!(parsed["servers"][0].get("resourceTemplates").is_none());
+}
+
+#[tokio::test]
+async fn list_uses_the_configured_provider_token() {
+    let server = start_oauth_mcp_server(OAuthServerOptions::default()).await;
+    let radius = json!({ "radius": { "url": server.url, "auth": { "provider": "radius" } } });
+    let list = async |token: Option<String>| {
+        let dir = tempfile::tempdir().unwrap();
+        run_with(&["list"], Some(radius.clone()), dir.path(), |options| {
+            options.provider_token = Some(Arc::new(move |provider| {
+                assert_eq!(provider, "radius");
+                std::future::ready(token.clone()).boxed()
+            }));
+        })
+        .await
+    };
+    let signed_in = list(Some(server.issue_access_token())).await;
+    assert_eq!(signed_in.code, 0, "{}", signed_in.output);
+    assert!(signed_in.output.contains("radius: connected, 1 tool"), "{}", signed_in.output);
+
+    let signed_out = list(None).await;
+    assert_eq!(signed_out.code, 1);
+    assert!(signed_out.output.contains("radius: needs sign-in (codemode, global)"), "{}", signed_out.output);
+    assert!(signed_out.output.contains("  sign in with: /login radius in pi"), "{}", signed_out.output);
+
+    let dir = tempfile::tempdir().unwrap();
+    for command in ["login", "logout"] {
+        let result = run(&[command, "radius"], Some(radius.clone()), dir.path()).await;
+        let expected =
+            format!("MCP server \"radius\" uses the credentials of provider \"radius\". Run /{command} radius in pi.");
+        assert_eq!((result.code, result.output), (1, expected));
+    }
 }
 
 #[tokio::test]

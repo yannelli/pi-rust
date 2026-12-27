@@ -69,6 +69,7 @@ async fn summarizes_the_abandoned_branch_with_custom_instructions() {
     let request = h.requests().pop().unwrap();
     let prompt = crate::agent_session::harness::text(request.messages.last().unwrap());
     assert!(prompt.contains("Mention the answers"), "{prompt}");
+    assert!(prompt.contains("[User]: second question") && !prompt.contains("first question"), "{prompt}");
 
     let entries = h.entries();
     let summary = entries.iter().find(|entry| entry["id"] == summary_id.as_str()).unwrap();
@@ -79,6 +80,32 @@ async fn summarizes_the_abandoned_branch_with_custom_instructions() {
     assert_eq!(labels[0]["targetId"], summary_id.as_str());
     let messages = h.session.messages();
     assert!(matches!(messages.last(), Some(Message::Custom(custom)) if custom.role == "branchSummary"));
+}
+
+#[tokio::test]
+async fn branch_summary_includes_the_selected_root_or_leaf_prompt() {
+    let summaries = vec![FauxResponse::text("root summary"), FauxResponse::text("leaf summary")];
+    let h = two_turns(summaries).await;
+    let first = user_entry_ids(&h)[0].clone();
+    let summarize = || NavigateTreeOptions { summarize: true, ..NavigateTreeOptions::default() };
+    let last_prompt = || crate::agent_session::harness::text(h.requests().pop().unwrap().messages.last().unwrap());
+
+    let result = h.session.navigate_tree(&first, summarize()).await.unwrap();
+    assert_eq!(result.editor_text.as_deref(), Some("first question"));
+    assert!(last_prompt().contains("[User]: first question"), "{}", last_prompt());
+
+    let content = pi_ai::UserContent::Text("retry me".into());
+    let retry = Message::User(pi_ai::UserMessage { content, timestamp: pi_ai::now_ms() });
+    let (parent, leaf) = {
+        let mut session = h.session.session_manager();
+        (session.leaf_id().map(String::from), session.append_message(&retry).unwrap())
+    };
+    let result = h.session.navigate_tree(&leaf, summarize()).await.unwrap();
+    assert_eq!(result.editor_text.as_deref(), Some("retry me"));
+    assert!(last_prompt().contains("[User]: retry me"), "{}", last_prompt());
+    let entries = h.entries();
+    let summary = entries.iter().find(|entry| entry["id"].as_str() == result.summary_entry_id.as_deref()).unwrap();
+    assert_eq!(summary["parentId"].as_str().map(String::from), parent);
 }
 
 #[tokio::test]

@@ -7,6 +7,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use crate::platform::http::errno_code;
+
 const REQUEST_TIMEOUT: Duration = Duration::from_millis(15_000);
 
 /// Model states the router reports; other values pass through as strings.
@@ -139,7 +141,9 @@ impl LlamaProgress {
 #[derive(Clone, Debug, PartialEq)]
 pub enum LlamaError {
     Cancelled,
-    /// The server could not be reached or the request timed out.
+    /// Connection failure with a server URL and cause.
+    Unreachable(String),
+    /// Timeout or network failure without a server URL.
     Connection(String),
     /// The server answered with an error or an unexpected payload.
     Server(String),
@@ -155,7 +159,7 @@ impl fmt::Display for LlamaError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Cancelled => f.write_str("Cancelled"),
-            Self::Connection(message) | Self::Server(message) => f.write_str(message),
+            Self::Unreachable(message) | Self::Connection(message) | Self::Server(message) => f.write_str(message),
         }
     }
 }
@@ -234,6 +238,33 @@ pub(crate) async fn cancellable<T>(
     }
 }
 
+// A hostname can resolve to several addresses, so report a port only for literal IPs.
+fn connection_error_detail(error: &reqwest::Error, server_url: &str) -> String {
+    let url = reqwest::Url::parse(server_url).ok();
+    let mut detail = error.to_string();
+    let mut source = std::error::Error::source(error);
+    while let Some(current) = source {
+        detail = current.to_string();
+        if detail.starts_with("dns error") {
+            let host = url.as_ref().and_then(|url| url.host_str()).unwrap_or_default();
+            return format!("getaddrinfo ENOTFOUND {host}");
+        }
+        if let Some(io) = current.downcast_ref::<std::io::Error>()
+            && io.raw_os_error().is_some()
+        {
+            let code = errno_code(io.kind());
+            let port = url.as_ref().and_then(|url| url.port_or_known_default()).unwrap_or_default();
+            return match url.as_ref().and_then(|url| url.host()).filter(|_| error.is_connect()) {
+                Some(url::Host::Ipv4(ip)) => format!("connect {code} {ip}:{port}"),
+                Some(url::Host::Ipv6(ip)) => format!("connect {code} {ip}:{port}"),
+                _ => code,
+            };
+        }
+        source = current.source();
+    }
+    detail
+}
+
 pub(crate) fn transport_error(error: reqwest::Error) -> LlamaError {
     LlamaError::Connection(crate::platform::http::format_network_error(&error))
 }
@@ -261,6 +292,11 @@ impl LlamaClient {
         }
     }
 
+    pub(crate) fn unreachable(&self, error: &reqwest::Error) -> LlamaError {
+        let detail = connection_error_detail(error, &self.server_url);
+        LlamaError::Unreachable(format!("Could not reach llama.cpp server at {}: {detail}", self.server_url))
+    }
+
     async fn request(&self, url: &str, body: Option<Value>, cancel: &CancellationToken) -> Result<Value, LlamaError> {
         let mut request = match &body {
             Some(body) => self.http.post(url).header("Content-Type", "application/json").body(body.to_string()),
@@ -268,7 +304,7 @@ impl LlamaClient {
         };
         request = self.authorize(request);
         let exchange = async {
-            let response = request.send().await.map_err(transport_error)?;
+            let response = request.send().await.map_err(|error| self.unreachable(&error))?;
             let status = response.status();
             let payload = response.bytes().await.map_err(transport_error)?;
             let payload: Option<Value> = serde_json::from_slice(&payload).ok();

@@ -1,7 +1,10 @@
 //! [`ExtensionEditor`]: a titled multi-line editor for extensions, with the external editor on
 //! `app.editor.external` (upstream `extension-editor.ts`).
 
-use pi_tui::components::{Editor, EditorOptions};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use pi_tui::components::{Editor, EditorOptions, Text};
 use pi_tui::{Component, Container, Tui, get_keybindings};
 
 use super::common::{border, fg, spacer, text};
@@ -22,6 +25,7 @@ pub struct ExtensionEditor {
     tui: Tui,
     on_cancel: Box<dyn FnMut()>,
     external_editor_command: String,
+    external_editor_status: Rc<RefCell<Text>>,
 }
 
 impl ExtensionEditor {
@@ -54,6 +58,8 @@ impl ExtensionEditor {
         }
         editor.on_submit(move |text| on_submit(text));
         container.add_child(pi_tui::component(editor.clone()));
+        let external_editor_status = pi_tui::component(Text::new("", 1, 0));
+        container.add_child(external_editor_status.clone());
         container.add_child(spacer(1));
         let hint = format!(
             "{}  {}  {}  {}",
@@ -66,7 +72,14 @@ impl ExtensionEditor {
         container.add_child(spacer(1));
         container.add_child(border());
 
-        Self { container, editor, tui: tui.clone(), on_cancel: Box::new(on_cancel), external_editor_command }
+        Self {
+            container,
+            editor,
+            tui: tui.clone(),
+            on_cancel: Box::new(on_cancel),
+            external_editor_command,
+            external_editor_status,
+        }
     }
 
     pub fn editor(&self) -> &Editor {
@@ -78,12 +91,17 @@ impl ExtensionEditor {
         let tui = self.tui.clone();
         let command = self.external_editor_command.clone();
         let content = editor.get_text();
+        let status = self.external_editor_status.clone();
         tui.stop(Default::default());
         tokio::task::spawn_local(async move {
-            let result = edit_in_external_editor(&command, &content).await;
-            if let ExternalEditorResult::Complete(text) = result {
-                editor.set_text(&text);
-            }
+            let failure = match edit_in_external_editor(&command, &content).await {
+                ExternalEditorResult::Complete(text) => {
+                    editor.set_text(&text);
+                    String::new()
+                }
+                ExternalEditorResult::Failed(message) => fg(ThemeColor::Warning, &message),
+            };
+            status.borrow_mut().set_text(&failure);
             tui.start();
             tui.request_render(true);
         });

@@ -4,7 +4,7 @@
 use serde::Serialize;
 use serde_json::Value;
 
-use super::ansi::ansi_lines_to_html;
+use super::ansi::{ansi_lines_to_html, strip_ansi_escapes};
 
 /// Tools the HTML template renders directly.
 pub const TEMPLATE_RENDERED_TOOLS: [&str; 5] = ["bash", "read", "write", "edit", "ls"];
@@ -133,7 +133,7 @@ impl<R: AnsiToolRenderer> AnsiToolRendererAdapter<R> {
 }
 
 fn is_blank_rendered_line(line: &str) -> bool {
-    super::html::strip_sgr(line).trim().is_empty()
+    strip_ansi_escapes(line).trim().is_empty()
 }
 
 fn trim_rendered_result_lines(lines: &[String]) -> &[String] {

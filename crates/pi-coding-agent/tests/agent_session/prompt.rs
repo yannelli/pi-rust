@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pi_ai::providers::faux::FauxResponse;
-use pi_ai::{ContentBlock, Message, StopReason};
+use pi_ai::{ContentBlock, Message, StopReason, UserContent};
 use pi_coding_agent::agent_session::{PromptDisposition, PromptOptions, StreamingBehavior};
 use pi_coding_agent::model_resolver::ScopedModel;
 use pi_coding_agent::session::SessionManager;
@@ -267,6 +267,29 @@ async fn delivers_follow_ups_after_the_run_and_aborts_cleanly() {
 }
 
 #[tokio::test]
+async fn delivered_image_only_messages_leave_the_queue() {
+    let h = harness(Options {
+        responses: vec![
+            FauxResponse::tool_call("call-1", "bash", json!({"command": "sleep 0.5"})),
+            FauxResponse::text("done"),
+        ],
+        ..Options::default()
+    })
+    .await;
+    let session = h.session.clone();
+    let running = tokio::spawn(async move { session.prompt("go", Vec::new()).await });
+    wait_until(|| !h.events_of("tool_execution_start").is_empty()).await;
+    let image = ContentBlock::Image { data: PNG.into(), mime_type: "image/png".into() };
+    h.session.steer("", vec![image]).await.unwrap();
+    assert_eq!(h.session.pending_message_count(), 1);
+    running.await.unwrap().unwrap();
+    let Message::User(delivered) = h.requests()[1].messages.last().unwrap().clone() else { panic!("a user message") };
+    let UserContent::Blocks(blocks) = delivered.content else { panic!("content blocks") };
+    assert!(blocks.iter().any(|block| matches!(block, ContentBlock::Image { .. })));
+    assert_eq!(h.session.pending_message_count(), 0);
+}
+
+#[tokio::test]
 async fn sends_queued_follow_ups_after_the_current_turn() {
     let h = harness(Options {
         responses: vec![
@@ -461,4 +484,31 @@ async fn thinking_modes_add_their_prompt_section_and_cycling_skips_them() {
     assert_eq!(session.cycle_thinking_level(false).map(|level| level.as_str()), Some("minimal"));
     session.set_thinking_level(High, false);
     assert_eq!(session.cycle_thinking_level(false), Some(Off), "cycling wraps before the mode");
+}
+
+#[tokio::test]
+async fn last_assistant_text_skips_empty_interrupted_turns() {
+    let responses = vec![
+        FauxResponse::text("the answer"),
+        FauxResponse::tool_call("t1", "read", json!({"path": "missing.txt"})),
+        FauxResponse::Hang,
+        FauxResponse::Error("400 Bad Request".into()),
+        FauxResponse::Message { content: Vec::new(), stop: pi_ai::StopReason::Stop },
+    ];
+    let h = harness(Options { responses, ..Options::default() }).await;
+    h.session.prompt("one", Vec::new()).await.unwrap();
+
+    let session = h.session.clone();
+    let hanging = tokio::spawn(async move { session.prompt("two", Vec::new()).await });
+    wait_until(|| h.requests().len() == 3).await;
+    h.session.abort().await;
+    let _ = hanging.await.unwrap();
+    assert_eq!(h.session.last_assistant_text().as_deref(), Some("the answer"));
+
+    let _ = h.session.prompt("three", Vec::new()).await;
+    assert_eq!(h.session.last_assistant_text().as_deref(), Some("the answer"));
+
+    // A normal stop with no text still ends the search.
+    h.session.prompt("four", Vec::new()).await.unwrap();
+    assert_eq!(h.session.last_assistant_text(), None);
 }

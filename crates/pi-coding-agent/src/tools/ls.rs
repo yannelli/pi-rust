@@ -101,7 +101,7 @@ impl AgentTool for LsTool {
             return Err(lookup_failure(candidate, error));
         }
         let dir = lookup.candidate().absolute_path.clone();
-        let limit = as_count(args.limit).unwrap_or(DEFAULT_LIMIT).max(0) as usize;
+        let limit = as_count(args.limit).unwrap_or(DEFAULT_LIMIT).max(1) as usize;
 
         // Check if path exists, unless the lookup's probe was that check.
         let missing = match lookup {

@@ -65,11 +65,11 @@ pub struct BranchSummaryFlow {
 }
 
 impl BranchSummaryFlow {
-    /// Starts after the tree reported `entry_id`. With `skip_prompt` (the
-    /// `branchSummary.skipPrompt` setting) the flow navigates without a summary.
-    pub fn start(entry_id: &str, current_leaf_id: Option<&str>, skip_prompt: bool) -> (Self, BranchSummaryStep) {
+    /// Set `already_there` only if navigation would change neither the leaf nor the editor.
+    /// `branchSummary.skipPrompt` skips the summary choice.
+    pub fn start(entry_id: &str, already_there: bool, skip_prompt: bool) -> (Self, BranchSummaryStep) {
         let flow = Self { entry_id: entry_id.to_string(), wants_summary: false };
-        let step = if current_leaf_id == Some(entry_id) {
+        let step = if already_there {
             BranchSummaryStep::AlreadyAtTarget
         } else if skip_prompt {
             flow.navigate(None)

@@ -3,8 +3,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use pi_tui::Component;
-use pi_tui::utils::visible_width;
+use pi_tui::utils::{strip_terminal_sequences, visible_width};
+use pi_tui::{CURSOR_MARKER, Component};
 use serde_json::json;
 
 use super::*;
@@ -309,4 +309,40 @@ fn filter_mode_change_resets_fold_state() {
     move_down_to(&mut selector, "user-3a");
     selector.handle_input(keys::DOWN);
     assert_eq!(selected_id(&selector).as_deref(), Some("asst-3a"));
+}
+
+fn cursor_rows(selector: &mut TreeSelector, width: usize) -> Vec<String> {
+    let lines = selector.render(width);
+    let lines = lines.iter().filter(|line| line.contains(CURSOR_MARKER));
+    lines.map(|line| strip_terminal_sequences(&line.replace(CURSOR_MARKER, ""))).collect()
+}
+
+#[test]
+fn cursor_follows_focus_between_search_and_label_editing() {
+    let _kb = setup();
+    let mut selector = selector(&build_tree(&[user_message("user-1", None, "hello")]), "user-1");
+    assert!(cursor_rows(&mut selector, 80).is_empty());
+
+    selector.set_focused(true);
+    assert_eq!(cursor_rows(&mut selector, 80), ["  Type to search:  "]);
+    assert!(selector.render(80).iter().any(|line| line.contains(&format!("{CURSOR_MARKER}\x1b[7m \x1b[27m"))));
+
+    selector.handle_input("L");
+    let label = cursor_rows(&mut selector, 80);
+    assert!(label.len() == 1 && !label[0].contains("Type to search"), "{label:?}");
+    selector.handle_input("\x1b");
+    assert_eq!(cursor_rows(&mut selector, 80), ["  Type to search:  "]);
+
+    selector.set_focused(false);
+    assert!(cursor_rows(&mut selector, 80).is_empty());
+}
+
+#[test]
+fn search_cursor_stays_within_narrow_widths() {
+    let _kb = setup();
+    let mut selector = selector(&build_tree(&[user_message("user-1", None, "hello")]), "user-1");
+    selector.set_focused(true);
+    selector.handle_input("a long search query");
+    let rows = cursor_rows(&mut selector, 10);
+    assert!(rows.len() == 1 && visible_width(&rows[0]) <= 10, "{rows:?}");
 }

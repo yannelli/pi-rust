@@ -21,7 +21,8 @@ fn platform_defaults_apply_consistently() {
     for (platform, windows) in [("linux", false), ("linux", true), ("win32", true), ("darwin", false)] {
         let definitions = keybindings_for(platform, windows);
         let pick = |a: &str, b: &str| vec![if windows { a } else { b }.to_string()];
-        assert_eq!(keys(&definitions, "app.clipboard.pasteImage"), pick("alt+v", "ctrl+v"));
+        let paste: &[&str] = if windows { &["alt+v", "ctrl+v"] } else { &["ctrl+v"] };
+        assert_eq!(keys(&definitions, "app.clipboard.pasteImage"), paste);
         assert_eq!(keys(&definitions, "tui.altScreen.search"), pick("ctrl+f", "ctrl+shift+f"));
         assert_eq!(keys(&definitions, "app.message.followUp"), pick("ctrl+q", "alt+enter"));
         assert_eq!(keys(&definitions, "app.model.cycleBackward"), pick("alt+p", "shift+ctrl+p"));

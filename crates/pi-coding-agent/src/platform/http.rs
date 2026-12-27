@@ -60,7 +60,7 @@ impl fmt::Display for FetchError {
 
 impl std::error::Error for FetchError {}
 
-fn errno_code(kind: std::io::ErrorKind) -> String {
+pub(crate) fn errno_code(kind: std::io::ErrorKind) -> String {
     use std::io::ErrorKind::*;
     match kind {
         ConnectionRefused => "ECONNREFUSED".into(),

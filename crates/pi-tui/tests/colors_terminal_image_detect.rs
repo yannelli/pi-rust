@@ -181,6 +181,13 @@ fn enables_hyperlinks_and_kitty_images_for_rex() {
 }
 
 #[test]
+fn orca_images_require_the_kitty_protocol() {
+    assert_eq!(detect(&[("TERM_PROGRAM", "Orca")]).images, None);
+    let detected = detect(&[("TERM_PROGRAM", "Orca"), ("ORCA_IMAGE_PROTOCOL", "kitty")]);
+    assert_eq!(detected, caps(Some(ImageProtocol::Kitty), true, true));
+}
+
+#[test]
 fn enables_kitty_images_and_hyperlinks_for_kitty_compatible_terminals() {
     let ghostty = detect(&[("TERM_PROGRAM", "ghostty")]);
     assert!(ghostty.hyperlinks);
@@ -218,6 +225,15 @@ fn enables_hyperlinks_for_iterm2_vscode_and_zed() {
     assert!(detect(&[("TERM_PROGRAM", "vscode")]).hyperlinks);
     assert_eq!(detect(&[("TERM_PROGRAM", "zed")]), caps(None, true, true));
     assert_eq!(detect(&[("TERM_PROGRAM", "Alacritty")]), caps(None, true, true));
+}
+
+#[test]
+fn enables_hyperlinks_for_alacritty_without_term_program() {
+    let expected = caps(None, true, true);
+    assert_eq!(detect(&[("TERM", "alacritty"), ("COLORTERM", "truecolor")]), expected);
+    assert_eq!(detect(&[("TERM", "xterm-256color"), ("ALACRITTY_WINDOW_ID", "1")]), expected);
+    let tmux = [("TERM", "xterm-256color"), ("TMUX", TMUX), ("ALACRITTY_WINDOW_ID", "1")];
+    assert!(!detect_with_probe(&tmux, false).hyperlinks);
 }
 
 #[test]

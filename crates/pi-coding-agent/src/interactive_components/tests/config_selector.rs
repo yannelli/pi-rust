@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 
-use crate::interactive_components::config_selector::ConfigSelector;
+use crate::interactive_components::config_selector::{ConfigSelector, install_keybindings};
 use crate::interactive_components::test_support::{Calls, Harness, keys, setup_with};
 use crate::packages::{ConfigEditor, ConfigWriteScope, ScopedResolvedPaths};
 use crate::resources::{PathMetadata, ResolvedPaths, ResolvedResource, SourceOrigin, SourceScope};
@@ -243,4 +243,16 @@ fn scrolls_long_lists_with_an_item_counter() {
     let screen = harness.screen();
     assert!(screen.contains("  (3/10)") && screen.contains(">     [x] foo"), "{screen}");
     assert!(!screen.contains("npm:pi-tools"), "{screen}");
+}
+
+#[test]
+fn loads_keybindings_from_the_agent_directory() {
+    let _keys = setup_with(&[]);
+    let fixture = Fixture::new();
+    let remap = json!({"tui.select.up": ["up", "ctrl+p"], "tui.select.down": ["down", "ctrl+n"]});
+    std::fs::write(fixture.agent_dir.join("keybindings.json"), remap.to_string()).unwrap();
+    install_keybindings(&fixture.editor(ConfigWriteScope::Global, 0));
+    let installed = pi_tui::get_keybindings();
+    assert_eq!(installed.get_keys("tui.select.up"), ["up", "ctrl+p"]);
+    assert_eq!(installed.get_keys("tui.select.down"), ["down", "ctrl+n"]);
 }

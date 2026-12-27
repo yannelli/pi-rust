@@ -126,10 +126,11 @@ pub fn resize_image(input: &[u8], mime_type: &str, options: Option<&ImageResizeO
     let rgba = image.into_rgba8();
     loop {
         let resized = image::imageops::resize(&rgba, width.max(1), height.max(1), FilterType::Lanczos3);
-        // Candidates in upstream order (PNG, then JPEG by quality); the first that fits wins.
-        let candidates = std::iter::once((encode_png(&resized), "image/png"))
-            .chain(qualities.iter().map(|quality| (encode_jpeg(&resized, *quality), "image/jpeg")));
-        for (bytes, mime_type) in candidates {
+        // Reduce JPEG quality only if neither format fits.
+        let jpeg = |quality: &u8| (encode_jpeg(&resized, *quality), "image/jpeg");
+        let mut preferred = [(encode_png(&resized), "image/png"), jpeg(&limits.jpeg_quality)];
+        preferred.sort_by_key(|(bytes, _)| bytes.as_ref().map_or(usize::MAX, Vec::len));
+        for (bytes, mime_type) in preferred.into_iter().chain(qualities[1..].iter().map(jpeg)) {
             let Some(bytes) = bytes else { continue };
             if base64_len(bytes.len()) < limits.max_bytes {
                 return Some(ResizedImage {

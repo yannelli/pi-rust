@@ -4,6 +4,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::packages::ProgressKind;
 use crate::resources::SourceScope;
 
 fn git(args: &[&str], cwd: &Path) -> String {
@@ -51,7 +52,10 @@ fn remote() -> Option<Remote> {
         ("GIT_CONFIG_KEY_1".to_string(), "protocol.file.allow".to_string()),
         ("GIT_CONFIG_VALUE_1".to_string(), "always".to_string()),
     ];
-    let runner = MockRunner::with_real_git(env, |call| anyhow::bail!("unexpected {:?}", call.argv()));
+    let runner = MockRunner::with_real_git(env, |call| {
+        anyhow::ensure!(call.spec.program == "npm", "unexpected {:?}", call.argv());
+        Ok(String::new())
+    });
     Some(Remote { fixture, repo, runner })
 }
 
@@ -123,4 +127,58 @@ async fn temporary_git_sources_refresh_unless_offline() {
     assert_eq!(runner.calls().len(), calls, "offline resolves use the cached checkout");
     manager.resolve_extension_sources(&source, false, true).await.unwrap();
     assert_eq!(git(&["rev-parse", "HEAD"], &checkout), second);
+}
+
+#[tokio::test]
+async fn update_continues_after_git_clean_fails_and_retries_cleanup() {
+    let Some(Remote { fixture, repo, runner }) = remote() else { return };
+    commit(&repo, "package.json", r#"{"name":"extension","version":"1.0.0"}"#, "Add package.json");
+    let manager = fixture.manager(runner.clone());
+    manager.install_and_persist("git:github.com/test/extension", false).await.unwrap();
+    let installed = fixture.agent_dir.join("git").join("github.com").join("test").join("extension");
+    let second = commit(&repo, "extensions/index.ts", "// v2", "Second commit");
+    write(&installed.join("untracked.txt"), "in use");
+    let installs = |runner: &MockRunner| runner.argvs(CallKind::Run).iter().filter(|argv| argv[0] == "npm").count();
+    let before = installs(&runner);
+
+    let events = record_events(&manager);
+    *runner.failing_git.lock().unwrap() = Some("clean");
+    manager.update(None).await.unwrap();
+    assert_eq!(git(&["rev-parse", "HEAD"], &installed), second);
+    assert_eq!(installs(&runner), before + 1);
+    let marker = installed.with_file_name(".extension.pi-update-incomplete");
+    assert!(marker.exists() && installed.join("untracked.txt").exists());
+    let warning = events.lock().unwrap().iter().find(|event| event.kind == ProgressKind::Progress).cloned().unwrap();
+    let dir = installed.display();
+    assert_eq!(
+        warning.message.unwrap(),
+        format!(
+            "Could not remove all untracked files in {dir} (git clean -fdx failed with code 1). Files may be in use by another pi session; close it and run the update again."
+        )
+    );
+
+    *runner.failing_git.lock().unwrap() = None;
+    manager.update(None).await.unwrap();
+    assert!(!marker.exists() && !installed.join("untracked.txt").exists());
+}
+
+#[tokio::test]
+async fn temporary_git_refs_refresh_unless_the_commit_is_checked_out() {
+    let Some(Remote { fixture, repo, runner }) = remote() else { return };
+    let manager = fixture.manager(runner.clone());
+    let resolve = async |git_ref: &str| {
+        let source = vec![format!("git:github.com/test/extension@{git_ref}")];
+        let resolved = manager.resolve_extension_sources(&source, false, true).await.unwrap();
+        resolved.extensions[0].path.parent().unwrap().parent().unwrap().to_path_buf()
+    };
+    let checkout = resolve("main").await;
+    let second = commit(&repo, "extensions/index.ts", "// v2", "Second commit");
+    assert_eq!(resolve("main").await, checkout);
+    assert_eq!(git(&["rev-parse", "HEAD"], &checkout), second);
+
+    let commit_ref = second[..7].to_uppercase();
+    resolve(&commit_ref).await;
+    let runs = runner.argvs(CallKind::Run).len();
+    resolve(&commit_ref).await;
+    assert_eq!(runner.argvs(CallKind::Run).len(), runs, "the commit is checked out");
 }

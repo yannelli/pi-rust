@@ -12,8 +12,8 @@ use pi_tui::{
 };
 
 use super::ConfigSelector;
-use crate::config::agent_dir;
-use crate::packages::{ConfigSelectorFn, ConfigSelectorRequest};
+use crate::keybindings::KeybindingsManager;
+use crate::packages::{ConfigEditor, ConfigSelectorFn, ConfigSelectorRequest};
 use crate::theme::{init_theme, stop_theme_watcher};
 
 /// A [`ConfigSelectorFn`] for `pi config` on a terminal: each call runs
@@ -33,6 +33,10 @@ pub fn config_selector_fn() -> ConfigSelectorFn {
     })
 }
 
+pub(in crate::interactive_components) fn install_keybindings(editor: &ConfigEditor) {
+    KeybindingsManager::create(editor.agent_dir()).install();
+}
+
 /// Shows the selector in the main screen of the process terminal and blocks this thread until
 /// Esc closes it. Ctrl+C, when not bound to cancel, stops the TUI and exits the process.
 pub fn run_config_selector(request: ConfigSelectorRequest) {
@@ -40,11 +44,12 @@ pub fn run_config_selector(request: ConfigSelectorRequest) {
     let settings = editor.settings().clone();
     pi_tui::list_overflow::set_list_overflow(settings.list_overflow());
     init_theme(settings.theme().as_deref(), true);
+    install_keybindings(&editor);
 
     let terminal: TerminalRef = Rc::new(RefCell::new(ProcessTerminal::new()));
     let options = TuiOptions {
         show_hardware_cursor: Some(settings.show_hardware_cursor()),
-        log_directory: Some(agent_dir()),
+        log_directory: Some(editor.agent_dir().to_path_buf()),
         env: None,
     };
     let tui = Tui::new_main_screen(terminal.clone(), options);

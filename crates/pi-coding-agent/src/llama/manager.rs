@@ -139,7 +139,7 @@ where
     outcome.expect("loop ends with an outcome").map(ProgressOutcome::Done)
 }
 
-/// "Could not connect to the server." for connection failures, else the error text.
+/// Preserve server details when the error includes them.
 pub fn connection_error_message(error: &LlamaError) -> String {
     if error.is_connection_error() { "Could not connect to the server.".into() } else { error.to_string() }
 }

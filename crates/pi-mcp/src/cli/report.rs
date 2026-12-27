@@ -15,6 +15,7 @@ use crate::config::{LoadedMcpConfig, McpServerEntry, get_mcp_tool_exposure};
 use crate::error::OAuthError;
 use crate::log::McpServerLog;
 use crate::oauth::LoopbackCallbackFactory;
+use crate::runtime::signin::APP_NAME;
 use crate::runtime::{
     ConnectionOptions, McpOAuthCredentialStore, McpServerConnection, McpSignInPrompt, ServerState, SignInOptions,
     sign_in_mcp_server,
@@ -33,6 +34,8 @@ struct ServerReport {
     enabled: bool,
     exposure: String,
     transport: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    auth_provider: Option<String>,
     state: String,
     tools: Vec<String>,
     /// Tools whose exposure differs from the server's.
@@ -58,6 +61,7 @@ fn connect(
     if let Some(factory) = &options.create_transport {
         connection.create_transport = factory.clone();
     }
+    connection.provider_token = options.provider_token.clone();
     connection.log = Some(Arc::new(McpServerLog::new(options.agent_dir.join("mcp.log"))));
     McpServerConnection::new(connection)
 }
@@ -76,6 +80,7 @@ async fn report(
         enabled: config.is_enabled(),
         exposure: config.exposure().to_string(),
         transport: config.describe_transport(),
+        auth_provider: config.auth_provider().map(String::from),
         state: "disabled".into(),
         tools: Vec::new(),
         tool_exposure: None,
@@ -147,7 +152,11 @@ pub(super) async fn list(loaded: &LoadedMcpConfig, json: bool, note: Option<&str
             log(&format!("  project override: {path}"));
         }
         if report.state == "needs-auth" {
-            log(&format!("  sign in with: {}", login_command(&report.name)));
+            let sign_in = match &report.auth_provider {
+                Some(provider) => format!("/login {provider} in {APP_NAME}"),
+                None => login_command(&report.name),
+            };
+            log(&format!("  sign in with: {sign_in}"));
         }
         if !report.tools.is_empty() {
             let tools: Vec<String> = report

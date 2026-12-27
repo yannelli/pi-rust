@@ -184,6 +184,66 @@ async fn search_debounces_caches_filters_and_selects() {
     .await;
 }
 
+fn browsing_answers(query: &str) -> Result<Vec<HuggingFaceModel>, String> {
+    let ids: &[&str] = match query {
+        "qw" => &["qwen/a-GGUF", "qwen/b-GGUF", "qwen/c-GGUF"],
+        "qwe" => &["qwen/new-GGUF", "qwen/a-GGUF", "qwen/b-GGUF", "qwen/c-GGUF"],
+        "bartowski/Orn" => &["bartowski/Orn-x-GGUF", "bartowski/Ornith-1.5-9B-GGUF"],
+        _ => &["qwen/new-GGUF", "qwen/a-GGUF"],
+    };
+    Ok(ids.iter().map(|id| model(id, 1000)).collect())
+}
+
+fn selected_result(harness: &View) -> String {
+    let screen = harness.screen();
+    let row = screen.split_once("→ ").unwrap_or_else(|| panic!("no selection:\n{screen}")).1;
+    row.split(' ').next().unwrap_or_default().to_string()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn search_results_preserve_manual_selection() {
+    local(async {
+        let harness = view();
+        let (queries, choice) = (Calls::new(), Calls::new());
+        harness.component.borrow_mut().search_models(fake_search(&queries, browsing_answers), choice.recorder());
+        harness.type_text("qw");
+        harness.run_for(Duration::from_millis(550));
+        flush(&harness).await;
+        for (key, browse, expected) in [("e", 2, "qwen/c-GGUF"), ("n", 0, "qwen/new-GGUF")] {
+            harness.type_text(key);
+            harness.send_all(&vec![keys::DOWN; browse]);
+            harness.run_for(Duration::from_millis(550));
+            flush(&harness).await;
+            assert_eq!(selected_result(&harness), expected);
+        }
+        harness.send(keys::ENTER);
+        assert_eq!(choice.get(), [Some("qwen/new-GGUF".to_string())]);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn manual_selection_takes_priority_over_a_typed_repository() {
+    local(async {
+        for (keys, expected) in
+            [(&[keys::DOWN, keys::ENTER][..], "bartowski/Ornith-1.5-9B-GGUF"), (&[keys::ENTER][..], "bartowski/Orn")]
+        {
+            let harness = view();
+            let choice = Calls::new();
+            harness
+                .component
+                .borrow_mut()
+                .search_models(fake_search(&Calls::new(), browsing_answers), choice.recorder());
+            harness.type_text("bartowski/Orn");
+            harness.run_for(Duration::from_millis(550));
+            flush(&harness).await;
+            harness.send_all(keys);
+            assert_eq!(choice.get(), [Some(expected.to_string())]);
+        }
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn search_shows_errors_empty_results_scrolling_and_exact_names() {
     local(async {

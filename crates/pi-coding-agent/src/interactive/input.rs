@@ -11,7 +11,7 @@ use super::components::BashExecutionComponent;
 use super::mode::{CompactionQueued, InteractiveMode};
 use super::util::quote_if_needed;
 use crate::agent_session::{PromptOptions, StreamingBehavior};
-use crate::interactive_components::{ExternalEditorResult, edit_in_external_editor, key_display_text};
+use crate::interactive_components::{ExternalEditorResult, edit_in_external_editor, key_display_text, key_text};
 use crate::settings::schema::DoubleEscapeAction;
 use crate::theme::{ThemeColor, theme};
 
@@ -264,9 +264,9 @@ impl InteractiveMode {
         self.spawn(move |mode| async move {
             let tui = mode.tui();
             tui.stop(pi_tui::TuiStopOptions::default());
-            let result = edit_in_external_editor(&command, &content).await;
-            if let ExternalEditorResult::Complete(text) = result {
-                mode.set_extension_editor_text(&text);
+            match edit_in_external_editor(&command, &content).await {
+                ExternalEditorResult::Complete(text) => mode.set_extension_editor_text(&text),
+                ExternalEditorResult::Failed(message) => mode.show_status(&message),
             }
             tui.start();
             mode.request_full_render();
@@ -377,6 +377,10 @@ impl InteractiveMode {
         let (steering, follow_up) = self.queued_messages();
         let mut pending = self.ui.pending.borrow_mut();
         pending.clear();
+        // Keep pending `!` output visible when the queue changes.
+        for bash in &self.state.borrow().pending_bash_components {
+            pending.add_child(bash.clone());
+        }
         if steering.is_empty() && follow_up.is_empty() {
             return;
         }
@@ -499,7 +503,8 @@ impl InteractiveMode {
             };
             if !command.is_empty() {
                 if self.session().is_bash_running() {
-                    self.show_warning("A bash command is already running. Press Esc to cancel it first.");
+                    let key = key_text("app.interrupt");
+                    self.show_warning(&format!("A bash command is already running. Press {key} to cancel it first."));
                     self.set_extension_editor_text(&text);
                     return;
                 }
@@ -528,7 +533,7 @@ impl InteractiveMode {
         self.queue_prompt(text, Vec::new());
     }
 
-    fn flush_pending_bash_components(&self) {
+    pub(super) fn flush_pending_bash_components(&self) {
         let components = std::mem::take(&mut self.state.borrow_mut().pending_bash_components);
         for bash in components {
             let bash: pi_tui::ComponentRef = bash;
@@ -541,7 +546,9 @@ impl InteractiveMode {
     fn handle_bash_command(&self, command: String, exclude_from_context: bool) {
         let session = self.session();
         let pad = self.state.borrow().output_pad;
-        let bash = Rc::new(RefCell::new(BashExecutionComponent::new(&command, &self.tui(), exclude_from_context, pad)));
+        let mut bash = BashExecutionComponent::new(&command, &self.tui(), exclude_from_context, pad);
+        bash.set_expanded(self.state.borrow().tool_output_expanded);
+        let bash = Rc::new(RefCell::new(bash));
         if session.is_streaming() {
             self.ui.pending.borrow_mut().add_child(bash.clone());
             self.state.borrow_mut().pending_bash_components.push(bash.clone());

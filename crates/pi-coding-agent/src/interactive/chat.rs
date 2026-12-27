@@ -1,7 +1,7 @@
 //! The transcript: messages, tool rows, notices, and status lines (upstream `addMessageToChat`,
 //! `renderSessionItems`, `showStatus`, `showError`, and `showWarning`).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -15,7 +15,7 @@ use super::components::{
     RenderOptions, ThemedText, ToolDisplay, ToolExecutionComponent, ToolExecutionOptions, UserMessageComponent,
     set_component_expanded,
 };
-use super::mode::{InteractiveMode, LastStatus};
+use super::mode::{CacheWarmingNotice, InteractiveMode, LastStatus};
 use super::renderers::{McpRenderer, ToolResultView, builtin_renderer};
 use super::util::format_tokens;
 use crate::cache_stats::{CacheMiss, cache_miss_notice, collect_cache_misses, format_cache_warming_usage};
@@ -388,13 +388,32 @@ impl InteractiveMode {
         self.request_render();
     }
 
-    fn add_cache_warming_usage(&self, usage: &crate::session::entry::UsageEntry) {
+    pub(super) fn add_cache_warming_usage(&self, usage: &crate::session::entry::UsageEntry) {
         if !self.settings().notices().shown(Notice::CacheWarming) {
             return;
         }
-        let text = format_cache_warming_usage(usage);
+        let cost = usage.usage.cost.total;
+        let extended = self.state.borrow().cache_warming_notice.as_ref().is_some_and(|last| {
+            let chat = self.ui.chat.borrow();
+            let extends = last.note == usage.note
+                && chat.children.last().is_some_and(|child| pi_tui::same_component(child, &last.text));
+            if extends {
+                last.total_cost.set(last.total_cost.get() + cost);
+                last.text.borrow_mut().invalidate();
+            }
+            extends
+        });
+        if extended {
+            return;
+        }
+        let total_cost = Rc::new(Cell::new(cost));
+        let (total, note) = (total_cost.clone(), usage.note.clone());
+        let build = move || theme().fg(ThemeColor::Dim, &format_cache_warming_usage(total.get(), note.as_deref()));
+        let text: ComponentRef = component(ThemedText::new(build, 1, 0));
         self.add_spacer();
-        self.add_text(move || theme().fg(ThemeColor::Dim, &text), 1, 0);
+        self.add_to_chat(text.clone());
+        let notice = CacheWarmingNotice { text, total_cost, note: usage.note.clone() };
+        self.state.borrow_mut().cache_warming_notice = Some(notice);
     }
 
     /// Billing of a compaction or branch summary, derived from the stored usage.
@@ -474,6 +493,7 @@ impl InteractiveMode {
             state.compaction_queue.clear();
             state.streaming_component = None;
             state.pending_tools.clear();
+            state.pending_bash_components.clear();
             state.last_status = None;
         }
         self.render_initial_messages();
@@ -489,7 +509,7 @@ impl InteractiveMode {
         if let Some(header) = header {
             header.borrow_mut().set_expanded(expanded);
         }
-        for container in [&self.ui.loaded_resources, &self.ui.chat] {
+        for container in [&self.ui.loaded_resources, &self.ui.chat, &self.ui.pending] {
             let children = container.borrow().children.clone();
             for child in &children {
                 set_component_expanded(child, expanded);

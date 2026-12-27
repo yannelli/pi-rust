@@ -68,9 +68,7 @@ impl AgentSession {
             if let Some(index) = state.queued_image_hints.iter().position(|(hinted, _)| *hinted == text) {
                 text = state.queued_image_hints.remove(index).1;
             }
-            if text.is_empty() {
-                false
-            } else if let Some(index) = state.steering.iter().position(|queued| *queued == text) {
+            if let Some(index) = state.steering.iter().position(|queued| *queued == text) {
                 state.steering.remove(index);
                 true
             } else if let Some(index) = state.follow_up.iter().position(|queued| *queued == text) {

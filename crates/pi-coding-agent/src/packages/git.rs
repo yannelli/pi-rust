@@ -9,7 +9,7 @@ use super::git_url::GitSource;
 use super::manifest::has_missing_dependencies;
 use super::paths::{ensure_git_ignore, prune_empty_parents, sibling_marker};
 use super::runner::{CommandSpec, git_dependency_install_args};
-use super::{NETWORK_TIMEOUT, PackageManager, ProgressAction};
+use super::{NETWORK_TIMEOUT, PackageManager, ProgressAction, ProgressEvent, ProgressKind};
 use crate::resources::SourceScope;
 
 /// What an unpinned checkout updates to: the ref to reset to and how to fetch it.
@@ -27,6 +27,10 @@ fn update_marker(target: &Path) -> std::path::PathBuf {
 fn branch_fetch_args(branch: &str) -> Vec<String> {
     let refspec = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
     ["fetch", "--prune", "--no-tags", "origin", &refspec].iter().map(|arg| arg.to_string()).collect()
+}
+
+fn is_commit_hash(git_ref: &str) -> bool {
+    (7..=64).contains(&git_ref.len()) && git_ref.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 fn first_hash(text: &str, suffix: Option<&str>) -> Option<String> {
@@ -151,14 +155,25 @@ impl PackageManager {
     }
 
     async fn clean_and_install_git_dependencies(&self, dir: &Path, marker: &Path) -> anyhow::Result<()> {
-        if let Err(error) = self.git(&["clean", "-fdx"], dir).await {
-            let _ = self.repair_missing_git_dependencies(dir).await;
-            return Err(error);
+        // Windows locks loaded modules. Keep the marker to retry cleanup on the next update.
+        let cleaned = self.git(&["clean", "-fdx"], dir).await;
+        if let Err(error) = &cleaned {
+            let dir = dir.display();
+            self.emit_progress(ProgressEvent {
+                kind: ProgressKind::Progress,
+                action: ProgressAction::Update,
+                source: dir.to_string(),
+                message: Some(format!(
+                    "Could not remove all untracked files in {dir} ({error}). Files may be in use by another pi session; close it and run the update again."
+                )),
+            });
         }
         if dir.join("package.json").exists() {
             self.install_git_dependencies(dir).await?;
         }
-        let _ = std::fs::remove_file(marker);
+        if cleaned.is_ok() {
+            let _ = std::fs::remove_file(marker);
+        }
         Ok(())
     }
 
@@ -169,10 +184,16 @@ impl PackageManager {
         self.install_git_dependencies(dir).await
     }
 
-    /// Refresh an unpinned `-e` checkout; a failed refresh keeps the cached checkout.
-    pub(crate) async fn refresh_temporary_git_source(&self, source: &GitSource, source_text: &str) {
+    /// Refresh the cached `-e` checkout unless it already has the requested commit. Branches can move.
+    pub(crate) async fn refresh_temporary_git_source(&self, source: &GitSource, source_text: &str, installed: &Path) {
         if self.is_offline() {
             return;
+        }
+        if let Some(commit) = source.git_ref.as_ref().filter(|git_ref| is_commit_hash(git_ref)) {
+            let Ok(head) = self.git_capture(&["rev-parse", "HEAD"], installed).await else { return };
+            if head.trim().to_ascii_lowercase().starts_with(&commit.to_ascii_lowercase()) {
+                return;
+            }
         }
         let message = format!("Refreshing {source_text}...");
         let refresh = self.update_git(source, SourceScope::Temporary);

@@ -50,10 +50,13 @@ fn split_leading_whitespace(value: &str) -> (&str, &str) {
     (leading, &value[leading.len()..])
 }
 
-/// Word-level diff of one changed line, with the changed words shown inverted.
+/// Exclude shared indentation so a new first word leaves it unhighlighted.
 fn render_intra_line_diff(old: &str, new: &str) -> (String, String) {
     let theme = theme();
-    let (mut removed, mut added) = (String::new(), String::new());
+    let same = leading_whitespace(old).chars().zip(leading_whitespace(new).chars()).take_while(|(a, b)| a == b);
+    let (indent, old) = old.split_at(same.map(|(c, _)| c.len_utf8()).sum());
+    let new = &new[indent.len()..];
+    let (mut removed, mut added) = (indent.to_string(), indent.to_string());
     let (mut first_removed, mut first_added) = (true, true);
     for (kind, value) in diff_words(old, new) {
         let (line, first) = match kind {
@@ -161,6 +164,17 @@ mod tests {
         let lines: Vec<String> = rendered.split('\n').map(plain).collect();
         assert_eq!(lines, ["-1 let value = 1;", "+1 let value = 2;", " 2 done"]);
         assert!(rendered.contains("\x1b[7m"), "changed words are inverted: {rendered:?}");
+    }
+
+    #[test]
+    fn inserted_words_leave_shared_indentation_unhighlighted() {
+        let inserted = "-83   await commitRecordingChunk({\n+83   const result = await commitRecordingChunk({";
+        for diff in [inserted, "-12     const value = oldValue\n+12     const value = newValue"] {
+            assert_eq!(plain(&render_diff(diff)), diff);
+        }
+        let rendered = render_diff(inserted);
+        let inverse = theme().inverse("const result = ");
+        assert!(rendered.contains(&format!("+83   {inverse}")), "{rendered:?}");
     }
 
     #[test]

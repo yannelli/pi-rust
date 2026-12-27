@@ -12,7 +12,7 @@ use pi_ai::{ContentBlock, Message, UserContent};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use super::prompt::RunTrigger;
+use super::prompt::{RunStart, RunTrigger};
 use super::{AgentSession, BashResult, PromptOptions, StreamingBehavior, lock};
 use crate::extensions::convert::{prompt_options_from_json, prompt_options_to_json, user_content};
 use crate::extensions::{ExtensionBindings, ExtensionRunner};
@@ -356,9 +356,17 @@ impl AgentSession {
                     .boxed(),
                 ));
             }
+            let options = options.clone();
             let run = async move {
-                if !session.start_run(RunTrigger::Custom(custom.clone()), Some(epoch), || {}).await? {
-                    session.append_custom_message(custom.into_message());
+                match session.start_run(&RunTrigger::Custom(custom.clone()), Some(epoch), &mut None, || {}).await? {
+                    RunStart::Ended => {}
+                    RunStart::Cancelled => session.append_custom_message(custom.into_message()),
+                    RunStart::Busy => {
+                        let sent = session.send_extension_message_at(raw, &options, epoch);
+                        if let Some(run) = sent.map_err(anyhow::Error::msg)? {
+                            run.await?;
+                        }
+                    }
                 }
                 Ok(())
             };
@@ -514,24 +522,41 @@ impl AgentSession {
         }
     }
 
-    /// `before_agent_start`: prompt options to run with and custom messages to send along.
+    /// Keep the tools used to render the ACP prompt separate from the full session tool list.
     pub(crate) async fn run_before_agent_start(
         &self,
         trigger: &RunTrigger,
-        options: BuildSystemPromptOptions,
-    ) -> (BuildSystemPromptOptions, Vec<Message>) {
+        mut options: BuildSystemPromptOptions,
+    ) -> (BuildSystemPromptOptions, Vec<String>, Vec<Message>) {
         let Some(runner) = self.extension_runner().filter(|runner| runner.has_handlers("before_agent_start")) else {
-            return (options, Vec::new());
+            let loadout = options.selected_tools.clone();
+            return (options, loadout, Vec::new());
+        };
+        let exposed = self.acp_exposed_tools();
+        let is_acp = exposed.is_some();
+        let live = match exposed {
+            Some(exposed) => std::mem::replace(&mut options.selected_tools, exposed),
+            None => options.selected_tools.clone(),
         };
         let args = vec![trigger.event_fields(), prompt_options_to_json(&options)];
-        let Ok(result) = runner.call_json("emitBeforeAgentStart", args).await else { return (options, Vec::new()) };
+        let Ok(result) = runner.call_json("emitBeforeAgentStart", args).await else {
+            return (options, live, Vec::new());
+        };
         let mut edited = prompt_options_from_json(&result["systemPromptOptions"], self.cwd());
         edited.context_entries = options.context_entries.clone();
         edited.context_exposure = options.context_exposure.clone();
         // An explicit edit of `selectedTools` wins; otherwise the live loadout stays.
-        if edited.selected_tools == options.selected_tools {
-            edited.selected_tools = self.active_tool_names();
-        }
+        let loadout = if edited.selected_tools == options.selected_tools {
+            self.active_tool_names()
+        } else if is_acp {
+            // Preserve active tools the handler never saw.
+            let mut names = self.active_tool_names();
+            names.retain(|name| edited.selected_tools.contains(name) || !options.selected_tools.contains(name));
+            names.extend(edited.selected_tools.iter().filter(|name| !options.selected_tools.contains(name)).cloned());
+            names
+        } else {
+            edited.selected_tools.clone()
+        };
         let messages = result["messages"]
             .as_array()
             .into_iter()
@@ -549,7 +574,7 @@ impl AgentSession {
                 .into_message()
             })
             .collect();
-        (edited, messages)
+        (edited, loadout, messages)
     }
 
     /// `user_bash` handlers (`!cmd`): a result one of them produced, or the command run through
@@ -638,8 +663,14 @@ impl AgentSession {
         }
     }
 
-    /// Unload and load the extensions again (upstream `reload`).
+    /// Reject reloads while a run or compaction still uses the extension contexts.
     pub async fn reload_extensions(&self) -> anyhow::Result<()> {
+        if self.is_streaming() {
+            anyhow::bail!("Wait for the current response to finish before reloading.");
+        }
+        if self.is_compacting() {
+            anyhow::bail!("Wait for compaction to finish before reloading.");
+        }
         let old = self.extension_runner();
         let bindings = self.extension_bindings();
         let inline = old.as_ref().map(|runner| lock(&runner.inline).clone()).unwrap_or_default();

@@ -141,8 +141,13 @@ fn search_files(
     let regex = RegexBuilder::new(&pattern).case_insensitive(args.ignore_case).build()?;
     let mut walker = build_walker(search_path, true, ".rgignore");
     if let Some(glob) = args.glob.as_deref().filter(|g| !g.is_empty()) {
+        // The walker matches relative paths without a leading `./`.
+        let (negation, mut glob) = glob.strip_prefix('!').map_or(("", glob), |rest| ("!", rest));
+        while let Some(rest) = glob.strip_prefix("./") {
+            glob = rest;
+        }
         let mut overrides = OverrideBuilder::new(search_path);
-        overrides.add(glob)?;
+        overrides.add(&format!("{negation}{glob}"))?;
         walker.overrides(overrides.build()?);
     }
 

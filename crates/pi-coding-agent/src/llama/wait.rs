@@ -66,7 +66,7 @@ impl LlamaClient {
     ) -> Result<(), LlamaError> {
         let request = self.authorize(self.http.get(format!("{}/models/sse", self.server_url)));
         cancellable(cancel, async {
-            let response = request.send().await.map_err(transport_error)?;
+            let response = request.send().await.map_err(|error| self.unreachable(&error))?;
             if !response.status().is_success() {
                 return Err(LlamaError::Server(format!("llama.cpp SSE returned HTTP {}", response.status().as_u16())));
             }

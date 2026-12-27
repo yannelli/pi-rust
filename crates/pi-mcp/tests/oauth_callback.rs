@@ -3,6 +3,8 @@
 use std::sync::{Arc, Mutex};
 
 use pi_mcp::oauth::{CallbackPage, CallbackServer, CallbackServerOptions, LoopbackCallbackServer};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 use url::Url;
 
 #[tokio::test]
@@ -63,5 +65,18 @@ async fn renders_pages_through_render_page() {
     let success = reqwest::get(format!("{}?code=abc&state=s2", callback.redirect_url())).await.unwrap();
     assert_eq!(success.text().await.unwrap(), "<p>ok</p>");
     assert_eq!(pending.await.unwrap().code, "abc");
+    callback.close().await;
+}
+
+#[tokio::test]
+async fn invalid_callback_target_returns_400() {
+    let callback = LoopbackCallbackServer::listen(CallbackServerOptions::default()).await.unwrap();
+    let address = Url::parse(&callback.redirect_url()).unwrap().socket_addrs(|| None).unwrap()[0];
+    let mut socket = TcpStream::connect(address).await.unwrap();
+    socket.write_all(b"GET http://[ HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").await.unwrap();
+    let mut answer = String::new();
+    socket.read_to_string(&mut answer).await.unwrap();
+    assert_eq!(answer.split("\r\n").next(), Some("HTTP/1.1 400 Bad Request"));
+    assert!(answer.ends_with("\r\n\r\nBad request"), "{answer}");
     callback.close().await;
 }

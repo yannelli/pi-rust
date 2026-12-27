@@ -17,7 +17,7 @@ use crate::config::{
 };
 use crate::oauth::CallbackServerFactory;
 use crate::runtime::signin::APP_NAME;
-use crate::runtime::{McpOAuthCredentialStore, TransportFactory};
+use crate::runtime::{McpOAuthCredentialStore, ProviderTokenFn, TransportFactory};
 
 const HELP_TEMPLATE: &str = r#"Usage:
   {app} mcp add <server> [options] -- <command> [args...]
@@ -82,6 +82,8 @@ pub struct McpCommandOptions {
     pub project_trusted: bool,
     /// Default: `mcp-auth.json` in the agent directory.
     pub credentials: Option<McpOAuthCredentialStore>,
+    /// Resolves credentials for servers configured with `auth.provider`.
+    pub provider_token: Option<ProviderTokenFn>,
     /// Opens the authorization URL in a browser. Without it the URL is only printed.
     pub open_url: Option<LineFn>,
     /// Reads a pasted redirect URL in a terminal. Without it only the browser callback finishes.
@@ -101,6 +103,7 @@ impl McpCommandOptions {
             agent_dir: agent_dir.into(),
             project_trusted: false,
             credentials: None,
+            provider_token: None,
             open_url: None,
             read_redirect_url: None,
             callback_factory: None,
@@ -237,6 +240,12 @@ pub async fn run_mcp_command(args: &[String], options: &McpCommandOptions) -> i3
                 error(&format!(
                     "MCP server \"{name}\" is defined in {}, not in the project; omit --local.",
                     entry.source
+                ));
+                return 1;
+            }
+            if let Some(provider) = entry.config.auth_provider() {
+                error(&format!(
+                    "MCP server \"{name}\" uses the credentials of provider \"{provider}\". Run /{command} {provider} in {APP_NAME}."
                 ));
                 return 1;
             }

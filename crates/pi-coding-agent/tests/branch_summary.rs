@@ -98,10 +98,10 @@ fn collects_the_abandoned_branch_and_budgets_newest_first() {
     let left_tail = session.append_message(&user(&"left tail ".repeat(400))).unwrap();
     session.branch(&root).unwrap();
     let right = session.append_message(&assistant("right")).unwrap();
-    let (entries, ancestor) = collect_entries_for_branch_summary(&session, Some(&left_tail), &right);
+    let (entries, ancestor) = collect_entries_for_branch_summary(&session, Some(&left_tail), Some(&right));
     assert_eq!(ancestor.as_deref(), Some(root.as_str()));
     assert_eq!(ids(&entries), [left.clone(), left_tail]);
-    assert!(collect_entries_for_branch_summary(&session, None, &right).0.is_empty());
+    assert!(collect_entries_for_branch_summary(&session, None, Some(&right)).0.is_empty());
 
     let budgeted = prepare_branch_entries(&entries, 500);
     assert_eq!(budgeted.messages.len(), 0, "the newest message alone exceeds the budget");
@@ -119,6 +119,20 @@ fn collects_the_abandoned_branch_and_budgets_newest_first() {
     let reads: Vec<&String> = preparation.file_ops.read.iter().collect();
     assert_eq!(reads, ["a.rs", "c.rs"]);
     assert!(preparation.file_ops.edited.contains("b.rs"));
+}
+
+#[test]
+fn applies_context_edits_to_branch_entries() {
+    let mut session = memory();
+    session.append_message(&user("Investigate login")).unwrap();
+    let failed = session.append_message(&assistant("FAILED_ATTEMPT")).unwrap();
+    session.append_context_edit(&failed, None).unwrap();
+    let ok = session.append_message(&assistant("ORIGINAL_TEXT")).unwrap();
+    session.append_context_edit(&ok, Some(json!("REPLACED_TEXT"))).unwrap();
+    let entries: Vec<&Entry> = session.entries().iter().collect();
+    let messages = prepare_branch_entries(&entries, 0).messages;
+    let texts: Vec<String> = messages.iter().map(text).collect();
+    assert_eq!(texts, ["Investigate login", "REPLACED_TEXT"]);
 }
 
 fn tool_call_message(name: &str, path: &str) -> pi_ai::Message {

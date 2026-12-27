@@ -1,7 +1,7 @@
 //! The interactive mode: its state, the renderer it drives, and helpers that schedule work on
 //! the UI thread (upstream `interactive-mode.ts` constructor and fields).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
@@ -53,6 +53,12 @@ pub(super) struct LastStatus {
     pub message: Rc<RefCell<String>>,
 }
 
+pub(super) struct CacheWarmingNotice {
+    pub text: ComponentRef,
+    pub total_cost: Rc<Cell<f64>>,
+    pub note: Option<String>,
+}
+
 /// Mutable state of the mode. Borrow it briefly, never across calls into components.
 pub(super) struct ModeState {
     pub initialized: bool,
@@ -72,6 +78,7 @@ pub(super) struct ModeState {
     pub extension_changelog_updates: Vec<ExtensionChangelogUpdate>,
     pub startup_notices_shown: bool,
     pub last_status: Option<LastStatus>,
+    pub cache_warming_notice: Option<CacheWarmingNotice>,
     pub streaming_component: Option<Rc<RefCell<AssistantMessageComponent>>>,
     pub pending_tools: Vec<(String, Rc<RefCell<ToolExecutionComponent>>)>,
     pub boundary_rendered_entries: HashSet<String>,
@@ -117,6 +124,7 @@ impl ModeState {
             extension_changelog_updates: Vec::new(),
             startup_notices_shown: false,
             last_status: None,
+            cache_warming_notice: None,
             streaming_component: None,
             pending_tools: Vec::new(),
             boundary_rendered_entries: HashSet::new(),

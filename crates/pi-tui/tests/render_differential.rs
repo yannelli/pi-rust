@@ -4,7 +4,9 @@ use crate::render_common;
 
 use pi_tui::TuiStopOptions;
 use pi_tui::testing::VirtualTerminal;
-use render_common::{cell_italic, erased, main_tui, numbered, strings, test_component, wait_for_render};
+use render_common::{
+    LoggingTerminal, cell_italic, erased, main_tui, numbered, strings, test_component, wait_for_render,
+};
 
 #[test]
 fn tracks_cursor_correctly_when_content_shrinks_with_unchanged_remaining_lines() {
@@ -253,4 +255,26 @@ fn clears_stale_content_when_max_lines_rendered_was_inflated_by_a_transient_comp
         ])
     );
     tui.stop(TuiStopOptions::default());
+}
+
+#[test]
+fn regular_mode_strips_osc_133_prompt_markers() {
+    for rows in [1, 10] {
+        let terminal = LoggingTerminal::shared(40, rows);
+        let tui = main_tui(&terminal);
+        let component = test_component(&["\x1b]133;A\x07prompt", "\x1b]133;B\x07\x1b]133;C\x07output"]);
+        tui.add_child(erased(&component));
+        tui.render_now(false).expect("render");
+        component
+            .borrow_mut()
+            .lines
+            .extend(strings(&["\x1b]133;A\x1b\\reply", "\x1b]133;B\x1b\\\x1b]133;C\x1b\\done"]));
+        tui.render_now(false).expect("render");
+
+        let output = terminal.borrow().get_writes();
+        assert!(!output.contains("\x1b]133;"), "regular mode must not emit OSC 133 markers");
+        for text in ["prompt", "output", "reply", "done"] {
+            assert!(output.contains(text), "missing {text}");
+        }
+    }
 }

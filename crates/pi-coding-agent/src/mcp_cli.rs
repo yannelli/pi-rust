@@ -8,10 +8,13 @@ use std::sync::Arc;
 
 use futures::FutureExt;
 use pi_mcp::cli::ReadRedirectFn;
+use pi_mcp::runtime::ProviderTokenFn;
 use pi_mcp::{McpCommandOptions, run_mcp_command};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::OnceCell;
 use tokio_util::sync::CancellationToken;
 
+use crate::agent_session::{ModelRuntime, ModelRuntimeOptions};
 use crate::resources::trust::ProjectTrustStore;
 
 const PASTE_PROMPT: &str = "If the browser cannot reach this machine, paste the URL it was redirected to: ";
@@ -33,10 +36,25 @@ async fn read_redirect_url(cancel: CancellationToken) -> Option<String> {
     }
 }
 
+// Only servers with `auth.provider` need a model runtime to read and refresh credentials.
+fn provider_token_reader(agent_dir: &Path) -> ProviderTokenFn {
+    let agent_dir = agent_dir.to_path_buf();
+    let runtime = Arc::new(OnceCell::new());
+    Arc::new(move |provider: String| {
+        let (agent_dir, runtime) = (agent_dir.clone(), runtime.clone());
+        async move {
+            let create = || ModelRuntime::create(ModelRuntimeOptions::for_agent_dir(&agent_dir));
+            runtime.get_or_init(create).await.api_key_for(&provider).await
+        }
+        .boxed()
+    })
+}
+
 /// Options of `pi mcp` for `cwd`: trust from `trust.json`, the browser, and the paste prompt.
 pub fn mcp_command_options(cwd: &Path, agent_dir: &Path) -> McpCommandOptions {
     let mut options = McpCommandOptions::new(cwd, agent_dir);
     options.project_trusted = ProjectTrustStore::new(agent_dir).get(cwd).ok().flatten() == Some(true);
+    options.provider_token = Some(provider_token_reader(agent_dir));
     options.open_url = Some(Arc::new(|url: &str| pi_ai::auth::oauth::open_browser(url)));
     if std::io::stdin().is_terminal() {
         let read: ReadRedirectFn = Arc::new(|cancel| read_redirect_url(cancel).boxed());

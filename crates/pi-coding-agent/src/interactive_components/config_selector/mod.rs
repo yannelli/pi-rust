@@ -10,6 +10,8 @@ use std::rc::Rc;
 use pi_tui::utils::{truncate_to_width_with, visible_width};
 use pi_tui::{Component, Container};
 
+#[cfg(test)]
+pub(super) use runner::install_keybindings;
 pub use runner::{config_selector_fn, run_config_selector};
 
 use super::common::{bold, border, fg, spacer};

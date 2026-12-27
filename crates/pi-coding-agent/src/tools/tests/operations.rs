@@ -205,11 +205,13 @@ async fn find_relativizes_custom_glob_results_against_a_root_search_path() {
     assert_eq!(text(&result), "home/user/project/\nhome/user/project/file.txt");
     let seen = ops.1.lock().unwrap().clone().unwrap();
     assert_eq!(seen.ignore, vec!["**/node_modules/**", "**/.git/**"]);
-    assert_eq!(seen.limit, 1000);
+    assert_eq!(seen.limit, 1001, "request one extra result to detect truncation");
 
-    let limited = exec(&find, json!({ "pattern": "**", "limit": 2 })).await.unwrap();
-    assert!(text(&limited).ends_with("[2 results limit reached]"), "{}", text(&limited));
-    assert_eq!(limited.details.unwrap()["resultLimitReached"], 2);
+    let exact = exec(&find, json!({ "pattern": "**", "limit": 2 })).await.unwrap();
+    assert_eq!((text(&exact).lines().count(), exact.details), (2, None));
+    let limited = exec(&find, json!({ "pattern": "**", "limit": 0 })).await.unwrap();
+    assert_eq!(text(&limited), "home/user/project/\n\n[1 results limit reached]");
+    assert_eq!(limited.details, Some(json!({ "resultLimitReached": 1 })));
 }
 
 #[cfg(unix)]

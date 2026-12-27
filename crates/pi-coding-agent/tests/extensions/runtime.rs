@@ -135,6 +135,48 @@ async fn reload_loads_changed_extensions_and_starts_them_again() {
     );
 }
 
+const RELOAD_DURING_TOOL: &str = r#"export default function (pi) {
+	pi.on("session_shutdown", (_event, ctx) => ctx.ui.notify("shutdown"));
+	pi.registerCommand("reload-runtime", { handler: async (_args, ctx) => ctx.reload() });
+	pi.registerTool({
+		name: "wait_then_succeed",
+		label: "Wait then succeed",
+		description: "Uses the tool context after waiting",
+		parameters: { type: "object", properties: {} },
+		execute: async (_id, _params, _signal, _update, ctx) => {
+			ctx.ui.notify("tool waits");
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			ctx.getSystemPrompt();
+			return { content: [{ type: "text", text: "tool succeeded" }], details: {} };
+		},
+	});
+}
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reload_is_rejected_while_a_tool_runs() {
+    let responses = vec![FauxResponse::tool_call("c1", "wait_then_succeed", json!({})), FauxResponse::text("done")];
+    let r = runtime(RELOAD_DURING_TOOL, responses, ExtensionMode::Rpc).await;
+    let session = r.runtime.session();
+    let running = tokio::spawn({
+        let session = session.clone();
+        async move { session.prompt("run the tool", Vec::new()).await }
+    });
+    eventually(|| r.ui.calls().iter().any(|call| call.contains("tool waits"))).await;
+    let error = session.reload_extensions().await.unwrap_err();
+    assert_eq!(error.to_string(), "Wait for the current response to finish before reloading.");
+    session.prompt("/reload-runtime", Vec::new()).await.unwrap();
+    running.await.unwrap().unwrap();
+    let entries: Vec<serde_json::Value> = session.session_manager().entries().iter().map(entry_json).collect();
+    let result = entries.iter().find(|entry| entry["message"]["role"] == "toolResult").expect("a tool result");
+    assert_eq!(
+        (&result["message"]["isError"], &result["message"]["content"][0]["text"]),
+        (&json!(false), &json!("tool succeeded"))
+    );
+    assert!(!r.ui.calls().iter().any(|call| call.contains("shutdown")), "{:?}", r.ui.calls());
+    session.reload_extensions().await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn session_manager_identity_follows_the_bound_session() {
     let source = r#"export default function (pi) {
