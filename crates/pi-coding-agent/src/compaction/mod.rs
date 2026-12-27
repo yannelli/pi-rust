@@ -20,7 +20,7 @@ use crate::session::{Entry, SessionManager, SessionProjection};
 pub use self::branch::{
     BranchPreparation, BranchSummaryOptions, BranchSummaryResult, BranchSummarySettings, ProvidedSummary,
     TreeNavigation, TreeNavigationRequest, collect_entries_for_branch_summary, generate_branch_summary, navigate_tree,
-    prepare_branch_entries,
+    prepare_branch_entries, resolve_tree_navigation_target,
 };
 pub use self::cut_point::{CutPointResult, find_cut_point, find_projected_cut_point, find_turn_start_index};
 pub use self::prepare::{CompactionDetails, CompactionPreparation, prepare_compaction, prepare_compaction_entries};

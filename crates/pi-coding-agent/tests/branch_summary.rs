@@ -98,10 +98,10 @@ fn collects_the_abandoned_branch_and_budgets_newest_first() {
     let left_tail = session.append_message(&user(&"left tail ".repeat(400))).unwrap();
     session.branch(&root).unwrap();
     let right = session.append_message(&assistant("right")).unwrap();
-    let (entries, ancestor) = collect_entries_for_branch_summary(&session, Some(&left_tail), &right);
+    let (entries, ancestor) = collect_entries_for_branch_summary(&session, Some(&left_tail), Some(&right));
     assert_eq!(ancestor.as_deref(), Some(root.as_str()));
     assert_eq!(ids(&entries), [left.clone(), left_tail]);
-    assert!(collect_entries_for_branch_summary(&session, None, &right).0.is_empty());
+    assert!(collect_entries_for_branch_summary(&session, None, Some(&right)).0.is_empty());
 
     let budgeted = prepare_branch_entries(&entries, 500);
     assert_eq!(budgeted.messages.len(), 0, "the newest message alone exceeds the budget");

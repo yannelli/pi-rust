@@ -47,17 +47,30 @@ pub struct BranchPreparation {
     pub total_tokens: u64,
 }
 
+/// Where the leaf moves when the tree is navigated to `entry`, and the text for the editor. A user
+/// or custom message moves the leaf to its parent (`None` for the root) and gives its text; any
+/// other entry becomes the leaf.
+pub fn resolve_tree_navigation_target(entry: &Entry) -> (Option<String>, Option<String>) {
+    let content = match entry.data() {
+        EntryData::Message(Message::User(user)) => &user.content,
+        EntryData::CustomMessage(custom) => &custom.content,
+        _ => return (Some(entry.id().to_string()), None),
+    };
+    (entry.parent_id().map(String::from), Some(user_content_text(content, "")))
+}
+
 /// Entries from `old_leaf` back to (not including) its deepest common ancestor with
-/// `target_id`, oldest first, and that ancestor.
+/// `new_leaf` (`None` for the root), oldest first, and that ancestor.
 pub fn collect_entries_for_branch_summary<'a>(
     session: &'a SessionManager,
     old_leaf: Option<&str>,
-    target_id: &str,
+    new_leaf: Option<&str>,
 ) -> (Vec<&'a Entry>, Option<String>) {
     let Some(old_leaf) = old_leaf else { return (Vec::new(), None) };
     let old_path: HashSet<&str> = session.get_branch(Some(old_leaf)).iter().map(|entry| entry.id()).collect();
-    let target_path = session.get_branch(Some(target_id));
-    let ancestor = target_path.iter().rev().find(|entry| old_path.contains(entry.id())).map(|entry| entry.id());
+    // Without an id, `get_branch` returns the current branch, so the root has an empty path.
+    let new_path = new_leaf.map(|id| session.get_branch(Some(id))).unwrap_or_default();
+    let ancestor = new_path.iter().rev().find(|entry| old_path.contains(entry.id())).map(|entry| entry.id());
     let mut entries = Vec::new();
     let mut current = Some(old_leaf);
     while let Some(id) = current.filter(|id| Some(*id) != ancestor) {
@@ -279,26 +292,18 @@ pub async fn navigate_tree(
     options: &BranchSummaryOptions,
 ) -> anyhow::Result<TreeNavigation> {
     let old_leaf = session.leaf_id().map(String::from);
-    if old_leaf.as_deref() == Some(request.target_id.as_str()) {
-        return Ok(TreeNavigation::default());
-    }
-    let Some(target) = session.get_entry(&request.target_id).cloned() else {
+    let Some(target) = session.get_entry(&request.target_id) else {
         anyhow::bail!("Entry {} not found", request.target_id)
     };
-    let (collected, _) = collect_entries_for_branch_summary(session, old_leaf.as_deref(), &request.target_id);
+    let (new_leaf, editor_text) = resolve_tree_navigation_target(target);
+    if new_leaf == old_leaf && editor_text.is_none() {
+        return Ok(TreeNavigation::default());
+    }
+    let (collected, _) = collect_entries_for_branch_summary(session, old_leaf.as_deref(), new_leaf.as_deref());
     let entries: Vec<Entry> = collected.into_iter().cloned().collect();
     let summary = match branch_summary_for(&entries, &mut request, model, options).await? {
         Ok(summary) => summary,
         Err(cancelled) => return Ok(cancelled),
-    };
-    let (new_leaf, editor_text) = match target.data() {
-        EntryData::Message(Message::User(user)) => {
-            (target.parent_id().map(String::from), Some(user_content_text(&user.content, "")))
-        }
-        EntryData::CustomMessage(custom) => {
-            (target.parent_id().map(String::from), Some(user_content_text(&custom.content, "")))
-        }
-        _ => (Some(request.target_id.clone()), None),
     };
     let label = request.label.filter(|label| !label.is_empty());
     let mut summary_entry_id = None;

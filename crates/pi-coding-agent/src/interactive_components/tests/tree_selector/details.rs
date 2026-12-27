@@ -239,7 +239,7 @@ fn branch_summary_flow_follows_the_upstream_prompt() {
     assert_eq!(BranchSummaryChoice::options(), ["No summary", "Summarize", "Summarize with custom prompt"]);
     assert_eq!(BranchSummaryChoice::from_label("Summarize"), Some(BranchSummaryChoice::Summarize));
 
-    let (_, step) = BranchSummaryFlow::start("leaf", Some("leaf"), false);
+    let (_, step) = BranchSummaryFlow::start("leaf", true, false);
     assert_eq!(step, BranchSummaryStep::AlreadyAtTarget);
     let navigate = |summarize: bool, custom_instructions: Option<&str>| BranchSummaryStep::Navigate {
         entry_id: "target".into(),
@@ -249,10 +249,10 @@ fn branch_summary_flow_follows_the_upstream_prompt() {
             ..Default::default()
         },
     };
-    let (_, step) = BranchSummaryFlow::start("target", Some("leaf"), true);
+    let (_, step) = BranchSummaryFlow::start("target", false, true);
     assert_eq!(step, navigate(false, None), "skipPrompt navigates without a summary");
 
-    let (mut flow, step) = BranchSummaryFlow::start("target", Some("leaf"), false);
+    let (mut flow, step) = BranchSummaryFlow::start("target", false, false);
     assert_eq!(step, BranchSummaryStep::ChooseSummary);
     assert_eq!(flow.choose(None), BranchSummaryStep::ReopenTree { entry_id: "target".into() });
     assert_eq!(flow.choose(Some("No summary")), navigate(false, None));

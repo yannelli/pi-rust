@@ -11,7 +11,7 @@ use super::{AgentSession, SummarizationSource, lock};
 use crate::compaction::utils::user_content_text;
 use crate::compaction::{
     BranchSummaryOptions, CompactionDetails, ContextUsage, collect_entries_for_branch_summary, context_usage,
-    generate_branch_summary,
+    generate_branch_summary, resolve_tree_navigation_target,
 };
 use crate::export::{ExportTheme, ExportTool, HtmlExportOptions, export_session_html};
 use crate::session::usage::SessionStats;
@@ -132,13 +132,16 @@ impl AgentSession {
         let (old_leaf, entries, common_ancestor) = {
             let session = self.session_manager();
             let old_leaf = session.leaf_id().map(String::from);
-            if old_leaf.as_deref() == Some(target_id) {
+            let Some(target) = session.get_entry(target_id) else { anyhow::bail!("Entry {target_id} not found") };
+            let (new_leaf, editor_text) = resolve_tree_navigation_target(target);
+            // A user or custom message at the leaf moves the leaf to its parent, and one whose parent
+            // is the leaf still returns its text for the editor.
+            if new_leaf == old_leaf && editor_text.is_none() {
                 return Ok(NavigateTreeResult::default());
             }
-            if session.get_entry(target_id).is_none() {
-                anyhow::bail!("Entry {target_id} not found");
-            }
-            let (entries, ancestor) = collect_entries_for_branch_summary(&session, old_leaf.as_deref(), target_id);
+            // A selected user or custom message leaves the context, so it is summarized too.
+            let (entries, ancestor) =
+                collect_entries_for_branch_summary(&session, old_leaf.as_deref(), new_leaf.as_deref());
             (old_leaf, entries.into_iter().cloned().collect::<Vec<Entry>>(), ancestor)
         };
         let model = self.model();
@@ -284,15 +287,7 @@ impl AgentSession {
         let mut session = self.session_manager();
         let target =
             session.get_entry(target_id).cloned().ok_or_else(|| anyhow::anyhow!("Entry {target_id} not found"))?;
-        let (new_leaf, editor_text) = match target.data() {
-            EntryData::Message(Message::User(user)) => {
-                (target.parent_id().map(String::from), Some(user_content_text(&user.content, "")))
-            }
-            EntryData::CustomMessage(custom) => {
-                (target.parent_id().map(String::from), Some(user_content_text(&custom.content, "")))
-            }
-            _ => (Some(target_id.to_string()), None),
-        };
+        let (new_leaf, editor_text) = resolve_tree_navigation_target(&target);
         let label = label.filter(|label| !label.is_empty());
         let mut summary_entry_id = None;
         match summary {
