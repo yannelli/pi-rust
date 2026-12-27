@@ -4,9 +4,9 @@ Last reviewed 2026-12-26 against upstream `main` at `9f3396b95` (2026-12-26). Th
 
 ## Upstream commits not yet ported
 
-The ledger was reviewed through `9f3396b95` (2026-12-26) against pi-rust #550 on 2026-12-26. Of 1896 upstream commits after `531340f10`, 691 are docs, test, or chore only. Of the other 1205, 171 are ported, 124 have an explicit allowlist reason, and 910 remain open. The synced commit stays at `531340f10`. The first open commit is the pi-env fix `479d6e5e2`.
+The ledger was reviewed through `9f3396b95` (2026-12-26) against pi-rust #550 on 2026-12-26, and the counts were updated on 2026-12-27. Of 1896 upstream commits after `531340f10`, 691 are docs, test, or chore only. Of the other 1205, 220 are ported, 124 have an explicit allowlist reason, and 861 remain open. The synced commit stays at `531340f10`. The first open commit is the pi-env fix `479d6e5e2`.
 
-Counted per package, the open commits are 589 chord, 182 coding-agent, 83 ai, 62 durable, 38 env, 36 tui, 4 agent, 4 mcp, 2 evals, and 2 telemetry. A commit that touches several packages counts once for each package. 578 open commits touch only chord; see [Chord v2](#chord-v2).
+Counted per package, the open commits are 587 chord, 139 coding-agent, 83 ai, 62 durable, 38 env, 31 tui, 4 agent, 2 evals, 2 mcp, and 1 telemetry. A commit that touches several packages counts once for each package. 577 open commits touch only chord; see [Chord v2](#chord-v2).
 
 The open set includes `a92283056`. pi-rust `6c081921` ports its draft-tracker regression cases, but the older tracker differences remain.
 
@@ -35,19 +35,19 @@ The new data also drops the 573 `supportsDeveloperRole: false` flags, which need
 - **Entry objects of `ctx.sessionManager` reads.** `getEntries()` and `getBranch()` of an extension's own session return the same entry objects on each call, and message entries hold the objects that `message_end` handlers received (`host/context.js`). The `context` of `turn_end` and `agent_before_settle` holds them too. `getBranch()` walks the `parentId` each entry had when it was read, not the field of the returned object, so a changed `parentId` does not move later paths as it does upstream. The other reads, such as `getEntry`, `getLeafEntry`, and `getTree`, return new copies, and changes to returned entries do not reach the session. Upstream returns its own entry objects from all reads. Serving these reads from the same entries would close the gap.
 - **Vendored QuickJS patch.** pi-js builds QuickJS from `vendor/rquickjs-sys` (rquickjs-sys 0.14.0, `[patch.crates-io]` in `Cargo.toml`). It adds one line to `js_async_module_execution_fulfilled` in `quickjs.c`: a module that waited only for an async dependency clears `async_evaluation` when it runs, as ECMA-262 `AsyncModuleExecutionFulfilled` requires. Without it, a later dynamic import of that module never settles, and pi-mcp-adapter hangs at startup. QuickJS-ng `master` still has the bug. Remove the copy when a release of rquickjs-sys has the fix.
 - **Tool argument checks** (the coercion part of upstream `6536f8012`). Tool validation skips `unevaluatedProperties`, `unevaluatedItems`, and `$dynamicRef`, and resolves `$id` only by exact match. The format set is TypeBox's, not the larger pi-schema set. An invalid `pattern` is ignored where upstream throws, and `multipleOf` uses a tolerance instead of exact decimals.
-- **Temporary output files.** From upstream `8209929fb`, errors when an output file closes are not detected, because Rust does not report them. Upstream `9e9609216` (bash output that ends with an over-long line and a blank line) is not ported.
+- **Temporary output files.** From upstream `8209929fb`, errors when an output file closes are not detected, because Rust does not report them.
 - **`HarnessOptions.models` as a function** (upstream `7ec1f648e`). This item is not planned. Settings are already a function here, and a `Models` implementation can change its catalog at runtime. The commit is older than the synced commit, so the report does not list it.
 
 ## Chord v2
 
 Upstream deleted the chord2 host runtime ("Chord v1") on 2026-11-03 (`ed4f48840`, `e9c0ff4d8`) and replaced it with Chord v2 (`93029a0f1`). The last release of the old runtime is chord@1.5.0 (`f9a263655`). pi-chord `host2` stays at that release. It is ported through `9a3ca68bd` and the routed-host admission fix `c09c98d7d`, without the pi-schema part of `be039fb31`. No pi-rust crate uses host2.
 
-Almost all of the 589 open chord commits are Chord v2 work: the store, follows and lists, links and the codec, plugins, surfaces, and their review rounds. None of them changes pi-rust behavior. A Chord v2 port is a separate project, and so is Durable's StoreStorage on the v2 store (`14b4c56e5`).
+Almost all of the open chord commits are Chord v2 work: the store, follows and lists, links and the codec, plugins, surfaces, and their review rounds. `9f7d909f8` also fixed a heartbeat defect that host2 shared, and pi-rust ports that part: a pause of the process no longer counts as silence of a link. A Chord v2 port is a separate project, and so is Durable's StoreStorage on the v2 store (`14b4c56e5`).
 
 These smaller upstream fixes apply to pi-rust code now and are still open:
 
 - `64dec65b9`: keep the process lock in a fixed per-user directory, not under `$TMPDIR`, and add `processLockState`.
-- `ff33ef42c` (with `378d45a05` and `d84a9b8f1`): telemetry-sqlite schema v2 with integer microsecond times. pi-durable's store writes v2 since #550; the pi-telemetry clock, `renderTrace` escaping, `ingest()`, and the read-only store stay open.
+- `ff33ef42c` (with `378d45a05` and `d84a9b8f1`): telemetry-sqlite schema v2 with integer microsecond times. pi-durable's store writes v2 since #550; the escapes of `renderTrace` (`378d45a05`) are ported. The pi-telemetry clock, `ingest()`, and the read-only store stay open.
 
 ## chord2 differences
 
@@ -161,7 +161,7 @@ Other limits of the exports that work:
   - `credentials`, `modelsStore`, and `modelsPath: null` throw `ERR_PI_UNSUPPORTED`, as do `registerProvider(name, config)`, virtual model registration, `getCompatibilityRequestConfig`, and `getPhysicalModel`. `registerProvider(provider)` with a `Provider` object, `unregisterProvider`, `getRegisteredNativeProvider`, `login`, and `logout` work. `getRegisteredProviderConfig` returns `undefined`. `stream` and `streamSimple` work only on the host runtime; a child session that uses a created runtime streams in Rust.
   - `refreshOnCreate: false` still restores cached catalogs offline. `getError` keeps the error from `create`. `getAllAvailable` and `getAvailableOfType` use the last auth check, and `getProviders` returns `{ id, name }`. A runtime is kept until the extension runtime ends.
 - `createModels` and `createProvider` are upstream code. The providers of `@earendil-works/pi-ai/providers/all` read the Rust catalog and stream, classify, and generate images in Rust. Their API key auth resolves as the Rust resolver does, over the credential variables that `ctx.env` of upstream `ApiKeyAuth.resolve` returns. Google Vertex AI asks `ctx.fileExists` for its application default credentials file, as upstream does. Their API key `login` asks for one key. For Amazon Bedrock, Google Vertex AI, and Cloudflare, upstream asks for more values. OAuth `login`, `refresh`, and `toAuth` run the Rust flows.
-- `ExtensionEditorComponent` runs the external editor through the Rust editor runner. An editor ended by a signal reports `signal <number>` where upstream names the signal. In print and RPC modes the external editor fails with a message, because pi has no terminal there.
+- `ExtensionEditorComponent` runs the external editor through the Rust editor runner. In print and RPC modes the external editor fails with a message, because pi has no terminal there.
 - `builtinProviders()` returns the 42 upstream providers. `getBuiltinProviders()` also lists `cursor` and `google-antigravity`, which only pi-rust has.
 
 ## Removed upstream, still in pi-rust
