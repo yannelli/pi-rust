@@ -180,7 +180,8 @@ async fn acp_import_rejects_a_second_link_before_loading_history() {
         let ui = start_variant("lifecycle", "append", None).await;
         for expected in ["Agent session loaded", "linked to a pi session"] {
             ui.submit("/acp sessions").await;
-            ui.wait_until("session picker", |ui| ui.screen().contains("Older session")).await;
+            // After the first import the footer also contains the session title.
+            ui.wait_until("session picker", |ui| ui.screen().contains("→ 1. Older session")).await;
             ui.send("\r").await;
             ui.wait_for(expected).await;
         }
