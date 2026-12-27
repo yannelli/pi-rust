@@ -190,18 +190,46 @@ export function createHost(config) {
 		if (changed) call("ui.refreshToolRenderers");
 	};
 
+	// Each pass offers only discovered files. Keep their original slots and source metadata.
+	const prepare = async (entries, loaders, flags, errors) => {
+		const factories = new Map();
+		const pending = new Set(entries.filter(e => !e.native).map(e => e.resolvedPath));
+		for (const path of loaders) pending.delete(path);
+		for (const path of loaders) {
+			try {
+				const { loadExtensions } = await import(path);
+				if (!loadExtensions) continue;
+				const result = await loadExtensions([...pending], { flags: { ...flags }, agentDir: call("config.info").agentDir });
+				if (result == null) continue;
+				if (!(result instanceof Map)) throw new TypeError("loadExtensions must return a Map");
+				for (const file of pending) {
+					const factory = result.get(file);
+					if (typeof factory !== "function") continue;
+					factories.set(file, factory);
+					pending.delete(file);
+				}
+			} catch (error) {
+				errors.push({ path, error: `Extension loader failed: ${errorMessage(error)}` });
+			}
+		}
+		if (pending.size) call("prefetch", [...pending]);
+		return factories;
+	};
+
 	const host = {
 		runner,
 		/** Load extension files in order; failures are collected, not thrown. */
-		async load(entries) {
+		async load(entries, loaders, flags) {
 			// Upstream installs the app keybindings at startup; component key hints read them.
 			ui.appKeybindings();
 			const errors = [];
+			const factories = loaders && await prepare(entries, loaders, flags, errors);
 			for (const entry of entries) {
 				loading = { path: entry.path, resolvedPath: entry.resolvedPath };
 				try {
 					const native = entry.native && { ...entry.native, extensionPath: entry.path };
-					const module = native ? { default: nativeFactory(native) } : await import(entry.resolvedPath);
+					const supplied = native ? nativeFactory(native) : factories?.get(entry.resolvedPath);
+					const module = supplied ? { default: supplied } : await import(entry.resolvedPath);
 					call("timing", `${entry.path} module import`);
 					const factory = typeof module.default === "function" ? module.default : module;
 					if (typeof factory !== "function") {

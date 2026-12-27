@@ -128,6 +128,11 @@ pub(crate) fn sync(runner: &ExtensionRunner, op: &str, args: &Args) -> Result<Ho
             });
             Value::Null
         }
+        "prefetch" => {
+            let files: Vec<std::path::PathBuf> = serde_json::from_value(args.json(0)).map_err(error)?;
+            runner.js().prefetch_modules(files);
+            Value::Null
+        }
         "timing" => {
             crate::diagnostics::time_in(&args.str(0)?, crate::diagnostics::timings::EXTENSIONS);
             Value::Null
