@@ -48,9 +48,15 @@ pub(crate) fn file_links(text: &str, cwd: &Path) -> Vec<Value> {
     links
 }
 
+/// A text block sent before the request. Some agents join consecutive text blocks with no
+/// separator, so it ends with a blank line.
+pub(crate) fn leading_text(text: &str) -> Value {
+    json!({"type": "text", "text": format!("{}\n\n", text.trim_end())})
+}
+
 fn resource(text: String, embedded: bool) -> Value {
     if !embedded {
-        return json!({"type": "text", "text": text});
+        return leading_text(&text);
     }
     let uri = format!("urn:pi:acp:context/{}", crate::auth::oauth::random_uuid());
     json!({"type": "resource", "resource": {"uri": uri, "mimeType": "text/markdown", "text": text}})
@@ -129,7 +135,7 @@ pub(crate) fn build(
 pub(crate) fn one_shot(context: &Context, capabilities: PromptCapabilities, cwd: &Path) -> Vec<Value> {
     let mut blocks = Vec::new();
     if let Some(system) = context.system_prompt.as_deref().filter(|system| !system.trim().is_empty()) {
-        blocks.push(json!({"type": "text", "text": format!("# Instructions\n\n{system}")}));
+        blocks.push(leading_text(&format!("# Instructions\n\n{system}")));
     }
     blocks.extend(build(&context.messages, 0, None, capabilities, cwd));
     blocks
@@ -166,6 +172,26 @@ mod tests {
         assert_eq!(blocks[1]["text"], "/review this");
         assert_eq!(blocks[2]["text"], "extension note");
         assert_eq!(resumed_boundary(&messages, "unknown"), 0);
+    }
+
+    #[test]
+    fn leading_text_blocks_stay_apart_when_an_agent_joins_text_blocks() {
+        let joined = |blocks: &[Value]| blocks.iter().filter_map(|b| b["text"].as_str()).collect::<String>();
+        let caps = PromptCapabilities::default();
+        let history = [Message::user("old prompt"), Message::user("new prompt")];
+        let blocks = build(&history, 0, Some(1), caps, Path::new("."));
+        assert!(joined(&blocks).ends_with("```\nold prompt\n```\n\nnew prompt"), "{}", joined(&blocks));
+
+        let context = Context {
+            system_prompt: Some("Be brief".into()),
+            messages: vec![Message::user("hi")],
+            ..Default::default()
+        };
+        assert_eq!(joined(&one_shot(&context, caps, Path::new("."))), "# Instructions\n\nBe brief\n\nhi");
+
+        let mut blocks = build(&history[1..], 0, None, caps, Path::new("."));
+        blocks.insert(0, leading_text("# Instructions for this turn only\n\nUse todo\n"));
+        assert_eq!(joined(&blocks), "# Instructions for this turn only\n\nUse todo\n\nnew prompt");
     }
 
     #[test]
