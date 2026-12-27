@@ -2,12 +2,15 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use super::build_params;
+use std::sync::{Arc, Mutex};
+
+use super::GoogleGenerativeAI;
 use super::convert::{
     convert_messages, convert_tools, function_calling_mode, requires_tool_call_id, supports_strict_tool_sampling,
 };
 use super::thinking::resolve_google_thinking_level;
-use crate::registry::{StreamOptions, ThinkingBudgets};
+use crate::providers::google_vertex::GoogleVertex;
+use crate::registry::{ApiProvider, StreamOptions, ThinkingBudgets};
 use crate::types::{
     AssistantMessage, ContentBlock, Context, Message, Model, StopReason, ThinkingLevel, Tool, ToolCall,
     ToolResultMessage,
@@ -94,9 +97,14 @@ fn gemini3_keeps_tool_call_ids_and_only_valid_same_model_signatures() {
     let converted = contents(&gemini2, history(&other, None));
     assert!(model_turn(&converted)["parts"][0]["functionCall"].get("id").is_none());
     assert!(converted[2]["parts"][0]["functionResponse"].get("id").is_none());
-    for (expected, id) in
-        [(false, "gemini-2.5-flash"), (true, "gemini-3.6-flash"), (true, "claude-sonnet-4-5"), (true, "gpt-oss-120b")]
-    {
+    for (expected, id) in [
+        (false, "gemini-2.5-flash"),
+        (true, "gemini-3.6-flash"),
+        (true, "randomprefix-gemini-4-argon"), // #12321
+        (false, "vendor-gemini-2.5-flash"),
+        (true, "claude-sonnet-4-5"),
+        (true, "gpt-oss-120b"),
+    ] {
         assert_eq!(requires_tool_call_id(id), expected, "{id}");
     }
 }
@@ -140,6 +148,20 @@ fn image_tool_results_nest_for_gemini3_and_split_for_older_models() {
     let response = &converted[2]["parts"][1]["functionResponse"];
     assert_eq!(response["response"], json!({"output": "(see attached image)"}));
     assert!(response["parts"][0]["inlineData"].is_object());
+}
+
+// https://github.com/earendil-works/pi/issues/12321
+#[test]
+fn nests_image_tool_results_for_prefixed_gemini3_ids() {
+    let target = model("google-generative-ai", "google", "randomprefix-gemini-4-argon", true);
+    let history = vec![
+        assistant(&target, vec![call("call_a", None), call("call_img", None)]),
+        result("call_a", vec![ContentBlock::text("alpha text")]),
+        result("call_img", vec![ContentBlock::Image { data: "abc".into(), mime_type: "image/png".into() }]),
+    ];
+    let converted = contents(&target, history);
+    assert_eq!(converted.len(), 3);
+    assert!(converted[2]["parts"][1]["functionResponse"]["parts"][0]["inlineData"].is_object());
 }
 
 #[test]
@@ -195,12 +217,66 @@ fn tool_declarations_strip_meta_keys_only_for_openapi_parameters() {
 fn strict_tools_use_validated_mode_on_gemini3() {
     let mut tool = Tool::new("test_tool", "A test tool", json!({"type": "object", "properties": {}}));
     tool.constrained_sampling = Some(json!({"type": "json_schema", "strict": "require"}));
-    assert!(supports_strict_tool_sampling("gemini-3.1-pro-preview"));
-    assert!(!supports_strict_tool_sampling("gemini-2.5-pro"));
+    let google = |id: &str| model("google-generative-ai", "test-google", id, false);
+    assert!(supports_strict_tool_sampling(&google("gemini-3.1-pro-preview")));
+    assert!(!supports_strict_tool_sampling(&google("gemini-2.5-pro")));
     assert_eq!(function_calling_mode(std::slice::from_ref(&tool), None, true), Ok(Some("VALIDATED")));
     assert_eq!(function_calling_mode(std::slice::from_ref(&tool), Some("none"), true), Ok(Some("NONE")));
     let error = function_calling_mode(&[tool], None, false).unwrap_err();
     assert!(error.contains("Tool \"test_tool\" requires JSON-schema constrained sampling"));
+}
+
+fn with_compat(model: Model, compat: Value) -> Model {
+    Model { compat: Some(compat), ..model }
+}
+
+// #12321
+#[test]
+fn detects_prefixed_gemini3_ids_and_lets_compat_supports_strict_mode_override_the_detection() {
+    let google = |id: &str| model("google-generative-ai", "test-google", id, false);
+    assert!(supports_strict_tool_sampling(&google("randomprefix-gemini-4-argon")));
+    assert!(!supports_strict_tool_sampling(&google("vendor-gemini-2.5-pro")));
+    assert!(!supports_strict_tool_sampling(&google("argon-latest")));
+    assert!(supports_strict_tool_sampling(&with_compat(google("argon-latest"), json!({"supportsStrictMode": true}))));
+    let pinned_off = with_compat(google("gemini-3.1-pro-preview"), json!({"supportsStrictMode": false}));
+    assert!(!supports_strict_tool_sampling(&pinned_off));
+}
+
+/// Streams one strict-preferring tool through the model's Google adapter and returns the
+/// function-calling mode it sent. The payload hook cancels the request, so nothing leaves the process.
+async fn captured_function_calling_mode(model: &Model) -> Value {
+    let mut tool = Tool::new("test_tool", "A test tool", json!({"type": "object", "properties": {}}));
+    tool.constrained_sampling = Some(json!({"type": "json_schema", "strict": "prefer"}));
+    let context = Context { messages: vec![Message::user("Hi")], tools: vec![tool], ..Context::default() };
+    let captured: std::sync::Arc<std::sync::Mutex<Option<Value>>> = Default::default();
+    let slot = captured.clone();
+    let mut options = StreamOptions { api_key: Some("test".into()), ..StreamOptions::default() };
+    let cancel = options.cancel.clone();
+    options.on_payload = Some(crate::registry::payload_hook(move |payload, _| {
+        *slot.lock().unwrap() = Some(payload.clone());
+        cancel.cancel();
+        None
+    }));
+    let model = Model { base_url: "http://127.0.0.1:9".into(), ..model.clone() };
+    let provider: &dyn crate::registry::ApiProvider = match model.api.as_str() {
+        "google-vertex" => &crate::providers::google_vertex::GoogleVertex,
+        _ => &super::GoogleGenerativeAI,
+    };
+    crate::registry::ApiProvider::stream(provider, &model, &context, options).result(&model).await;
+    let payload = captured.lock().unwrap().take().expect("payload captured");
+    payload["config"]["toolConfig"]["functionCallingConfig"]["mode"].clone()
+}
+
+// #12321
+#[tokio::test]
+async fn sends_validated_for_prefixed_gemini3_ids_and_for_compat_supports_strict_mode() {
+    for (api, provider) in [("google-generative-ai", "test-google"), ("google-vertex", "test-vertex")] {
+        let make = |id: &str| model(api, provider, id, false);
+        assert_eq!(captured_function_calling_mode(&make("randomprefix-gemini-4-argon")).await, "VALIDATED", "{api}");
+        assert_eq!(captured_function_calling_mode(&make("argon-latest")).await, Value::Null, "{api}");
+        let strict = with_compat(make("argon-latest"), json!({"supportsStrictMode": true}));
+        assert_eq!(captured_function_calling_mode(&strict).await, "VALIDATED", "{api}");
+    }
 }
 
 fn mapped(id: &str, entries: &[(&str, Option<&str>)]) -> Model {
@@ -213,20 +289,53 @@ fn mapped(id: &str, entries: &[(&str, Option<&str>)]) -> Model {
     }
 }
 
-fn thinking_config(
+/// The `thinkingConfig` the Google Generative AI or Vertex adapter sends. The payload hook cancels
+/// the request, so nothing leaves the process.
+async fn thinking_config(
     model: &Model,
     reasoning: Option<ThinkingLevel>,
     budgets: Option<ThinkingBudgets>,
     vertex: bool,
 ) -> Value {
-    let options = StreamOptions { reasoning, thinking_budgets: budgets, ..StreamOptions::default() };
+    let captured: Arc<Mutex<Option<Value>>> = Arc::default();
+    let slot = captured.clone();
+    let mut options = StreamOptions {
+        api_key: Some("test".into()),
+        reasoning,
+        thinking_budgets: budgets,
+        ..StreamOptions::default()
+    };
+    let cancel = options.cancel.clone();
+    options.on_payload = Some(crate::registry::payload_hook(move |payload, _| {
+        *slot.lock().unwrap() = Some(payload.clone());
+        cancel.cancel();
+        None
+    }));
+    let model = Model { base_url: "http://127.0.0.1:9".into(), ..model.clone() };
     let context = Context { messages: vec![Message::user("Hello")], ..Context::default() };
-    build_params(model, &context, &options, vertex).unwrap()["config"]["thinkingConfig"].clone()
+    let provider: &dyn ApiProvider = if vertex { &GoogleVertex } else { &GoogleGenerativeAI };
+    provider.stream(&model, &context, options).result(&model).await;
+    let payload = captured.lock().unwrap().take().expect("payload captured");
+    payload["config"]["thinkingConfig"].clone()
 }
 
-#[test]
-fn thinking_level_maps_resolve_like_upstream() {
-    for (mapped_value, expected) in [("minimal", "minimal"), ("LOW", "low"), ("Medium", "medium"), ("HIGH", "high")] {
+#[tokio::test]
+async fn thinking_level_maps_resolve_like_upstream() {
+    let defaults = mapped("gemini-3.7-flash", &[]);
+    for level in
+        [ThinkingLevel::Minimal, ThinkingLevel::Low, ThinkingLevel::Medium, ThinkingLevel::High, ThinkingLevel::Xhigh]
+    {
+        assert_eq!(resolve_google_thinking_level(&defaults, level), Ok(level));
+    }
+    let mapped_values = [
+        ("minimal", "minimal"),
+        ("LOW", "low"),
+        ("Medium", "medium"),
+        ("HIGH", "high"),
+        ("xhigh", "xhigh"),
+        ("XHIGH", "xhigh"),
+    ];
+    for (mapped_value, expected) in mapped_values {
         let target = mapped(
             "gemini-3.7-flash",
             &[("high", Some(mapped_value)), ("xhigh", Some(mapped_value)), ("max", Some(mapped_value))],
@@ -255,37 +364,71 @@ fn thinking_level_maps_resolve_like_upstream() {
     ];
     for vertex in [false, true] {
         assert_eq!(
-            thinking_config(&mapped("gemini-3.8-flash", &low_to_high), None, None, vertex),
+            thinking_config(&mapped("gemini-3.8-flash", &low_to_high), None, None, vertex).await,
             json!({"thinkingLevel": "LOW"})
         );
         let pro = mapped("gemini-3.1-pro-preview", &low_to_high);
         assert_eq!(
-            thinking_config(&pro, Some(ThinkingLevel::Medium), None, vertex),
+            thinking_config(&pro, Some(ThinkingLevel::Medium), None, vertex).await,
             json!({"includeThoughts": true, "thinkingLevel": "MEDIUM"})
         );
-        assert_eq!(thinking_config(&mapped("gemini-2.5-flash", &[]), None, None, vertex), json!({"thinkingBudget": 0}));
         assert_eq!(
-            thinking_config(&mapped("gemini-4-argon", &[]), Some(ThinkingLevel::High), None, vertex),
+            thinking_config(&mapped("gemini-2.5-flash", &[]), None, None, vertex).await,
+            json!({"thinkingBudget": 0})
+        );
+        assert_eq!(
+            thinking_config(&mapped("gemini-4-argon", &[]), Some(ThinkingLevel::High), None, vertex).await,
             json!({"includeThoughts": true, "thinkingLevel": "HIGH"})
         );
     }
     let extended = mapped("gemini-3.7-flash", &[("xhigh", Some("high")), ("max", Some("high"))]);
-    assert_eq!(thinking_config(&extended, Some(ThinkingLevel::Max), None, false)["thinkingLevel"], "HIGH");
+    assert_eq!(thinking_config(&extended, Some(ThinkingLevel::Max), None, false).await["thinkingLevel"], "HIGH");
     assert_eq!(
         thinking_config(&mapped("gemini-3.7-flash", &[("high", Some("LOW"))]), Some(ThinkingLevel::High), None, false)
-            ["thinkingLevel"],
+            .await["thinkingLevel"],
         "LOW"
     );
     let budgets = ThinkingBudgets { high: Some(1234), ..ThinkingBudgets::default() };
     let flash = mapped("gemini-2.5-flash", &[("xhigh", Some("high"))]);
-    assert_eq!(thinking_config(&flash, Some(ThinkingLevel::Xhigh), Some(budgets), false)["thinkingBudget"], 1234);
+    assert_eq!(thinking_config(&flash, Some(ThinkingLevel::Xhigh), Some(budgets), false).await["thinkingBudget"], 1234);
     let lite = mapped("gemini-2.5-flash-lite", &[]);
-    assert_eq!(thinking_config(&lite, Some(ThinkingLevel::Minimal), None, false)["thinkingBudget"], 512);
-    assert_eq!(thinking_config(&lite, Some(ThinkingLevel::Minimal), None, true)["thinkingBudget"], 128);
+    assert_eq!(thinking_config(&lite, Some(ThinkingLevel::Minimal), None, false).await["thinkingBudget"], 512);
+    assert_eq!(thinking_config(&lite, Some(ThinkingLevel::Minimal), None, true).await["thinkingBudget"], 512);
     assert_eq!(
-        thinking_config(&mapped("gemini-exp", &[]), Some(ThinkingLevel::Low), None, false)["thinkingBudget"],
+        thinking_config(&mapped("gemini-exp", &[]), Some(ThinkingLevel::Low), None, false).await["thinkingBudget"],
         -1
     );
+}
+
+// Regression test for https://github.com/earendil-works/pi/issues/12184
+#[tokio::test]
+async fn sends_xhigh_as_xhigh_for_gemini4_models_that_support_it() {
+    let levels = [
+        ("off", None),
+        ("minimal", None),
+        ("low", Some("low")),
+        ("medium", Some("medium")),
+        ("high", Some("high")),
+        ("xhigh", Some("xhigh")),
+        ("max", None),
+    ];
+    let hydrogen = mapped("gemini-4-hydrogen", &levels);
+    for vertex in [false, true] {
+        assert_eq!(
+            thinking_config(&hydrogen, Some(ThinkingLevel::Xhigh), None, vertex).await,
+            json!({"includeThoughts": true, "thinkingLevel": "XHIGH"}),
+            "vertex: {vertex}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn uses_the_high_token_budget_for_xhigh() {
+    let budgets = ThinkingBudgets { high: Some(1234), ..ThinkingBudgets::default() };
+    let flash = mapped("gemini-2.5-flash", &[("xhigh", Some("xhigh"))]);
+    assert_eq!(thinking_config(&flash, Some(ThinkingLevel::Xhigh), Some(budgets), false).await["thinkingBudget"], 1234);
+    let pro = mapped("gemini-2.5-pro", &[("xhigh", Some("xhigh"))]);
+    assert_eq!(thinking_config(&pro, Some(ThinkingLevel::Xhigh), None, true).await["thinkingBudget"], 32768);
 }
 
 fn json_schema_declaration(parameters: &Value) -> Value {

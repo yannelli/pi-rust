@@ -2,6 +2,7 @@ use super::*;
 
 mod line_changes;
 mod patch;
+mod window;
 
 struct Xorshift(u32);
 

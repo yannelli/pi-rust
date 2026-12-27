@@ -415,12 +415,12 @@ async fn namespaces_and_grammar_tool_calls_round_trip() {
     let replayed = convert_messages(&model, &history, &grammar).unwrap();
     assert_eq!(
         replayed[0],
-        json!({"type": "function_call", "call_id": "call_test", "name": "lookup", "id": "fc_test",
-        "arguments": "{\"value\":\"hello\"}", "namespace": "dynamic_tools"})
+        json!({"type": "function_call", "call_id": "call_test", "name": "lookup", "status": "completed",
+        "id": "fc_test", "arguments": "{\"value\":\"hello\"}", "namespace": "dynamic_tools"})
     );
     assert_eq!(
         replayed[1],
-        json!({"type": "custom_tool_call", "call_id": "call_custom", "name": "query",
+        json!({"type": "custom_tool_call", "call_id": "call_custom", "name": "query", "status": "completed",
         "input": "hel\"lo", "id": "ctc_test", "namespace": "dynamic_tools"})
     );
     let other = crate::types::Model { id: "other".into(), ..model.clone() };
@@ -629,4 +629,62 @@ async fn catalog_copilot_models_keep_effort_and_system_messages_in_the_conversat
         let update = texts.iter().position(|text| text.contains("updated guidance")).unwrap();
         assert_eq!(update > before, in_place, "{id}: {texts:?}");
     }
+}
+
+// #12367: OpenAI returns tool calls with status "completed". Replaying them without it changes the input
+// before later reasoning items, which GPT-6.2 then drops as prefix_mismatch once a Codex WebSocket
+// continuation ends and the full input is sent again.
+#[test]
+fn replays_function_and_custom_tool_calls_with_the_status_the_api_returned() {
+    let model = crate::models::builtin_models()
+        .iter()
+        .find(|model| model.provider == "openai-codex" && model.id == "gpt-6.2-sol")
+        .cloned()
+        .unwrap();
+    let call = |id: &str, name: &str, arguments: Value| {
+        crate::types::ContentBlock::ToolCall(crate::types::ToolCall {
+            id: id.into(),
+            name: name.into(),
+            arguments: arguments.as_object().cloned().unwrap(),
+            ..Default::default()
+        })
+    };
+    let assistant = Message::Assistant(crate::types::AssistantMessage {
+        content: vec![
+            call("call_1|fc_1", "read", json!({"path": "calc.py"})),
+            call("call_2|ctc_2", "codemode", json!({"code": "text(1)"})),
+        ],
+        api: model.api.clone(),
+        provider: model.provider.clone(),
+        model: model.id.clone(),
+        stop_reason: StopReason::ToolUse,
+        ..Default::default()
+    });
+    let tool_result = |id: &str, name: &str| {
+        Message::ToolResult(crate::types::ToolResultMessage {
+            tool_call_id: id.into(),
+            tool_name: name.into(),
+            content: vec![crate::types::ContentBlock::text("ok")],
+            ..Default::default()
+        })
+    };
+    let messages = vec![
+        Message::user("Use the tools."),
+        assistant,
+        tool_result("call_1|fc_1", "read"),
+        tool_result("call_2|ctc_2", "codemode"),
+    ];
+    let context = normalize_context(&Context { messages, ..Context::default() });
+    let options = ConvertOptions {
+        tool_call_providers: &["openai-codex"],
+        grammar_tool_input_properties: BTreeMap::from([("codemode".to_string(), "code".to_string())]),
+        ..ConvertOptions::default()
+    };
+    let input = convert_messages(&model, &context, &options).unwrap();
+    assert!(input.contains(&json!({"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "read",
+        "arguments": "{\"path\":\"calc.py\"}", "status": "completed"})));
+    assert!(
+        input.contains(&json!({"type": "custom_tool_call", "id": "ctc_2", "call_id": "call_2", "name": "codemode",
+        "input": "text(1)", "status": "completed"}))
+    );
 }

@@ -2,11 +2,15 @@
 //! edits a file with permission, `wait` runs until `session/cancel`, anything else echoes.
 //! `own-edit` edits files with the agent's own tools, `probe` tries what a read-only session
 //! refuses, `mcp` lists the MCP servers, `proxy-call` calls a tool of pi's MCP proxy,
-//! `wait-child` starts a `sleep` child and waits for `session/cancel`, and `/name` echoes a
-//! slash command. `FAKE_ACP_CONFIG` picks the config options (`fake_acp_config.rs`).
+//! `wait-child` starts a `sleep` child and waits for `session/cancel`, `edit-then-wait` changes a
+//! file without reporting it and waits for `session/cancel`, and `/name` echoes a slash command. `FAKE_ACP_CONFIG` picks the config options (`fake_acp_config.rs`).
 
 #[path = "fake_acp_config.rs"]
 mod fake_acp_config;
+#[path = "negotiated.rs"]
+mod negotiated;
+#[path = "session_lifecycle.rs"]
+mod session_lifecycle;
 
 use std::io::{BufRead, Read, Write};
 
@@ -125,6 +129,17 @@ impl Agent {
         chunk("agent_message_chunk", &format!("exit={} outside-rejected={rejected}", output["exitStatus"]["exitCode"]));
     }
 
+    /// Reads messages until `session/cancel` or the end of input.
+    fn wait_for_cancel(&mut self) {
+        while !self.cancelled {
+            match self.lines.next() {
+                Some(Ok(line)) if line.contains("session/cancel") => self.cancelled = true,
+                Some(Ok(_)) => {}
+                _ => break,
+            }
+        }
+    }
+
     /// Changes files with the agent's own tools: an edit it announces, and a shell command that
     /// names no file.
     fn own_edit(&mut self, cwd: &str) {
@@ -186,8 +201,10 @@ impl Agent {
         let list = mcp_post(url, authorization, &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
         let tools = list.pointer("/result/tools").and_then(Value::as_array).cloned().unwrap_or_default();
         let names: Vec<&str> = tools.iter().filter_map(|tool| tool["name"].as_str()).collect();
+        let name = names.first().copied().unwrap_or_default();
+        let arguments = if name == "pi_read" { json!({"path":"sample.txt"}) } else { json!({"query":"rust"}) };
         let call = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-            "params": {"name": names.first().copied().unwrap_or_default(), "arguments": {"query": "rust"}}});
+            "params": {"name": name, "arguments": arguments}});
         let result = mcp_post(url, authorization, &call);
         let text = result.pointer("/result/content/0/text").and_then(Value::as_str).unwrap_or_default();
         chunk("agent_message_chunk", &format!("proxy-tools={} proxy-result={text}", names.join(",")));
@@ -205,35 +222,46 @@ impl Agent {
         chunk("agent_message_chunk", &greeting);
         match text.as_str() {
             "own-edit" => self.own_edit(cwd),
-            "probe" => self.probe(cwd),
+            "probe" => {
+                update(
+                    json!({"sessionUpdate":"plan","entries":[{"content":"Summarize files","priority":"high","status":"completed"}]}),
+                );
+                self.probe(cwd);
+            }
             "mcp" => {
                 let names: Vec<&str> = self.mcp.iter().filter_map(|server| server["name"].as_str()).collect();
                 chunk("agent_message_chunk", &format!("mcp={}", names.join(",")));
             }
             "proxy-call" => self.proxy_call(),
             "drop-commands" => update(json!({"sessionUpdate": "available_commands_update", "availableCommands": []})),
+            "ignore-cancel" => {
+                std::fs::write("agent.pid", std::process::id().to_string()).unwrap();
+                self.call(
+                    "terminal/create",
+                    json!({"sessionId":"s1", "command":"sh",
+                    "args":["-c", "sleep 30 & echo $! > terminal.pid; wait"]}),
+                );
+                for line in self.lines.by_ref().map_while(Result::ok) {
+                    if line.contains("session/cancel") {
+                        std::fs::write("received-cancel", "").unwrap();
+                    }
+                }
+            }
             "wait-child" => {
                 let child = std::process::Command::new("sleep").arg("30").spawn().map(|child| child.id());
                 chunk("agent_message_chunk", &format!("child={}", child.unwrap_or_default()));
-                while !self.cancelled {
-                    match self.lines.next() {
-                        Some(Ok(line)) if line.contains("session/cancel") => self.cancelled = true,
-                        Some(Ok(_)) => {}
-                        _ => break,
-                    }
-                }
+                self.wait_for_cancel();
                 return json!({"stopReason": "cancelled"});
             }
             command if command.starts_with('/') => chunk("agent_message_chunk", &format!("command={command}")),
             "tools" => self.tools(cwd),
+            "edit-then-wait" => {
+                std::fs::write(format!("{cwd}/c.txt"), "shell edit\n").unwrap();
+                self.wait_for_cancel();
+                return json!({"stopReason": "cancelled"});
+            }
             "wait" => {
-                while !self.cancelled {
-                    match self.lines.next() {
-                        Some(Ok(line)) if line.contains("session/cancel") => self.cancelled = true,
-                        Some(Ok(_)) => {}
-                        _ => break,
-                    }
-                }
+                self.wait_for_cancel();
                 return json!({"stopReason": "cancelled"});
             }
             _ => {}
@@ -252,6 +280,42 @@ impl Agent {
                 continue;
             };
             let params = &message["params"];
+            if self.variant == "lifecycle" && self.lifecycle(&method, &id, params) {
+                continue;
+            }
+            if self.variant == "negotiated" {
+                let code = match params["sessionId"].as_str() {
+                    Some("load-only" | "unknown") if method == "session/resume" => Some(-32601),
+                    Some("unknown") if matches!(method.as_str(), "session/options" | "session/load") => {
+                        send(&json!({"jsonrpc":"2.0","id":id,"error":{
+                            "code":-32602,"message":"Invalid params: Unknown sessionId: unknown"
+                        }}));
+                        continue;
+                    }
+                    Some("invalid") if method == "session/resume" => {
+                        send(&json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":"Invalid params: cwd"}}));
+                        continue;
+                    }
+                    Some("broken") if method == "session/resume" || method == "session/load" => Some(-32603),
+                    Some("locked") if method == "session/resume" => Some(-32000),
+                    Some("gone") if matches!(method.as_str(), "session/resume" | "session/options") => {
+                        std::fs::write("stale", "1").unwrap();
+                        Some(-32002)
+                    }
+                    _ if method == "session/close" && std::path::Path::new("reject-close").exists() => Some(-32603),
+                    _ => None,
+                };
+                if let Some(code) = code {
+                    send(&json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":"unavailable"}}));
+                    continue;
+                }
+            }
+            if self.variant == "negotiated"
+                && let Some(result) = self.negotiated(&method, params)
+            {
+                send(&json!({"jsonrpc":"2.0","id":id,"result":result}));
+                continue;
+            }
             let result = match method.as_str() {
                 "initialize" => {
                     let mut methods = vec![json!({"id": "agent-login", "name": "Log in"})];
@@ -260,9 +324,13 @@ impl Agent {
                             json!({"id": "term", "name": "Terminal login", "type": "terminal", "args": ["--login"]}),
                         );
                     }
-                    json!({"protocolVersion": 1, "authMethods": methods, "agentCapabilities": {"loadSession": true,
+                    let mut reply = json!({"protocolVersion": 1, "authMethods": methods, "agentCapabilities": {"loadSession": true,
                         "mcpCapabilities": {"http": true},
-                        "promptCapabilities": {"image": true, "embeddedContext": true}}})
+                        "promptCapabilities": {"image": true, "embeddedContext": true}}});
+                    if self.variant.starts_with("steering") {
+                        reply["agentCapabilities"]["_meta"] = json!({"kiro":{"extensionMethods":["_session/steer"]}});
+                    }
+                    reply
                 }
                 "authenticate" => json!({}),
                 "session/new" | "session/load" => {
@@ -282,6 +350,14 @@ impl Agent {
                     json!({})
                 }
                 "session/set_config_option" => {
+                    if params["configId"] == "verbose" {
+                        assert_eq!(params["type"], "boolean");
+                        assert!(params["value"].is_boolean());
+                        let mut options = self.config().unwrap();
+                        options[3]["currentValue"] = params["value"].clone();
+                        send(&json!({"jsonrpc":"2.0","id":id,"result":{"configOptions":options}}));
+                        continue;
+                    }
                     let value = params["value"].as_str().unwrap_or_default().to_string();
                     match params["configId"].as_str().unwrap_or_default() {
                         "model" => self.model = value,
@@ -294,6 +370,10 @@ impl Agent {
                 "session/set_model" => {
                     self.model = params["modelId"].as_str().unwrap_or_default().to_string();
                     json!({})
+                }
+                "session/prompt" if self.variant.starts_with("steering") && self.turns == 0 => {
+                    self.steering_turn(id);
+                    continue;
                 }
                 "session/prompt" => {
                     self.cancelled = false;

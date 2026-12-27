@@ -32,7 +32,11 @@ pub(crate) fn map_stop_reason(reason: &str) -> Result<StopReason, String> {
         | "MALFORMED_RESPONSE"
         | "UNEXPECTED_TOOL_CALL"
         | "TOO_MANY_TOOL_CALLS"
-        | "NO_IMAGE" => Ok(StopReason::Error),
+        | "NO_IMAGE"
+        | "MISSING_THOUGHT_SIGNATURE"
+        | "ESCALATION"
+        | "PUP_LIMITED_DISABLED"
+        | "MODEL_ARMOR" => Ok(StopReason::Error),
         other => Err(format!("Unhandled stop reason: {other}")),
     }
 }

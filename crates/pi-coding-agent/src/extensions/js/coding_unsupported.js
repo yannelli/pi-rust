@@ -29,5 +29,6 @@ const AGENT_SESSION_METHODS = [
 export const AgentSession = unsupportedClass("AgentSession", AGENT_SESSION_METHODS);
 export const AgentSessionRuntime = unsupportedClass("AgentSessionRuntime");
 export const ExtensionRunner = unsupportedClass("ExtensionRunner");
-export const InteractiveMode = unsupportedClass("InteractiveMode");
+// pi-arnative wraps these at import time. The native UI does not use this prototype.
+export const InteractiveMode = unsupportedClass("InteractiveMode", ["showPackageUpdateNotification", "setExtensionWidget"]);
 export const RpcClient = unsupportedClass("RpcClient");

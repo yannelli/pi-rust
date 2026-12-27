@@ -59,6 +59,9 @@ pub struct BuildSystemPromptOptions {
     pub append_system_prompt: String,
     /// Extra sections by tag name; a built-in name replaces that section in place.
     pub sections: Vec<(String, String)>,
+    /// Model the prompt is sent to, rendered as the `model` section. Agent sessions set it from the
+    /// request's model, so it follows model switches.
+    pub model: Option<SystemPromptModel>,
     pub cwd: PathBuf,
     pub context_files: Vec<ContextFile>,
     pub skills: Vec<Skill>,
@@ -66,6 +69,20 @@ pub struct BuildSystemPromptOptions {
     pub context_entries: Vec<ContextEntry>,
     /// The `contextExposure` setting. Deferred items stay out while `tool_search` is declared.
     pub context_exposure: BTreeMap<String, ContextExposure>,
+}
+
+/// Identity of the model a system prompt is sent to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SystemPromptModel {
+    pub id: String,
+    pub name: String,
+    pub provider: String,
+}
+
+impl From<&pi_ai::Model> for SystemPromptModel {
+    fn from(model: &pi_ai::Model) -> Self {
+        Self { id: model.id.clone(), name: model.name.clone(), provider: model.provider.clone() }
+    }
 }
 
 impl BuildSystemPromptOptions {
@@ -81,6 +98,7 @@ impl BuildSystemPromptOptions {
             prompt_guidelines: Vec::new(),
             append_system_prompt: String::new(),
             sections: Vec::new(),
+            model: None,
             cwd: cwd.to_path_buf(),
             context_files: Vec::new(),
             skills: Vec::new(),
@@ -144,6 +162,11 @@ fn build_rules(selected: &[&String], guidelines: &HashMap<String, Vec<String>>, 
     add("Be concise in your responses");
     add("Show file paths clearly when working with files");
     rules.iter().map(|rule| format!("- {rule}")).collect::<Vec<_>>().join("\n")
+}
+
+fn render_model(SystemPromptModel { id, name, provider }: &SystemPromptModel) -> String {
+    let details = if name == id { format!("provider: {provider}") } else { format!("id: {id}, provider: {provider}") };
+    format!("You are powered by the model {name} ({details}).")
 }
 
 fn render_project_context(files: &[ContextFile]) -> String {
@@ -266,6 +289,10 @@ pub fn build_system_prompt_sections(options: &BuildSystemPromptOptions) -> anyho
     }
     if !deferred.is_empty() {
         sections.push(("deferred_context".into(), render_deferred_context(&deferred)));
+    }
+    // Some models (Qwen4) reason far less on agent turns when the prompt does not name them.
+    if let Some(model) = &options.model {
+        sections.push(("model".into(), render_model(model)));
     }
     sections.push(("cwd".into(), options.cwd.display().to_string().replace('\\', "/")));
     for (name, text) in &options.sections {

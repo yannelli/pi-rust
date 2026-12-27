@@ -208,7 +208,7 @@ async fn request_body_converts_history_tools_and_reasoning() {
     assert_eq!((input[3]["type"].as_str(), input[3]["id"].as_str()), (Some("message"), Some("msg_0")));
     assert_eq!(
         input[4],
-        json!({"type": "function_call", "call_id": "call_1", "name": "read", "id": "fc_1", "arguments": "{\"path\":\"a\"}"})
+        json!({"type": "function_call", "call_id": "call_1", "name": "read", "status": "completed", "id": "fc_1", "arguments": "{\"path\":\"a\"}"})
     );
     assert_eq!(input[5], json!({"type": "function_call_output", "call_id": "call_1", "output": "contents"}));
     assert_eq!(

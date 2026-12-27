@@ -318,8 +318,14 @@ mod tests {
         let mut packaged = LoadEntry::file(installed.join("extensions/index.ts"));
         let base_dir = Some(installed.join("extensions").display().to_string());
         let (path, source) = (packaged.path.clone(), "npm:@scope/native".to_string());
-        packaged.source_info =
-            Some(SourceInfo { path, source, scope: Default::default(), origin: Default::default(), base_dir });
+        packaged.source_info = Some(SourceInfo {
+            path,
+            source,
+            scope: Default::default(),
+            origin: Default::default(),
+            base_dir,
+            changelog_path: None,
+        });
         assert!(wants_node(&[packaged]));
         assert!(!wants_node(&entry(other)), "the walk stops at node_modules");
         assert!(!wants_node(&entry(plain.join("extensions/index.ts"))));

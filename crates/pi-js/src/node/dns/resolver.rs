@@ -1,8 +1,6 @@
 //! DNS record queries, retry timing, and server selection for a single Node resolver.
 
 mod health;
-#[cfg(test)]
-mod local_tests;
 mod tcp;
 #[cfg(test)]
 mod tests;
@@ -29,7 +27,7 @@ pub(crate) const CONNREFUSED: &str = "ECONNREFUSED";
 pub(crate) const TIMEOUT: &str = "ETIMEOUT";
 pub(crate) const BADRESP: &str = "EBADRESP";
 pub(crate) const NO_SERVERS: &str = "UNKNOWN_ARES_ERROR";
-const BADNAME: &str = "EBADNAME";
+const NOTFOUND: &str = "ENOTFOUND";
 
 pub(crate) struct Resolver {
     servers: Vec<Arc<Server>>,
@@ -143,22 +141,18 @@ impl Resolver {
         self.resolve_question(&question, ttl, local, cancel).await
     }
 
-    /// Takes the hostname as JavaScript passed it. Onion and invalid names fail with
-    /// `ENOTFOUND` and loopback names pass without servers; both match on decoded labels.
+    /// Takes the hostname as JavaScript passed it. Node maps it with ada's UTS #46 ToASCII, which
+    /// leaves an empty name (a root query) when the mapping fails, and c-ares fails a name that
+    /// ends in `.onion` with `ENOTFOUND` before it checks for servers.
     pub(super) fn prepare(&self, name: &str, kind: Kind) -> Result<Question, &'static str> {
-        let ascii = idna::domain_to_ascii_cow(name.as_bytes(), idna::AsciiDenyList::EMPTY).map_err(|_| BADNAME)?;
-        // IDNA can erase an entire label. Only an explicit root may turn into a root query.
-        if matches!(ascii.as_ref(), "" | ".") && !matches!(name, "" | "." | "。" | "．" | "｡") {
-            return Err(BADNAME);
+        let ascii = super::getaddrinfo::node_to_ascii(name);
+        let lower = ascii.to_ascii_lowercase();
+        if lower.ends_with(".onion") || lower.ends_with(".onion.") {
+            return Err(NOTFOUND);
         }
         match Question::new(&ascii, kind) {
-            Ok(question) => match question.special_use() {
-                Ok(false) if self.servers.is_empty() => Err(NO_SERVERS),
-                Ok(_) => Ok(question),
-                Err(code) => Err(code),
-            },
-            Err(_) if self.servers.is_empty() => Err(NO_SERVERS),
-            Err(code) => Err(code),
+            _ if self.servers.is_empty() => Err(NO_SERVERS),
+            question => question,
         }
     }
 
@@ -169,9 +163,6 @@ impl Resolver {
         local: (Ipv4Addr, Ipv6Addr),
         cancel: CancellationToken,
     ) -> Result<Json, &'static str> {
-        if let Some(answer) = question.local_answer(ttl) {
-            return answer;
-        }
         tokio::select! {
             biased;
             () = cancel.cancelled() => Err(CANCELLED),

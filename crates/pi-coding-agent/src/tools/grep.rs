@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{anyhow, bail};
+use anyhow::bail;
 use async_trait::async_trait;
 use ignore::WalkBuilder;
 use ignore::overrides::OverrideBuilder;
@@ -16,7 +16,7 @@ use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::operations::{GrepOperations, GrepToolOptions};
-use super::path_utils::resolve_to_cwd;
+use super::path_utils::{PathLookup, find_existing, is_absence, local_entry, lookup_failure, read_candidates};
 use super::truncate::{
     DEFAULT_MAX_BYTES, GREP_MAX_LINE_LENGTH, TruncationOptions, format_size, truncate_head, truncate_line,
 };
@@ -28,6 +28,8 @@ pub struct GrepTool {
     cwd: PathBuf,
     description: String,
     operations: Arc<dyn GrepOperations>,
+    /// Whether `operations` are custom ones, asked about each spelling instead of the local file system.
+    custom: bool,
 }
 
 #[derive(Deserialize)]
@@ -54,7 +56,7 @@ impl GrepTool {
             "Search file contents for a pattern. Returns matching lines with file paths and line numbers. Respects .gitignore. Output is truncated to {DEFAULT_LIMIT} matches or {}KB (whichever is hit first). Long lines are truncated to {GREP_MAX_LINE_LENGTH} chars.",
             DEFAULT_MAX_BYTES / 1024
         );
-        Self { cwd, description, operations: options.resolve() }
+        Self { cwd, description, operations: options.resolve(), custom: options.operations.is_some() }
     }
 }
 
@@ -209,13 +211,39 @@ async fn format_matches(ops: &dyn GrepOperations, matches: &[Match], context: us
 
 async fn run_grep(
     ops: &dyn GrepOperations,
+    custom: bool,
     args: GrepArgs,
     cwd: &Path,
     cancel: CancellationToken,
 ) -> anyhow::Result<AgentToolResult> {
-    let search_path = resolve_to_cwd(args.path.as_deref().unwrap_or("."), cwd);
-    let is_dir =
-        ops.is_directory(&search_path).await.map_err(|_| anyhow!("Path not found: {}", search_path.display()))?;
+    check_aborted(&cancel)?;
+    let candidates = read_candidates(args.path.as_deref().unwrap_or("."), cwd);
+    // Custom `is_directory` fails with ENOENT for a path that names nothing; the lookup keeps its answer. Locally
+    // the entry is found by lstat and then asked.
+    let lookup = if custom {
+        let probe =
+            |candidate: PathBuf| async move { ops.is_directory(&candidate).await.map(|is_dir| Some(Some(is_dir))) };
+        find_existing(&candidates, probe, &cancel).await?
+    } else {
+        let probe = |candidate| async { local_entry(candidate).await.map(|entry| entry.map(|_| None)) };
+        find_existing(&candidates, probe, &cancel).await?
+    };
+    check_aborted(&cancel)?;
+    let search_path = lookup.candidate().absolute_path.clone();
+    let is_dir = match &lookup {
+        PathLookup::Missing { .. } => bail!("Path not found: {}", search_path.display()),
+        PathLookup::Failed { candidate, error } => return Err(lookup_failure(candidate, error)),
+        PathLookup::Found { answer: Some(is_dir), .. } => *is_dir,
+        _ => {
+            let is_dir = match ops.is_directory(&search_path).await {
+                Ok(is_dir) => is_dir,
+                Err(error) if is_absence(&error) => bail!("Path not found: {}", search_path.display()),
+                Err(error) => return Err(lookup_failure(lookup.candidate(), &error)),
+            };
+            check_aborted(&cancel)?;
+            is_dir
+        }
+    };
     let limit = as_count(args.limit).unwrap_or(DEFAULT_LIMIT).max(1) as usize;
     let context = as_count(args.context).unwrap_or(0).max(0) as usize;
     let path = search_path.clone();
@@ -274,7 +302,7 @@ impl AgentTool for GrepTool {
             "properties": {
                 "pattern": { "type": "string", "description": "Search pattern (regex or literal string)" },
                 "path": { "type": "string", "description": "Directory or file to search (default: current directory)" },
-                "glob": { "type": "string", "description": "Filter files by glob pattern, e.g. '*.ts' or '**/*.spec.ts'" },
+                "glob": { "type": "string", "description": "Filter files by glob pattern relative to path, e.g. 'src/**/*.ts'. Without '/', e.g. '*.ts', it matches file names at any depth" },
                 "ignoreCase": { "type": "boolean", "description": "Case-insensitive search (default: false)" },
                 "literal": { "type": "boolean", "description": "Treat pattern as literal string instead of regex (default: false)" },
                 "context": { "type": "number", "description": "Number of lines to show before and after each match (default: 0)" },
@@ -303,6 +331,6 @@ impl AgentTool for GrepTool {
         if cancel.is_cancelled() {
             bail!("Operation aborted");
         }
-        run_grep(self.operations.as_ref(), args, &self.cwd, cancel).await
+        run_grep(self.operations.as_ref(), self.custom, args, &self.cwd, cancel).await
     }
 }

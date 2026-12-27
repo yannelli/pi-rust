@@ -74,7 +74,7 @@ fn same_file(path: &Path, identity: Option<(u64, u64)>) -> bool {
 
 fn watch<'js>(ctx: Ctx<'js>, path: String, recursive: bool, callback: Function<'js>) -> rquickjs::Result<u64> {
     let state = state();
-    let target = crate::resolve::canonical(&state.cwd.borrow().join(&path));
+    let target = crate::resolve::canonical(&state.cwd().join(&path));
     let metadata = std::fs::metadata(&target).map_err(|error| {
         throw(&ctx, &JsError::from_io(&error, "watch", Some(&path)).with_data("filename", path.clone()))
     })?;

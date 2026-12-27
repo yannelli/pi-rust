@@ -279,12 +279,13 @@ async fn run_update(
         io.error(&format!("error: {APP_NAME} cannot self-update this installation."));
         return Ok(1);
     };
-    let npm_command = manager.settings().global_settings().npm_command;
+    let global = manager.settings().global_settings();
     let request = SelfUpdateRequest {
         force: parsed.force,
         agent_dir: options.agent_dir.clone(),
         package_dir: super::package_dir(),
-        npm_command,
+        npm_command: global.npm_command,
+        self_update_command: global.self_update_command,
     };
     Ok(self_update(request).await)
 }

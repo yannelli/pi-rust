@@ -3,10 +3,11 @@
 use anyhow::{anyhow, bail};
 use unicode_normalization::UnicodeNormalization;
 
+use pi_durable::diff::generate_windowed_edit_diff;
 pub use pi_durable::diff::{
-    DEFAULT_CONTEXT_LINES, EditDiff, generate_diff_string, generate_edit_diff, generate_unified_patch,
+    DEFAULT_CONTEXT_LINES, EditDiff, TextReplacement, generate_diff_string, generate_unified_patch,
 };
-pub use pi_durable::tools::edit_diff::spawn_edit_diff;
+use pi_durable::tools::edit_diff::spawn_diff_work;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -15,19 +16,65 @@ pub struct Edit {
     pub new_text: String,
 }
 
-pub fn detect_line_ending(content: &str) -> &'static str {
-    match (content.find("\r\n"), content.find('\n')) {
-        (Some(crlf), Some(lf)) if crlf < lf => "\r\n",
-        _ => "\n",
-    }
-}
-
 pub fn normalize_to_lf(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-pub fn restore_line_endings(text: &str, ending: &str) -> String {
-    if ending == "\r\n" { text.replace('\n', "\r\n") } else { text.to_string() }
+/// Apply replacements matched in `normalize_to_lf(original)` to `original` itself. Text outside the replaced
+/// ranges keeps its bytes, including its line endings. Line breaks in the new text get the line ending of the
+/// line where the replaced range starts. The result, normalized to LF, equals the replacements applied to the
+/// normalized content.
+pub fn apply_replacements_to_original(original: &str, replacements: &[TextReplacement]) -> String {
+    // Only CRLF changes length when normalizing: the LF of the n-th CRLF (at original offset p) is at
+    // p - n in the normalized text. Adding the number of CRLFs before a normalized offset gives the
+    // original offset, and a range that covers that LF covers the whole CRLF.
+    let mut crlfs = original.match_indices("\r\n").map(|(index, _)| index).peekable();
+    let mut crlf_before = 0;
+    let mut to_original = |offset: usize| {
+        while crlfs.next_if(|&crlf| crlf - crlf_before < offset).is_some() {
+            crlf_before += 1;
+        }
+        offset + crlf_before
+    };
+
+    let mut result = String::with_capacity(original.len());
+    let mut push = |part: &str| {
+        // A CR before a seam and an LF after it would merge into one CRLF line break, for example a kept
+        // lone CR followed by inserted text that starts with LF, or both sides of a deleted range. Adding
+        // an LF turns the CR into a CRLF of its own, so the written file has the line breaks the diff shows.
+        if result.ends_with('\r') && part.starts_with('\n') {
+            result.push('\n');
+        }
+        result.push_str(part);
+    };
+    let mut position = 0;
+    for replacement in replacements {
+        let start = to_original(replacement.match_index);
+        push(&original[position..start]);
+        match line_ending_at(original, start) {
+            "\n" => push(&replacement.new_text),
+            ending => push(&replacement.new_text.replace('\n', ending)),
+        }
+        position = to_original(replacement.match_index + replacement.match_length);
+    }
+    push(&original[position..]);
+    result
+}
+
+/// Line ending of the line containing `offset`: its own LF or CRLF, or that of the line before for an
+/// unterminated last line. A lone CR only counts in files without any LF (classic Mac line endings);
+/// elsewhere it is more likely a control character inside a line.
+fn line_ending_at(content: &str, offset: usize) -> &'static str {
+    let bytes = content.as_bytes();
+    let line_feed = match bytes[offset..].iter().position(|&byte| byte == b'\n') {
+        Some(index) => offset + index,
+        None => match bytes.iter().rposition(|&byte| byte == b'\n') {
+            Some(index) => index,
+            None if bytes.contains(&b'\r') => return "\r",
+            None => return "\n",
+        },
+    };
+    if line_feed > 0 && bytes[line_feed - 1] == b'\r' { "\r\n" } else { "\n" }
 }
 
 /// NFKC, strip trailing whitespace per line, and map smart quotes, dashes, and special spaces to ASCII.
@@ -108,14 +155,15 @@ fn replacement_line_range(lines: &[(usize, usize)], r: &Replacement) -> anyhow::
     Ok((start_line, end_line + 1))
 }
 
-/// Apply replacements matched against `base` (a normalized view of `original`), rewriting only
-/// the touched lines from `base` and copying every other line from `original`.
-fn apply_preserving_unchanged_lines(
+/// Turn replacements matched against `base` (a normalized view of `original`) into replacements of
+/// `original` that keep unchanged line blocks from the original. Each replacement is widened to the lines
+/// it touches, and those lines are rewritten from `base`; all other lines keep their original text.
+fn widen_replacements_to_lines(
     original: &str,
     base: &str,
     replacements: &[Replacement],
-) -> anyhow::Result<String> {
-    let original_lines: Vec<&str> = original.split_inclusive('\n').collect();
+) -> anyhow::Result<Vec<TextReplacement>> {
+    let original_lines = line_spans(original);
     let base_lines = line_spans(base);
     if original_lines.len() != base_lines.len() {
         bail!("Cannot preserve unchanged lines because the base content has a different line count.");
@@ -133,29 +181,38 @@ fn apply_preserving_unchanged_lines(
         groups.push((start, end, vec![r]));
     }
 
-    let mut result = String::new();
-    let mut original_index = 0;
-    for (start, end, group) in &groups {
-        result.extend(original_lines[original_index..*start].iter().copied());
-        let group_start = base_lines[*start].0;
-        let group_end = base_lines[end - 1].1;
-        result.push_str(&apply_replacements(&base[group_start..group_end], group, group_start));
-        original_index = *end;
-    }
-    result.extend(original_lines[original_index..].iter().copied());
-    Ok(result)
+    Ok(groups
+        .iter()
+        .map(|(start, end, group)| {
+            let group_start = base_lines[*start].0;
+            let group_end = base_lines[end - 1].1;
+            let original_start = original_lines[*start].0;
+            TextReplacement {
+                match_index: original_start,
+                match_length: original_lines[end - 1].1 - original_start,
+                new_text: apply_replacements(&base[group_start..group_end], group, group_start),
+            }
+        })
+        .collect())
 }
 
 fn edit_ref(path: &str, i: usize, total: usize, single: &str, multi: &str) -> String {
     if total == 1 { format!("{single} in {path}") } else { format!("edits[{i}]{multi} in {path}") }
 }
 
-/// Apply edits to LF-normalized content. Returns `(base_content, new_content)`.
+pub struct AppliedEditsResult {
+    pub base_content: String,
+    pub new_content: String,
+    /// Sorted replacements of `base_content` that turn it into `new_content`.
+    pub replacements: Vec<TextReplacement>,
+}
+
+/// Apply edits to LF-normalized content.
 pub fn apply_edits_to_normalized_content(
     content: &str,
     edits: &[Edit],
     path: &str,
-) -> anyhow::Result<(String, String)> {
+) -> anyhow::Result<AppliedEditsResult> {
     let edits: Vec<Edit> = edits
         .iter()
         .map(|e| Edit { old_text: normalize_to_lf(&e.old_text), new_text: normalize_to_lf(&e.new_text) })
@@ -202,11 +259,15 @@ pub fn apply_edits_to_normalized_content(
         }
     }
 
-    let new_content = if used_fuzzy {
-        apply_preserving_unchanged_lines(content, &base, &matched)?
+    let replacements = if used_fuzzy {
+        widen_replacements_to_lines(content, &base, &matched)?
     } else {
-        apply_replacements(&base, &matched, 0)
+        matched
+            .into_iter()
+            .map(|r| TextReplacement { match_index: r.start, match_length: r.len, new_text: r.new_text })
+            .collect()
     };
+    let new_content = apply_text_replacements(content, &replacements);
     if new_content == content {
         if total == 1 {
             bail!(
@@ -215,5 +276,27 @@ pub fn apply_edits_to_normalized_content(
         }
         bail!("No changes made to {path}. The replacements produced identical content.");
     }
-    Ok((content.to_string(), new_content))
+    Ok(AppliedEditsResult { base_content: content.to_string(), new_content, replacements })
+}
+
+fn apply_text_replacements(content: &str, replacements: &[TextReplacement]) -> String {
+    let mut result = String::with_capacity(content.len());
+    let mut position = 0;
+    for replacement in replacements {
+        result.push_str(&content[position..replacement.match_index]);
+        result.push_str(&replacement.new_text);
+        position = replacement.match_index + replacement.match_length;
+    }
+    result.push_str(&content[position..]);
+    result
+}
+
+/// Upstream `generateEditDiff`: the display diff and patch of an edit, diffed only around its replacements.
+pub fn generate_edit_diff(path: &str, base: &str, new: &str, replacements: &[TextReplacement]) -> EditDiff {
+    generate_windowed_edit_diff(path, base, new, replacements, DEFAULT_CONTEXT_LINES)
+}
+
+/// Computes `generate_edit_diff` outside the caller's executor.
+pub async fn spawn_edit_diff(path: String, base: String, new: String, replacements: Vec<TextReplacement>) -> EditDiff {
+    spawn_diff_work(move || generate_edit_diff(&path, &base, &new, &replacements)).await
 }

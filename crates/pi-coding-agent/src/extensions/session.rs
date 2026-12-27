@@ -162,9 +162,7 @@ async fn finish_load(
     for (name, value) in &options.flag_values {
         let _ = runner.call_json("setFlag", vec![json!(name), value.clone()]).await;
     }
-    let _ = runner.call_json("bindModels", Vec::new()).await;
-    // Registered providers and virtual models started offline refreshes; list their models.
-    services.model_runtime.wait_for_offline_refreshes().await;
+    let _ = services.model_runtime.bind_extension_models(runner.call_json("bindModels", Vec::new())).await;
     diagnostics.extend(runner.load_errors().into_iter().map(|error| {
         RuntimeDiagnostic::error(format!("Failed to load extension \"{}\": {}", error.path, error.error))
     }));

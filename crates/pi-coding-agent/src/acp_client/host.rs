@@ -9,9 +9,11 @@ use async_trait::async_trait;
 use pi_ai::providers::acp::{
     AcpHost, AgentCommand, FileChange, McpProxy, PermissionRequest, PlanEntry, PriorFile, SessionInfo,
 };
+mod state;
+use state::session_key;
+pub use state::{HostState, read_state, state_path};
+pub(crate) use state::{bind_session, ensure_unlinked};
 
-use super::state::write_state;
-pub use super::state::{HostState, read_state, state_path};
 use super::workspace::{self, Snapshot};
 use crate::agent_session::{AgentSession, ModelRuntime, Written};
 use crate::extension_ui::{ExtensionMode, ExtensionUi};
@@ -29,7 +31,6 @@ pub struct PiAcpHost {
     agent_dir: PathBuf,
     ui: RwLock<Option<(Arc<dyn ExtensionUi>, ExtensionMode)>>,
     runtime: RwLock<Weak<ModelRuntime>>,
-    lock: Mutex<()>,
     turns: Mutex<HashMap<String, Turn>>,
 }
 
@@ -80,7 +81,6 @@ pub fn install(agent_dir: &Path, runtime: &Arc<ModelRuntime>) -> Arc<PiAcpHost> 
                 agent_dir: agent_dir.to_path_buf(),
                 ui: RwLock::default(),
                 runtime: RwLock::default(),
-                lock: Mutex::default(),
                 turns: Mutex::default(),
             });
             pi_ai::providers::acp::set_host(Some(host.clone()));
@@ -99,10 +99,6 @@ pub fn set_ui(ui: Arc<dyn ExtensionUi>, mode: ExtensionMode) {
     }
 }
 
-fn session_key(provider: &str, pi_session: &str) -> String {
-    format!("{provider} {pi_session}")
-}
-
 pub(crate) fn saved_session(agent_dir: &Path, provider: &str, pi_session: &str) -> Option<String> {
     read_state(agent_dir).sessions.remove(&session_key(provider, pi_session))
 }
@@ -111,15 +107,6 @@ impl PiAcpHost {
     fn ui(&self) -> Option<Arc<dyn ExtensionUi>> {
         let ui = self.ui.read().unwrap_or_else(|poisoned| poisoned.into_inner());
         ui.as_ref().filter(|(_, mode)| mode.has_ui()).map(|(ui, _)| ui.clone())
-    }
-
-    fn update(&self, change: impl FnOnce(&mut HostState) -> bool) -> HostState {
-        let _guard = self.lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut state = read_state(&self.agent_dir);
-        if change(&mut state) {
-            write_state(&self.agent_dir, &state);
-        }
-        state
     }
 }
 
@@ -135,11 +122,105 @@ impl AcpHost for PiAcpHost {
         super::permissions::select(ui.as_ref(), &request, permissions).await
     }
 
+    fn interactive(&self) -> bool {
+        self.ui().is_some()
+    }
+
+    fn session_options(&self, provider: &str, pi: &str) -> pi_ai::providers::acp::SessionOptions {
+        session(pi).map(|s| s.acp_options(provider, false)).unwrap_or_default()
+    }
+
+    fn initial_session_options(&self, provider: &str, pi: &str) -> pi_ai::providers::acp::SessionOptions {
+        session(pi).map(|s| s.acp_options(provider, true)).unwrap_or_default()
+    }
+
+    fn prompt_input_count(&self, pi: &str) -> Option<usize> {
+        use crate::messages::{CustomMessage, CustomRole};
+        session(pi)?.with_state(|state| {
+            let (notes, message) =
+                state.messages.iter().rev().enumerate().find(
+                    |(_, message)| !matches!(message, pi_ai::Message::Custom(m) if m.role == CustomMessage::ROLE),
+                )?;
+            matches!(message, pi_ai::Message::User(_)).then_some(notes + 1)
+        })
+    }
+
+    async fn elicit(&self, agent: &str, params: &serde_json::Value) -> Result<serde_json::Value, String> {
+        let Some(ui) = self.ui() else { return Ok(serde_json::json!({"action":"cancel"})) };
+        super::dialogs::elicit(ui.as_ref(), agent, params).await
+    }
+
+    async fn open_url(&self, agent: &str, url: &str) -> Result<bool, String> {
+        let Some(ui) = self.ui() else { return Ok(false) };
+        super::dialogs::open_url(ui.as_ref(), agent, url).await
+    }
+
+    async fn consent(&self, request: &PermissionRequest, consent: &serde_json::Value) -> Option<serde_json::Value> {
+        super::dialogs::consent(self.ui()?.as_ref(), request, consent).await
+    }
+
+    fn notice(&self, _pi: &str, text: &str) {
+        if let Some(ui) = self.ui() {
+            ui.notify(text, None);
+        }
+    }
+
+    fn activity(&self, _pi: &str, lines: &[String]) {
+        if let Some(ui) = self.ui() {
+            ui.set_widget("acp-activity", (!lines.is_empty()).then_some(lines), None);
+        }
+    }
+
+    fn context_percent(&self, pi: &str, percent: f64) {
+        if let Some(s) = session(pi)
+            && let Some(model) = s.model()
+        {
+            crate::agent_session::lock(&s.state).acp_context = Some((model.provider, percent));
+        }
+    }
+
+    fn title(&self, pi: &str, title: &str) {
+        if let Some(s) = session(pi)
+            && s.session_name().is_none()
+            && let Err(e) = s.set_session_name(title)
+        {
+            self.notice(pi, &format!("Could not save agent title: {e}"));
+        }
+    }
+
+    async fn mcp_proxy_for(&self, provider: &str, pi: &str) -> McpProxy {
+        let mut offered = self.mcp_proxy(pi).await;
+        if let Some(session) = session(pi) {
+            offered.tools.extend(session.acp_tools(provider));
+        }
+        offered
+    }
+
+    async fn call_mcp_proxy_for(
+        &self,
+        provider: &str,
+        pi: &str,
+        tool: &str,
+        arguments: serde_json::Value,
+    ) -> serde_json::Value {
+        if !tool.starts_with("mcp__")
+            && let Some(session) = session(pi)
+        {
+            return session.acp_call(provider, tool, arguments).await;
+        }
+        self.call_mcp_proxy(pi, tool, arguments).await
+    }
+
     fn session_changed(&self, info: &SessionInfo) {
+        // pi_model describes the last turn, not a model picked before the next prompt.
+        let selected = session(&info.pi_session)
+            .and_then(|s| s.model())
+            .filter(|model| model.provider == info.provider)
+            .map(|model| model.id);
         let models = info.models();
         let agent_model = info.selectors.iter().find(|s| s.category == "model").and_then(|s| s.current.clone());
         let mut models_changed = false;
-        let state = self.update(|state| {
+        let state = state::update(&self.agent_dir, |state| {
             let provider = &info.provider;
             let key = session_key(provider, &info.pi_session);
             let mut changed = state.sessions.insert(key, info.acp_session.clone()).as_ref() != Some(&info.acp_session);
@@ -150,7 +231,8 @@ impl AcpHost for PiAcpHost {
                 state.models.insert(provider.clone(), models);
                 models_changed = true;
             }
-            models_changed |= state.update_thinking(info, agent_model.as_deref());
+            models_changed |=
+                state.update_thinking(info, selected.as_deref().unwrap_or(&info.pi_model), agent_model.as_deref());
             if state.images.insert(provider.clone(), info.images) != Some(info.images) {
                 models_changed = true;
             }
@@ -168,11 +250,15 @@ impl AcpHost for PiAcpHost {
                 };
                 changed = true;
             }
-            changed |= models_changed;
-            changed
+            Ok(changed || models_changed)
         });
+        let state = match state {
+            Ok(state) if models_changed => state,
+            Ok(_) => return,
+            Err(error) => return self.notice(&info.pi_session, &format!("Cannot save ACP session: {error}")),
+        };
         let runtime = self.runtime.read().unwrap_or_else(|poisoned| poisoned.into_inner()).upgrade();
-        if let (true, Some(runtime)) = (models_changed, runtime) {
+        if let Some(runtime) = runtime {
             super::register::refresh_models(&runtime, &state, &info.provider);
         }
     }
@@ -199,7 +285,14 @@ impl AcpHost for PiAcpHost {
     }
 
     fn turn_started(&self, pi_session: &str, cwd: &Path) {
-        let turn = Turn { before: workspace::take(cwd), reported: BTreeMap::new() };
+        let Some(session) = session(pi_session) else { return };
+        let before = match workspace::capture(cwd, || session.abort_requested()) {
+            Ok(Some(before)) => before,
+            // Without a snapshot, file_changed records reported edits directly.
+            Ok(None) => return,
+            Err(error) => return self.notice(pi_session, &error),
+        };
+        let turn = Turn { before, reported: BTreeMap::new() };
         self.turns.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(pi_session.to_string(), turn);
     }
 
@@ -208,13 +301,22 @@ impl AcpHost for PiAcpHost {
     fn turn_ended(&self, pi_session: &str, cwd: &Path) {
         let turn = self.turns.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(pi_session);
         let (Some(Turn { before, mut reported }), Some(session)) = (turn, session(pi_session)) else { return };
-        let root = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
-        for difference in before.differences(&root) {
-            let detected = reported.remove(&difference.path).is_none();
-            let written = if difference.exists { Written::OnDisk } else { Written::Deleted };
-            session.record_file_change(&difference.path, difference.prior, written, detected);
+        // A cancelled turn still ends here with the abort set; its edits must reach /undo, so
+        // only the scan timeout bounds this comparison.
+        match workspace::compare(cwd, before, || false) {
+            Ok(Some((before, changes))) => {
+                for difference in changes {
+                    let detected = reported.remove(&difference.path).is_none();
+                    let written = if difference.exists { Written::OnDisk } else { Written::Deleted };
+                    session.record_file_change(&difference.path, difference.prior, written, detected);
+                }
+                let root = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+                reported.retain(|path, _| !before.covers(&root, path));
+            }
+            Ok(None) => {}
+            Err(error) => self.notice(pi_session, &error),
         }
-        for (path, prior) in reported.into_iter().filter(|(path, _)| !before.covers(&root, path)) {
+        for (path, prior) in reported {
             let written = if path.exists() { Written::OnDisk } else { Written::Deleted };
             session.record_file_change(&path, prior, written, false);
         }

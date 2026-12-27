@@ -14,8 +14,8 @@ fn task_gone() -> ChordError {
     ChordError::code_only(ChordErrorCode::Unavailable, "host closed")
 }
 
-/// Authorize, resolve (maybe spawn), authorize again; the connection to the host once it is usable. `still`
-/// says whether the request is still authorized as it was (a revocation during resolution wins).
+/// Authorize, resolve (maybe spawn) and admit the host, authorize again; the connection to the host once it is
+/// usable. `still` says whether the request is still authorized as it was (a revocation during resolution wins).
 pub(super) async fn resolve_route(
     net: &WeakNet,
     route: &Route,
@@ -32,6 +32,14 @@ pub(super) async fn resolve_route(
         return Err(revoked());
     }
     let link = (route.resolve)(host_name).await?;
+    // Admitted before the checks: a host the route spawned for a request that is gone or refused meanwhile still runs,
+    // and its own references to this host would otherwise wait on a link nobody reads until they time out.
+    let (reply, admitted) = oneshot::channel();
+    let admit = (route.principal)(host_name);
+    if !net.post(Msg::Admit { link, name: host_name.to_string(), principal: admit, reply }) {
+        return Err(task_gone());
+    }
+    let conn = admitted.await.unwrap_or_else(|_| Err(task_gone()))?;
     if !still() {
         return Err(revoked());
     }
@@ -41,12 +49,11 @@ pub(super) async fn resolve_route(
     if !still() {
         return Err(revoked());
     }
-    let (reply, attached) = oneshot::channel();
-    let principal = (route.principal)(host_name);
-    if !net.post(Msg::Attach { link, name: host_name.to_string(), principal, reply }) {
+    let (reply, synced) = oneshot::channel();
+    if !net.post(Msg::WhenSynced { conn, reply }) {
         return Err(task_gone());
     }
-    let conn = attached.await.unwrap_or_else(|_| Err(task_gone()))?;
+    let conn = synced.await.unwrap_or_else(|_| Err(task_gone()))?;
     if !still() {
         return Err(revoked());
     }

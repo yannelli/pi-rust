@@ -17,6 +17,10 @@ use crate::messages::{CustomMessage, CustomRole};
 use crate::resources::expand_user_input;
 use crate::session::EntryData;
 
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct AcpSteeringError(String);
+
 /// How a prompt sent while streaming is queued.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StreamingBehavior {
@@ -190,6 +194,10 @@ impl AgentSession {
                     "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message."
                 );
             };
+            if self.steer_acp(&expanded, &input_images, behavior, from_extension).await? {
+                preflight(PromptDisposition::Handled);
+                return Ok(PromptDisposition::Handled);
+            }
             if self.queue_message_if_running(&expanded, &input_images, behavior, from_extension) {
                 preflight(PromptDisposition::Queued);
                 return Ok(PromptDisposition::Queued);
@@ -442,20 +450,77 @@ impl AgentSession {
         let Some(expanded) = self.expand_input_with_extensions(&text).await else {
             return Ok(PromptDisposition::Handled);
         };
+        if self.steer_acp(&expanded, &images, behavior, source == "extension").await? {
+            return Ok(PromptDisposition::Handled);
+        }
         self.queue_message(&expanded, images, behavior, source == "extension");
         Ok(PromptDisposition::Queued)
     }
 
+    /// A queued user message with its images resized as an idle prompt's, and the hints appended to its
+    /// text (upstream `_normalizeQueuedMessageImages`), with that text when there are hints. Upstream
+    /// resizes when the message is delivered, as its resize waits; here it does not, so the message is
+    /// resized when it is queued.
+    fn queued_user_message(&self, text: &str, images: &[ContentBlock]) -> (Message, Option<String>) {
+        if images.is_empty() {
+            return (user_message(text, Vec::new()), None);
+        }
+        let (images, hints) = self.normalize_prompt_images(images);
+        if hints.is_empty() {
+            return (user_message(text, images), None);
+        }
+        let hinted = format!("{text}\n\n{}", hints.join("\n"));
+        (user_message(&hinted, images), Some(hinted))
+    }
+
+    async fn steer_acp(
+        &self,
+        text: &str,
+        images: &[ContentBlock],
+        behavior: StreamingBehavior,
+        extension: bool,
+    ) -> anyhow::Result<bool> {
+        if behavior != StreamingBehavior::Steer || !self.is_streaming() {
+            return Ok(false);
+        }
+        let Some(provider) = self
+            .with_state(|state| (state.model.api == pi_ai::providers::acp::API).then(|| state.model.provider.clone()))
+        else {
+            return Ok(false);
+        };
+        let (message, _) = self.queued_user_message(text, images);
+        pi_ai::providers::acp::steer_with(&provider, &self.session_id(), &message, || async {
+            let start = pi_agent::AgentEvent::MessageStart { message: message.clone() };
+            self.emit_agent_event(start.clone()).await;
+            self.emit(&super::AgentSessionEvent::Agent(&start));
+            let (entry_id, replacement) = self.extension_message_end(&message).await;
+            let delivered = replacement.unwrap_or_else(|| message.clone());
+            if extension {
+                self.note_extension_prompt(&delivered);
+            }
+            self.session_manager().append_message_as(entry_id, &delivered).map_err(|error| error.to_string())?;
+            self.agent.update_state(|state| state.messages.push(delivered.clone()));
+            lock(&self.state).projection_sync = None;
+            self.emit(&super::AgentSessionEvent::Agent(&pi_agent::AgentEvent::MessageEnd { message: delivered }));
+            Ok(())
+        })
+        .await
+        .map_err(|error| AcpSteeringError(error).into())
+    }
+
     fn queue_message(&self, text: &str, images: Vec<ContentBlock>, behavior: StreamingBehavior, from_extension: bool) {
+        let (message, hinted) = self.queued_user_message(text, &images);
         {
             let mut state = lock(&self.state);
+            if let Some(hinted) = hinted {
+                state.queued_image_hints.push((hinted, text.to_string()));
+            }
             match behavior {
                 StreamingBehavior::Steer => state.steering.push(text.to_string()),
                 StreamingBehavior::FollowUp => state.follow_up.push(text.to_string()),
             }
         }
         self.emit_queue_update();
-        let message = user_message(text, images);
         if from_extension {
             self.note_extension_prompt(&message);
         }
@@ -474,11 +539,14 @@ impl AgentSession {
         behavior: StreamingBehavior,
         from_extension: bool,
     ) -> bool {
-        let message = user_message(text, images.to_vec());
+        let (message, hinted) = self.queued_user_message(text, images);
         {
             let mut state = lock(&self.state);
             if !state.run_active || state.abort_requested {
                 return false;
+            }
+            if let Some(hinted) = hinted {
+                state.queued_image_hints.push((hinted, text.to_string()));
             }
             match behavior {
                 StreamingBehavior::Steer => {
@@ -503,6 +571,7 @@ impl AgentSession {
     pub fn clear_queue(&self) -> (Vec<String>, Vec<String>) {
         let cleared = {
             let mut state = lock(&self.state);
+            state.queued_image_hints.clear();
             (std::mem::take(&mut state.steering), std::mem::take(&mut state.follow_up))
         };
         self.agent.remove_queued(|message| matches!(message, Message::User(_)));

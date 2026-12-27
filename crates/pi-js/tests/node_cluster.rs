@@ -37,7 +37,7 @@ async fn cases() {
     let mut env: std::collections::BTreeMap<String, String> = std::env::vars().collect();
     env.insert(GUARD.into(), "1".into());
     options.env = Some(env);
-    let runtime = pi_js::JsRuntime::new(options).unwrap();
+    let runtime = pi_js::JsRuntime::new(options.clone()).unwrap();
     write(&root, "child.js", CHILD);
     write(&root, "worker.js", WORKER);
     let actual = run_cjs(
@@ -137,6 +137,41 @@ return out;
             "workersLeft": 0
         })
     );
+
+    options.env.as_mut().unwrap().insert("NODE_CLUSTER_SCHED_POLICY".into(), "none".into());
+    let shared_runtime = pi_js::JsRuntime::new(options).unwrap();
+    let shared = run_cjs_within(
+        &shared_runtime,
+        &root,
+        r#"
+const cluster = require("cluster");
+const path = require("path");
+const mark = step => require("fs").appendFileSync(path.join(__dirname, "stage"), step + "\n");
+mark("shared listener");
+cluster.setupPrimary({ exec: path.join(__dirname, "worker.js") });
+const worker = cluster.fork();
+const { port } = await new Promise(resolve => worker.once("listening", resolve));
+const answers = [];
+for (let i = 0; i < 12; i++) {
+  mark("shared request " + i);
+  const body = await new Promise((resolve, reject) => {
+    require("http").get({ host: "127.0.0.1", port, agent: false }, res => {
+      let text = "";
+      res.on("data", chunk => text += chunk);
+      res.on("end", () => resolve(text));
+    }).on("error", reject);
+  });
+  answers.push(body);
+}
+mark("shared disconnect");
+const exit = new Promise(resolve => worker.once("exit", resolve));
+cluster.disconnect();
+return [cluster.schedulingPolicy === cluster.SCHED_NONE, answers, await exit];
+"#,
+        60,
+    )
+    .await;
+    assert_eq!(shared, json!([true, vec!["worker 1"; 12], 0]));
 }
 
 /// Set for children, so one that is not asked to run JavaScript cannot rerun the tests.

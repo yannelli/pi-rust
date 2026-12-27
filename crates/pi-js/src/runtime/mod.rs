@@ -3,6 +3,7 @@
 pub(crate) mod convert;
 mod event_loop;
 mod handle;
+mod rejections;
 pub(crate) mod scope;
 mod spin;
 pub(crate) mod state;
@@ -42,6 +43,10 @@ pub enum OutputStream {
 /// Where `console`, `process.stdout`, and `process.stderr` write.
 pub trait OutputSink: Send + Sync {
     fn write(&self, stream: OutputStream, bytes: &[u8]);
+    /// Startup diagnostics bypass worker stderr streams, including those of ancestor workers.
+    fn write_process_stderr(&self, bytes: &[u8]) {
+        self.write(OutputStream::Stderr, bytes);
+    }
     fn is_tty(&self, _stream: OutputStream) -> bool {
         false
     }
@@ -176,6 +181,13 @@ pub struct JsRuntime {
 impl JsRuntime {
     /// Start the thread, run the bootstrap, and return once the runtime accepts work.
     pub fn new(options: JsRuntimeOptions) -> Result<Self, JsError> {
+        Self::with_modules(options, None)
+    }
+
+    pub(crate) fn with_modules(
+        options: JsRuntimeOptions,
+        modules: Option<Arc<state::ModuleEnvironment>>,
+    ) -> Result<Self, JsError> {
         let (owned_tokio, tokio) = match options.tokio.clone() {
             Some(handle) => (None, handle),
             None => {
@@ -189,21 +201,37 @@ impl JsRuntime {
             }
         };
         let env = options.env.clone().unwrap_or_else(|| std::env::vars().collect());
+        let cwd = crate::resolve::canonical(&options.cwd);
+        let modules = modules.unwrap_or_else(|| {
+            Arc::new(state::ModuleEnvironment {
+                cwd: RwLock::new(cwd.clone()),
+                virtual_modules: RwLock::new(options.virtual_modules.clone()),
+                source_files: RwLock::default(),
+            })
+        });
+        let transpiler = match (&options.backend, &options.cache_dir) {
+            (JsBackend::QuickJs, Some(dir)) => {
+                TranspileCache::background(options.transpile.clone(), dir.clone(), tokio.clone())
+            }
+            _ => TranspileCache::new(options.transpile.clone(), options.cache_dir.clone()),
+        };
         let shared = Arc::new(Shared {
             tokio,
-            virtual_modules: RwLock::new(options.virtual_modules.clone()),
+            modules,
             host_functions: RwLock::new(options.host_functions.clone()),
-            transpiler: TranspileCache::new(options.transpile.clone(), options.cache_dir.clone()),
+            transpiler,
             resolver: ModuleResolver::new(),
             prefetch: Default::default(),
             files: Default::default(),
             http: Default::default(),
-            source_files: Default::default(),
+            loop_times: Default::default(),
             interrupt: Arc::new(AtomicBool::new(false)),
+            terminating: AtomicBool::new(false),
+            shutdown_requested: AtomicBool::new(false),
             vm_deadline: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             alive: AtomicBool::new(false),
             config: RuntimeConfig {
-                cwd: crate::resolve::canonical(&options.cwd),
+                cwd,
                 argv: options.argv.clone(),
                 env,
                 on_uncaught: options.on_uncaught.clone(),
@@ -223,7 +251,8 @@ impl JsRuntime {
         let thread_sender = sender.clone();
         let thread = std::thread::Builder::new()
             .name(options.name.clone())
-            .stack_size(THREAD_STACK_BYTES)
+            // Keep native headroom for Rust callbacks even above the default JS stack limit.
+            .stack_size(THREAD_STACK_BYTES.max(options.max_stack_size.saturating_add(4 * 1024 * 1024)))
             .spawn(move || thread_main(thread_shared, thread_sender, receiver, setup, ready_sender))?;
         crate::node::prime_system_dns();
         stdin_is_tty();
@@ -310,6 +339,26 @@ pub fn stdin_is_tty() -> bool {
 
 /// Hand an uncaught value to `process` listeners, then to the configured callback.
 pub(crate) fn report_value<'js>(ctx: &Ctx<'js>, kind: UncaughtKind, value: Value<'js>) {
+    report(ctx, kind, value, Value::new_undefined(ctx.clone()), 0, None);
+}
+
+/// An unhandled rejection, which 'unhandledRejection' listeners receive with its promise.
+fn report_rejection<'js>(ctx: &Ctx<'js>, promise: Value<'js>, reason: Value<'js>, id: u64, frame: Option<Value<'js>>) {
+    report(ctx, UncaughtKind::Rejection, reason, promise, id, frame);
+}
+
+fn report<'js>(
+    ctx: &Ctx<'js>,
+    kind: UncaughtKind,
+    value: Value<'js>,
+    promise: Value<'js>,
+    id: u64,
+    frame: Option<Value<'js>>,
+) {
+    // The error process.exit throws to end the runtime is not an uncaught error.
+    if state().is_stopping() {
+        return;
+    }
     let name = match kind {
         UncaughtKind::Exception => "uncaughtException",
         UncaughtKind::Rejection => "unhandledRejection",
@@ -317,7 +366,13 @@ pub(crate) fn report_value<'js>(ctx: &Ctx<'js>, kind: UncaughtKind, value: Value
     let handled = state()
         .internal(ctx)
         .and_then(|internal| internal.get::<_, Function>("handleUncaught"))
-        .and_then(|handler| handler.call::<_, bool>((name, value.clone())));
+        .and_then(|handler| handler.call::<_, bool>((name, value.clone(), promise, id, frame)));
+    if state().is_stopping() {
+        if matches!(handled, Err(rquickjs::Error::Exception)) {
+            ctx.catch();
+        }
+        return;
+    }
     match handled {
         Ok(true) => {}
         Ok(false) => deliver(kind, &error_from_value(ctx, value)),
@@ -340,6 +395,10 @@ pub(crate) fn report_error(ctx: &Ctx<'_>, kind: UncaughtKind, error: rquickjs::E
 
 fn deliver(kind: UncaughtKind, error: &JsError) {
     let state = state();
+    // Formatting the thrown value can run a getter that calls process.exit().
+    if state.is_stopping() {
+        return;
+    }
     match &state.shared.config.on_uncaught {
         Some(callback) => callback(kind, error),
         None => {

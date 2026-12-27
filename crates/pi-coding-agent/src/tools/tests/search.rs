@@ -96,6 +96,80 @@ async fn find_glob_respects_gitignore() {
     assert_eq!(out, "No files found matching pattern");
 }
 
+/// Upstream #12066: a project in `.../src/app` with `src`, `lib`, `test`, and `pkg/src` sources.
+fn ancestor_glob_project(root: &Path) {
+    for rel in ["src/a.ts", "lib/b.ts", "test/c.ts", "pkg/src/d.ts"] {
+        write(root, rel, "");
+    }
+}
+
+async fn find_sorted(search_path: &Path, pattern: &str) -> Vec<String> {
+    let out = text(&run("find", search_path, json!({ "pattern": pattern })).await.unwrap());
+    if out == "No files found matching pattern" {
+        return Vec::new();
+    }
+    let mut results: Vec<String> = out.split('\n').map(str::to_string).collect();
+    results.sort();
+    results
+}
+
+// Upstream #12066: path patterns matched through folders above the search path.
+#[tokio::test]
+async fn find_path_patterns_do_not_match_through_an_ancestor_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("src/app");
+    ancestor_glob_project(&project);
+    assert_eq!(find_sorted(&project, "src/**/*.ts").await, ["src/a.ts"]);
+    assert!(find_sorted(&project, "app/**/*.ts").await.is_empty());
+}
+
+#[tokio::test]
+async fn find_anchors_path_patterns_at_the_search_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("src/app");
+    ancestor_glob_project(&project);
+    assert_eq!(find_sorted(&project, "src/*.ts").await, ["src/a.ts"]);
+    assert_eq!(find_sorted(&project, "./src/*.ts").await, ["src/a.ts"]);
+    assert_eq!(find_sorted(&project, "pkg/src/*.ts").await, ["pkg/src/d.ts"]);
+    assert_eq!(find_sorted(&project, "**/src/*.ts").await, ["pkg/src/d.ts", "src/a.ts"]);
+    assert_eq!(find_sorted(&project, "**/src/**/*.ts").await, ["pkg/src/d.ts", "src/a.ts"]);
+    // Basename and absolute patterns are unchanged.
+    assert_eq!(find_sorted(&project, "*.ts").await, ["lib/b.ts", "pkg/src/d.ts", "src/a.ts", "test/c.ts"]);
+    let absolute = format!("{}/lib/*.ts", project.display().to_string().replace('\\', "/"));
+    assert_eq!(find_sorted(&project, &absolute).await, ["lib/b.ts"]);
+}
+
+#[tokio::test]
+async fn find_treats_glob_characters_in_the_search_path_literally() {
+    // `*` and `?` are not allowed in Windows file names.
+    let name = if cfg!(windows) { "w[1]{x,y}" } else { "w*?[1]{x,y}" };
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join(name).join("src");
+    ancestor_glob_project(&project);
+    assert_eq!(find_sorted(&project, "src/*.ts").await, ["src/a.ts"]);
+}
+
+#[tokio::test]
+async fn find_keeps_smart_case_when_the_search_path_has_upper_case_letters() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("Upper");
+    write(&project, "src/A.ts", "");
+    write(&project, "src/b.ts", "");
+    assert_eq!(find_sorted(&project, "src/a.ts").await, ["src/A.ts"]);
+    assert!(find_sorted(&project, "src/B.ts").await.is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn find_path_patterns_work_through_a_symlinked_search_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("src/app");
+    ancestor_glob_project(&project);
+    let link = dir.path().join("src/link");
+    std::os::unix::fs::symlink(&project, &link).unwrap();
+    assert_eq!(find_sorted(&link, "src/**/*.ts").await, ["src/a.ts"]);
+}
+
 #[tokio::test]
 async fn find_limit_and_missing_path() {
     let dir = fixture();

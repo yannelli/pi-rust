@@ -49,6 +49,7 @@ pub(super) fn live_path(name: &str, args: &[Value]) -> Option<Vec<String>> {
         "getEditorPaddingX" => &["editorPaddingX"],
         "getAutocompleteMaxVisible" => &["autocompleteMaxVisible"],
         "getCodeBlockIndent" => &["markdown", "codeBlockIndent"],
+        "getShowLinkUrls" => &["markdown", "showLinkUrls"],
         _ => return None,
     };
     Some(path.iter().map(|part| part.to_string()).collect())

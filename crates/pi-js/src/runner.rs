@@ -61,51 +61,208 @@ fn fail_host(error: &std::io::Error) -> i32 {
 #[derive(Debug, Default, PartialEq)]
 struct NodeCli {
     exec_argv: Vec<String>,
-    eval: Option<(String, bool)>,
+    dns_order: Option<String>,
+    unhandled_rejections: Option<String>,
+    eval: Option<String>,
+    /// `-p`: print the result of the code from -e or stdin.
+    print: bool,
     preload: Vec<String>,
     imports: Vec<String>,
     script: Option<String>,
     args: Vec<String>,
+    /// Node's message for an option it rejects, after which it exits with code 9.
+    error: Option<String>,
 }
 
+/// The options of Node 22 that take a value (src/node_options.cc), with the aliases of such options.
+/// The value follows `=` or is the next argument.
+const VALUE_OPTIONS: [&str; 75] = [
+    "--allow-fs-read",
+    "--allow-fs-write",
+    "--build-snapshot-config",
+    "--conditions",
+    "-C",
+    "--cpu-prof-dir",
+    "--cpu-prof-interval",
+    "--cpu-prof-name",
+    "--debug-port",
+    "--diagnostic-dir",
+    "--disable-proto",
+    "--disable-warning",
+    "--dns-result-order",
+    "--env-file",
+    "--env-file-if-exists",
+    "--eval",
+    "-e",
+    "--experimental-config-file",
+    "--experimental-default-type",
+    "--experimental-loader",
+    "--loader",
+    "--experimental-sea-config",
+    "--experimental-test-isolation",
+    "--heap-prof-dir",
+    "--heap-prof-interval",
+    "--heap-prof-name",
+    "--heapsnapshot-near-heap-limit",
+    "--heapsnapshot-signal",
+    "--icu-data-dir",
+    "--import",
+    "--input-type",
+    "--inspect-port",
+    "--inspect-publish-uid",
+    "--localstorage-file",
+    "--max-http-header-size",
+    "--max-old-space-size-percentage",
+    "--network-family-autoselection-attempt-timeout",
+    "--openssl-config",
+    "--redirect-warnings",
+    "--report-dir",
+    "--report-directory",
+    "--report-filename",
+    "--report-signal",
+    "--require",
+    "-r",
+    "--run",
+    "--secure-heap",
+    "--secure-heap-min",
+    "--security-revert",
+    "--security-reverts",
+    "--snapshot-blob",
+    "--stack-trace-limit",
+    "--test-concurrency",
+    "--test-coverage-branches",
+    "--test-coverage-exclude",
+    "--test-coverage-functions",
+    "--test-coverage-include",
+    "--test-coverage-lines",
+    "--test-name-pattern",
+    "--test-reporter",
+    "--test-reporter-destination",
+    "--test-shard",
+    "--test-skip-pattern",
+    "--test-timeout",
+    "--title",
+    "--tls-cipher-list",
+    "--tls-keylog",
+    "--trace-event-categories",
+    "--trace-event-file-pattern",
+    "--trace-require-module",
+    "--unhandled-rejections",
+    "--use-largepages",
+    "--v8-pool-size",
+    "--watch-kill-signal",
+    "--watch-path",
+];
+
+/// Parse options as Node's OptionsParser does (src/node_options-inl.h) up to the first argument that is
+/// not one, or `--`. Options Node does not have stay in `exec_argv` without a value, for host command
+/// lines (see [`runs_host`]).
 fn parse(args: Vec<String>) -> NodeCli {
     let mut cli = NodeCli::default();
-    let mut iter = args.into_iter();
-    while let Some(arg) = iter.next() {
-        let (flag, inline) = match arg.split_once('=') {
-            Some((flag, value)) if flag.starts_with("--") => (flag.to_string(), Some(value.to_string())),
-            _ => (arg.clone(), None),
+    let mut iter = args.into_iter().peekable();
+    while let Some(arg) = iter.next_if(|arg| arg.len() > 1 && arg.starts_with('-')) {
+        if arg == "--" {
+            break;
+        }
+        cli.exec_argv.push(arg.clone());
+        let (written, inline) = match arg.split_once('=') {
+            Some((name, value)) if name.starts_with("--") => (name, Some(value)),
+            _ => (arg.as_str(), None),
         };
-        let takes_value = matches!(flag.as_str(), "-e" | "--eval" | "-p" | "--print" | "-r" | "--require" | "--import");
-        if takes_value {
-            let value = inline.or_else(|| iter.next()).unwrap_or_default();
-            cli.exec_argv.extend([flag.clone(), value.clone()]);
-            match flag.as_str() {
-                "-e" | "--eval" => cli.eval = Some((value, false)),
-                "-p" | "--print" => cli.eval = Some((value, true)),
-                "-r" | "--require" => cli.preload.push(value),
-                _ => cli.imports.push(value),
-            }
-            if cli.eval.is_some() {
-                cli.args = iter.by_ref().skip_while(|arg| arg == "--").collect();
-                break;
-            }
-        } else if arg == "--" {
-            cli.script = iter.next();
-            cli.args = iter.by_ref().collect();
-        } else if arg.starts_with('-') && arg != "-" {
-            cli.exec_argv.push(arg);
-        } else {
-            cli.script = Some(arg);
-            cli.args = iter.by_ref().collect();
+        // Node reads `--max_http_header_size` as `--max-http-header-size`.
+        let name: String = written.char_indices().map(|(at, c)| if at >= 2 && c == '_' { '-' } else { c }).collect();
+        if name.strip_prefix("--no-").is_some_and(|rest| VALUE_OPTIONS.contains(&format!("--{rest}").as_str())) {
+            cli.error = Some(format!("{arg} is an invalid negation because it is not a boolean option"));
+            return cli;
+        }
+        // `-p` and `--print` take the next argument as code unless it looks like an option; `-pe` always does.
+        let print = matches!(name.as_str(), "-p" | "--print" | "-pe");
+        let code_follows = iter.peek().is_some_and(|next| !next.is_empty() && !next.starts_with('-'));
+        cli.print |= print;
+        let (name, original) = match name.as_str() {
+            "-pe" => ("--eval".to_string(), "--eval".to_string()),
+            "-p" | "--print" if code_follows => ("--eval".to_string(), "--eval".to_string()),
+            _ if print || !VALUE_OPTIONS.contains(&name.as_str()) => continue,
+            _ if inline.is_some() => (name, format!("{written}=")),
+            _ => (name, written.to_string()),
+        };
+        let value = match inline.filter(|_| !print) {
+            Some(value) => Some(value.to_string()).filter(|value| !value.is_empty()),
+            None => iter.next_if(|value| !value.starts_with('-')).inspect(|value| cli.exec_argv.push(value.clone())),
+        };
+        let Some(value) = value else {
+            cli.error = Some(format!("{original} requires an argument"));
+            return cli;
+        };
+        // Node reads `\-` at the start of a value as `-`.
+        let value = if value.starts_with("\\-") { value[1..].to_string() } else { value };
+        match name.as_str() {
+            "--eval" | "-e" => cli.eval = Some(value),
+            "--require" | "-r" => cli.preload.push(value),
+            "--import" => cli.imports.push(value),
+            "--dns-result-order" => cli.dns_order = Some(value),
+            "--unhandled-rejections" => match value.as_str() {
+                "none" | "warn" | "strict" | "throw" | "warn-with-error-code" => cli.unhandled_rejections = Some(value),
+                _ => {
+                    cli.error = Some("invalid value for --unhandled-rejections".into());
+                    return cli;
+                }
+            },
+            _ => {}
         }
     }
+    if cli.eval.is_none() {
+        cli.script = iter.next();
+    }
+    cli.args = iter.collect();
     cli
+}
+
+pub(crate) fn worker_options(args: Vec<String>) -> Vec<Option<String>> {
+    let cli = parse(args);
+    vec![cli.error, cli.dns_order, cli.unhandled_rejections]
+}
+
+/// The state of the command line: whether an error stopped it, the code of -e, -p or stdin for an
+/// error's source line, and the module for Node's handling of uncaught errors (js/process_fatal.js).
+const COMMAND_LINE: &str = "__pi_internal.commandLine = { stopped: false, evalSources: new Map(), fatal: null, \
+    errors() { return (this.fatal ??= __pi_internal.processFatal(this)); }, \
+    fail(error) { this.errors().uncaught('uncaughtException', error); this.stopped = true; } }; void 0";
+
+/// Runs a step of the command line from top-level code, so that the script runs as few frames deep
+/// as it can: each new Error records a backtrace entry per frame. Its error goes through Node's
+/// uncaught exception path (js/process_events.js); returns whether that stopped the command line,
+/// as Node runs nothing more of it after an error that a listener took.
+async fn run_step(runtime: &JsRuntime, code: &str) -> Result<bool, JsError> {
+    let source = format!(
+        "try {{ {code} }} catch (error) {{ __pi_internal.commandLine.fail(error); }} __pi_internal.commandLine.stopped"
+    );
+    Ok(runtime.eval(source).await?.as_json().and_then(serde_json::Value::as_bool).unwrap_or(false))
+}
+
+/// The step that runs -e code, -p code or stdin. Node prints the result of -p at the 'exit' event.
+fn eval_step(code: &str, name: &str, print: bool) -> String {
+    let print = if print { " process.on('exit', () => console.log(result));" } else { "" };
+    format!(
+        "const code = {}; __pi_internal.commandLine.evalSources.set({name}, code); \
+         const result = __pi_internal.runScript(0, code, {name}, undefined, false);{print}",
+        json(code),
+        name = json(name),
+    )
+}
+
+fn json(text: &str) -> String {
+    serde_json::to_string(text).unwrap_or_default()
 }
 
 /// Run `node [options] [script | -e code | -p code] [args]` and return the exit code.
 pub fn run_node_cli(args: Vec<String>) -> i32 {
     let cli = parse(args);
+    if let Some(error) = &cli.error {
+        let program = std::env::args().next().unwrap_or_else(|| "node".into());
+        crate::OutputSink::write(&StdOutput, OutputStream::Stderr, format!("{program}: {error}\n").as_bytes());
+        return 9;
+    }
     let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
     let exe = std::env::current_exe().map(|path| path.display().to_string()).unwrap_or_else(|_| "pi".into());
     let script = cli.script.as_ref().filter(|script| script.as_str() != "-").map(|script| {
@@ -127,38 +284,68 @@ pub fn run_node_cli(args: Vec<String>) -> i32 {
         Ok(runtime) => runtime,
         Err(error) => return fail(&error),
     };
-    let json = |text: &str| serde_json::to_string(text).unwrap_or_default();
     let base = json(&cwd.join("[eval]").display().to_string());
     let result = futures::executor::block_on(async {
+        runtime.post(|_| crate::runtime::state::state().emit_before_exit.set(true))?;
         let exec_argv = serde_json::to_string(&cli.exec_argv).unwrap_or_default();
         runtime
             .eval(format!(
-                "process.execArgv = {exec_argv}; globalThis.require ??= __pi_internal.createRequire({base}); void 0"
+                "process.execArgv = {exec_argv}; globalThis.require ??= __pi_internal.createRequire({base}); {COMMAND_LINE}"
             ))
             .await?;
+        if let Some(mode) = &cli.unhandled_rejections {
+            runtime.eval(format!("__pi_internal.commandLine.rejections = {}; void 0", json(mode))).await?;
+        }
+        if let Some(order) = &cli.dns_order {
+            run_step(&runtime, &format!("__pi_internal.builtin('internal/dns_lookup').initialize({});", json(order)))
+                .await?;
+        }
+        let mut stopped = false;
         for module in &cli.preload {
-            runtime.eval(format!("require({}); void 0", json(module))).await?;
-        }
-        for module in &cli.imports {
-            runtime.import(module.clone()).await?;
-        }
-        let code = match (&cli.eval, &script) {
-            (Some((code, print)), _) => Some((code.clone(), *print)),
-            (None, Some(script)) => {
-                runtime.import(script.clone()).await?;
-                None
+            stopped = run_step(&runtime, &format!("require({});", json(module))).await?;
+            if stopped {
+                break;
             }
-            (None, None) => Some((std::io::read_to_string(std::io::stdin()).unwrap_or_default(), false)),
-        };
-        if let Some((code, print)) = code {
-            let run = format!("(0, eval)({})", json(&code));
-            let source = if print { format!("console.log({run}); void 0") } else { format!("{run}; void 0") };
-            runtime.eval(source).await?;
+        }
+        if !stopped {
+            let code = match (&cli.eval, &script) {
+                (Some(code), _) => Some((code.clone(), "[eval]", cli.print)),
+                (None, Some(_)) => None,
+                (None, None) => {
+                    Some((std::io::read_to_string(std::io::stdin()).unwrap_or_default(), "[stdin]", cli.print))
+                }
+            };
+            let main = script.as_deref().map(json).unwrap_or_default();
+            if !cli.imports.is_empty() {
+                // With --import, Node runs the entry point through the ES module loader too, and an error
+                // from the imports or the entry point takes the loader's path (js/process_fatal.js).
+                let imports = serde_json::to_string(&cli.imports).unwrap_or_default();
+                let (entry, evaluated) = match &code {
+                    Some((code, name, print)) => (eval_step(code, name, *print), true),
+                    None => (format!("await import({main});"), false),
+                };
+                runtime
+                    .eval(format!(
+                        "(async () => {{ let running = false; try {{ for (const specifier of {imports}) \
+                         await import(specifier); running = true; {{ {entry} }} }} catch (error) \
+                         {{ __pi_internal.commandLine.errors().loaderError(error, {evaluated} && running); }} }})(); void 0"
+                    ))
+                    .await?;
+            } else if let Some((code, name, print)) = &code {
+                run_step(&runtime, &eval_step(code, name, *print)).await?;
+            } else {
+                run_step(
+                    &runtime,
+                    &format!(
+                        "__pi_internal.requireFile(__pi_internal.resolveMain({main}), null, (file) => import(file)\
+                         .then(undefined, (error) => __pi_internal.commandLine.errors().loaderError(error, false)));"
+                    ),
+                )
+                .await?;
+            }
         }
         runtime.idle().await?;
-        runtime.eval("if (process.listenerCount('beforeExit') > 0) process.emit('beforeExit', process.exitCode ?? 0); void 0").await?;
-        runtime.idle().await?;
-        runtime.eval("process.exit(); void 0").await.map(|_| ())
+        run_step(&runtime, "process.exit();").await.map(|_| ())
     });
     match result {
         Ok(()) => 0,
@@ -188,9 +375,38 @@ mod tests {
             (args(&["./pre.js"]), Some("main.js".into()), args(&["--flag", "x"]))
         );
         let eval = parse(args(&["-p", "1 + 1", "a"]));
-        assert_eq!((eval.eval, eval.args), (Some(("1 + 1".into(), true)), args(&["a"])));
+        assert_eq!((eval.eval, eval.print, eval.args), (Some("1 + 1".into()), true, args(&["a"])));
         let inline = parse(args(&["--eval=x()", "--", "b"]));
-        assert_eq!((inline.eval, inline.args), (Some(("x()".into(), false)), args(&["b"])));
+        assert_eq!((inline.eval, inline.print, inline.args), (Some("x()".into()), false, args(&["b"])));
+        assert_eq!(inline.exec_argv, args(&["--eval=x()"]));
+    }
+
+    /// Node 22 takes the value of an option from the next argument as from `=`, and parses options after
+    /// -e up to the first argument that is not one.
+    #[test]
+    fn takes_option_values_from_the_next_argument() {
+        let cli = parse(args(&["--max-http-header-size", "16384", "--title", "\\-t", "-C", "dev", "main.js", "x"]));
+        assert_eq!(cli.exec_argv, args(&["--max-http-header-size", "16384", "--title", "\\-t", "-C", "dev"]));
+        assert_eq!((cli.script, cli.args), (Some("main.js".into()), args(&["x"])));
+        let after_eval = parse(args(&["-e", "1", "--title", "t", "--require", "./r.js", "a", "--title", "b"]));
+        assert_eq!(after_eval.exec_argv, args(&["-e", "1", "--title", "t", "--require", "./r.js"]));
+        assert_eq!((after_eval.preload, after_eval.script), (args(&["./r.js"]), None));
+        assert_eq!(after_eval.args, args(&["a", "--title", "b"]));
+        let print = parse(args(&["-p", "-e", "2", "--max_http_header_size", "1", "--import", "\\-i.mjs"]));
+        assert_eq!((print.eval, print.print, print.imports), (Some("2".into()), true, args(&["-i.mjs"])));
+        assert_eq!((parse(args(&["-pe", "3"])).eval, parse(args(&["--print"])).print), (Some("3".into()), true));
+        let error = |list: &[&str]| parse(args(list)).error;
+        assert_eq!(error(&["--title"]).as_deref(), Some("--title requires an argument"));
+        assert_eq!(parse(args(&["-r", "-e", "1"])).script, None);
+        assert_eq!(error(&["-r", "-e", "1"]).as_deref(), Some("-r requires an argument"));
+        assert_eq!(error(&["--import="]).as_deref(), Some("--import= requires an argument"));
+        assert_eq!(error(&["-pe"]).as_deref(), Some("--eval requires an argument"));
+        assert_eq!(
+            error(&["--no-loader", "x"]).as_deref(),
+            Some("--no-loader is an invalid negation because it is not a boolean option")
+        );
+        let unknown = parse(args(&["--max-old-space-size", "100", "-e", "1"]));
+        assert_eq!((unknown.script, unknown.eval, unknown.error), (Some("100".into()), None, None));
     }
 
     #[test]

@@ -219,7 +219,8 @@ fn places_the_image_sequence_with_its_id() {
 #[test]
 fn allocates_ids_in_the_kitty_range() {
     let ids: Vec<u32> = (0..64).map(|_| allocate_image_id()).collect();
-    assert!(ids.iter().all(|&id| id >= 1));
+    // Konsole reads IDs that do not fit a signed 32-bit integer as 0 (#12548).
+    assert!(ids.iter().all(|&id| (1..=0x7fff_ffff).contains(&id)), "{ids:?}");
     let mut unique = ids.clone();
     unique.sort_unstable();
     unique.dedup();

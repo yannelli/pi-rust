@@ -10,10 +10,14 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{ToolCallApi, parse_args, require_env, thrown};
-use crate::env::{ExecutionErrorCode, ShellCommand, ShellExecOptions, ShellSpillOptions};
+use crate::env::{
+    BinaryReader, ExecutionErrorCode, SharedEnv, ShellCommand, ShellExecOptions, ShellSpillOptions, StreamDecoder,
+};
 use crate::errors::{DurableError, DurableResult};
+use crate::harness::output::sanitize_output;
 use crate::harness::{
-    DiagnosticSeverity, Retain, ToolDiagnostic, ToolExecutionResult, ToolOutputLimits, ToolRegistration, define_tool,
+    DiagnosticSeverity, Retain, ToolCaller, ToolDiagnostic, ToolExecutionResult, ToolOutputLimits, ToolRegistration,
+    define_tool,
 };
 use crate::truncate::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES};
 
@@ -73,8 +77,11 @@ fn shell_structured_output_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "output": { "type": "string", "description": "Combined stdout and stderr: the retained tail, as the model sees it" },
-            "truncated": { "type": "boolean", "description": "Whether earlier output was dropped" },
+            "output": {
+                "type": "string",
+                "description": "Combined stdout and stderr, whole up to 1 MiB (or the tool's own byte limit, when higher). Longer output keeps its start and end around an omission marker; when the full output's file cannot be read, only its end."
+            },
+            "truncated": { "type": "boolean", "description": "Whether `output` omits part of the command's output" },
             "fullOutputPath": { "type": "string", "description": "File with the complete output, when it was spilled" },
             "exitCode": { "type": "number" }
         },
@@ -84,7 +91,7 @@ fn shell_structured_output_schema() -> Value {
 
 fn shell_description(what: &str) -> String {
     format!(
-        "Execute a {what} command in the current working directory. Returns combined stdout and stderr. Output is truncated to last {DEFAULT_MAX_LINES} lines or {}KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.",
+        "Execute a {what} command in the current working directory. Returns combined stdout and stderr. The output you see is truncated to last {DEFAULT_MAX_LINES} lines or {}KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.",
         DEFAULT_MAX_BYTES / 1024
     )
 }
@@ -122,7 +129,7 @@ async fn prepare_execution(
 
 /// Run each command form in turn until one starts, streaming output to the call within the window it keeps, and turn
 /// the outcome into the tool's result: a spill diagnostic, an error result for a nonzero exit, and an error for a
-/// failure such as a timeout. The structured output repeats the kept output with the exit code.
+/// failure such as a timeout. The structured output has the output for programs (`program_output`) and the exit code.
 async fn run_command(
     commands: Vec<ShellCommand>,
     execution: &BashExecution,
@@ -174,7 +181,7 @@ async fn run_command(
         Err(error) if error.code == ExecutionErrorCode::Aborted => return Err(DurableError::error("Command aborted")),
         Err(error) => return Err(thrown(error)),
     };
-    let (output, truncated) = api.retained_output()?;
+    let (output, truncated) = program_output(&env, spill_path.as_deref(), api, context).await?;
     let mut structured = json!({ "output": output, "truncated": truncated });
     if let Some(path) = spill_path {
         structured["fullOutputPath"] = json!(path);
@@ -187,6 +194,67 @@ async fn run_command(
         result.diagnostics = Some(vec![ToolDiagnostic::new(DiagnosticSeverity::Error, message).with_code("exit_code")]);
     }
     Ok(result)
+}
+
+/// The most bytes of the spill file a program gets; more when the model's limit is higher, so it never gets less.
+const PROGRAM_OUTPUT_BYTES: u64 = 1024 * 1024;
+
+/// The output for `structured_output`: the retained tail, or, when that dropped something and another tool made the
+/// call, what the spill file holds. No program reads a model's call's value, so those calls don't pay for the read. A
+/// wrapper that transforms the output unsets `output_window`; the file holds the text before its transform, so the
+/// tail stands then, as it does when the file cannot be read: the command ran, and its result must not be lost to that.
+async fn program_output(
+    env: &SharedEnv,
+    spill_path: Option<&str>,
+    api: &Arc<dyn ToolCallApi>,
+    context: &Context,
+) -> DurableResult<(String, bool)> {
+    let retained = api.retained_output()?;
+    let (Some(spill_path), Some(window)) = (spill_path, api.output_window()) else { return Ok(retained) };
+    if !retained.1 || api.caller() == ToolCaller::Model {
+        return Ok(retained);
+    }
+    let spilled = read_spill(env, spill_path, PROGRAM_OUTPUT_BYTES.max(window.max_bytes), context).await;
+    // An abort fails the read too; it ends the call, which must not reach `after_tool` as a success.
+    if let Some(signal) = context.abort_signal() {
+        signal.throw_if_aborted()?;
+    }
+    Ok(spilled.unwrap_or(retained))
+}
+
+/// The spilled output, sanitized like the retained one: whole within `max_bytes`, else its first and last halves of
+/// that around a marker. `None` when the file cannot be read, or not all that is asked of it.
+async fn read_spill(env: &SharedEnv, path: &str, max_bytes: u64, context: &Context) -> Option<(String, bool)> {
+    let reader = env.open_binary_reader(path, false, context).await.ok()?;
+    let spilled = read_spill_from(reader.as_ref(), max_bytes, context).await;
+    reader.close(context).await;
+    spilled
+}
+
+async fn read_spill_from(reader: &dyn BinaryReader, max_bytes: u64, context: &Context) -> Option<(String, bool)> {
+    let size = reader.info(context).await.ok()?.size;
+    if size <= max_bytes {
+        let whole = read_all(reader, 0, size, context).await?;
+        let mut decoder = StreamDecoder::new();
+        let text = decoder.decode(&whole) + &decoder.finish();
+        return Some((sanitize_output(&text), false));
+    }
+    let half = max_bytes / 2;
+    let head = read_all(reader, 0, half, context).await?;
+    let tail = read_all(reader, size - half, half, context).await?;
+    // A character cut by the tail's start: at most three continuation bytes, though output that is not UTF-8 may have
+    // any number in a row. The head's decoder holds back the one its end cuts, which `omitted` leaves uncounted.
+    let start = tail.iter().take(3).take_while(|byte| *byte & 0xc0 == 0x80).count();
+    let first = sanitize_output(&StreamDecoder::new().decode(&head));
+    let mut decoder = StreamDecoder::range();
+    let last = sanitize_output(&(decoder.decode(&tail[start..]) + &decoder.finish()));
+    let omitted = size - 2 * half + start as u64;
+    Some((format!("{first}\n\n[... {omitted} bytes omitted ...]\n\n{last}"), true))
+}
+
+/// Exactly `length` bytes at `offset`; `None` on a failure, or when the file ends before, cut since its size was read.
+async fn read_all(reader: &dyn BinaryReader, offset: u64, length: u64, context: &Context) -> Option<Vec<u8>> {
+    reader.read(offset, length, context).await.ok().filter(|bytes| bytes.len() as u64 == length)
 }
 
 fn tail_limits() -> ToolOutputLimits {

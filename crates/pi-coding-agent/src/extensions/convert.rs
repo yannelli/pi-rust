@@ -11,7 +11,7 @@ use pi_ai::{
 use serde_json::{Map, Value, json};
 
 use crate::resources::{ContextFile, Skill, SourceInfo};
-use crate::system_prompt::BuildSystemPromptOptions;
+use crate::system_prompt::{BuildSystemPromptOptions, SystemPromptModel};
 
 pub(crate) fn prompt_options_to_json(options: &BuildSystemPromptOptions) -> Value {
     let sections: Map<String, Value> =
@@ -38,6 +38,9 @@ pub(crate) fn prompt_options_to_json(options: &BuildSystemPromptOptions) -> Valu
     }
     if let Some(forced) = &options.force_system_prompt {
         value["forceSystemPrompt"] = json!(forced);
+    }
+    if let Some(model) = &options.model {
+        value["model"] = json!({"id": model.id, "name": model.name, "provider": model.provider});
     }
     value
 }
@@ -66,6 +69,11 @@ fn skill_from_json(value: &Value) -> Option<Skill> {
     })
 }
 
+fn model_from_json(value: &Value) -> Option<SystemPromptModel> {
+    let field = |key: &str| value[key].as_str().map(str::to_string);
+    Some(SystemPromptModel { id: field("id")?, name: field("name")?, provider: field("provider")? })
+}
+
 /// Options from a handler's JSON; fields it left out or broke keep their defaults.
 pub(crate) fn prompt_options_from_json(value: &Value, cwd: &Path) -> BuildSystemPromptOptions {
     let mut options = BuildSystemPromptOptions::new(cwd);
@@ -90,6 +98,7 @@ pub(crate) fn prompt_options_from_json(value: &Value, cwd: &Path) -> BuildSystem
             sections.iter().filter_map(|(name, text)| Some((name.clone(), text.as_str()?.to_string()))).collect()
         })
         .unwrap_or_default();
+    options.model = model_from_json(&value["model"]);
     options.context_files = value["contextFiles"]
         .as_array()
         .map(|files| {

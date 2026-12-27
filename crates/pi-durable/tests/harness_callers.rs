@@ -86,6 +86,26 @@ async fn offers_the_model_only_tools_it_may_call_and_lets_tools_call_only_tools_
 }
 
 #[tokio::test]
+async fn tells_a_tool_who_called_it() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    let asked = define_tool("asked", "asked", no_parameters(), move |_, api, _| {
+        let sink = sink.clone();
+        async move {
+            sink.lock().unwrap().push(api.caller);
+            Ok(ToolExecutionResult::default())
+        }
+    });
+    let (probe, _) = prober(&["asked"]);
+    let setup = setup_with(vec![asked, probe]);
+    setup.faux.set_responses([call("asked", "c1"), call("probe", "c2"), answer("done")]);
+    let (harness, root) = open_chat(Arc::new(MemoryStorage::new()), &setup).await;
+    go(&root).await;
+    assert_eq!(*seen.lock().unwrap(), [ToolCaller::Model, ToolCaller::Tools]);
+    harness.close(&ctx()).await.unwrap();
+}
+
+#[tokio::test]
 async fn narrows_what_the_model_is_offered_with_model_tools_leaving_the_rest_callable_by_tools() {
     let (probe, received) = prober(&["read", "bash"]);
     let setup = setup_with(vec![text_tool("read"), text_tool("bash"), probe]);

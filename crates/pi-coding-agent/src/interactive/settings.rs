@@ -1,4 +1,4 @@
-//! `/settings` and `/scoped-models` (upstream `showSettingsSelector` and `showModelsSelector`).
+//! `/settings`, `/experimental`, and `/scoped-models`.
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -18,7 +18,7 @@ use crate::interactive_components::scoped_models_selector::{
     EnabledIds, ModelsCallbacks, ModelsConfig, RefreshStatusKind,
 };
 use crate::interactive_components::settings_selector::{
-    DefaultProjectTrust, SettingsCallbacks, SettingsConfig, format_http_idle_timeout_ms,
+    DefaultProjectTrust, SettingsCallbacks, SettingsConfig, SettingsMenu, format_http_idle_timeout_ms,
 };
 use crate::interactive_components::{ScopedModelsSelector, SettingsSelector};
 use crate::model_resolver::{ModelScopeCode, ScopedModel, resolve_model_scope};
@@ -110,7 +110,7 @@ impl InteractiveMode {
             available_themes: get_available_themes(),
             hide_thinking_block: self.state.borrow().hide_thinking_block,
             mermaid_rendering_mode: settings.mermaid_rendering_mode(),
-            show_cache_miss_notices: settings.show_cache_miss_notices(),
+            show_link_urls: settings.show_link_urls(),
             collapse_changelog: settings.collapse_changelog(),
             enable_install_telemetry: settings.enable_install_telemetry(),
             provider_identity: settings.provider_identity(),
@@ -130,6 +130,7 @@ impl InteractiveMode {
             fullscreen_scrollbar: settings.fullscreen_scrollbar(),
             fullscreen_copy_on_select: settings.fullscreen_copy_on_select(),
             fullscreen_wheel_scroll_lines: settings.fullscreen_wheel_scroll_lines(),
+            notices: settings.notices(),
         }
     }
 
@@ -276,8 +277,9 @@ impl InteractiveMode {
                 mode.ui.chat.borrow_mut().invalidate();
                 mode.request_render();
             }),
-            on_show_cache_miss_notices_change: on!(weak, |mode, shown| {
-                mode.settings().set_show_cache_miss_notices(shown);
+            on_show_link_urls_change: on!(weak, |mode, show| {
+                mode.settings().set_show_link_urls(show);
+                // Rendered messages hold the Markdown theme they were created with.
                 mode.rebuild_chat_from_messages();
             }),
             on_collapse_changelog_change: on!(weak, |mode, collapsed| mode
@@ -357,6 +359,16 @@ impl InteractiveMode {
                     tui.set_wheel_scroll_lines(wheel_lines(&settings));
                 }
             }),
+            on_notice_change: {
+                let weak = weak.clone();
+                Box::new(move |notice, shown| {
+                    with(&weak, |mode| {
+                        mode.settings().set_notice(notice, shown);
+                        // Cache miss, cache warming and compaction notices are derived when the transcript renders.
+                        mode.rebuild_chat_from_messages();
+                    })
+                })
+            },
             on_cancel: Box::new(move || {
                 done();
                 with(&weak, |mode| mode.request_render());
@@ -364,8 +376,7 @@ impl InteractiveMode {
         }
     }
 
-    /// `/settings`.
-    pub(super) fn show_settings_selector(&self) {
+    pub(super) fn show_settings_selector(&self, menu: SettingsMenu) {
         let weak = self.weak.clone();
         let config = self.settings_config();
         self.selector.show(Box::new(move |done| {
@@ -377,10 +388,15 @@ impl InteractiveMode {
                 }
             });
             let Some(mode) = weak.upgrade() else {
-                return SelectorSpec::new(component(SettingsSelector::new(config, SettingsCallbacks::default())));
+                return SelectorSpec::new(component(SettingsSelector::for_menu(
+                    config,
+                    SettingsCallbacks::default(),
+                    menu,
+                )));
             };
             let callbacks = mode.settings_callbacks(revert_value, done);
-            let selector = SettingsSelector::new(config, callbacks);
+            let mut selector = SettingsSelector::for_menu(config, callbacks, menu);
+            selector.patch.bind(mode.session().extension_runner(), "settings");
             *revert.borrow_mut() = Some(Rc::new(selector.value_updater()));
             let list = selector.settings_list();
             SelectorSpec::new(component(selector)).with_focus(list)

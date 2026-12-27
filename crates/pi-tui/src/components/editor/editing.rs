@@ -45,6 +45,12 @@ impl EditorCore {
             self.update_autocomplete();
             return;
         }
+        // A list that is loading counts as open. Upstream asks again only for the characters below, so the space of a
+        // `/model ` typed before the first answer left no list.
+        if self.autocomplete_request.is_some_and(|request| !request.force) {
+            self.try_trigger_autocomplete();
+            return;
+        }
         if text == "/" && self.is_at_start_of_message() {
             self.try_trigger_autocomplete();
         } else if self.trigger_characters.iter().any(|c| c == text) {

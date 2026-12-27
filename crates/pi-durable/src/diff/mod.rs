@@ -8,7 +8,8 @@ mod tests;
 mod words;
 
 pub use lines::{
-    DEFAULT_CONTEXT_LINES, EditDiff, generate_diff_string, generate_edit_diff, generate_unified_patch, split_lines,
+    DEFAULT_CONTEXT_LINES, EditDiff, TextReplacement, generate_diff_string, generate_edit_diff, generate_unified_patch,
+    generate_windowed_edit_diff, split_lines,
 };
 pub use words::{diff_words, leading_whitespace};
 

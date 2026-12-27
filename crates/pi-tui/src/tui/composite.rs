@@ -46,8 +46,8 @@ pub fn composite_tui_line(
     if visible_width(&result) <= total_width { result } else { slice_by_column(&result, 0, total_width, true) }
 }
 
-/// Normalizes each non-image line and appends a full reset so styles never leak to the next row
-/// (upstream `applyLineResets`).
+/// Normalizes each non-image line, drops cursor markers, and appends a full reset so styles never
+/// leak to the next row (upstream `applyLineResets`).
 pub fn normalize_line_resets(lines: &mut [String]) {
     lines.iter_mut().for_each(normalize_line_reset);
 }
@@ -55,7 +55,12 @@ pub fn normalize_line_resets(lines: &mut [String]) {
 /// [`normalize_line_resets`] for one line.
 pub(crate) fn normalize_line_reset(line: &mut String) {
     if !is_image_line(line) {
-        let mut normalized = normalize_terminal_output(line);
+        // Cursor markers are internal render metadata and must never reach terminal output.
+        let mut normalized = if line.contains(CURSOR_MARKER) {
+            normalize_terminal_output(&line.replace(CURSOR_MARKER, ""))
+        } else {
+            normalize_terminal_output(line)
+        };
         normalized.push_str(SEGMENT_RESET);
         *line = normalized;
     }
@@ -67,7 +72,9 @@ pub fn extract_cursor_position(lines: &mut [String], height: usize) -> Option<(u
     for row in (viewport_top..lines.len()).rev() {
         if let Some(index) = lines[row].find(CURSOR_MARKER) {
             let col = visible_width(&lines[row][..index]);
-            lines[row].replace_range(index..index + CURSOR_MARKER.len(), "");
+            // Strip all markers from the selected line. The first marker determines the
+            // hardware cursor position; any others are stale internal sentinels.
+            lines[row] = lines[row].replace(CURSOR_MARKER, "");
             return Some((row, col));
         }
     }

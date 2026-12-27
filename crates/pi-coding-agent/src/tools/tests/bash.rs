@@ -57,6 +57,27 @@ async fn timeout_kills_and_reports() {
     assert!(err.to_string().starts_with("Invalid timeout"));
 }
 
+// Upstream #11613: background processes that keep writing after the shell exited keep the tool waiting
+// until the timeout, which then also reports the shell's own exit. Unix only: on Windows the deadline
+// cannot kill them once the shell pid is gone.
+#[cfg(unix)]
+#[tokio::test]
+async fn timeout_after_the_shell_exited_reports_its_exit_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let command = "(while true; do echo tick; sleep 0.02; done) & sleep 0.2; echo boom >&2; exit 3";
+    let err = run("bash", dir.path(), json!({ "command": command, "timeout": 1 })).await.unwrap_err().to_string();
+    assert!(err.contains("boom"), "{err}");
+    let status = regex::Regex::new(
+        r"Command timed out after 1 seconds\. The shell exited with code 3 after 0\.\d seconds, but background processes it started kept writing output until the timeout\.$",
+    )
+    .unwrap();
+    assert!(status.is_match(&err), "{err}");
+
+    let args = json!({ "command": "echo started; sleep 30", "timeout": 0.3 });
+    let err = run("bash", dir.path(), args).await.unwrap_err().to_string();
+    assert!(regex::Regex::new(r"started\s+Command timed out after 0\.3 seconds$").unwrap().is_match(&err), "{err}");
+}
+
 fn process_observation(pid: &str) -> (bool, String) {
     match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
         Err(error) => (error.kind() == std::io::ErrorKind::NotFound, error.to_string()),

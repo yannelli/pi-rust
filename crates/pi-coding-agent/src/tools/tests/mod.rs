@@ -14,6 +14,7 @@ mod edit;
 mod factories;
 mod file_changes;
 mod operations;
+mod path_utils;
 mod read_write;
 mod search;
 mod shell;

@@ -1,17 +1,25 @@
 //! Self-update for release installs (`pi update`): find the newest GitHub release of
 //! pi-rust, download the archive for this target, check it against `SHA256SUMS`, and replace
 //! the running binary. Cargo and Homebrew installs are pointed at their own update command.
+//! `PI_SELF_UPDATE_COMMAND` or the `selfUpdateCommand` setting runs the user's own command instead.
 
+pub mod configured;
 pub mod install;
 pub mod release;
 
 #[cfg(test)]
 mod tests;
 
+use std::ffi::OsString;
+use std::io::Write;
 use std::path::PathBuf;
 
 use tokio_util::sync::CancellationToken;
 
+pub use configured::{
+    SELF_UPDATE_COMMAND_ENV, SELF_UPDATE_PACKAGE_NAME, SelfUpdateCommand, configured_self_update_argv,
+    get_configured_self_update_argv, installed_version, make_configured_self_update_command, run_self_update_command,
+};
 pub use install::{
     CARGO_UPDATE_COMMAND, HOMEBREW_UPDATE_COMMAND, InstallMethod, QUARANTINE_DIR_NAME, cleanup_update_quarantine,
     detect_install_method, extract_binary, parse_sha256sums, replace_executable, sha256_hex, verify_checksum,
@@ -22,6 +30,7 @@ pub use release::{
 };
 
 use crate::platform::version_check::is_newer_package_version;
+use crate::resources::brand::APP_NAME;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelfUpdatePlan {
@@ -68,11 +77,17 @@ pub struct SelfUpdateOptions {
     pub cargo_home: Option<PathBuf>,
     pub home: PathBuf,
     pub cancel: CancellationToken,
+    /// `PI_SELF_UPDATE_COMMAND` or the global `selfUpdateCommand` setting, run in place of the
+    /// release update for every install method.
+    pub configured_command: Option<Vec<String>>,
+    /// The `PATH` that finds the `pi` the user runs next; `None` uses the process `PATH`.
+    pub version_path: Option<OsString>,
 }
 
 impl SelfUpdateOptions {
-    /// Options for the running binary.
-    pub fn for_current_process(force: bool) -> std::io::Result<Self> {
+    /// Options for the running binary; `self_update_command` is the global `selfUpdateCommand`
+    /// setting.
+    pub fn for_current_process(force: bool, self_update_command: Option<&[String]>) -> std::io::Result<Self> {
         Ok(Self {
             source: ReleaseSource::default(),
             current_version: crate::platform::VERSION.into(),
@@ -82,14 +97,29 @@ impl SelfUpdateOptions {
             cargo_home: std::env::var_os("CARGO_HOME").filter(|home| !home.is_empty()).map(PathBuf::from),
             home: crate::config::home_dir(),
             cancel: CancellationToken::new(),
+            configured_command: get_configured_self_update_argv(self_update_command),
+            version_path: None,
         })
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SelfUpdateOutcome {
-    UpToDate { version: String },
-    Updated { from: String, to: String, executable: PathBuf, notes: Option<String> },
+    UpToDate {
+        version: String,
+    },
+    Updated {
+        from: String,
+        to: String,
+        executable: PathBuf,
+        notes: Option<String>,
+    },
+    /// A configured command exited with 0, but `pi --version` does not report the new version.
+    Unverified {
+        command: String,
+        reported: Option<String>,
+        expected: String,
+    },
 }
 
 impl SelfUpdateOutcome {
@@ -98,6 +128,10 @@ impl SelfUpdateOutcome {
         match self {
             Self::UpToDate { version } => format!("pi is already up to date (v{version})"),
             Self::Updated { from, to, .. } => format!("Updated pi from {from} to {to}"),
+            Self::Unverified { command, reported, expected } => format!(
+                "Ran {command}, but `{APP_NAME} --version` reports {}, not {expected}.",
+                reported.as_deref().unwrap_or("no version")
+            ),
         }
     }
 }
@@ -143,4 +177,30 @@ pub async fn run_self_update(options: &SelfUpdateOptions) -> Result<SelfUpdateOu
         executable: options.executable.clone(),
         notes: plan.notes().map(String::from),
     })
+}
+
+/// Run the user-configured self-update command when a newer release exists (or with `force`),
+/// then report the version installed on disk. Exit code 0 does not prove an update.
+pub async fn run_configured_self_update(
+    options: &SelfUpdateOptions,
+    argv: &[String],
+    out: &mut (dyn Write + Send),
+) -> Result<SelfUpdateOutcome, UpdateError> {
+    let plan = plan_self_update(&options.source, &options.current_version, options.force, &options.cancel).await?;
+    if !plan.should_run {
+        return Ok(SelfUpdateOutcome::UpToDate { version: options.current_version.clone() });
+    }
+    let version = plan.latest_version();
+    let command = make_configured_self_update_command(argv, SELF_UPDATE_PACKAGE_NAME, version);
+    run_self_update_command(&command, out, &options.cancel).await?;
+    let installed = installed_version(&options.executable, options.version_path.as_ref(), version).await;
+    if installed.as_deref() == Some(version) {
+        return Ok(SelfUpdateOutcome::Updated {
+            from: options.current_version.clone(),
+            to: version.to_string(),
+            executable: options.executable.clone(),
+            notes: plan.notes().map(String::from),
+        });
+    }
+    Ok(SelfUpdateOutcome::Unverified { command: command.display, reported: installed, expected: version.to_string() })
 }

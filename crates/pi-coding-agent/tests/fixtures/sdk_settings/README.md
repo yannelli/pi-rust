@@ -29,8 +29,10 @@ The test fails when an entry is stale: the case or step no longer exists, the st
 | --- | --- | --- | --- | --- |
 | `getter/getEnableInstallTelemetry/empty` | 0, `getEnableInstallTelemetry` | `true` | `false` | Install telemetry is off unless the user turns it on. |
 | `getter/getEnableInstallTelemetry/invalid` | 0, `getEnableInstallTelemetry` | `true` | `false` | Install telemetry is off unless the user turns it on. |
+| `getter/getCacheWarmingMode/empty` | 0, `getCacheWarmingMode` | `"streaming"` | `"idle"` | Upstream 7bcc15c92, after the oracle commit, defaults `cacheWarming` to `"idle"`. |
+| `getter/getCacheWarmingMode/invalid` | 0, `getCacheWarmingMode` | `"streaming"` | `"idle"` | Upstream 7bcc15c92, after the oracle commit, defaults `cacheWarming` to `"idle"`. |
 
-Add an entry only for a difference that the README section "Differences from upstream pi" records.
+Add an entry only for a difference that the README section "Differences from upstream pi" records, or for an upstream change made after the oracle commit.
 
 ## Regenerate
 Do not edit `golden.json`. To regenerate it, run `oracle/prepare_run.py` and `oracle/run.mjs` as `oracle/README.md` describes, then write the compact copy and its hashes here.

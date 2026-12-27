@@ -151,6 +151,18 @@ On Windows, use the `.zip` file name.
 - `brew upgrade yannelli/tap/pi` updates a Homebrew installation.
 - `pi update --models` updates the model catalogs.
 
+### Custom update command
+
+If a wrapper or another package manager provides pi, set `PI_SELF_UPDATE_COMMAND` so `pi update` runs its update command:
+
+```sh
+export PI_SELF_UPDATE_COMMAND="cargo install --locked --git https://github.com/yannelli/pi-rust --tag v{version} {packageName}"
+```
+
+`pi update` runs it only when the latest GitHub release is newer, replacing `{packageName}`, `{version}`, and `{installSpec}` (`{packageName}@{version}`) with that release. `{packageName}` is `pi-coding-agent`, the Cargo package of pi-rust. The value is split on spaces. For arguments with spaces, use the `selfUpdateCommand` setting in `~/.pi/agent/settings.json` instead, an argv array such as `["nix", "profile", "upgrade", "pi"]`. A project's `.pi/settings.json` cannot set it.
+
+The command replaces the release update for every installation, also for cargo and Homebrew. After it exits, `pi update` prints `Updated pi from X to Y` when `pi --version` reports the new version. Otherwise it prints a warning with the version that `pi --version` reports.
+
 ## Build from source
 
 You need Rust 1.88 or newer.

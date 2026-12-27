@@ -2,7 +2,6 @@
 //! kept up to `outputByteLimit` bytes (the oldest bytes go first).
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
@@ -10,6 +9,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
 use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 
 const DEFAULT_LIMIT: usize = 1024 * 1024;
 
@@ -23,12 +23,14 @@ struct Terminal {
     output: Arc<Mutex<Output>>,
     released: bool,
     exit: watch::Receiver<Option<Value>>,
-    kill: Arc<tokio::sync::Notify>,
+    kill: CancellationToken,
 }
 
 #[derive(Clone, Default)]
 pub(crate) struct Terminals {
     open: Arc<Mutex<HashMap<String, Terminal>>>,
+    pub(super) cancel: CancellationToken,
+    shell: Option<String>,
 }
 
 fn append(output: &Mutex<Output>, chunk: &[u8], limit: usize) {
@@ -66,10 +68,11 @@ fn exit_status(status: std::io::Result<std::process::ExitStatus>) -> Value {
     json!({"exitCode": status.and_then(|status| status.code()), "signal": signal.map(|signal| signal.to_string())})
 }
 
-async fn supervise(mut child: Child, exit: watch::Sender<Option<Value>>, kill: Arc<tokio::sync::Notify>) {
+async fn supervise(mut child: Child, exit: watch::Sender<Option<Value>>, kill: CancellationToken) {
     let status = tokio::select! {
         status = child.wait() => status,
-        () = kill.notified() => {
+        () = kill.cancelled() => {
+            super::process::kill_group(&child);
             let _ = child.start_kill();
             child.wait().await
         }
@@ -78,20 +81,40 @@ async fn supervise(mut child: Child, exit: watch::Sender<Option<Value>>, kill: A
 }
 
 impl Terminals {
-    pub fn create(&self, params: &Value, cwd: &Path) -> Result<Value, String> {
+    pub(super) fn for_agent(provider: &str, capabilities: &Value) -> Self {
+        let kiro = provider == "kiro-acp" || capabilities["_meta"]["kiro"].is_object();
+        Self { shell: kiro.then(super::client::kiro_shell), ..Self::default() }
+    }
+
+    pub fn create(&self, params: &Value, context: &super::client::ClientContext) -> Result<Value, String> {
         let command = params["command"].as_str().ok_or("terminal/create needs a command")?;
         let directory = match params["cwd"].as_str() {
-            Some(dir) => super::client::inside(cwd, dir)?,
-            None => cwd.to_path_buf(),
+            Some(dir) => super::client::session_path(context, dir)?,
+            None => context.cwd.clone(),
         };
-        let mut process = Command::new(command);
-        let args = params["args"].as_array().into_iter().flatten().filter_map(Value::as_str);
-        process.args(args).current_dir(directory).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        // Kiro sends a shell line in command. Explicit ACP argv must never be reinterpreted as shell text.
+        let mut process = if let Some(shell) = &self.shell
+            && (params["args"].is_null() || params["args"].as_array().is_some_and(Vec::is_empty))
+        {
+            let mut process = Command::new(shell);
+            process.args(["-c", command]);
+            process
+        } else {
+            let mut process = Command::new(command);
+            process.args(params["args"].as_array().into_iter().flatten().filter_map(Value::as_str));
+            process
+        };
+        process.current_dir(directory).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         for variable in params["env"].as_array().into_iter().flatten() {
             if let (Some(name), Some(value)) = (variable["name"].as_str(), variable["value"].as_str()) {
                 process.env(name, value);
             }
         }
+        if self.cancel.is_cancelled() {
+            return Err(super::ABORTED.into());
+        }
+        #[cfg(unix)]
+        process.process_group(0);
         process.kill_on_drop(true);
         let mut child = process.spawn().map_err(|error| format!("Cannot run {command}: {error}"))?;
         let limit = params["outputByteLimit"].as_u64().map_or(DEFAULT_LIMIT, |limit| limit as usize);
@@ -103,7 +126,7 @@ impl Terminals {
             pump(stderr, output.clone(), limit);
         }
         let (sender, exit) = watch::channel(None);
-        let kill = Arc::new(tokio::sync::Notify::new());
+        let kill = self.cancel.child_token();
         tokio::spawn(supervise(child, sender, kill.clone()));
         let id = format!("term-{}", crate::auth::oauth::random_uuid());
         let terminal = Terminal { output, released: false, exit, kill };
@@ -143,7 +166,7 @@ impl Terminals {
 
     pub fn kill(&self, params: &Value) -> Result<Value, String> {
         let id = params["terminalId"].as_str().unwrap_or_default();
-        self.with(id, |terminal| terminal.kill.notify_one())?;
+        self.with(id, |terminal| terminal.kill.cancel())?;
         Ok(json!({}))
     }
 
@@ -154,7 +177,50 @@ impl Terminals {
         let terminal =
             open.get_mut(id).filter(|terminal| !terminal.released).ok_or_else(|| format!("Unknown terminal {id}"))?;
         terminal.released = true;
-        terminal.kill.notify_one();
+        terminal.kill.cancel();
         Ok(json!({}))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::providers::acp::client::ClientContext;
+
+    async fn run(context: &ClientContext, params: Value) -> String {
+        let terminals = &context.terminals;
+        let id = terminals.create(&params, context).unwrap();
+        let status = terminals.wait_for_exit(&id).await.unwrap();
+        let output = terminals.output(&id).unwrap();
+        terminals.release(&id).unwrap();
+        assert_eq!(status["exitCode"], 0, "{output}");
+        output["output"].as_str().unwrap().to_string()
+    }
+
+    #[tokio::test]
+    async fn kiro_shell_lines_use_the_workspace_and_explicit_arguments_stay_literal() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().canonicalize().unwrap();
+        std::fs::write(cwd.join("sample.txt"), "hello").unwrap();
+        let mut context = ClientContext {
+            provider: "kiro-acp".into(),
+            agent_name: "Kiro CLI".into(),
+            pi_session: "test".into(),
+            cwd: cwd.clone(),
+            roots: Vec::new(),
+            terminals: Terminals::for_agent("kiro-acp", &Value::Null),
+            read_only: false,
+            checkpoints: Default::default(),
+        };
+        for request in [json!({"command":"pwd && ls -la"}), json!({"command":"pwd; ls -la", "args":[], "cwd":cwd})] {
+            let text = run(&context, request).await;
+            assert!(text.contains(cwd.to_str().unwrap()) && text.contains("sample.txt"), "{text}");
+        }
+        let explicit = json!({"command":"printf", "args":["%s", "$(pwd) && ls"]});
+        assert_eq!(run(&context, explicit).await, "$(pwd) && ls");
+        let outside = json!({"command":"pwd && ls -la", "cwd":cwd.parent().unwrap()});
+        assert!(context.terminals.create(&outside, &context).unwrap_err().contains("outside"));
+        context.terminals = Terminals::for_agent("other-acp", &Value::Null);
+        assert!(context.terminals.create(&json!({"command":"pwd && ls -la"}), &context).is_err());
     }
 }

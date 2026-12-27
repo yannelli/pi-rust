@@ -128,8 +128,11 @@ Socket.prototype._onConnect = function (info) {
   this._applyInfo(info);
   for (const apply of this._pendingOptions.splice(0)) apply();
   this._touch();
+  // perf_hooks 'net' entries (internal/perf_net).
+  internal.perfNet?.connecting(this);
   this.emit("connect");
   this.emit("ready");
+  internal.perfNet?.connected(this);
 };
 
 Socket.prototype._read = function () {
@@ -289,6 +292,7 @@ Socket.prototype.connect = function (...args) {
     try {
       this._handle = this._nativeConnect(request, tls);
       if (!this._refed) nativeNet.ref(this._handle, false);
+      internal.perfNet?.connectStart(this, request.addresses);
     } catch (error) {
       process.nextTick(() => this.destroy(error));
     }

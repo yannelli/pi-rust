@@ -121,15 +121,36 @@ fn skips_consecutive_duplicates() {
 }
 
 #[test]
-fn allows_non_consecutive_duplicates() {
+fn moves_a_non_consecutive_duplicate_to_the_most_recent_position() {
     let editor = editor();
     for entry in ["first", "second", "first"] {
         editor.add_to_history(entry);
     }
-    for expected in ["first", "second", "first"] {
+    // The last Up stays at "second" (no older entry).
+    for expected in ["first", "second", "second"] {
         editor.handle_input(UP);
         assert_eq!(editor.get_text(), expected);
     }
+}
+
+// #12279: re-rendering a session branch re-adds its prompts on every tree navigation.
+#[test]
+fn does_not_grow_when_the_same_prompts_are_re_added() {
+    let editor = editor();
+    for prompt in ["p1", "p2", "p3", "p4", "p5"] {
+        editor.add_to_history(prompt);
+    }
+    // Navigating back to p4 re-renders the branch p1..p3.
+    for prompt in ["p1", "p2", "p3"] {
+        editor.add_to_history(prompt);
+    }
+    let browsed: Vec<String> = (0..6)
+        .map(|_| {
+            editor.handle_input(UP);
+            editor.get_text()
+        })
+        .collect();
+    assert_eq!(browsed, ["p3", "p2", "p1", "p5", "p4", "p4"]);
 }
 
 #[test]

@@ -2,17 +2,22 @@
 (function bootstrap(native, config) {
   "use strict";
   const internal = Object.create(null);
+  native.modules.installImportHook = globalThis.__pi_install_import_hook;
+  delete globalThis.__pi_install_import_hook;
   internal.config = config;
+  // ICU reads the locale before an extension can change process.env.
+  internal.localeEnv = { LC_ALL: config.env.LC_ALL, LC_MESSAGES: config.env.LC_MESSAGES, LANG: config.env.LANG };
   Object.defineProperty(globalThis, "__pi_internal", { value: internal, enumerable: false, configurable: false, writable: false });
 
-  // Async context. The frame lives in Rust, which resets it after each job and callback;
-  // promise reactions, ticks, timers, and instrumented awaits restore the frame they captured.
+  // QuickJS scopes promise jobs. Host callbacks restore the frame they captured.
   const asyncContext = native.asyncContext;
   const promiseThen = Promise.prototype.then;
   let contextUsed = false;
   internal.asyncContext = asyncContext;
   internal.promiseThen = promiseThen;
   internal.enableAsyncContext = () => {
+    if (contextUsed) return;
+    asyncContext.enable(asyncContext.set);
     contextUsed = true;
   };
   const thrownFrames = new WeakMap();
@@ -40,17 +45,11 @@
     const frame = asyncContext.get();
     return frame === undefined ? fn : bindFrame(fn, frame);
   };
-  Object.defineProperty(Promise.prototype, "then", {
-    value: function then(onFulfilled, onRejected) {
-      const frame = contextUsed ? asyncContext.get() : undefined;
-      if (frame === undefined) return promiseThen.call(this, onFulfilled, onRejected);
-      const fulfilled = typeof onFulfilled === "function" ? bindFrame(onFulfilled, frame) : onFulfilled;
-      const rejected = typeof onRejected === "function" ? bindFrame(onRejected, frame) : onRejected;
-      return promiseThen.call(this, fulfilled, rejected);
-    },
-    writable: true,
-    configurable: true,
-  });
+  // The source rewrite handles explicit awaits, not the implicit await of iterator.next().
+  internal.captureForAwait = function captureForAwait() {
+    const frame = contextUsed ? asyncContext.get() : undefined;
+    return frame === undefined ? undefined : () => asyncContext.set(frame);
+  };
   class AwaitResult {
     constructor(frame, ok, value) {
       this.frame = frame;
@@ -102,6 +101,8 @@
     return module.exports;
   }
   internal.builtin = loadBuiltin;
+  // Node's internal/util customPromisifyArgs: names util.promisify gives a callback's values.
+  internal.customPromisifyArgs = Symbol("customPromisifyArgs");
 
   internal.bytesToLatin1 = function bytesToLatin1(value) {
     let view;
@@ -202,7 +203,8 @@
     return ".js";
   }
 
-  function requireFile(filename, parent) {
+  // An ES module entry point of the `node` command line goes to `loadEsm`, for the loader.
+  function requireFile(filename, parent, loadEsm) {
     const cached = moduleCache[filename];
     if (cached) {
       if (parent && !parent.children.includes(cached)) parent.children.push(cached);
@@ -211,7 +213,7 @@
     const handler = Module._extensions[findExtension(filename)];
     if (typeof handler === "function" && !handler[kBuiltinHandler]) return requireWith(handler, filename, parent);
     const compiled = native.modules.compile(filename);
-    if (compiled.format === "esm") return requireEsm(filename, parent?.filename);
+    if (compiled.format === "esm") return loadEsm ? loadEsm(filename) : requireEsm(filename, parent?.filename);
     const module = new Module(filename, parent);
     module.filename = filename;
     if (!mainModule && !parent) mainModule = module;
@@ -261,12 +263,15 @@
     else compiled.fn.call(module.exports, module.exports, makeRequire(module), module, filename, module.path);
   }
   builtinHandler[kBuiltinHandler] = true;
-  Module.prototype._compile = function _compile(content, filename) {
+  function compileCommonJs(module, content, filename, require) {
     const compiled = native.modules.compile(filename, String(content));
     if (compiled.format !== "cjs") {
       throw Object.assign(new Error(`require() of ES Module ${filename} not supported.`), { code: "ERR_REQUIRE_ESM" });
     }
-    return compiled.fn.call(this.exports, this.exports, makeRequire(this), this, filename, path.dirname(filename));
+    return compiled.fn.call(module.exports, module.exports, require, module, filename, path.dirname(filename));
+  }
+  Module.prototype._compile = function _compile(content, filename) {
+    return compileCommonJs(this, content, filename, makeRequire(this));
   };
 
   // How many require() calls of ES modules are loading or running theirs, during which an
@@ -360,12 +365,19 @@
   internal.requireFile = requireFile;
 
   internal.resolveUrl = function resolveUrl(specifier, parentPath) {
-    if (internal.hookResolve && native.modules.hooksEnabled()) {
-      const key = internal.hookResolve(String(specifier), parentPath);
-      return path.isAbsolute(key) ? loadBuiltin("url").pathToFileURL(key).href : key;
+    const name = String(specifier);
+    try {
+      if (internal.hookResolveSync) return internal.hookResolveSync(name, parentPath);
+      const parentURL = path.isAbsolute(parentPath) ? loadBuiltin("url").pathToFileURL(parentPath).href : parentPath;
+      const result = loadBuiltin("internal/module_default").resolve(name, { parentURL }, true);
+      return result.url.startsWith("pi:virtual/") ? decodeURIComponent(result.url.slice(11)) : result.url;
+    } catch (error) {
+      // import.meta.resolve returns the URL even when a file can't be imported.
+      if ((error?.code === "ERR_MODULE_NOT_FOUND" || error?.code === "ERR_UNSUPPORTED_DIR_IMPORT") && error.url) {
+        return error.url;
+      }
+      throw error;
     }
-    const resolved = native.modules.resolve(String(specifier), parentPath, "import");
-    return resolved.kind === "file" ? loadBuiltin("url").pathToFileURL(resolved.key).href : resolved.key;
   };
 
   // Facades re-export an object's keys so ES modules can import built-ins, JSON, and values.
@@ -386,7 +398,7 @@
   }
   internal.builtinFacade = (name) => facadeSource(name.includes(":") ? name : "node:" + name, loadBuiltin(name));
   internal.virtualFacade = (key) => facadeSource(key, virtualValue(key));
-  internal.valueFacade = (key, value) => facadeSource(key, value);
+  internal.valueFacade = (key, value, type) => facadeSource(type == null ? key : JSON.stringify([key, type]), value);
 
   // A CommonJS file imported as an ES module, as Node's createCJSModuleWrap: the exports are the
   // names a scan of the file and of the CommonJS files it re-exports finds, and the file runs when
@@ -432,6 +444,21 @@
     bindings["module.exports"] = exports;
     return bindings;
   }
+  // A nullish CommonJS load result uses the regular require path. Supplied
+  // source gets the ESM loader's require, including for nested CommonJS files.
+  function requireSupplied(filename, source, parent, format) {
+    if (source === undefined || moduleCache[filename]) return requireFile(filename, parent);
+    return requireWith((module, file) => {
+      if (format === "json") {
+        module.exports = JSON.parse(source.charCodeAt(0) === 0xfeff ? source.slice(1) : source);
+        return;
+      }
+      if (!internal.hookRequire) return module._compile(source, file);
+      const require = internal.hookRequire(module, makeRequire(module), requireSupplied);
+      compileCommonJs(module, source, file, require);
+    }, filename, parent);
+  }
+
   // `specifier` and `importer` name the import that loads the file, when the loader knows it.
   internal.cjsModule = (filename, source, scanned, specifier, importer) => {
     const running = moduleCache[filename];
@@ -443,21 +470,35 @@
     const names = new Set(cjsExportNames(filename, source, scanned));
     names.add("default");
     names.add("module.exports");
-    const compileSource = (module, file) => module._compile(source, file);
     const evaluate = () => {
-      const exports = source === undefined || moduleCache[filename] ? requireFile(filename, null) : requireWith(compileSource, filename, null);
+      const exports = requireSupplied(filename, source, null);
       return cjsBindings(exports, names);
     };
     return { names: [...names], evaluate };
   };
 
+  // For the `node` command line (runner.rs).
+  internal.resolveMain = (request) => native.modules.resolve(request, null, "require").key;
+  internal.runScript = native.vm.run;
+
   // Uncaught errors go to process listeners when there are any.
-  internal.handleUncaught = function handleUncaught(kind, error) {
-    if (kind === "uncaughtException" && internal.domainHandler && internal.domainHandler(error)) return true;
-    const process = builtinCache.get("process");
-    if (!process || process.exports.listenerCount(kind) === 0) return internal.workerUncaught ? internal.workerUncaught(error) : false;
-    process.exports.emit(kind, error);
-    return true;
+  internal.handleRejectionHandled = (promise) => internal.processRejectionHandled?.(promise);
+  internal.handleUncaught = function handleUncaught(kind, error, promise, id, rejectionFrame) {
+    try {
+      if (builtinCache.has("process")) {
+        if (promise !== undefined && contextUsed) {
+          const frame = asyncContext.createdIn(promise);
+          const domain = internal.rejectionDomain?.(rejectionFrame);
+          const store = internal.withoutDomain ? internal.withoutDomain(frame) : frame;
+          return runInFrame(store, internal.processUncaught, internal, [kind, error, promise, id, domain]);
+        }
+        return internal.processUncaught(kind, error, promise, id);
+      }
+    } catch (failure) {
+      if (!internal.workerUncaught) throw failure;
+      return internal.workerUncaught(failure, true);
+    }
+    return internal.workerUncaught ? internal.workerUncaught(error) : false;
   };
 
   // Globals, loaded on first use.
@@ -660,15 +701,18 @@
   const lazyGlobals = {
     buffer: ["Buffer", "Blob", "File", "atob", "btoa"],
     url: ["URL", "URLSearchParams"],
-    "internal/web": ["EventTarget", "Event", "CustomEvent", "AbortController", "AbortSignal", "DOMException",
-      "TextEncoder", "TextDecoder"],
+    "internal/event_target": ["EventTarget"],
+    "internal/web": ["Event", "CustomEvent", "AbortController", "AbortSignal", "DOMException", "TextEncoder", "TextDecoder"],
     "internal/worker_ports": ["MessageChannel", "MessagePort", "BroadcastChannel", "MessageEvent", "structuredClone"],
     "internal/fetch": ["fetch", "Headers", "Request", "Response", "FormData"],
     "stream/web": ["ReadableStream", "ReadableStreamDefaultReader", "ReadableStreamDefaultController", "WritableStream",
       "WritableStreamDefaultWriter", "WritableStreamDefaultController", "TransformStream", "TransformStreamDefaultController",
       "ByteLengthQueuingStrategy", "CountQueuingStrategy", "TextEncoderStream", "TextDecoderStream", "CompressionStream",
       "DecompressionStream", "ReadableStreamBYOBReader", "ReadableByteStreamController", "ReadableStreamBYOBRequest"],
-    perf_hooks: ["performance", "PerformanceObserver"],
+    // `performance` (also read by every Event for its timeStamp) loads without observers or the timeline.
+    "internal/perf_timing": ["performance", "Performance", "PerformanceEntry", "PerformanceMark", "PerformanceMeasure"],
+    "internal/perf_observe": ["PerformanceObserver", "PerformanceObserverEntryList"],
+    "internal/perf_resource": ["PerformanceResourceTiming"],
     "internal/webcrypto": ["Crypto", "CryptoKey", "SubtleCrypto"],
   };
   for (const [module, names] of Object.entries(lazyGlobals)) {
@@ -680,7 +724,17 @@
     defineLazy("Intl", () => loadBuiltin("internal/intl"));
     // Node formats numbers for `toLocaleString` with Intl.NumberFormat; QuickJS adds no grouping.
     const numberValueOf = Number.prototype.valueOf;
+    const compare = String.prototype.localeCompare;
     const methods = {
+      localeCompare(other) {
+        if (this === null || this === undefined) throw new TypeError("String.prototype.localeCompare called on null or undefined");
+        if (arguments[1] === undefined) return compare.call(this, other);
+        // Coerce both inputs before reading the locale list, once each.
+        const left = `${this}`;
+        const right = `${other}`;
+        loadBuiltin("internal/intl_locale").canonicalizeLocaleList(arguments[1]);
+        return compare.call(left, right);
+      },
       toLocaleString() {
         let value;
         try {
@@ -691,6 +745,11 @@
         return new Intl.NumberFormat(arguments[0], arguments[1]).format(value);
       },
     };
+    Object.defineProperty(String.prototype, "localeCompare", {
+      value: methods.localeCompare,
+      writable: true,
+      configurable: true,
+    });
     Object.defineProperty(Number.prototype, "toLocaleString", {
       value: methods.toLocaleString,
       writable: true,

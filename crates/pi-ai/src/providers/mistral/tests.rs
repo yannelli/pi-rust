@@ -379,6 +379,28 @@ fn reasoning_mode_selection_matches_upstream() {
     assert_eq!((cached(None), cached(Some(CacheRetention::None))), (json!("session-123"), Value::Null));
 }
 
+// #12148: Mistral Large 4 stalls for minutes before strict tool calls.
+#[test]
+fn does_not_send_strict_tools_unless_the_model_enables_strict_mode() {
+    let model = crate::models::builtin_models()
+        .iter()
+        .find(|model| model.provider == "mistral" && model.id == "mistral-large-4")
+        .cloned()
+        .map(|model| Model { base_url: "http://127.0.0.1:9".into(), ..model })
+        .unwrap();
+    let mut tool = Tool::new(
+        "read",
+        "Read a file",
+        json!({"type": "object", "properties": {"path": {"type": "string"}, "limit": {"type": "number"}}, "required": ["path"]}),
+    );
+    tool.constrained_sampling = Some(json!({"type": "json_schema", "strict": "prefer"}));
+    let context = Context { tools: vec![tool], messages: vec![Message::user("Hi")], ..Context::default() };
+    let options = StreamOptions { api_key: Some("fake-key".into()), ..StreamOptions::default() };
+    let payload = build_payload(&model, &context, &options).unwrap();
+    assert_eq!(payload["tools"][0]["function"]["strict"], false);
+    assert_eq!(payload["tools"][0]["function"]["parameters"]["required"], json!(["path"]));
+}
+
 #[test]
 fn strict_tools_and_foreign_tool_call_ids() {
     let mut tool = Tool::new(
@@ -388,7 +410,8 @@ fn strict_tools_and_foreign_tool_call_ids() {
     );
     tool.constrained_sampling = Some(json!({"type": "json_schema", "strict": "require"}));
     let context = Context { tools: vec![tool], ..hello() };
-    let payload = build_payload(&model("http://127.0.0.1:9"), &context, &StreamOptions::default()).unwrap();
+    let strict_model = Model { compat: Some(json!({"supportsStrictMode": true})), ..model("http://127.0.0.1:9") };
+    let payload = build_payload(&strict_model, &context, &StreamOptions::default()).unwrap();
     assert_eq!(payload["tools"][0]["function"]["strict"], true);
     assert_eq!(payload["tools"][0]["function"]["parameters"]["additionalProperties"], false);
 

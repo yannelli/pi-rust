@@ -19,6 +19,8 @@ mod tests_identity;
 #[cfg(test)]
 mod tests_kimi;
 #[cfg(test)]
+mod tests_reasoning;
+#[cfg(test)]
 mod tests_request;
 #[cfg(test)]
 mod tests_stream;

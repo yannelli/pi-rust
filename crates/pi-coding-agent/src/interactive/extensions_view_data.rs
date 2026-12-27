@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use super::component::ExtensionRow;
 use crate::agent_session::AgentSession;
-use crate::packages::marketplace::is_newer_tag;
+use crate::packages::InstalledPackage;
+use crate::packages::marketplace::{host_target, is_newer_tag};
+use crate::packages::native_ports::native_port;
 use crate::packages::{
     ConfigEditor, ConfigItem, ConfigWriteScope, Marketplace, MarketplaceIndex, MissingSourceAction,
     MissingSourceHandler, PackageManager, PackageManagerOptions, ScopedResolvedPaths,
@@ -25,6 +27,13 @@ pub(super) struct Target {
     pub paths: Vec<String>,
     pub enabled: bool,
     pub package: bool,
+    running_npm: Option<String>,
+}
+
+#[derive(Default)]
+pub(super) struct CatalogRows {
+    pub rows: Vec<ExtensionRow>,
+    installed: Vec<InstalledPackage>,
 }
 
 pub(super) struct Snapshot {
@@ -67,6 +76,7 @@ impl BrowserBackend {
             .flat_map(|subgroup| subgroup.items.clone())
             .collect();
         let mut snapshot = Snapshot { rows: Vec::new(), targets: HashMap::new() };
+        let loaded = self.session.extension_runner().map(|runner| runner.extension_paths()).unwrap_or_default();
         for package in self.manager.list_configured_packages().await {
             let id = format!("package:{:?}:{}", package.scope, package.source);
             let (provided, rest): (Vec<_>, Vec<_>) = items.into_iter().partition(|item| {
@@ -93,9 +103,19 @@ impl BrowserBackend {
                 row.details.push(format!("Extension: {}", item.path.display()));
                 row.details.extend(self.registrations(&item.path.to_string_lossy()));
             }
+            let running_npm = manifest["name"]
+                .as_str()
+                .filter(|_| {
+                    package.source.starts_with("npm:")
+                        && provided
+                            .iter()
+                            .any(|item| item.enabled && loaded.iter().any(|path| Path::new(path) == item.path))
+                })
+                .map(str::to_owned);
             snapshot.targets.insert(
                 id,
                 Target {
+                    running_npm,
                     source: package.source,
                     scope: package.scope,
                     paths: provided.iter().map(|item| item.path.display().to_string()).collect(),
@@ -142,6 +162,7 @@ impl BrowserBackend {
                 paths: vec![path],
                 enabled: item.enabled,
                 package: false,
+                running_npm: None,
             },
         );
     }
@@ -179,9 +200,9 @@ impl BrowserBackend {
         details
     }
 
-    pub fn catalog_rows(&self, index: &MarketplaceIndex) -> anyhow::Result<Vec<ExtensionRow>> {
+    pub fn catalog_rows(&self, index: &MarketplaceIndex) -> anyhow::Result<CatalogRows> {
         let installed = self.marketplace.installed()?;
-        Ok(index
+        let rows = index
             .extensions
             .iter()
             .map(|entry| {
@@ -205,14 +226,24 @@ impl BrowserBackend {
                     ],
                 }
             })
-            .collect())
+            .collect();
+        Ok(CatalogRows { rows, installed })
     }
 }
 
-pub(super) fn mark_updates(snapshot: &mut Snapshot, catalog: &[ExtensionRow]) {
+pub(super) fn mark_updates(snapshot: &mut Snapshot, catalog: &CatalogRows, index: &MarketplaceIndex) {
     for row in &mut snapshot.rows {
         if let Some(target) = snapshot.targets.get(&row.id) {
-            row.update_available = catalog.iter().any(|entry| target.source == entry.source && entry.update_available);
+            row.update_available =
+                catalog.rows.iter().any(|entry| target.source == entry.source && entry.update_available);
+            if let Some(name) = &target.running_npm
+                && let Some(platform) = host_target()
+                && let Some(port) = native_port(index, &catalog.installed, &target.source, name, &row.version, platform)
+            {
+                row.description.insert_str(0, &format!("Native port: marketplace:{}  ", port.name));
+                row.details
+                    .insert(0, format!("To switch, disable this package and install marketplace:{}.", port.name));
+            }
         }
     }
 }

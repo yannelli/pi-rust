@@ -4,6 +4,9 @@ const { Duplex } = require("stream");
 const { Buffer } = require("buffer");
 const { codeError, invalidArgType, validate } = require("internal/errors");
 const nativeH2 = native.http2;
+// perf_hooks 'http2' statistics, loaded with the first session.
+let statistics;
+const perf = () => (statistics ??= require("internal/http2_perf"));
 
 const ERROR_NAMES = ["NGHTTP2_NO_ERROR", "NGHTTP2_PROTOCOL_ERROR", "NGHTTP2_INTERNAL_ERROR", "NGHTTP2_FLOW_CONTROL_ERROR", "NGHTTP2_SETTINGS_TIMEOUT", "NGHTTP2_STREAM_CLOSED", "NGHTTP2_FRAME_SIZE_ERROR", "NGHTTP2_REFUSED_STREAM", "NGHTTP2_CANCEL", "NGHTTP2_COMPRESSION_ERROR", "NGHTTP2_CONNECT_ERROR", "NGHTTP2_ENHANCE_YOUR_CALM", "NGHTTP2_INADEQUATE_SECURITY", "NGHTTP2_HTTP_1_1_REQUIRED"];
 const DEFAULT_SETTINGS = { headerTableSize: 4096, enablePush: true, initialWindowSize: 65535, maxFrameSize: 16384, maxConcurrentStreams: 4294967295, maxHeaderListSize: 65535, maxHeaderSize: 65535, enableConnectProtocol: false };
@@ -110,7 +113,10 @@ class Http2Stream extends Duplex {
       if (this.readableEnded && this.writableFinished) setImmediate(() => this.destroy());
     };
     this.once("end", maybeDestroy);
-    this.once("finish", maybeDestroy);
+    this.once("finish", () => {
+      maybeDestroy();
+      this._dumpUnread();
+    });
     Object.assign(this, { session, _key: key, id: undefined, rstCode: undefined, sentHeaders: undefined, sentTrailers: undefined, sentInfoHeaders: undefined });
     Object.assign(this, { headersSent: false, aborted: false, _closed: false, endAfterHeaders: false, _endSent: false, _waitForTrailers: false, _timer: null, _timeout: 0 });
     this.once("close", () => {
@@ -154,6 +160,7 @@ class Http2Stream extends Duplex {
     if (typeof chunk === "string") chunk = Buffer.from(chunk, encoding);
     this._beforeWrite();
     this._touch();
+    perf().dataSent(this, chunk.length);
     nativeH2.write(this.session[kNative], this._key, chunk, false).then(() => callback(), callback);
   }
 
@@ -170,10 +177,23 @@ class Http2Stream extends Duplex {
 
   _read() {}
 
+  // Once both sides have ended, Node resumes a server stream nobody reads, so that it closes.
+  _dumpUnread() {
+    const state = this._readableState;
+    const unread = state.ended && !state.dataEmitted && this.readableFlowing === null;
+    if (unread && this.writableFinished && this.session.type === 0) this.resume();
+  }
+
   _onNative(event, value, end) {
     this._touch();
-    if (event === "data") this.push(Buffer.from(value.buffer, value.byteOffset, value.length));
-    else if (event === "end") this.push(null);
+    if (event === "data") {
+      perf().dataReceived(this, value.length);
+      this.push(Buffer.from(value.buffer, value.byteOffset, value.length));
+    }
+    else if (event === "end") {
+      this.push(null);
+      this._dumpUnread();
+    }
     else if (event === "trailers") this.emit("trailers", toHeaders(value), 0, value);
     else if (event === "reset") {
       this.rstCode = value;
@@ -203,6 +223,7 @@ class Http2Stream extends Duplex {
   }
 
   _destroy(error, callback) {
+    perf().streamDestroyed(this);
     const done = this.readableEnded && this.writableFinished;
     if (this.rstCode === undefined) this.rstCode = error ? 2 : done ? 0 : 8;
     if (!done && this.session[kNative] !== null) nativeH2.reset(this.session[kNative], this._key, this.rstCode);
@@ -229,9 +250,10 @@ class ServerHttp2Stream extends Http2Stream {
     this._headersSent = true;
     this.sentHeaders = headers;
     this._waitForTrailers = !!options.waitForTrailers;
-    let end = !!options.endStream || status === 204 || status === 304 || !!this._isHead;
-    if (end && this._waitForTrailers) end = false;
+    const empty = !!options.endStream || status === 204 || status === 304 || !!this._isHead;
+    const end = empty && !this._waitForTrailers;
     nativeH2.respond(this.session[kNative], this._key, flat, end);
+    if (!empty) perf().dataProvided(this);
     if (end) {
       this._endSent = true;
       this.end();
@@ -294,6 +316,7 @@ class ServerHttp2Stream extends Http2Stream {
     // The callback runs once the PUSH_PROMISE has its stream id, or with the error.
     stream._pushCallback = (error) => (error ? callback(error) : callback(null, stream, headers, 0));
     session._streams.set(key, stream);
+    perf().streamStarted(session, stream);
     stream.push(null);
     if (options.endStream) stream.end();
     nativeH2.push(session[kNative], this._key, key, flat);
@@ -318,14 +341,18 @@ class ClientHttp2Stream extends Http2Stream {
   _onNative(event, value, end) {
     if (event === "pushed") {
       // A pushed stream's response headers.
+      perf().headerReceived(this);
       this.headersSent = true;
       this.emit("push", toHeaders(value), end ? 5 : 4, value);
       if (end) this.push(null);
     } else if (event === "open") {
       this.id = value;
       this.emit("ready");
-    } else if (event === "headers") this.emit("headers", toHeaders(value), 0, value);
-    else if (event === "response") {
+    } else if (event === "headers") {
+      perf().headerReceived(this);
+      this.emit("headers", toHeaders(value), 0, value);
+    } else if (event === "response") {
+      perf().headerReceived(this);
       this.headersSent = true;
       const headers = toHeaders(value);
       this.endAfterHeaders = !!end;

@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::image::{ByteSource, detect_supported_image_mime_type_of, image_dimensions};
-use super::path_utils::resolve_read_tool_path;
+use super::path_utils::{ToolPath, resolve_read_tool_path};
 use super::{ImageModel, ToolCallApi, parse_args, require_env, thrown};
 use crate::env::{BinaryReader, FileInfo, LineRange, LineScan, StreamDecoder, starts_with_bom};
 use crate::errors::{DurableError, DurableResult};
@@ -111,7 +111,9 @@ pub async fn execute_read(
 ) -> DurableResult<ToolExecutionResult> {
     let ReadToolInput { path, offset, limit } = parse_args(args)?;
     let env = require_env(api.as_ref())?;
-    let absolute = resolve_read_tool_path(env.as_ref(), &path, &context).await?;
+    // Messages name the spelling found.
+    let ToolPath { spelling: path, absolute_path: absolute } =
+        resolve_read_tool_path(env.as_ref(), &path, &context).await?;
     let reader = env.open_binary_reader(&absolute, false, &context).await.map_err(thrown)?;
     let result = read_opened(reader.as_ref(), options, &path, offset, limit, api.as_ref(), &context).await;
     reader.close(&context).await;

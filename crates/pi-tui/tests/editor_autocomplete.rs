@@ -13,7 +13,7 @@ use editor_common::{
 };
 use pi_tui::Component;
 use pi_tui::autocomplete::{
-    AutocompleteItem, AutocompleteProvider, AutocompleteSuggestions, CombinedAutocompleteProvider,
+    AutocompleteItem, AutocompleteProvider, AutocompleteSuggestions, CombinedAutocompleteProvider, SlashCommand,
 };
 
 fn recording_provider(requests: &Rc<RefCell<Vec<String>>>, triggers: &[&str]) -> Rc<dyn AutocompleteProvider> {
@@ -408,4 +408,70 @@ fn moves_the_autocomplete_selection_with_selection_page_keys() {
     editor.handle_input("\r");
 
     assert_eq!(*submitted.borrow(), ["/command-5"]);
+}
+
+/// An editor recording the text it submits.
+fn submitting_editor() -> (TestEditor, Rc<RefCell<Vec<String>>>) {
+    let editor = editor();
+    let submitted = recorder();
+    let sink = submitted.clone();
+    editor.on_submit(move |text| sink.borrow_mut().push(text.to_string()));
+    (editor, submitted)
+}
+
+// Regression test for #12309: Enter on a Tab menu for an absolute path submitted the prompt.
+#[test]
+fn enter_on_a_tab_path_menu_with_a_slash_prefix_completes_without_submitting() {
+    let (editor, submitted) = submitting_editor();
+    editor.set_autocomplete_provider(
+        MockProvider::new(|_, _, _, _| {
+            let items = vec![
+                AutocompleteItem::new("/tmp/x/file-one.md", "file-one.md"),
+                AutocompleteItem::new("/tmp/x/file-two.md", "file-two.md"),
+            ];
+            Some(AutocompleteSuggestions { items, prefix: "/tmp/x/fi".into() })
+        })
+        .shared(),
+    );
+    editor.set_text("look at /tmp/x/fi");
+
+    editor.handle_input("\t");
+    flush();
+    assert!(editor.is_showing_autocomplete());
+    editor.handle_input("\r");
+
+    assert!(submitted.borrow().is_empty(), "{:?}", submitted.borrow());
+    assert_eq!(editor.get_text(), "look at /tmp/x/file-one.md");
+}
+
+#[test]
+fn enter_on_an_argument_menu_with_a_slash_prefix_completes_without_submitting() {
+    let (editor, submitted) = submitting_editor();
+    let open = SlashCommand::new("open", None).with_argument_completions(|prefix| {
+        prefix.starts_with('/').then(|| vec![AutocompleteItem::new("/tmp/alpha", "alpha")])
+    });
+    editor.set_autocomplete_provider(Rc::new(CombinedAutocompleteProvider::new(vec![open.into()], ".", None)));
+
+    type_text(&editor, "/open /tm");
+    flush();
+    assert!(editor.is_showing_autocomplete());
+    editor.handle_input("\r");
+
+    assert!(submitted.borrow().is_empty(), "{:?}", submitted.borrow());
+    assert_eq!(editor.get_text(), "/open /tmp/alpha");
+}
+
+#[test]
+fn enter_on_a_tab_slash_command_menu_submits_the_command() {
+    let (editor, submitted) = submitting_editor();
+    let commands = vec![SlashCommand::new("model", None).into(), SlashCommand::new("session", None).into()];
+    editor.set_autocomplete_provider(Rc::new(CombinedAutocompleteProvider::new(commands, ".", None)));
+    editor.set_text("/mo");
+
+    editor.handle_input("\t");
+    flush();
+    assert!(editor.is_showing_autocomplete());
+    editor.handle_input("\r");
+
+    assert_eq!(*submitted.borrow(), ["/model"]);
 }

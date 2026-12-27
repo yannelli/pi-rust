@@ -4,7 +4,9 @@ use std::sync::{Arc, Mutex};
 use serde_json::json;
 
 use super::install::{agents_root, install_with, uninstall};
-use super::registry::{BinaryTarget, Distribution, PackageTarget, RegistryAgent, fetch_with, platform_key};
+use super::registry::{
+    BinaryTarget, Distribution, PackageTarget, RegistryAgent, fetch_with, libc_is_musl, platform_key, platform_key_for,
+};
 use super::{AcpAgentEntry, AcpScope, provider_id, store, with_builtins};
 use crate::platform::test_http::{TestReply, TestServer, client};
 use crate::settings::SettingsManager;
@@ -120,10 +122,86 @@ fn every_scope_is_listed_and_entries_move_between_scopes() {
 }
 
 #[test]
+fn launch_obeys_current_workspace_trust() {
+    let settings = SettingsManager::in_memory(json!({}));
+    let mut kiro = entry("kiro", "kiro-cli");
+    kiro.args = vec!["acp".into()];
+    assert_eq!(super::register::launch_in(&kiro, &settings).args, kiro.args);
+    let mut registry = kiro.clone();
+    registry.source = "registry".into();
+    registry.version = Some("3.8.0".into());
+    assert_eq!(super::register::launch_in(&registry, &settings).args, registry.args);
+    registry.version = Some("3.14.0".into());
+    registry.args.push("--agent-engine=v2".into());
+    assert_eq!(super::register::launch_in(&registry, &settings).args, registry.args);
+    registry.args.pop();
+    kiro.args.extend(["--agent-engine=v3".into(), "--workspace-trust".into(), "trusted".into()]);
+    let mut cursor = entry("cursor", "cursor-agent");
+    cursor.args = vec!["acp".into()];
+    for (trusted, flag) in [(false, "untrusted"), (true, "trusted")] {
+        settings.set_project_trusted(trusted);
+        assert_eq!(
+            super::register::launch_in(&kiro, &settings).args,
+            vec!["acp".to_string(), "--agent-engine=v3".to_string(), format!("--workspace-trust={flag}")]
+        );
+        assert_eq!(
+            super::register::launch_in(&registry, &settings).args,
+            super::register::launch_in(&kiro, &settings).args
+        );
+        assert_eq!(super::register::launch_in(&cursor, &settings).args.contains(&"--trust".to_string()), trusted);
+    }
+}
+
+#[test]
+fn acp_settings_stay_with_their_agent() {
+    let settings = SettingsManager::in_memory(json!({"acpAgents":[
+        {"id":"first","name":"First","command":"one","env":{"SECRET":"private"},"piTools":["read"],"systemPrompt":"off"},
+        {"id":"second","name":"Second","command":"two"},
+        {"id":"disabled","name":"Disabled","command":"three","enabled":false,"piTools":["write"]}
+    ]}));
+    assert_eq!(store::session_config(&settings, "first-acp"), Some(json!({"piTools":["read"],"systemPrompt":"off"})));
+    assert_eq!(store::session_config(&settings, "second-acp"), None);
+    assert_eq!(store::session_config(&settings, "disabled-acp"), None);
+    store::upsert(&settings, &entry("first", "replacement"), AcpScope::Project).unwrap();
+    assert_eq!(store::session_config(&settings, "first-acp"), None);
+}
+
+#[test]
 fn project_write_fails_when_untrusted() {
     let settings = SettingsManager::in_memory(json!({}));
     settings.set_project_trusted(false);
     assert!(store::upsert(&settings, &entry("a", "a"), AcpScope::Project).is_err());
+}
+
+#[test]
+fn platform_key_follows_the_host_libc() {
+    assert_eq!(platform_key_for("linux", "x86_64", false), Some("linux-x86_64"));
+    assert_eq!(platform_key_for("linux", "aarch64", true), Some("linux-aarch64-musl"));
+    assert_eq!(platform_key_for("macos", "aarch64", true), Some("darwin-aarch64"));
+    assert_eq!(platform_key_for("linux", "arm", true), None);
+    let alpine = "#!/bin/sh\nexec /lib/ld-musl-x86_64.so.1 --list \"$@\"\n";
+    let debian = "#! /bin/bash\n# This file is part of the GNU C Library.\n";
+    assert!(libc_is_musl(Some(alpine), || false));
+    assert!(!libc_is_musl(Some(debian), || true), "a glibc host with the musl package installed");
+    assert!(libc_is_musl(None, || true));
+    assert!(!libc_is_musl(None, || false));
+}
+
+#[test]
+fn builtin_replaces_an_entry_without_a_package_for_this_host() {
+    let target =
+        BinaryTarget { archive: "https://example.com/amp-acp".into(), cmd: "amp-acp".into(), ..Default::default() };
+    let amp = RegistryAgent {
+        id: "amp-acp".into(),
+        distribution: Distribution { binary: BTreeMap::from([("plan9-mips".into(), target)]), ..Default::default() },
+        ..Default::default()
+    };
+    let all = with_builtins(vec![amp]);
+    assert_eq!(
+        all.iter().map(|agent| (agent.id.as_str(), agent.builtin)).collect::<Vec<_>>(),
+        [("amp-acp", true), ("kiro", true)]
+    );
+    assert_eq!(all[0].distribution.npx.as_ref().map(|npx| npx.package.as_str()), Some("amp-acp"));
 }
 
 #[tokio::test]

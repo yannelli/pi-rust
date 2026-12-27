@@ -8,6 +8,8 @@ use crate::exec::{Control, Groups};
 use crate::exec::{Message, kill_group};
 #[cfg(unix)]
 use crate::frame::{EVENT, Frame};
+#[cfg(unix)]
+use crate::output::Gate;
 use crate::output::Output;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -156,7 +158,7 @@ pub fn run(
     if !std::path::Path::new(&request.cwd).exists() {
         return Err(Failure::new("spawn_error", format!("Working directory does not exist: {}", request.cwd)));
     }
-    let (master, mut child) = unix::spawn(&request).map_err(|error| Failure::new("spawn_error", error.to_string()))?;
+    let (master, child) = unix::spawn(&request).map_err(|error| Failure::new("spawn_error", error.to_string()))?;
     let master = Arc::new(master);
     let pid = child.id();
     groups.lock().unwrap().insert(pid);
@@ -165,39 +167,63 @@ pub fn run(
     output.control(Frame::new(EVENT, id, json!({ "kind": "started", "pid": pid })));
 
     let stop = Arc::new(AtomicBool::new(false));
-    let reader = {
+    // A thread that cannot start (a task limit) fails the terminal; the started program is killed and reaped.
+    let abandon = |mut child: std::process::Child, error: std::io::Error| {
+        stop.store(true, Ordering::SeqCst);
+        kill_group(pid);
+        let _ = child.wait();
+        terminals.lock().unwrap().remove(&id);
+        groups.lock().unwrap().remove(&pid);
+        Failure::new("spawn_error", error.to_string())
+    };
+    // Like a full pipe: a program that writes faster than the link waits.
+    let gate = Gate::new(output);
+    let started = {
         let master = master.clone();
         let sender = sender.clone();
         let stop = stop.clone();
-        let output = output.clone();
-        thread::spawn(move || {
+        let gate = gate.clone();
+        thread::Builder::new().spawn(move || {
             unix::read(&master, &stop, |bytes| {
-                let delivered = sender.send(Message::Data(0, bytes.to_vec())).is_ok();
-                // Like a full pipe: a program that writes faster than the link waits.
-                output.wait_for_room(&stop);
-                delivered
+                gate.pass(&stop, || sender.send(Message::Data(0, bytes.to_vec())).is_ok())
             });
             let _ = sender.send(Message::Eof(0));
         })
     };
-    {
+    let reader = match started {
+        Ok(reader) => reader,
+        Err(error) => return Err(abandon(child, error)),
+    };
+    let started = {
         let master = master.clone();
         let stop = stop.clone();
-        thread::spawn(move || {
+        thread::Builder::new().spawn(move || {
             for bytes in inputs {
                 if !unix::write_all(&master, &bytes, &stop) {
                     return;
                 }
             }
-        });
+        })
+    };
+    if let Err(error) = started {
+        return Err(abandon(child, error));
     }
+    // The waiter receives the child once it runs, so a waiter that cannot start leaves the child here to reap.
+    let (give, take) = mpsc::channel::<std::process::Child>();
     let waiter = sender.clone();
-    thread::spawn(move || {
+    let started = thread::Builder::new().spawn(move || {
+        let Ok(mut child) = take.recv() else {
+            return;
+        };
         let _ = waiter.send(match child.wait() {
             Ok(status) => Message::Exit(status),
             Err(error) => Message::WaitFailed(error.to_string()),
         });
     });
+    if let Err(error) = started {
+        return Err(abandon(child, error));
+    }
+    let _ = give.send(child);
     drop(sender);
 
     let mut status = None;
@@ -221,11 +247,16 @@ pub fn run(
         let wait = match idle_until {
             Some(idle) => {
                 let now = Instant::now();
-                if now >= idle {
+                if now < idle {
+                    idle - now
+                } else if gate.held() {
+                    // Silence while the link holds the reader up is not the end of the output.
+                    idle_until = Some(now + EXIT_GRACE);
+                    EXIT_GRACE
+                } else {
                     // A background job may keep the terminal open after the program exited.
                     break;
                 }
-                idle - now
             }
             None => Duration::from_secs(3600),
         };

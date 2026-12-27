@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::bail;
 
 use super::glob::expand_package_glob;
-use super::manifest::{NATIVE_MANIFEST_ENTRY, native_commands, read_pi_manifest};
+use super::manifest::{NATIVE_MANIFEST_ENTRY, PiManifest, native_commands, read_pi_manifest};
 use super::npm::installed_npm_matches;
 use super::settings_ops::package_source_text;
 use super::source::{ParsedSource, parse_source};
@@ -115,14 +115,47 @@ fn collect_default_resources(acc: &mut ResourceAccumulator, root: &Path, kind: R
     }
 }
 
-/// Add a package's resources. Returns false when the package has no manifest, no filter,
-/// and no conventional directory (so a local directory loads as one extension).
+/// A `pi` object counts as an explicit resource manifest only when it lists resources. Packages
+/// whose `pi` object holds only metadata (`changelogPath`, gallery image or video) still use
+/// directory auto-discovery.
+fn has_manifest_resource_fields(manifest: &PiManifest) -> bool {
+    ResourceType::ALL.into_iter().any(|kind| manifest.entries(kind).is_some())
+}
+
+fn is_path_inside(parent: &Path, child: &Path) -> bool {
+    child.strip_prefix(parent).is_ok_and(|relative| !relative.as_os_str().is_empty())
+}
+
+/// `pi.changelogPath` (default `CHANGELOG.md`) when it names a file inside the package root.
+fn resolve_package_changelog_path(root: &Path, manifest: Option<&PiManifest>) -> Option<PathBuf> {
+    let changelog_path = manifest.and_then(|manifest| manifest.changelog_path.as_deref()).unwrap_or("CHANGELOG.md");
+    if changelog_path.is_empty() {
+        return None;
+    }
+    let resolved = normalize(&root.join(changelog_path));
+    if !resolved.exists() {
+        return None;
+    }
+    let canonical_root = crate::resources::paths::canonicalize(root);
+    let canonical_changelog = crate::resources::paths::canonicalize(&resolved);
+    if !is_path_inside(&canonical_root, &canonical_changelog) {
+        return None;
+    }
+    file_kind(&resolved).is_some_and(|(is_file, _)| is_file).then_some(resolved)
+}
+
+/// Add a package's resources and record its changelog in `metadata`. Returns false when the
+/// package has no manifest, no filter, and no conventional directory (so a local directory
+/// loads as one extension).
 pub(crate) fn collect_package_resources(
     acc: &mut ResourceAccumulator,
     root: &Path,
     filter: Option<&PackageFilter>,
-    metadata: &PathMetadata,
+    metadata: &mut PathMetadata,
 ) -> bool {
+    let manifest = read_pi_manifest(&root.join("package.json"));
+    metadata.changelog_path = resolve_package_changelog_path(root, manifest.as_ref());
+    let metadata = &*metadata;
     if let Some(filter) = filter {
         for kind in ResourceType::ALL {
             let patterns = filter_entries(filter, kind);
@@ -151,7 +184,7 @@ pub(crate) fn collect_package_resources(
         }
         return true;
     }
-    if let Some(manifest) = read_pi_manifest(&root.join("package.json")) {
+    if let Some(manifest) = manifest.filter(has_manifest_resource_fields) {
         for kind in ResourceType::ALL {
             if let Some(entries) = manifest.entries(kind) {
                 add_manifest_entries(acc, entries, root, kind, metadata);
@@ -409,7 +442,7 @@ impl PackageManager {
             };
             metadata.base_dir = Some(installed.clone());
             metadata.package_root = Some(installed.clone());
-            collect_package_resources(acc, &installed, filter, &metadata);
+            collect_package_resources(acc, &installed, filter, &mut metadata);
         }
         Ok(())
     }
@@ -433,7 +466,7 @@ pub(crate) fn resolve_local_package(
         Some((_, true)) => {
             metadata.base_dir = Some(resolved.clone());
             metadata.package_root = Some(resolved.clone());
-            if !collect_package_resources(acc, &resolved, filter, &metadata) {
+            if !collect_package_resources(acc, &resolved, filter, &mut metadata) {
                 acc.add(ResourceType::Extensions, resolved, metadata, true);
             }
         }

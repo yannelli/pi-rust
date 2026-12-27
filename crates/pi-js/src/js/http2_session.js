@@ -3,6 +3,9 @@ const net = require("net");
 const { Buffer } = require("buffer");
 const { codeError, invalidArgType, validate } = require("internal/errors");
 const core = require("internal/http2_core");
+// perf_hooks 'http2' statistics, loaded with the first session.
+let statistics;
+const perf = () => (statistics ??= require("internal/http2_perf"));
 const { ServerHttp2Stream, ClientHttp2Stream, kNative, toHeaders, flatten, validateSettings, customEntries, validateRemoteCustomSettings, invalidSetting, DEFAULT_SETTINGS, NO_PAYLOAD, nativeH2, EventEmitter } = core;
 
 const sessionError = (message, code = "ERR_HTTP2_INVALID_SESSION") => codeError(Error, code, message);
@@ -44,6 +47,7 @@ class Http2Session extends EventEmitter {
     this.originSet = undefined;
     const nativeSettings = { ...settings, customSettings: custom };
     this[kNative] = nativeH2.session(type === 0, nativeSettings, (event, key, value, end, id) => this._onNative(event, key, value, end, id));
+    perf().sessionStarted(this);
     this._onData = (chunk) => this[kNative] !== null && nativeH2.feed(this[kNative], chunk);
     this._onEnd = () => {
       this._peerEnded = true;
@@ -131,7 +135,11 @@ class Http2Session extends EventEmitter {
     validate.function(callback, "callback");
     if (this.destroyed) throw sessionError("The session has been destroyed");
     const echoed = payload ? Buffer.from(payload.buffer, payload.byteOffset, 8) : Buffer.alloc(8);
-    nativeH2.ping(this[kNative]).then((duration) => callback(null, duration, echoed), (error) => callback(error, 0, echoed));
+    const done = (duration) => {
+      perf().pinged(this, duration);
+      callback(null, duration, echoed);
+    };
+    nativeH2.ping(this[kNative]).then(done, (error) => callback(error, 0, echoed));
     return true;
   }
 
@@ -186,6 +194,7 @@ class Http2Session extends EventEmitter {
       if (callback) callback(codeError(Error, "ERR_HTTP2_SETTINGS_CANCEL", "HTTP2 session settings canceled"));
     }
     const id = this[kNative];
+    perf().sessionDestroyed(this, id);
     this[kNative] = null;
     if (id !== null) {
       if (code) nativeH2.goaway(id, code);
@@ -237,6 +246,8 @@ class ServerHttp2Session extends Http2Session {
     const stream = new ServerHttp2Stream(this, key, {});
     stream.id = id;
     this._streams.set(key, stream);
+    perf().streamStarted(this, stream);
+    perf().headerReceived(stream);
     const headers = toHeaders(raw);
     stream._isHead = headers[":method"] === "HEAD";
     stream._authority = headers[":authority"] || headers.host;
@@ -271,6 +282,8 @@ class ClientHttp2Session extends Http2Session {
     stream._endSent = true;
     stream.end();
     this._streams.set(key, stream);
+    perf().streamStarted(this, stream);
+    perf().headerReceived(stream);
     process.nextTick(() => this.emit("stream", stream, toHeaders(raw), 4, raw));
   }
 
@@ -295,7 +308,9 @@ class ClientHttp2Session extends Http2Session {
     stream.sentHeaders = headers;
     stream._waitForTrailers = !!options.waitForTrailers;
     this._streams.set(key, stream);
+    perf().streamStarted(this, stream);
     nativeH2.request(this[kNative], key, flat, endStream && !stream._waitForTrailers);
+    if (!endStream) perf().dataProvided(stream);
     if (endStream) {
       stream._endSent = !stream._waitForTrailers;
       stream.end();

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::file_mutation_queue::with_file_mutation_queue;
-use super::path_utils::resolve_tool_path;
+use super::path_utils::resolve_write_tool_path;
 use super::{ToolCallApi, check_aborted, parse_args, require_env, thrown};
 use crate::errors::DurableResult;
 use crate::harness::{ToolExecutionResult, ToolRegistration, define_tool};
@@ -43,7 +43,7 @@ pub async fn execute_write(
 ) -> DurableResult<ToolExecutionResult> {
     let WriteToolInput { path, content } = parse_args(args)?;
     let env = require_env(api.as_ref())?;
-    let absolute = resolve_tool_path(env.as_ref(), &path, &context).await?;
+    let absolute = resolve_write_tool_path(env.as_ref(), &path, &context).await?;
     let mutate = || async {
         check_aborted(&context)?;
         env.write_file(&absolute, content.as_bytes(), &context).await.map_err(thrown)?;

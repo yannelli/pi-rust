@@ -2,7 +2,9 @@
 const platform = internal.config.platform;
 
 function codeError(Ctor, code, message) {
-  return Object.assign(new Ctor(message), { code });
+  const error = Object.assign(new Ctor(message), { code });
+  (internal.nodeErrors ??= new WeakSet()).add(error);
+  return error;
 }
 
 function describe(value) {

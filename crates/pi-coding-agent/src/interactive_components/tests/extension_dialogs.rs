@@ -125,10 +125,10 @@ fn extension_input_submits_typed_value() {
     assert!(screen.contains("enter submit  escape/ctrl+c cancel"));
     harness.send(keys::ENTER);
     assert_eq!(submitted.get(), ["ab"]);
-    // Upstream keeps the cursor at the start after `setValue`.
+    // Typing continues the prefilled value.
     harness.type_text("c");
     harness.send(keys::ENTER);
-    assert_eq!(submitted.get(), ["ab", "cab"]);
+    assert_eq!(submitted.get(), ["ab", "abc"]);
 }
 
 #[test]
@@ -143,9 +143,9 @@ fn secret_extension_input_masks_the_value() {
     harness.type_text("c");
     let screen = harness.screen();
     assert!(screen.contains("> ***"), "{screen}");
-    assert!(!screen.contains("cab"), "{screen}");
+    assert!(!screen.contains("abc"), "{screen}");
     harness.send(keys::ENTER);
-    assert_eq!(submitted.get(), ["cab"]);
+    assert_eq!(submitted.get(), ["abc"]);
 }
 
 #[test]

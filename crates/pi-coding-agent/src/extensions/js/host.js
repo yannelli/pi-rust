@@ -3,6 +3,7 @@
 import { createEventBus, createExtension, createExtensionAPI, createRuntime } from "./api.js";
 import * as bridge from "./bridge.js";
 import { call, callAsync, errorMessage, optional, registerCallback, releaseCallback, signalFor, streamEvents } from "./bridge.js";
+import { hasSelectorPatch, renderPatchedComponent, syncMessagePatches } from "./component_patches.js";
 import { nativeFactory } from "./native.js";
 import { nativeCallbacks, setHostRuntime } from "./native_provider.js";
 import { Runner } from "./runner.js";
@@ -180,6 +181,15 @@ export function createHost(config) {
 		return all;
 	};
 
+	// A JS resolver can start or stop claiming tools when its extension reads or edits settings.
+	const refreshRenderers = (command) => {
+		syncMessagePatches();
+		const changed = runner.extensions.some((ext) =>
+			!ext.native && ext.toolRenderers.length && (!command || ext.commands.get(command.name)?.handler === command.handler)
+		);
+		if (changed) call("ui.refreshToolRenderers");
+	};
+
 	const host = {
 		runner,
 		/** Load extension files in order; failures are collected, not thrown. */
@@ -199,7 +209,10 @@ export function createHost(config) {
 						continue;
 					}
 					const extension = createExtension(entry.path, entry.resolvedPath, entry.sourceInfo);
-					if (native) native.forgetTools = (names) => forgetTools(extension, names);
+					if (native) {
+						extension.native = true;
+						native.forgetTools = (names) => forgetTools(extension, names);
+					}
 					const load = createExtensionAPI(extension, runtime, config.cwd, eventBus);
 					try {
 						await factory(load.api);
@@ -232,6 +245,7 @@ export function createHost(config) {
 		flagValues: () => Object.fromEntries(runtime.flagValues),
 		bind() {
 			runtime.bind();
+			syncMessagePatches();
 			dirty = true;
 			host.flush();
 		},
@@ -278,7 +292,11 @@ export function createHost(config) {
 			});
 		},
 		hasHandlers: (type) => runner.hasHandlers(type),
-		emit: (event) => runner.emit(typeof event.signal === "number" ? { ...event, signal: signalFor(event.signal) } : event),
+		async emit(event) {
+			const result = await runner.emit(typeof event.signal === "number" ? { ...event, signal: signalFor(event.signal) } : event);
+			if (event.type === "session_start") refreshRenderers();
+			return result;
+		},
 		emitToolCall: (event) => runner.emitToolCall(event),
 		emitToolResult: (event) => runner.emitToolResult(event),
 		emitMessageEnd: (event, entryId) => runner.emitMessageEnd(event, optional(entryId)),
@@ -331,6 +349,7 @@ export function createHost(config) {
 			} catch (error) {
 				runner.emitError({ extensionPath: `command:${name}`, event: "command", error: errorMessage(error) });
 			}
+			refreshRenderers(command);
 			return true;
 		},
 		async commandCompletions(name, prefix) {
@@ -378,6 +397,10 @@ export function createHost(config) {
 		autocomplete: ui.autocomplete,
 		setEditorAutocomplete: ui.setEditorAutocomplete,
 		terminalInput: ui.terminalInput,
+		hasSelectorPatch,
+		renderPatchedComponent(input, width) {
+			return renderPatchedComponent(input, width, host.transformMarkdown);
+		},
 		renderMessage(customType, message, options) {
 			const renderer = firstPerName("messageRenderers").get(customType);
 			return renderer ? (renderer(message, options, currentTheme()) ?? null) : null;

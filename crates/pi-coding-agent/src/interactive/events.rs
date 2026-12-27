@@ -253,7 +253,7 @@ impl InteractiveMode {
                 let mut component = AssistantMessageComponent::new(None, hide, &label, self.render_options());
                 component.update_content(assistant, true);
                 let component = Rc::new(RefCell::new(component));
-                self.add_to_chat(component.clone());
+                self.add_message_row(component.clone());
                 let mut state = self.state.borrow_mut();
                 state.streaming_component = Some(component);
             }
@@ -353,7 +353,7 @@ impl InteractiveMode {
     }
 
     fn maybe_show_thinking_drop_notice(&self, message: &pi_ai::AssistantMessage) {
-        if !self.settings().show_cache_miss_notices() {
+        if !self.settings().notices().shown(crate::settings::schema::Notice::ReasoningDrops) {
             return;
         }
         let dropped = count_dropped_thinking_blocks(message);

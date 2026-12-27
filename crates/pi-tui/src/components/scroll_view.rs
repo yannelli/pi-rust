@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
+use crate::child_lines::{ChildLines, ChildLinesAnchor, get_rendered_child_lines};
 use crate::component::{
     Component, ComponentRef, MouseLayout, MouseResponse, TuiMouseEvent, dispatch_children_mouse, invalidate_all,
 };
@@ -79,6 +80,16 @@ pub struct ScrollViewState {
     transient_visible: bool,
     active: bool,
     hide_timer: Option<TimerId>,
+    /// The scrolled content, held weakly so a component holding this handle does not keep itself alive.
+    child: Weak<RefCell<dyn Component>>,
+    /// The child's lines at the last layout, to map the top row onto rewrapped content: the child replaces its
+    /// own when it renders at a new width, before this view's layout. Kept only while it can be used: the child is
+    /// a container whose lines match the laid-out rows, and the view is not following the end.
+    content_lines: Option<Rc<ChildLines>>,
+    /// The anchor the last width change scrolled to. Used again on the next width change until a scroll or a
+    /// content change, so resizing back and forth returns to the same row: anchoring afresh at each width would
+    /// move to the start of the row holding the anchor, one row further up each time.
+    resize_anchor: Option<ChildLinesAnchor>,
 }
 
 /// Shared scroll state of a [`ScrollView`]. Clones refer to the same view; compare with `ptr_eq`.
@@ -86,7 +97,7 @@ pub struct ScrollViewState {
 pub struct ScrollViewHandle(Rc<RefCell<ScrollViewState>>);
 
 impl ScrollViewHandle {
-    fn new(options: &ScrollViewOptions) -> Self {
+    fn new(child: &ComponentRef, options: &ScrollViewOptions) -> Self {
         let follow_end = options.follow == ScrollFollow::End;
         Self(Rc::new(RefCell::new(ScrollViewState {
             follow_end,
@@ -111,6 +122,9 @@ impl ScrollViewHandle {
             transient_visible: false,
             active: false,
             hide_timer: None,
+            child: Rc::downgrade(child),
+            content_lines: None,
+            resize_anchor: None,
         })))
     }
 
@@ -263,6 +277,9 @@ impl ScrollViewHandle {
                 return;
             }
             let moved = next != state.scroll_top;
+            if moved {
+                state.resize_anchor = None;
+            }
             state.scroll_top = next;
             state.following_end = following;
             state.follow_suppressed_at_end = suppressed;
@@ -285,6 +302,9 @@ impl ScrollViewHandle {
             let start = if state.following_end { max } else { state.scroll_top as i64 };
             let next = (start + lines).clamp(0, max);
             let was_following = state.following_end;
+            if next != start {
+                state.resize_anchor = None;
+            }
             state.scroll_top = next as usize;
             state.following_end = state.follow_end && next == max;
             state.follow_suppressed_at_end = false;
@@ -304,6 +324,9 @@ impl ScrollViewHandle {
             let mut state = self.0.borrow_mut();
             let following = state.follow_end && state.content_height <= state.viewport_height;
             let changed = state.scroll_top != 0 || state.following_end != following;
+            if changed {
+                state.resize_anchor = None;
+            }
             state.scroll_top = 0;
             state.following_end = following;
             state.follow_suppressed_at_end = false;
@@ -320,6 +343,9 @@ impl ScrollViewHandle {
         let changed = {
             let mut state = self.0.borrow_mut();
             let changed = state.scroll_top != max || state.following_end != state.follow_end;
+            if changed {
+                state.resize_anchor = None;
+            }
             state.scroll_top = max;
             state.following_end = state.follow_end;
             state.follow_suppressed_at_end = false;
@@ -333,18 +359,62 @@ impl ScrollViewHandle {
 
     /// Called by the layout engine with the measured content and viewport heights.
     pub fn update_layout(&self, content_height: usize, viewport_height: usize, request_render: Rc<dyn Fn()>) {
+        // The child lines describe the rows just laid out only when they have the same height.
+        let child = self.0.borrow().child.upgrade();
+        let content =
+            child.as_ref().and_then(get_rendered_child_lines).filter(|content| content.height() == content_height);
         let hide = {
             let mut state = self.0.borrow_mut();
             state.content_height = content_height;
             state.viewport_height = viewport_height;
             state.request_render = Some(request_render);
+            let previous_content = state.content_lines.take();
             let max = content_height.saturating_sub(viewport_height);
-            state.scroll_top = if state.following_end { max } else { state.scroll_top.min(max) };
+            let mut anchor = None;
+            if state.following_end {
+                state.scroll_top = max;
+            } else {
+                let mut scroll_top = state.scroll_top;
+                // A new width rewraps the content, so the old row index points at other content (#13255): keep the
+                // text that was at the top in view instead.
+                if let (Some(content), Some(previous)) = (&content, &previous_content)
+                    && content.width() != previous.width()
+                {
+                    anchor = state.resize_anchor.clone().or_else(|| previous.anchor_at(scroll_top));
+                    match anchor.as_ref().and_then(|anchor| content.row_of(anchor)) {
+                        Some(row) => scroll_top = row,
+                        None => anchor = None,
+                    }
+                }
+                state.scroll_top = scroll_top.min(max);
+                // A resize that brings the end into view does not start following it: the reader is still at the
+                // anchor, and narrowing back returns there.
+                if anchor.is_some() && state.scroll_top == max {
+                    state.follow_suppressed_at_end = true;
+                }
+            }
             if state.scroll_top < max {
                 state.follow_suppressed_at_end = false;
             }
             if state.follow_end && state.scroll_top == max && !state.follow_suppressed_at_end {
                 state.following_end = true;
+            }
+            // Old output is dropped once it cannot be used: when following the end, and when the content changed
+            // without a width change (the kept anchor's place may have moved).
+            if state.following_end {
+                state.resize_anchor = None;
+            } else {
+                let changed = match (&content, &previous_content) {
+                    (Some(content), Some(previous)) => !Rc::ptr_eq(content, previous),
+                    (None, None) => false,
+                    _ => true,
+                };
+                state.content_lines = content;
+                if anchor.is_some() {
+                    state.resize_anchor = anchor;
+                } else if changed {
+                    state.resize_anchor = None;
+                }
             }
             content_height <= viewport_height
         };
@@ -363,7 +433,8 @@ pub struct ScrollView {
 
 impl ScrollView {
     pub fn new(child: ComponentRef, options: ScrollViewOptions) -> Self {
-        Self { child, handle: ScrollViewHandle::new(&options), mouse_layout: None }
+        let handle = ScrollViewHandle::new(&child, &options);
+        Self { child, handle, mouse_layout: None }
     }
 
     /// Shared scroll state, also reachable while the view is borrowed by the renderer.

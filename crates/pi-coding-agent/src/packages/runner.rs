@@ -66,7 +66,7 @@ pub struct ProcessRunner {
 
 /// Find `npm.cmd` and other `PATHEXT` programs, which Windows process creation does not search.
 #[cfg(windows)]
-fn resolve_program(program: &str) -> PathBuf {
+pub(crate) fn resolve_program(program: &str) -> PathBuf {
     let path = std::path::Path::new(program);
     if path.extension().is_some() || program.contains(['/', '\\']) {
         return path.to_path_buf();
@@ -86,7 +86,7 @@ fn resolve_program(program: &str) -> PathBuf {
 }
 
 #[cfg(not(windows))]
-fn resolve_program(program: &str) -> PathBuf {
+pub(crate) fn resolve_program(program: &str) -> PathBuf {
     PathBuf::from(program)
 }
 

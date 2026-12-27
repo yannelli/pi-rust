@@ -42,6 +42,8 @@ pub enum AcpAction {
     Close,
     Install(String, AcpScope),
     Login(String),
+    LoginStatus(String),
+    Logout(String),
     SetDefault(String),
     Toggle(String, AcpScope),
     Remove(String, AcpScope),
@@ -63,6 +65,8 @@ pub(super) enum AcpTab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MenuItem {
     Login,
+    LoginStatus,
+    Logout,
     SetDefault,
     Enable,
     Disable,
@@ -76,6 +80,8 @@ impl MenuItem {
     pub(super) fn label(self) -> &'static str {
         match self {
             MenuItem::Login => "Log in",
+            MenuItem::LoginStatus => "Login status",
+            MenuItem::Logout => "Log out",
             MenuItem::SetDefault => "Set as default",
             MenuItem::Enable => "Enable",
             MenuItem::Disable => "Disable",
@@ -203,7 +209,16 @@ impl AcpBrowser {
             Some(AcpScope::Project) => MenuItem::MoveToGlobal,
             _ => MenuItem::MoveToProject,
         };
-        vec![MenuItem::Login, MenuItem::SetDefault, toggle, shift, MenuItem::Edit, MenuItem::Remove]
+        vec![
+            MenuItem::Login,
+            MenuItem::SetDefault,
+            toggle,
+            shift,
+            MenuItem::LoginStatus,
+            MenuItem::Logout,
+            MenuItem::Edit,
+            MenuItem::Remove,
+        ]
     }
 
     fn after_rows_changed(&mut self) {
@@ -281,6 +296,8 @@ impl AcpBrowser {
         self.mode = Mode::List;
         match item {
             MenuItem::Login => self.emit(AcpAction::Login(id)),
+            MenuItem::LoginStatus => self.emit(AcpAction::LoginStatus(id)),
+            MenuItem::Logout => self.emit(AcpAction::Logout(id)),
             MenuItem::SetDefault => self.emit(AcpAction::SetDefault(id)),
             MenuItem::Enable => self.emit_mutation(AcpAction::Toggle(id, scope), format!("Enabling {name}…")),
             MenuItem::Disable => self.emit_mutation(AcpAction::Toggle(id, scope), format!("Disabling {name}…")),

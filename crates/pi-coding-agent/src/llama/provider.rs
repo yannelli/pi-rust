@@ -106,7 +106,6 @@ pub fn to_chat_model(
         .is_some_and(|inputs| inputs.iter().any(|input| input == "image"));
     let mut compat = json!({
         "supportsStore": false,
-        "supportsDeveloperRole": false,
         "supportsReasoningEffort": false,
         "supportsUsageInStreaming": true,
         "supportsStrictMode": false,

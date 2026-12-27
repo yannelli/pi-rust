@@ -187,7 +187,9 @@ pub(crate) async fn exec(runner: &Arc<ExtensionRunner>, args: &Args) -> Result<V
     match operations.exec(&command, Path::new(&cwd), exec_options).await {
         Ok(code) => Ok(json!({"exitCode": code})),
         Err(ShellExecError::Aborted) => Err(error("aborted")),
-        Err(ShellExecError::TimedOut(seconds)) => Err(error(format!("timeout:{seconds}"))),
+        Err(ShellExecError::TimedOut(seconds) | ShellExecError::TimedOutAfterShellExit { timeout: seconds, .. }) => {
+            Err(error(format!("timeout:{seconds}")))
+        }
         Err(ShellExecError::Failed(failure)) => Err(error(format!("{failure:#}"))),
     }
 }

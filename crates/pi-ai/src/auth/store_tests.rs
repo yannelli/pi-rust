@@ -155,6 +155,26 @@ async fn waits_for_a_briefly_held_lock_and_never_overwrites_malformed_files() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "{not json");
 }
 
+// Upstream #11655: aliases of the same auth.json share one lock.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_symlinked_auth_json_path_waits_for_the_lock_held_on_the_real_file() {
+    let (_dir, path) = temp_auth("agent");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, r#"{"anthropic":{"type":"api_key","key":"stored"}}"#).unwrap();
+    let alias = path.with_file_name("alias.json");
+    std::os::unix::fs::symlink(&path, &alias).unwrap();
+    std::fs::create_dir(lock_dir(&path)).unwrap();
+
+    let store = FileCredentialStore::new(&alias);
+    let pending = tokio::time::timeout(Duration::from_millis(200), store.update("openai", set(api_key("x")))).await;
+    assert!(pending.is_err(), "the alias entered the lock held on the real file");
+    std::fs::remove_dir(lock_dir(&path)).unwrap();
+    assert!(!lock_dir(&alias).exists());
+    let stored: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(stored, json!({"anthropic": {"type": "api_key", "key": "stored"}}));
+}
+
 #[tokio::test]
 async fn read_only_store_does_not_create_files_and_rejects_writes() {
     let (dir, path) = temp_auth("missing-agent");

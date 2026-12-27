@@ -192,12 +192,11 @@ async fn malformed_reply_moves_to_the_next_server_at_once() {
 }
 
 #[tokio::test]
-async fn unrelated_udp_noise_before_the_answer_does_not_demote_the_server() {
+async fn replies_for_other_queries_before_the_answer_do_not_demote_the_server() {
     let handler: Handler = Arc::new(|query| {
-        let other = [query[0] ^ 0xFF, query[1]];
-        let mut header = other.to_vec();
-        header.extend_from_slice(&[0x81, 0x80, 0, 1, 0, 0]);
-        vec![vec![query[0]], other.to_vec(), header, reply(query, 0, false, Some(Answer::A([1, 2, 3, 4])))]
+        let mut other = reply(query, 0, false, Some(Answer::A([5, 5, 5, 5])));
+        other[0] ^= 0xFF;
+        vec![other, reply(query, 0, false, Some(Answer::A([1, 2, 3, 4])))]
     });
     let (noisy, _) = udp_server(handler).await;
     let (other, asked) =

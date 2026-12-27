@@ -10,6 +10,7 @@ use crate::interactive_components::settings_selector::{
     SteppedSubmenu, SteppedSubmenuOptions, SteppedSubmenuStep,
 };
 use crate::interactive_components::test_support::{Calls, Harness, keys, render_text, setup};
+use crate::settings::schema::{Notice, NoticeSettings};
 use crate::theme::TerminalTheme;
 
 fn theme_selector(current: &str, previews: &Calls<String>, changes: &Calls<String>) -> SettingsSelector {
@@ -28,6 +29,29 @@ fn theme_selector(current: &str, previews: &Calls<String>, changes: &Calls<Strin
     let selector = SettingsSelector::new(config, callbacks);
     selector.settings_list().borrow_mut().select_item("theme");
     selector
+}
+
+#[test]
+fn toggles_individual_notices_in_the_notices_submenu() {
+    let _kb = setup();
+    let changes: Calls<(Notice, bool)> = Calls::new();
+    let recorder = changes.clone();
+    let shown = Some(true);
+    let notices =
+        NoticeSettings { cache_misses: shown, cache_warming: shown, compaction_costs: shown, reasoning_drops: shown };
+    let callbacks = SettingsCallbacks {
+        on_notice_change: Box::new(move |notice, shown| recorder.push((notice, shown))),
+        ..SettingsCallbacks::default()
+    };
+    let mut selector = SettingsSelector::new(SettingsConfig { notices, ..SettingsConfig::default() }, callbacks);
+    selector.settings_list().borrow_mut().select_item("notices");
+    send(&mut selector, &[keys::ENTER]);
+    let output = list_text(&selector, 120);
+    assert!(output.contains("Cache misses"), "{output}");
+    assert!(output.contains("Reasoning drops"), "{output}");
+
+    send(&mut selector, &[keys::DOWN, keys::DOWN, keys::DOWN, keys::ENTER]);
+    assert_eq!(changes.take(), [(Notice::ReasoningDrops, false)]);
 }
 
 #[test]

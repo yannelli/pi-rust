@@ -44,7 +44,7 @@ impl SettingsConfig {
             available_themes: get_available_themes(),
             hide_thinking_block: settings.hide_thinking_block(),
             mermaid_rendering_mode: settings.mermaid_rendering_mode(),
-            show_cache_miss_notices: settings.show_cache_miss_notices(),
+            show_link_urls: settings.show_link_urls(),
             collapse_changelog: settings.collapse_changelog(),
             enable_install_telemetry: settings.enable_install_telemetry(),
             provider_identity: settings.provider_identity(),
@@ -64,6 +64,7 @@ impl SettingsConfig {
             fullscreen_scrollbar: settings.fullscreen_scrollbar(),
             fullscreen_copy_on_select: settings.fullscreen_copy_on_select(),
             fullscreen_wheel_scroll_lines: settings.fullscreen_wheel_scroll_lines(),
+            notices: settings.notices(),
             ..Self::default()
         }
     }
@@ -115,7 +116,7 @@ impl SettingsCallbacks {
             on_theme_preview: None,
             on_hide_thinking_block_change: save!(set_hide_thinking_block),
             on_mermaid_rendering_mode_change: save!(set_mermaid_rendering_mode),
-            on_show_cache_miss_notices_change: save!(set_show_cache_miss_notices),
+            on_show_link_urls_change: save!(set_show_link_urls),
             on_collapse_changelog_change: save!(set_collapse_changelog),
             on_enable_install_telemetry_change: save!(set_enable_install_telemetry),
             on_provider_identity_change: save!(set_provider_identity),
@@ -141,6 +142,10 @@ impl SettingsCallbacks {
             on_fullscreen_scrollbar_change: save!(set_fullscreen_scrollbar),
             on_fullscreen_copy_on_select_change: save!(set_fullscreen_copy_on_select),
             on_fullscreen_wheel_scroll_lines_change: save!(set_fullscreen_wheel_scroll_lines),
+            on_notice_change: {
+                let settings = settings.clone();
+                Box::new(move |notice, shown| settings.set_notice(notice, shown))
+            },
             on_cancel: Box::new(|| {}),
         }
     }

@@ -3,7 +3,9 @@ const { Buffer } = require("buffer");
 
 async function buffer(stream) {
   const chunks = [];
+  const resume = internal.captureForAwait();
   for await (const chunk of stream) {
+    resume?.();
     chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength));
   }
   return Buffer.concat(chunks);
@@ -12,7 +14,11 @@ async function buffer(stream) {
 async function text(stream) {
   const decoder = new TextDecoder();
   let result = "";
-  for await (const chunk of stream) result += typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
+  const resume = internal.captureForAwait();
+  for await (const chunk of stream) {
+    resume?.();
+    result += typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
+  }
   return result + decoder.decode();
 }
 

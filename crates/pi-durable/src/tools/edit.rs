@@ -12,7 +12,7 @@ use super::edit_diff::{
     spawn_edit_diff, strip_bom,
 };
 use super::file_mutation_queue::with_file_mutation_queue;
-use super::path_utils::resolve_tool_path;
+use super::path_utils::{ToolPath, resolve_read_tool_path};
 use super::{ToolCallApi, check_aborted, parse_args, require_env};
 use crate::env::{FileError, FileKind};
 use crate::errors::{DurableError, DurableResult};
@@ -109,7 +109,9 @@ pub async fn execute_edit(
         return Err(DurableError::error("Edit tool input is invalid. edits must contain at least one replacement."));
     }
     let env = require_env(api.as_ref())?;
-    let absolute = resolve_tool_path(env.as_ref(), &path, &context).await?;
+    // Messages and the patch name the spelling found.
+    let ToolPath { spelling: path, absolute_path: absolute } =
+        resolve_read_tool_path(env.as_ref(), &path, &context).await?;
     let mutate = || async {
         check_aborted(&context)?;
         let info = env.file_info(&absolute, &context).await.map_err(|error| edit_access_error(&path, error))?;

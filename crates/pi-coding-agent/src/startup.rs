@@ -21,9 +21,13 @@ use crate::platform::telemetry::{install_telemetry_enabled, report_install_telem
 use crate::platform::version_check::{
     LatestPiRelease, VersionCheckOptions, check_for_new_pi_version, version_check_skipped,
 };
+use crate::resources::brand::APP_NAME;
 use crate::resources::trust::{ProjectTrustStore, has_trust_requiring_project_resources};
 use crate::settings::SettingsManager;
-use crate::update::{SelfUpdateOptions, UpdateError, cleanup_update_quarantine, run_self_update};
+use crate::update::{
+    SELF_UPDATE_COMMAND_ENV, SelfUpdateOptions, UpdateError, cleanup_update_quarantine, run_configured_self_update,
+    run_self_update,
+};
 
 /// Record panics in the crash log of `agent_dir` and remove executables an update moved
 /// aside. The returned context names the session a crash belongs to.
@@ -62,7 +66,7 @@ pub fn self_update_fn() -> SelfUpdateFn {
     Arc::new(|request: SelfUpdateRequest| {
         async move {
             let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
-            match SelfUpdateOptions::for_current_process(request.force) {
+            match SelfUpdateOptions::for_current_process(request.force, request.self_update_command.as_deref()) {
                 Ok(options) => self_update_command(&options, &mut out, &mut err).await,
                 Err(error) => {
                     let _ = writeln!(err, "Error: {error}");
@@ -75,13 +79,17 @@ pub fn self_update_fn() -> SelfUpdateFn {
 }
 
 /// Run the self-update and print the outcome; returns the exit code. Cargo installs get the
-/// `cargo install` command to run instead.
+/// `cargo install` command to run instead. A configured command replaces the release update.
 pub async fn self_update_command(
     options: &SelfUpdateOptions,
     out: &mut (dyn Write + Send),
     err: &mut (dyn Write + Send),
 ) -> i32 {
-    match run_self_update(options).await {
+    let result = match &options.configured_command {
+        Some(argv) => run_configured_self_update(options, argv, out).await,
+        None => run_self_update(options).await,
+    };
+    match result {
         Ok(outcome) => {
             let _ = writeln!(out, "{}", outcome.message());
             0
@@ -89,6 +97,10 @@ pub async fn self_update_command(
         Err(UpdateError::Unsupported(message)) => {
             let _ = writeln!(err, "error: pi cannot self-update this installation.");
             let _ = writeln!(err, "{message}");
+            let _ = writeln!(
+                err,
+                "To make `{APP_NAME} update` run your own update command, set {SELF_UPDATE_COMMAND_ENV} or the selfUpdateCommand setting."
+            );
             let _ = writeln!(err, "Installed at: {}", options.executable.display());
             1
         }

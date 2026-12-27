@@ -11,7 +11,7 @@ use crate::resources::skills::load_skill_from_file;
 use crate::resources::source_info::create_synthetic_source_info;
 use crate::resources::{ContextEntry, ContextExposure, ResourceLoader, ResourceLoaderOptions, Skill};
 use crate::system_prompt::{
-    BuildSystemPromptOptions, SystemPromptOptions, build_system_message, build_system_prompt,
+    BuildSystemPromptOptions, SystemPromptModel, SystemPromptOptions, build_system_message, build_system_prompt,
     build_system_prompt_sections, diff_system_prompt_sections, render_system_prompt, sections_to_json,
 };
 
@@ -39,6 +39,30 @@ fn options(tools: &[&str]) -> BuildSystemPromptOptions {
 
 fn render(options: &BuildSystemPromptOptions) -> String {
     render_system_prompt(options).unwrap()
+}
+
+#[test]
+fn names_the_model_before_the_working_directory_also_with_a_custom_prompt() {
+    let model = SystemPromptModel {
+        id: "qwen/qwen4-35b-a3b".into(),
+        name: "Qwen4 35B A3B".into(),
+        provider: "openrouter".into(),
+    };
+    let prompt = render(&BuildSystemPromptOptions { model: Some(model.clone()), ..options(&[]) });
+    assert!(prompt.contains(
+        "<model>\nYou are powered by the model Qwen4 35B A3B (id: qwen/qwen4-35b-a3b, provider: openrouter).\n</model>\n\n<cwd>"
+    ));
+
+    let custom = BuildSystemPromptOptions {
+        custom_prompt: Some("You are Exact.".into()),
+        model: Some(SystemPromptModel { name: model.id.clone(), ..model }),
+        ..options(&[])
+    };
+    assert_eq!(
+        render(&custom),
+        "You are Exact.\n\n<model>\nYou are powered by the model qwen/qwen4-35b-a3b (provider: openrouter).\n</model>\n\n<cwd>\n/tmp\n</cwd>"
+    );
+    assert!(!render(&options(&[])).contains("<model>"));
 }
 
 #[test]

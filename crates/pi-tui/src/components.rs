@@ -25,7 +25,10 @@ pub use editor::{Editor, EditorCursor, EditorOptions, EditorTheme};
 pub use image::{Image, ImageOptions, ImageTheme, ImageTranscoder, set_image_transcoder};
 pub use input::{Input, InputOptions};
 pub use loader::{Loader, LoaderIndicatorOptions};
-pub use markdown::{DefaultTextStyle, HighlightCodeFn, Markdown, MarkdownOptions, MarkdownTheme, MarkdownTransformFn};
+pub use markdown::{
+    DefaultTextStyle, HighlightCodeFn, Markdown, MarkdownOptions, MarkdownTheme, MarkdownTransformFn, ResolveLinkFn,
+    default_link_url,
+};
 pub use mouse_region::{MouseRegion, MouseRegionHandler};
 pub use scroll_view::{
     ScrollFollow, ScrollOverscroll, ScrollView, ScrollViewHandle, ScrollViewOptions, ScrollViewScrollToOptions,

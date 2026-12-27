@@ -3,6 +3,8 @@
 
 #[path = "../../../pi-ai/tests/support/fake_acp_agent.rs"]
 mod fake_agent;
+#[path = "acp_sessions.rs"]
+mod sessions;
 #[path = "acp_controls_support.rs"]
 mod support;
 
@@ -17,6 +19,57 @@ fn fake_acp_agent_process() {
     if std::env::var_os(AGENT_ENV).is_some() {
         fake_agent::main();
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn acp_can_only_call_opted_in_pi_tools() {
+    local(async {
+        let _serial = serialize().await;
+        let ui = start_acp(None).await;
+        ui.submit("proxy-call").await;
+        ui.wait_for("no proxy").await;
+        shut_down(&ui).await;
+
+        let ui = support::start_with_read().await;
+        std::fs::write(ui.cwd().join("sample.txt"), "delegated read").unwrap();
+        ui.submit("proxy-call").await;
+        ui.wait_until("the delegated reply", has_reply).await;
+        let messages = ui.session().messages();
+        let Some(pi_ai::Message::Assistant(reply)) = messages.last() else { panic!("missing reply") };
+        let text: String = reply.content.iter().filter_map(pi_ai::ContentBlock::as_text).collect();
+        assert!(text.contains("proxy-tools=pi_read proxy-result=delegated read"), "{text}");
+        shut_down(&ui).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn acp_steering_is_saved_once_before_the_reply() {
+    local(async {
+        let _serial = serialize().await;
+        let ui = support::start_with_steering().await;
+        ui.submit("start").await;
+        ui.wait_for("Ready for steering").await;
+        ui.submit("use blue").await;
+        ui.wait_until("the steering acknowledgement", |ui| has_reply(ui) && !ui.session().is_streaming()).await;
+
+        let messages = ui.session().messages();
+        let users: Vec<_> = messages
+            .iter()
+            .filter_map(|msg| match msg {
+                pi_ai::Message::User(user) => Some(user.content.text()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(users, ["start", "use blue"]);
+        assert!(matches!(messages.last(), Some(pi_ai::Message::Assistant(_))));
+        assert!(ui.session().steering_messages().is_empty());
+        ui.submit("continue").await;
+        ui.wait_for("turn=2").await;
+        assert!(ui.history().contains("Hello [text]"), "steering was resent as context");
+        shut_down(&ui).await;
+    })
+    .await;
 }
 
 async fn wait_thinking_levels(ui: &Ui) {

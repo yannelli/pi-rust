@@ -18,6 +18,9 @@ use crate::utils::{is_js_whitespace, is_whitespace_char, js_trim};
 /// Debounce for symbol completions (`@`, `#`, provider triggers) while typing.
 const SYMBOL_DEBOUNCE: Duration = Duration::from_millis(20);
 
+/// How long an aborted request can hold up the next one.
+const ABORT_GRACE: Duration = Duration::from_millis(250);
+
 /// Wrappers that may open a token in prose, like `(@src` or `` `@src ``.
 const TOKEN_WRAPPERS: [char; 5] = ['(', '[', '{', '<', '`'];
 
@@ -58,8 +61,12 @@ pub(super) fn matches_trigger_context(text: &str, triggers: &[String]) -> bool {
 }
 
 impl EditorCore {
+    /// A list that is open or loading is asked of the new provider and stays open meanwhile. Closing it, as upstream
+    /// does, leaves the typed command without suggestions: nothing asks again before the next key.
     pub fn set_autocomplete_provider(&mut self, provider: Rc<dyn AutocompleteProvider>) {
-        self.cancel_autocomplete();
+        let open = self.autocomplete_mode.map(|mode| mode == AutocompleteMode::Force);
+        let request = self.autocomplete_request.or(open.map(|force| RequestOptions { force, explicit_tab: false }));
+        self.cancel_autocomplete_request();
         let mut triggers: Vec<String> = DEFAULT_TRIGGER_CHARACTERS.iter().map(|c| c.to_string()).collect();
         for trigger in provider.trigger_characters() {
             let single = trigger.encode_utf16().count() == 1;
@@ -69,6 +76,9 @@ impl EditorCore {
         }
         self.trigger_characters = triggers;
         self.provider = Some(provider);
+        if let Some(options) = request {
+            self.request_autocomplete(options);
+        }
     }
 
     pub fn matches_trigger_context(&self, text: &str) -> bool {
@@ -78,6 +88,11 @@ impl EditorCore {
     /// The slash menu only opens on the first line.
     pub fn is_in_slash_command_context(&self, text_before_cursor: &str) -> bool {
         self.state.cursor_line == 0 && trim_start(text_before_cursor).starts_with('/')
+    }
+
+    /// A slash command name is being typed: "/mo", not "/model cla" or "/open /tm".
+    pub(super) fn is_in_slash_command_name_context(&self, text_before_cursor: &str) -> bool {
+        self.is_in_slash_command_context(text_before_cursor) && !trim_start(text_before_cursor).contains(' ')
     }
 
     pub fn is_at_start_of_message(&self) -> bool {
@@ -97,8 +112,7 @@ impl EditorCore {
         if self.provider.is_none() {
             return;
         }
-        let before = self.text_before_cursor();
-        let in_command_name = self.is_in_slash_command_context(before) && !trim_start(before).contains(' ');
+        let in_command_name = self.is_in_slash_command_name_context(self.text_before_cursor());
         self.request_autocomplete(RequestOptions { force: !in_command_name, explicit_tab: true });
     }
 
@@ -124,6 +138,7 @@ impl EditorCore {
         self.cancel_autocomplete_request();
         self.autocomplete_start_token += 1;
         let token = self.autocomplete_start_token;
+        self.autocomplete_request = Some(options);
 
         let debounce =
             !options.explicit_tab && !options.force && self.matches_trigger_context(self.text_before_cursor());
@@ -163,15 +178,16 @@ impl EditorCore {
         suggestions: Option<AutocompleteSuggestions>,
         options: RequestOptions,
     ) {
-        let current = !controller.signal().is_aborted()
-            && request_id == self.autocomplete_request_id
-            && self.get_text() == snapshot.0
-            && self.state.cursor_line == snapshot.1
-            && self.state.cursor_col == snapshot.2;
-        if !current {
+        if controller.signal().is_aborted() || request_id != self.autocomplete_request_id {
             return;
         }
+        // The latest request ended, so nothing loads anymore even when its answer no longer fits the text.
+        self.autocomplete_request = None;
         self.autocomplete_abort = None;
+        if self.get_text() != snapshot.0 || self.state.cursor_line != snapshot.1 || self.state.cursor_col != snapshot.2
+        {
+            return;
+        }
         let Some(suggestions) = suggestions.filter(|s| !s.items.is_empty()) else {
             self.cancel_autocomplete();
             self.request_render();
@@ -189,7 +205,12 @@ impl EditorCore {
 
     fn show_suggestions(&mut self, suggestions: AutocompleteSuggestions, mode: AutocompleteMode) {
         let bounds = suggestions.prefix.starts_with('/').then_some(SLASH_COMMAND_COLUMN_BOUNDS);
-        let best = best_match_index(&suggestions.items, &suggestions.prefix);
+        // The same text asked again, of a new provider: keep the row the user moved to.
+        let kept = self.autocomplete_list.as_ref().filter(|_| self.autocomplete_prefix == suggestions.prefix);
+        let kept = kept.and_then(|list| list.selected_item()).map(|item| item.value.as_str());
+        let best = kept
+            .and_then(|value| suggestions.items.iter().position(|item| item.value == value))
+            .or_else(|| best_match_index(&suggestions.items, &suggestions.prefix));
         let theme = self.theme.select_list.clone();
         let mut list = AutocompleteList::new(suggestions.items, self.autocomplete_max_visible, theme, bounds);
         if let Some(index) = best {
@@ -229,11 +250,16 @@ impl EditorCore {
 
     pub fn cancel_autocomplete_request(&mut self) {
         self.autocomplete_start_token += 1;
+        self.autocomplete_request = None;
         if let Some(timer) = self.autocomplete_debounce.take() {
             ui_loop::clear_timer(timer);
         }
         if let Some(controller) = self.autocomplete_abort.take() {
             controller.abort();
+            // The next request waits for this one, so one that never ends stopped completions for good.
+            if let Some(latch) = self.autocomplete_latch.clone() {
+                ui_loop::set_timeout(ABORT_GRACE, move || latch.set());
+            }
         }
     }
 

@@ -3,10 +3,12 @@
 //! JavaScript files are parsed only to tell ES modules from CommonJS; their text is kept as is.
 
 mod await_context;
+mod binary;
 mod cache;
 mod cjs_exports;
+mod disk;
 mod requests;
-mod sourcemap;
+pub(crate) mod sourcemap;
 
 use std::path::Path;
 
@@ -22,8 +24,9 @@ use serde::{Deserialize, Serialize};
 pub use cache::TranspileCache;
 pub use cjs_exports::CjsExports;
 pub use requests::ModuleRequests;
+pub(crate) use requests::attributed_imports;
 pub use sourcemap::{PositionMap, SourcePosition};
-pub(crate) use sourcemap::{register_source_map, registered_tokens, remap_stack};
+pub(crate) use sourcemap::{original_position, register_source_map, registered_tokens, remap_stack};
 
 use crate::error::JsError;
 
@@ -181,16 +184,6 @@ fn transform_options(options: &TranspileOptions) -> TransformOptions {
     transform.typescript.jsx_pragma = options.jsx_pragma.clone().into();
     transform.typescript.jsx_pragma_frag = options.jsx_fragment.clone().into();
     transform
-}
-
-/// A built-in module's wrapped source with its awaits instrumented for async context.
-pub(crate) fn instrument_script(source: &str) -> Option<String> {
-    if !source.contains("await") {
-        return None;
-    }
-    let allocator = Allocator::default();
-    let parsed = parse(&allocator, source, SourceType::cjs());
-    await_context::instrument(source, &parsed.program)
 }
 
 fn mentions_cjs_globals(source: &str) -> bool {

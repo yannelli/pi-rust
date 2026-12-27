@@ -58,7 +58,7 @@ pub(crate) fn diff(path: &str, old: Option<&str>, new: &str) -> String {
     out.join("\n")
 }
 
-fn content_text(content: &Value) -> Option<String> {
+pub(super) fn content_text(content: &Value) -> Option<String> {
     match content["type"].as_str()? {
         "text" => content["text"].as_str().map(str::to_string),
         "resource_link" => content["uri"].as_str().map(str::to_string),
@@ -75,15 +75,6 @@ impl Transcript {
             "agent_message_chunk" => out.text_delta(&text()),
             "agent_thought_chunk" => out.thinking_delta(&text()),
             "tool_call" | "tool_call_update" => self.tool(out, update, terminals),
-            "plan" => {
-                let entries = update["entries"].as_array().into_iter().flatten();
-                self.plan = entries
-                    .map(|entry| PlanEntry {
-                        content: entry["content"].as_str().unwrap_or_default().to_string(),
-                        status: entry["status"].as_str().unwrap_or("pending").to_string(),
-                    })
-                    .collect();
-            }
             "usage_update" => {
                 self.context_tokens = update["used"].as_u64().filter(|used| *used > 0).or(self.context_tokens);
                 if update.pointer("/cost/currency").and_then(Value::as_str) == Some("USD") {

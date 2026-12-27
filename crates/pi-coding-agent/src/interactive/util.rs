@@ -110,6 +110,13 @@ pub fn resume_command(session: &crate::agent_session::AgentSession, agent_dir: &
     Some(resume_args(&manager, agent_dir).join(" "))
 }
 
+/// What pi prints on exit to resume the session. The command is on its own line so it can be
+/// selected with a triple-click (#12237).
+pub fn resume_hint(command: &str) -> String {
+    let label = crate::theme::theme().fg(crate::theme::ThemeColor::Dim, "To resume this session:");
+    format!("{label}\n{command}\n")
+}
+
 /// The resume command's words. A resumed process may not get pi's environment, so a non-default
 /// agent directory goes in as `--agent-dir` (upstream `getResumeArgs`).
 fn resume_args(manager: &crate::session::SessionManager, agent_dir: &Path) -> Vec<String> {
@@ -154,6 +161,16 @@ mod tests {
         assert_eq!(
             resume_args(&custom, &home).join(" "),
             format!("{} --session-dir {} --session test-session", crate::resources::brand::APP_NAME, quoted(&sessions))
+        );
+    }
+
+    #[test]
+    fn prints_the_resume_command_on_its_own_line() {
+        let command = format!("{} --session test-session", crate::resources::brand::APP_NAME);
+        let label = crate::theme::theme().fg(crate::theme::ThemeColor::Dim, "To resume this session:");
+        assert_eq!(
+            resume_hint(&command),
+            format!("{label}\n{} --session test-session\n", crate::resources::brand::APP_NAME)
         );
     }
 

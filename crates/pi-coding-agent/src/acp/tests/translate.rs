@@ -109,6 +109,13 @@ fn parses_quoted_command_arguments() {
     assert_eq!(parse_command_args("'a b' c"), ["a b", "c"]);
     assert_eq!(parse_command_args("\"a b\" c"), ["a b", "c"]);
     assert_eq!(parse_command_args("  x\ty  "), ["x", "y"]);
+    // Upstream #11861: apostrophes inside words and unclosed quotes stay text.
+    assert_eq!(
+        parse_command_args("why doesn't the user's cache work"),
+        ["why", "doesn't", "the", "user's", "cache", "work"]
+    );
+    assert_eq!(parse_command_args("'tis the season"), ["'tis", "the", "season"]);
+    assert_eq!(parse_command_args("'it\\'s here' \"\""), ["it's here"]);
 }
 
 #[test]

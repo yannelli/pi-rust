@@ -61,6 +61,61 @@ fn output_cap_reserves_room_for_estimated_context() {
     assert_eq!((estimate.tokens, estimate.last_usage_index), (2_002, Some(3)));
 }
 
+const WINDOW: u64 = 1_048_576;
+
+fn model_with(max_tokens: u64, context_window: u64) -> Model {
+    Model { api: "openai-completions".into(), context_window, max_tokens, ..model() }
+}
+
+/// The last assistant usage anchors the estimate, so the estimated input is exactly `input_tokens`.
+fn context_with_input(input_tokens: u64) -> Vec<Message> {
+    normalize_context(&Context { messages: vec![user("hi", 1), assistant(2, input_tokens)], ..Context::default() })
+}
+
+#[test]
+fn clamp_leaves_15_percent_of_the_input_unused_so_an_openrouter_overcount_still_fits() {
+    // The failing request from #10497: OpenRouter counted 229,747 input tokens where pi estimated 220,815.
+    let max_tokens = clamp_max_tokens_to_context(&model_with(943_718, WINDOW), &context_with_input(220_815), 943_718);
+    assert_eq!(max_tokens, WINDOW - 220_815 - 33_123);
+    assert!(229_747 + max_tokens <= WINDOW);
+}
+
+#[test]
+fn clamp_leaves_at_least_4096_tokens_unused_for_small_inputs() {
+    let max_tokens = clamp_max_tokens_to_context(&model_with(WINDOW, WINDOW), &context_with_input(10_000), WINDOW);
+    assert_eq!(max_tokens, WINDOW - 10_000 - 4096);
+}
+
+#[test]
+fn clamp_keeps_the_model_output_limit_when_it_already_fits() {
+    let max_tokens = clamp_max_tokens_to_context(&model_with(64_000, WINDOW), &context_with_input(100_000), 64_000);
+    assert_eq!(max_tokens, 64_000);
+}
+
+#[test]
+fn clamp_sends_up_to_32768_tokens_when_the_proportional_margin_leaves_no_room() {
+    let max_tokens = clamp_max_tokens_to_context(&model_with(943_718, WINDOW), &context_with_input(912_000), 943_718);
+    assert_eq!(max_tokens, 32_768);
+}
+
+#[test]
+fn clamp_uses_the_real_room_minus_4096_when_less_than_32768_tokens_fit() {
+    let max_tokens = clamp_max_tokens_to_context(&model_with(943_718, WINDOW), &context_with_input(1_030_000), 943_718);
+    assert_eq!(max_tokens, WINDOW - 1_030_000 - 4096);
+}
+
+#[test]
+fn clamp_keeps_only_the_fixed_4096_margin_for_small_windows() {
+    let max_tokens = clamp_max_tokens_to_context(&model_with(32_768, 32_768), &context_with_input(20_000), 32_768);
+    assert_eq!(max_tokens, 32_768 - 20_000 - 4096);
+}
+
+#[test]
+fn clamp_sends_1_token_when_the_input_already_exceeds_the_window() {
+    let max_tokens = clamp_max_tokens_to_context(&model_with(943_718, WINDOW), &context_with_input(1_050_000), 943_718);
+    assert_eq!(max_tokens, 1);
+}
+
 #[test]
 fn max_is_opt_in_and_holes_clamp_upward() {
     let mut model = Model { reasoning: true, ..model() };

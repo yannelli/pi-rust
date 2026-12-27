@@ -6,7 +6,7 @@ mod share;
 use serde_json::{Value, json};
 
 use super::ansi::{ansi_lines_to_html, ansi_to_html, escape_html};
-use super::html::{js_replace_first, strip_sgr};
+use super::html::strip_sgr;
 use super::json::{js_number, js_to_fixed, stringify};
 use super::theme::{ExportTheme, derive_export_colors};
 use super::tool_renderer::{AnsiToolRenderer, AnsiToolRendererAdapter, ToolHtmlRenderer, pre_render_custom_tools};
@@ -48,13 +48,6 @@ fn stringify_orders_keys_and_escapes_like_javascript() {
     assert_eq!(stringify(&value), r#"{"10":2,"b":1,"a":[1,{"1":0,"2":0,"01":0}],"s":"\u0007\"\n</script>"}"#);
     let big: Value = serde_json::from_str("[12345678901234567890, 9007199254740993]").unwrap();
     assert_eq!(stringify(&big), "[12345678901234567000,9007199254740992]");
-}
-
-#[test]
-fn replace_expands_dollar_patterns_like_javascript() {
-    assert_eq!(js_replace_first("a{{X}}b{{X}}", "{{X}}", "1"), "a1b{{X}}");
-    assert_eq!(js_replace_first("a{{X}}b", "{{X}}", "$$-$&-$`-$'-$1-$<n>-$"), "a$-{{X}}-a-b-$1-$<n>-$b");
-    assert_eq!(js_replace_first("abc", "zz", "$&"), "abc");
 }
 
 #[test]

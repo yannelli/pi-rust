@@ -1,8 +1,9 @@
-//! [`SettingsSelector`]: the `/settings` dialog (upstream `settings-selector.ts`), with its
+//! [`SettingsSelector`]: the `/settings` and `/experimental` dialogs with their
 //! submenus (upstream `settings-submenu.ts`).
 
 mod config;
 mod items;
+mod notices;
 mod persist;
 mod providers;
 mod retry;
@@ -19,15 +20,15 @@ use pi_tui::terminal_image::get_capabilities;
 use pi_tui::{Component, ComponentRef, Container, MouseResponse, TuiMouseEvent};
 
 pub use config::{
-    DefaultProjectTrust, HTTP_IDLE_TIMEOUT_CHOICES, OnChange, OnModel, OnModelLevel, OnText, SettingsCallbacks,
-    SettingsConfig, format_http_idle_timeout_ms,
+    DefaultProjectTrust, HTTP_IDLE_TIMEOUT_CHOICES, OnChange, OnModel, OnModelLevel, OnNotice, OnText,
+    SettingsCallbacks, SettingsConfig, format_http_idle_timeout_ms,
 };
 pub use submenu::{
     SelectSubmenu, SelectSubmenuOptions, StepContext, StepOptionsFn, StepPreselectFn, StepText, SteppedSubmenu,
     SteppedSubmenuOptions, SteppedSubmenuStep, submenu_layout,
 };
 
-use super::common::border;
+use super::common::{border, frame};
 use crate::theme::get_settings_list_theme;
 use items::{Submenus, build_items, dispatch_change};
 use submenus::{ModelThinkingData, model_setting_key, model_thinking_factory, overrides_summary};
@@ -36,9 +37,23 @@ use theme_submenu::{PreviewFn, ThemeSubmenu};
 type SharedCallbacks = Rc<RefCell<SettingsCallbacks>>;
 type ValueUpdates = Rc<RefCell<Vec<(String, String)>>>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SettingsMenu {
+    Standard,
+    Experimental,
+}
+
+// Add an item ID from items.rs to one stage to move it out of /settings. Remove it to graduate it.
+const STAGES: &[(&str, &[&str])] = &[("Alpha", &[]), ("Beta", &[]), ("Experimental", &[])];
+
+pub(crate) fn has_experimental_settings() -> bool {
+    STAGES.iter().any(|(_, ids)| !ids.is_empty())
+}
+
 /// The settings dialog: a searchable [`SettingsList`] between two borders. Each change calls
 /// the matching [`SettingsCallbacks`] entry; Esc calls `on_cancel`.
 pub struct SettingsSelector {
+    pub(crate) patch: super::common::SelectorPatch,
     container: Container,
     settings_list: Rc<RefCell<SettingsList>>,
     updates: ValueUpdates,
@@ -47,11 +62,25 @@ pub struct SettingsSelector {
 impl SettingsSelector {
     /// Shows the image settings when the terminal supports inline images.
     pub fn new(config: SettingsConfig, callbacks: SettingsCallbacks) -> Self {
-        Self::with_image_support(config, callbacks, get_capabilities().images.is_some())
+        Self::for_menu(config, callbacks, SettingsMenu::Standard)
+    }
+
+    pub(crate) fn for_menu(config: SettingsConfig, callbacks: SettingsCallbacks, menu: SettingsMenu) -> Self {
+        Self::build(config, callbacks, get_capabilities().images.is_some(), menu, STAGES)
     }
 
     /// Like [`Self::new`], with image support given instead of detected.
     pub fn with_image_support(config: SettingsConfig, callbacks: SettingsCallbacks, supports_images: bool) -> Self {
+        Self::build(config, callbacks, supports_images, SettingsMenu::Standard, STAGES)
+    }
+
+    pub(super) fn build(
+        config: SettingsConfig,
+        callbacks: SettingsCallbacks,
+        supports_images: bool,
+        menu: SettingsMenu,
+        stages: &[(&str, &[&str])],
+    ) -> Self {
         let callbacks: SharedCallbacks = Rc::new(RefCell::new(callbacks));
         let overrides = Rc::new(RefCell::new(config.model_thinking_levels.clone()));
         let current_default_model_key = config
@@ -71,8 +100,17 @@ impl SettingsSelector {
             model_thinking_summary: overrides_summary(&overrides.borrow()),
             theme: theme_factory(&config, &callbacks),
             providers: providers::factory(&config, callbacks.clone()),
+            notices: notices::factory(&config, callbacks.clone()),
         };
-        let items = build_items(&config, supports_images, submenus);
+        let mut items = build_items(&config, supports_images, submenus);
+        items.retain_mut(|item| {
+            let Some((stage, _)) = stages.iter().find(|(_, ids)| ids.contains(&item.id.as_str())) else {
+                return menu == SettingsMenu::Standard;
+            };
+            item.label = format!("{} ({stage})", item.label);
+            menu == SettingsMenu::Experimental
+        });
+        let empty = items.is_empty();
 
         let (on_change, on_cancel) = (callbacks.clone(), callbacks);
         let settings_list = Rc::new(RefCell::new(SettingsList::new(
@@ -81,13 +119,21 @@ impl SettingsSelector {
             get_settings_list_theme(),
             move |id: &str, value: &str| dispatch_change(&mut on_change.borrow_mut(), id, value),
             move || (on_cancel.borrow_mut().on_cancel)(),
-            SettingsListOptions { enable_search: true },
+            SettingsListOptions { enable_search: !empty },
         )));
-        let mut container = Container::new();
-        container.add_child(border());
-        container.add_child(settings_list.clone());
-        container.add_child(border());
-        Self { container, settings_list, updates: Rc::default() }
+        let container = match menu {
+            SettingsMenu::Standard => {
+                let mut container = Container::new();
+                container.add_child(border());
+                container.add_child(settings_list.clone());
+                container.add_child(border());
+                container
+            }
+            SettingsMenu::Experimental => {
+                frame("Experimental settings", vec![settings_list.clone()], empty.then_some("Esc to close"))
+            }
+        };
+        Self { container, settings_list, updates: Rc::default(), patch: Default::default() }
     }
 
     /// The list of settings (upstream `getSettingsList`). Do not borrow it from a callback.
@@ -131,7 +177,7 @@ fn theme_factory(config: &SettingsConfig, callbacks: &SharedCallbacks) -> Submen
 impl Component for SettingsSelector {
     fn render(&mut self, width: usize) -> Vec<String> {
         self.apply_updates();
-        self.container.render(width)
+        self.patch.apply(self.container.render(width), width)
     }
 
     fn handle_input(&mut self, data: &str) {

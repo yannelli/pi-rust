@@ -2,10 +2,15 @@
 //! resource discovery applies.
 
 use std::path::{Component, Path, PathBuf};
+use std::sync::LazyLock;
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use regex::Regex;
 
 const IGNORE_FILE_NAMES: [&str; 3] = [".gitignore", ".ignore", ".fdignore"];
+
+static LINE_SUFFIX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(:\d+(:\d+)?|#L\d+(-L?\d+)?)$").expect("line suffix regex"));
 
 /// `$HOME`, then `%USERPROFILE%`, then `.`.
 pub fn home_dir() -> PathBuf {
@@ -96,6 +101,24 @@ pub fn resolve_path(input: &str, base: &Path) -> PathBuf {
         PathBuf::from(input)
     };
     if expanded.is_absolute() { normalize(&expanded) } else { normalize(&base.join(expanded)) }
+}
+
+/// The URL a terminal can open for a Markdown link href, resolving file paths against `cwd`;
+/// `None` when the link points nowhere (upstream `resolveLinkUrl`).
+pub fn resolve_link_url(href: &str, cwd: &Path) -> Option<String> {
+    if let Some(url) = pi_tui::components::default_link_url(href) {
+        return Some(url);
+    }
+    // Agents link files with a line suffix (`a.ts:12`, `a.ts#L12`) that terminals cannot open.
+    let file_path = LINE_SUFFIX.replace(href, "");
+    if file_path.is_empty() {
+        return None;
+    }
+    let absolute = resolve_path(&file_path, cwd);
+    if !absolute.exists() {
+        return None;
+    }
+    url::Url::from_file_path(&absolute).ok().map(String::from)
 }
 
 /// Expand a leading `~` and convert a `file://` URL, keeping relative text relative (upstream

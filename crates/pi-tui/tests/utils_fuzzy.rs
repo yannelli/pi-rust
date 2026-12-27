@@ -73,6 +73,23 @@ fn matches_swapped_alpha_numeric_tokens() {
     assert!(fuzzy_match("codex52", "gpt-5.2-codex").matches);
 }
 
+const OPUS: &str = "anthropic anthropic/claude-opus-5-5 anthropic claude-opus-5-5 Claude Opus 5.5";
+const SONNET: &str = "anthropic anthropic/claude-sonnet-5-5 anthropic claude-sonnet-5-5 Claude Sonnet 5.5";
+
+// Greedy alignment took o, p from "anthropic" and u from "claude", so Sonnet ranked above Opus
+#[test]
+fn aligns_a_word_followed_by_a_version_at_that_word() {
+    for query in ["opus55", "opus5"] {
+        assert!(fuzzy_match(query, OPUS).score < fuzzy_match(query, SONNET).score, "{query}");
+    }
+}
+
+#[test]
+fn uses_the_swapped_query_when_it_scores_better_not_only_when_the_query_does_not_match() {
+    assert!(fuzzy_match("55opus", OPUS).score < fuzzy_match("55opus", SONNET).score);
+    assert_eq!(fuzzy_match("55opus", OPUS).score, fuzzy_match("opus55", OPUS).score + 5.0);
+}
+
 #[test]
 fn empty_query_returns_all_items_unchanged() {
     let items = vec!["apple", "banana", "cherry"];

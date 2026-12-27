@@ -92,4 +92,16 @@ mod socket_file {
         assert_locked(&error, &name);
         held.release();
     }
+
+    // A regular file at the path is ENOTSOCK on macOS (ECONNREFUSED on Linux): it once read as a live holder there.
+    #[tokio::test]
+    async fn takes_over_a_regular_file_at_the_lock_path() {
+        let dir = short_tempdir();
+        let name = unique("regular");
+        std::fs::write(socket_path(dir.path(), &name), "").unwrap();
+        let held = socket_file_lock(&name, dir.path()).await.unwrap();
+        let Err(error) = socket_file_lock(&name, dir.path()).await else { panic!("a second holder") };
+        assert_locked(&error, &name);
+        held.release();
+    }
 }

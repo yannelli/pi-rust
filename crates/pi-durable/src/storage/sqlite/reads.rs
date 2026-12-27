@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use async_trait::async_trait;
 use pi_chord::Context;
 
-use super::database::{SqliteValue, transaction};
+use super::database::{BOUND_LIMIT, SqliteValue, transaction};
 use super::rows::{materialize, record, records};
 use super::{SqliteStorage, decode, indexed, scope_columns};
 use crate::errors::{DurableError, DurableResult};
@@ -74,7 +74,7 @@ impl SqliteStorage {
             }
             params.push(((limit + 1 - values.len()) as i64).into());
             let sql = format!(
-                "SELECT record FROM {} WHERE {} ORDER BY id DESC LIMIT ?",
+                "SELECT record FROM {} WHERE {} ORDER BY id DESC {BOUND_LIMIT}",
                 self.schema.tables.entries,
                 clauses.join(" AND ")
             );
@@ -134,7 +134,7 @@ impl SqliteStorage {
             }
             params.push(((limit + 1 - values.len()) as i64).into());
             let sql = format!(
-                "SELECT record FROM {} WHERE {} ORDER BY id ASC LIMIT ?",
+                "SELECT record FROM {} WHERE {} ORDER BY id ASC {BOUND_LIMIT}",
                 self.schema.tables.entries,
                 clauses.join(" AND ")
             );
@@ -193,7 +193,7 @@ impl Storage for SqliteStorage {
         }
         params.push((limit as i64 + 1).into());
         let sql = format!(
-            "SELECT record FROM {} WHERE {} ORDER BY id {direction} LIMIT ?",
+            "SELECT record FROM {} WHERE {} ORDER BY id {direction} {BOUND_LIMIT}",
             self.schema.tables.conversations,
             clauses.join(" AND ")
         );
@@ -325,7 +325,7 @@ impl Storage for SqliteStorage {
         }
         params.push((limit as i64 + 1).into());
         let sql = format!(
-            "SELECT record FROM {} WHERE {} ORDER BY id {direction} LIMIT ?",
+            "SELECT record FROM {} WHERE {} ORDER BY id {direction} {BOUND_LIMIT}",
             self.schema.tables.tasks,
             clauses.join(" AND ")
         );
@@ -365,7 +365,7 @@ impl Storage for SqliteStorage {
         }
         params.push((limit as i64 + 1).into());
         let sql = format!(
-            "SELECT record FROM {} WHERE {} ORDER BY id {direction} LIMIT ?",
+            "SELECT record FROM {} WHERE {} ORDER BY id {direction} {BOUND_LIMIT}",
             self.schema.tables.submissions,
             clauses.join(" AND ")
         );
@@ -462,7 +462,7 @@ impl Storage for SqliteStorage {
         }
         params.push((limit as i64 + 1).into());
         let sql = format!(
-            "SELECT record FROM {} WHERE {} ORDER BY id LIMIT ?",
+            "SELECT record FROM {} WHERE {} ORDER BY id {BOUND_LIMIT}",
             self.schema.tables.documents,
             clauses.join(" AND ")
         );

@@ -205,6 +205,7 @@ pub(super) fn setter(state: &mut State, name: &str, args: &[Value]) -> Result<Op
             "setEditorPaddingX" => set(state, "editorPaddingX", clamp(arg(0), 0.0, 3.0)),
             "setAutocompleteMaxVisible" => set(state, "autocompleteMaxVisible", clamp(arg(0), 3.0, 20.0)),
             "setMermaidRenderingMode" => set_nested(state, "markdown", "mermaid", value(0), true),
+            "setShowLinkUrls" => set_nested(state, "markdown", "showLinkUrls", value(0), true),
             "setWarnings" => set(state, "warnings", Value::Object(spread(arg(0)))),
             _ => return Ok(None),
         }

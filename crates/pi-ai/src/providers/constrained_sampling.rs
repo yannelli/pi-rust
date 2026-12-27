@@ -86,6 +86,10 @@ fn make_node_strict(schema: &mut Value, check: Option<UnsupportedKeywordCheck>) 
     {
         return unsupported(format!("{key}: {value} is unsupported"));
     }
+    // OpenAI strict mode rejects nodes without a type; a bare enum counts as typed, a bare const does not.
+    if !node.contains_key("type") && !node.contains_key("anyOf") && !node.contains_key("enum") {
+        return unsupported("schemas without a type are unsupported");
+    }
     if let Some(any_of) = node.get_mut("anyOf") {
         let Some(variants) = any_of.as_array_mut().filter(|variants| !variants.is_empty()) else {
             return unsupported("anyOf must contain at least one schema");

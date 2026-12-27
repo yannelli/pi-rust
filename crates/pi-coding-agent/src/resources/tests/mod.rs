@@ -4,6 +4,7 @@
 mod context;
 mod discovery;
 mod loader;
+mod paths;
 mod prompts;
 mod skills;
 mod system_prompt;

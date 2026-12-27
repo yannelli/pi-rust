@@ -87,6 +87,12 @@ impl SqliteRow {
     }
 }
 
+/// A statement's limit as a parameter: `LIMIT +?`. SQLite's planner reads the value bound to a bare `LIMIT ?`, so every
+/// bind of it expires the prepared statement and each run compiles it again; the unary plus keeps the limit a
+/// parameter the planner does not read, and the statement prepared once. Callers that bind a limit write this instead
+/// of `LIMIT ?`; a limit that is a constant of the statement stays a literal in its text.
+pub const BOUND_LIMIT: &str = "LIMIT +?";
+
 /// Asynchronous SQL operations shared by a database and its transaction handles. `exec` runs SQL text without
 /// bindings and may hold several statements; `run`, `get`, and `all` run one statement with positional bindings.
 /// Adapters may cache prepared statements by SQL text, so callers bind values instead of interpolating them.

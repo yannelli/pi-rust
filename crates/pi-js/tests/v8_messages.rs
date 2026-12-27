@@ -80,6 +80,8 @@ await t('arrayFromNull', () => Array.from(null));
     );
 }
 
+mod patterns;
+
 /// Destructuring names the source expression, the parameter's value, or V8's `.for` and `.catch`.
 #[tokio::test]
 async fn names_the_value_a_pattern_cannot_destructure() {

@@ -243,10 +243,14 @@ impl EditorCore {
             }
             let selected = self.autocomplete_list.as_ref().and_then(|list| list.selected_item().cloned());
             if let Some(item) = selected.filter(|_| self.provider.is_some()) {
-                let is_command = self.autocomplete_prefix.starts_with('/');
+                // Enter runs a slash command only from the command-name menu. Path and argument menus can also have a
+                // "/" prefix ("look at /tmp/fi", "/open /tm"), so the prefix alone does not identify the menu. Read the
+                // context before applying the completion: the completed "/model " already contains a space.
+                let submits_command = self.autocomplete_prefix.starts_with('/')
+                    && self.is_in_slash_command_name_context(self.text_before_cursor());
                 self.accept_completion(&item);
                 // Enter on a slash command name also submits it.
-                return is_tab || !is_command;
+                return is_tab || !submits_command;
             }
             return is_tab;
         }

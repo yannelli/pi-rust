@@ -93,11 +93,25 @@ async fn read_image_returns_image_block() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("shot.dat"), tiny_png()).unwrap();
     let result = run("read", dir.path(), json!({ "path": "shot.dat" })).await.unwrap();
-    assert_eq!(text(&result), "Read image file [image/png]");
+    assert_eq!(text(&result), "Read image file shot.dat [image/png]");
     let ContentBlock::Image { data, mime_type } = &result.content[1] else { panic!("expected image") };
     assert_eq!(mime_type, "image/png");
     use base64::Engine;
     assert_eq!(base64::engine::general_purpose::STANDARD.decode(data).unwrap(), tiny_png());
+}
+
+#[tokio::test]
+async fn read_image_names_the_file_as_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let absolute = dir.path().join("shot.png");
+    std::fs::write(&absolute, tiny_png()).unwrap();
+    let absolute = absolute.to_str().unwrap();
+    let result = run("read", dir.path(), json!({ "path": absolute })).await.unwrap();
+    assert_eq!(text(&result), format!("Read image file {absolute} [image/png]"));
+
+    std::fs::write(dir.path().join("Screenshot at 9.41.00\u{202F}AM.png"), tiny_png()).unwrap();
+    let result = run("read", dir.path(), json!({ "path": "Screenshot at 9.41.00 AM.png" })).await.unwrap();
+    assert_eq!(text(&result), "Read image file Screenshot at 9.41.00\u{202F}AM.png [image/png]");
 }
 
 #[test]

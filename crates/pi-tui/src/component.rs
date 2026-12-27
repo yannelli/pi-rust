@@ -4,6 +4,7 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::child_lines::{ChildLines, ChildLinesBuilder};
 use crate::layout_node::LayoutNode;
 use crate::line_chunks::{LineChunks, chunks_len, flatten_chunks};
 
@@ -278,6 +279,8 @@ pub type MouseLayout = Option<(usize, Vec<(ComponentRef, usize)>)>;
 pub struct Container {
     pub children: Vec<ComponentRef>,
     mouse_layout: MouseLayout,
+    /// The children's output of the last chunked render, read by scroll views to keep their place.
+    child_lines: Option<Rc<ChildLines>>,
 }
 
 impl Container {
@@ -304,9 +307,22 @@ impl Container {
         render_children_with_layout(&self.children, width, &mut self.mouse_layout)
     }
 
-    /// [`Container::render_children`] as the children's shared chunks, appended to `out`.
+    /// [`Container::render_children`] as the children's shared chunks, appended to `out`. Also keeps
+    /// the children's output for scroll views (upstream `ChildLines`).
     pub fn render_children_chunks(&mut self, width: usize, out: &mut LineChunks) {
-        render_children_chunks(&self.children, width, &mut self.mouse_layout, out);
+        let mut child_lines = ChildLinesBuilder::new(width, &self.children, self.child_lines.take());
+        layout_children(&self.children, width, &mut self.mouse_layout, |child| {
+            let start = out.len();
+            child.render_chunks(width, out);
+            child_lines.push(child, &out[start..]);
+            chunks_len(&out[start..])
+        });
+        self.child_lines = Some(child_lines.finish());
+    }
+
+    /// The children's output of the last chunked render.
+    pub(crate) fn child_lines(&self) -> Option<Rc<ChildLines>> {
+        self.child_lines.clone()
     }
 
     /// Draws each child with `render` and records the returned height for mouse hit testing.

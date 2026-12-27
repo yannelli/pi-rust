@@ -84,7 +84,7 @@ pub(super) fn build_body(
         if compat.zai_tool_stream {
             body.insert("tool_stream".into(), json!(true));
         }
-    } else if has_tool_history(messages) {
+    } else if compat.requires_tools_with_tool_history && has_tool_history(messages) {
         request_tools = Some(Vec::new());
     }
     if compat.anthropic_cache_control && retention != CacheRetention::None {

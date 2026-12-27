@@ -33,12 +33,12 @@ async fn uses_indexes_for_addresses_scopes_history_and_revision_tails() {
         ),
         plan(
             &db,
-            "SELECT record FROM documents WHERE scope_kind = ? AND owner_id = ? AND kind = ? AND id > ? ORDER BY id LIMIT ?",
+            "SELECT record FROM documents WHERE scope_kind = ? AND owner_id = ? AND kind = ? AND id > ? ORDER BY id LIMIT +?",
             ("task", 1, "kind", 0, 10),
         ),
         plan(
             &db,
-            "SELECT record FROM entries WHERE conversation_id = ? AND id <= ? ORDER BY id DESC LIMIT ?",
+            "SELECT record FROM entries WHERE conversation_id = ? AND id <= ? ORDER BY id DESC LIMIT +?",
             (1, 10, 10),
         ),
         plan(
@@ -46,7 +46,7 @@ async fn uses_indexes_for_addresses_scopes_history_and_revision_tails() {
             "SELECT record FROM entries WHERE conversation_id = ? AND head IS NOT NULL AND id <= ? ORDER BY id DESC LIMIT 1",
             (1, 10),
         ),
-        plan(&db, "SELECT record FROM tasks WHERE status = ? AND id > ? ORDER BY id LIMIT ?", ("pending", 0, 10)),
+        plan(&db, "SELECT record FROM tasks WHERE status = ? AND id > ? ORDER BY id LIMIT +?", ("pending", 0, 10)),
         plan(
             &db,
             "SELECT seq, kind, version, content FROM document_revisions

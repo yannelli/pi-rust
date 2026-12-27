@@ -28,6 +28,7 @@ struct Host {
     /// `(pi session, started)` for each turn hook.
     turns: Mutex<Vec<(String, bool)>>,
     proxy_calls: Mutex<Vec<(String, String, serde_json::Value)>>,
+    setup_waiting: tokio::sync::Notify,
 }
 
 #[async_trait]
@@ -62,6 +63,10 @@ impl AcpHost for Host {
         self.turns.lock().unwrap().push((pi_session.into(), false));
     }
     async fn mcp_proxy(&self, pi_session: &str) -> McpProxy {
+        if pi_session == "stalled-setup" {
+            self.setup_waiting.notify_one();
+            return std::future::pending().await;
+        }
         if !pi_session.starts_with("proxy") {
             return McpProxy::default();
         }
@@ -211,6 +216,47 @@ async fn cancel_ends_the_turn_as_aborted() {
 }
 
 #[tokio::test]
+async fn cancel_interrupts_session_setup_before_the_first_chunk() {
+    let (_dir, id) = session("stalled-setup");
+    let cancel = CancellationToken::new();
+    let mut stream = acp::Acp.stream(&model("default"), &Context::default(), options(&id, cancel.clone()));
+    tokio::time::timeout(std::time::Duration::from_secs(5), HOST.setup_waiting.notified()).await.unwrap();
+    cancel.cancel();
+    let event = tokio::time::timeout(std::time::Duration::from_secs(1), stream.next()).await.unwrap();
+    assert!(matches!(event, Some(AssistantMessageEvent::Error { reason: StopReason::Aborted, .. })));
+    assert!(acp::session_info(PROVIDER, &id).is_none());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn ignored_cancel_stops_the_agent_and_terminal_before_reuse() {
+    let (dir, id) = session("ignore-cancel");
+    let cancel = CancellationToken::new();
+    let context = Context { messages: vec![Message::user("ignore-cancel")], ..Context::default() };
+    let mut stream = acp::Acp.stream(&model("default"), &context, options(&id, cancel.clone()));
+    let pid = dir.path().join("terminal.pid");
+    let wait = async {
+        while !pid.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        cancel.cancel();
+        while let Some(event) = stream.next().await {
+            if let AssistantMessageEvent::Error { reason, .. } = event {
+                return reason;
+            }
+        }
+        panic!("missing abort");
+    };
+    assert_eq!(tokio::time::timeout(std::time::Duration::from_secs(6), wait).await.unwrap(), StopReason::Aborted);
+    assert!(dir.path().join("received-cancel").exists());
+    assert!(exits(&std::fs::read_to_string(dir.path().join("agent.pid")).unwrap()));
+    assert!(exits(std::fs::read_to_string(pid).unwrap().trim()));
+    assert!(acp::session_info(PROVIDER, &id).is_none());
+    let (_, next) = ask("default", vec![Message::user("hello")], options(&id, CancellationToken::new())).await;
+    assert!(text(&next).contains("turn=1"), "{next:?}");
+}
+
+#[tokio::test]
 async fn modes_and_models_are_selectable() {
     let (_dir, id) = session("modes");
     acp::set_session_option(PROVIDER, &id, "mode", "code").await.unwrap();
@@ -235,6 +281,21 @@ async fn resumed_sessions_skip_the_replay_and_send_only_the_new_request() {
     let (_, message) = ask("default", messages, options(&id, CancellationToken::new())).await;
     let text = text(&message);
     assert!(text.starts_with("Hello [text] ") && !text.contains("replayed"), "{text}");
+}
+
+#[tokio::test]
+async fn resumed_sessions_preserve_requests_before_extension_messages() {
+    let (dir, id) = session("resume-extra");
+    std::fs::write(dir.path().join("notes.md"), "x").unwrap();
+    let earlier = AssistantMessage { provider: PROVIDER.into(), api: acp::API.into(), ..Default::default() };
+    let messages = vec![
+        Message::user("old"),
+        Message::Assistant(earlier),
+        Message::user("read @notes.md"),
+        Message::user("extension"),
+    ];
+    let (_, message) = ask("default", messages, options(&id, CancellationToken::new())).await;
+    assert!(text(&message).starts_with("Hello [text,resource_link,text] "), "{}", text(&message));
 }
 
 #[tokio::test]
@@ -328,6 +389,7 @@ async fn summaries_run_read_only_in_a_process_of_their_own() {
     let Some(AssistantMessageEvent::Done { message, .. }) = last else { panic!("no reply: {last:?}") };
     let text = text(&message);
     assert!(text.starts_with("Hello [text,text] "), "instructions come first: {text}");
+    assert!(text.contains("Summarize files"), "one-shot plan missing: {text}");
     assert!(text.contains("write-rejected=true terminal-rejected=true permission=\"cancelled\""), "{text}");
     assert!(HOST.sessions.lock().unwrap().iter().all(|session| session.pi_session != id), "no session is recorded");
     assert!(HOST.turns.lock().unwrap().iter().all(|(session, _)| *session != id));

@@ -14,14 +14,12 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::operations::{LocalFileOperations, ReadOperations};
-use super::path_utils::resolve_read_path;
+use super::path_utils::{FileLookup, find_file, read_candidates};
 use super::truncate::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, TruncatedBy, format_size};
 use super::{as_count, check_aborted, parse_args};
 use crate::images::{ProcessImageOptions, process_image};
 use window::TextWindow;
 
-const NON_VISION_IMAGE_NOTE: &str =
-    "[Current model does not support images. The image will be omitted from this request.]";
 const PNG_SIGNATURE: &[u8] = &[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 pub struct ReadTool {
@@ -30,8 +28,8 @@ pub struct ReadTool {
     auto_resize: bool,
     /// Resize profile for calls without a model.
     resize: Option<ImageResizeOptions>,
-    /// Note that images are dropped, for calls without a model.
-    non_vision_note: bool,
+    /// Id of the model the tool was built for if it has no image input, for calls without a model.
+    image_unsupported_by_model: Option<String>,
     operations: Option<Arc<dyn ReadOperations>>,
 }
 
@@ -74,8 +72,8 @@ impl ReadTool {
         Self::with_options(cwd, ReadToolOptions::default())
     }
 
-    /// Calls inside the agent loop use their turn's model for the resize profile and the
-    /// note about models without image input; `options` cover calls without one.
+    /// Calls inside the agent loop use their turn's model for the resize profile and
+    /// `details.imageUnsupportedByModel`; `options` cover calls without one.
     pub fn with_options(cwd: PathBuf, options: ReadToolOptions) -> Self {
         let description = format!(
             "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to {DEFAULT_MAX_LINES} lines or {}KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.",
@@ -86,7 +84,7 @@ impl ReadTool {
             description,
             auto_resize: options.auto_resize_images,
             resize: options.resize_options,
-            non_vision_note: false,
+            image_unsupported_by_model: None,
             operations: options.operations,
         }
     }
@@ -101,10 +99,11 @@ impl ReadTool {
         Self::with_options(cwd, options)
     }
 
-    /// Resize profile from the model's `inputLimits`, plus the note for models without vision.
+    /// Resize profile from the model's `inputLimits`, plus the model's id in `details.imageUnsupportedByModel` for
+    /// models without vision.
     pub fn for_model(cwd: PathBuf, model: &pi_ai::Model, auto_resize: bool) -> Self {
         let mut tool = Self::with_image_options(cwd, ProcessImageOptions::for_model(model, auto_resize));
-        tool.non_vision_note = !supports_images(model);
+        tool.image_unsupported_by_model = (!supports_images(model)).then(|| model.id.clone());
         tool
     }
 
@@ -116,11 +115,18 @@ impl ReadTool {
     ) -> anyhow::Result<AgentToolResult> {
         let args: ReadArgs = parse_args("read", args)?;
         check_aborted(&cancel)?;
-        let absolute = resolve_read_path(&args.path, &self.cwd);
         let ops = self.operations.as_deref().unwrap_or(&LocalFileOperations);
-        let unreadable = |e: anyhow::Error| anyhow!("Could not read file {}: {e}", absolute.display());
-        ops.access(&absolute).await.map_err(unreadable)?;
+        // Find the file and check it exists and is readable.
+        let candidates = read_candidates(&args.path, &self.cwd);
+        let access = |candidate: PathBuf| async move { ops.access(&candidate).await };
+        let lookup = find_file(&candidates, access, self.operations.is_some(), &cancel).await?;
         check_aborted(&cancel)?;
+        let absolute = lookup.candidate().absolute_path.clone();
+        let spelling = lookup.candidate().spelling.clone();
+        let unreadable = |e: anyhow::Error| anyhow!("Could not read file {}: {e}", absolute.display());
+        if let FileLookup::Failed { error, .. } = lookup {
+            return Err(unreadable(error));
+        }
         let mime_type = ops.detect_image_mime_type(&absolute).await.map_err(unreadable)?;
         check_aborted(&cancel)?;
         let Some(mime_type) = mime_type else {
@@ -137,7 +143,7 @@ impl ReadTool {
                 window.push(&String::from_utf8_lossy(&buffer));
             }
             check_aborted(&cancel)?;
-            return read_text(window, &args);
+            return read_text(window, &args, &spelling);
         };
         let buffer = ops.read_file(&absolute).await.map_err(unreadable)?;
         check_aborted(&cancel)?;
@@ -146,21 +152,32 @@ impl ReadTool {
         let image_mime = mime_type.clone();
         let processed = tokio::task::spawn_blocking(move || process_image(&buffer, &image_mime, &options)).await?;
         check_aborted(&cancel)?;
-        let non_vision = model.map_or(self.non_vision_note, |model| !supports_images(model));
-        let vision_note = if non_vision { format!("\n{NON_VISION_IMAGE_NOTE}") } else { String::new() };
-        let content = match processed {
+        // The result keeps the image and no note that the model cannot see it: it is replayed after a switch to a
+        // vision model, and pi-ai replaces the image per request for models without image input. The user sees
+        // the warning from `details`, which the model never gets.
+        let unsupported_by = match model {
+            Some(model) => (!supports_images(model)).then(|| model.id.clone()),
+            None => self.image_unsupported_by_model.clone(),
+        };
+        // Name the file: after several reads the model cannot otherwise tell which image is which.
+        let (content, details) = match processed {
             Ok(image) => {
-                let mut note = format!("Read image file [{}]", image.mime_type);
+                let mut note = format!("Read image file {spelling} [{}]", image.mime_type);
                 if !image.hints.is_empty() {
                     note.push('\n');
                     note.push_str(&image.hints.join("\n"));
                 }
-                note.push_str(&vision_note);
-                vec![ContentBlock::text(note), ContentBlock::Image { data: image.data, mime_type: image.mime_type }]
+                let content = vec![
+                    ContentBlock::text(note),
+                    ContentBlock::Image { data: image.data, mime_type: image.mime_type },
+                ];
+                (content, unsupported_by.map(|id| json!({ "imageUnsupportedByModel": id })))
             }
-            Err(message) => vec![ContentBlock::text(format!("Read image file [{mime_type}]\n{message}{vision_note}"))],
+            Err(message) => {
+                (vec![ContentBlock::text(format!("Read image file {spelling} [{mime_type}]\n{message}"))], None)
+            }
         };
-        Ok(AgentToolResult { content, ..Default::default() })
+        Ok(AgentToolResult { content, details, ..Default::default() })
     }
 }
 
@@ -267,7 +284,7 @@ impl AgentTool for ReadTool {
     }
 }
 
-fn read_text(window: TextWindow, args: &ReadArgs) -> anyhow::Result<AgentToolResult> {
+fn read_text(window: TextWindow, args: &ReadArgs, spelling: &str) -> anyhow::Result<AgentToolResult> {
     let (start, total, user_limited) = (window.start, window.total, window.limit);
     let start_display = start + 1;
     if start >= total {
@@ -280,10 +297,9 @@ fn read_text(window: TextWindow, args: &ReadArgs) -> anyhow::Result<AgentToolRes
     let output = if truncation.first_line_exceeds_limit {
         let size = format_size(window.first_line_bytes);
         let limit = format_size(DEFAULT_MAX_BYTES);
-        let path = &args.path;
         details = Some(json!({ "truncation": truncation }));
         format!(
-            "[Line {start_display} is {size}, exceeds {limit} limit. Use bash: sed -n '{start_display}p' {path} | head -c {DEFAULT_MAX_BYTES}]"
+            "[Line {start_display} is {size}, exceeds {limit} limit. Use bash: sed -n '{start_display}p' {spelling} | head -c {DEFAULT_MAX_BYTES}]"
         )
     } else if truncation.truncated {
         let end_display = start_display + truncation.output_lines - 1;

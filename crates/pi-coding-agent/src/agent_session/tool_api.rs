@@ -12,8 +12,8 @@ use super::tools::{ActiveSelection, ToolInfo, ToolSource, default_tool_names, pr
 use super::{AgentSession, lock};
 use crate::settings::tools::apply_tool_modifiers;
 use crate::system_prompt::{
-    BuildSystemPromptOptions, THINKING_MODE_SECTION, build_system_prompt_sections, diff_system_prompt_sections,
-    render_system_prompt, thinking_mode_instructions,
+    BuildSystemPromptOptions, SystemPromptModel, THINKING_MODE_SECTION, build_system_prompt_sections,
+    diff_system_prompt_sections, render_system_prompt, thinking_mode_instructions,
 };
 
 impl AgentSession {
@@ -185,11 +185,17 @@ impl AgentSession {
         tools.apply_to_prompt(&mut options);
         drop(tools);
         options.context_exposure = self.settings().context_exposure();
+        options.model = Some(self.prompt_model());
         options.sections.retain(|(name, _)| name != THINKING_MODE_SECTION);
         if let Some(instructions) = thinking_mode_instructions(self.thinking_level()) {
             options.sections.push((THINKING_MODE_SECTION.into(), instructions.into()));
         }
         options
+    }
+
+    /// The model section's identity: always the model the next request goes to.
+    fn prompt_model(&self) -> SystemPromptModel {
+        self.with_state(|state| SystemPromptModel::from(&state.model))
     }
 
     /// The current system prompt text, including changes not yet sent to the model.
@@ -221,6 +227,8 @@ impl AgentSession {
             tools.apply_to_prompt(&mut options);
             tools.registry.active_tools().iter().map(|tool| tool.declaration()).collect()
         };
+        // The model may have changed since the options were built (set_model, cycle_model, extensions).
+        options.model = Some(self.prompt_model());
         self.sync_agent_tools();
         let current = current_system_message(messages);
         let tools = current.as_ref().and_then(|system| system.tools_added.as_deref()).unwrap_or_default();

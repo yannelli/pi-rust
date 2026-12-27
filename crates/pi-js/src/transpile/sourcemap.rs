@@ -19,7 +19,7 @@ pub struct SourcePosition {
 /// and sorted by generated position.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PositionMap {
-    tokens: Vec<[u32; 4]>,
+    pub(super) tokens: Vec<[u32; 4]>,
 }
 
 impl PositionMap {
@@ -62,10 +62,19 @@ impl Registered {
     fn map(&self) -> Option<&PositionMap> {
         self.transpiled.as_ref()?.map.as_ref()
     }
+
+    fn original(&self, line: u32, column: u32) -> Option<SourcePosition> {
+        let column = if line == 1 { column.saturating_sub(self.first_line_offset).max(1) } else { column };
+        match self.map() {
+            Some(map) => map.original(line, column),
+            None => Some(SourcePosition { line, column }),
+        }
+    }
 }
 
 thread_local! {
     static REGISTRY: RefCell<HashMap<String, Registered>> = RefCell::new(HashMap::new());
+    static TYPED: RefCell<HashMap<String, HashMap<String, Registered>>> = RefCell::new(HashMap::new());
 }
 
 /// Record how the module named `file` maps back to its source, for stack rewriting.
@@ -75,14 +84,41 @@ pub(crate) fn register_source_map(file: &str, transpiled: Option<Arc<Transpiled>
     });
 }
 
-/// Rewrite `file:line:col` locations in QuickJS stack frames to original source positions.
+/// Hook sources can differ for each effective import type at the same URL.
+pub(crate) fn register_module_map(
+    file: &str,
+    kind: Option<&str>,
+    transpiled: Option<Arc<Transpiled>>,
+    first_line_offset: u32,
+) {
+    let Some(kind) = kind else { return register_source_map(file, transpiled, first_line_offset) };
+    TYPED.with_borrow_mut(|maps| {
+        let registry = maps.entry(kind.to_owned()).or_default();
+        registry.insert(file.to_owned(), Registered { transpiled, first_line_offset });
+    });
+}
+
 pub(crate) fn remap_stack(stack: &str) -> String {
-    REGISTRY.with(|registry| {
-        let registry = registry.borrow();
-        if registry.is_empty() {
-            return stack.to_string();
-        }
-        stack.lines().map(|line| remap_frame(line, &registry)).collect::<Vec<_>>().join("\n")
+    remap_typed_stack(stack, &[])
+}
+
+/// Rewrite QuickJS stack frames without changing the filenames visible to JavaScript.
+pub(crate) fn remap_typed_stack(stack: &str, types: &[Option<String>]) -> String {
+    REGISTRY.with_borrow(|registry| {
+        TYPED.with_borrow(|typed| {
+            if registry.is_empty() && typed.is_empty() {
+                return stack.to_owned();
+            }
+            stack
+                .lines()
+                .enumerate()
+                .map(|(index, line)| match types.get(index).and_then(Option::as_deref) {
+                    Some(kind) => typed.get(kind).map_or_else(|| line.to_owned(), |maps| remap_frame(line, maps)),
+                    None => remap_frame(line, registry),
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
     })
 }
 
@@ -100,15 +136,19 @@ fn remap_frame(line: &str, registry: &HashMap<String, Registered>) -> String {
     let Some(entry) = registry.get(file) else {
         return line.to_string();
     };
-    let column = if line_number == 1 { column.saturating_sub(entry.first_line_offset).max(1) } else { column };
-    let position = match entry.map() {
-        Some(map) => map.original(line_number, column),
-        None => Some(SourcePosition { line: line_number, column }),
-    };
-    match position {
+    match entry.original(line_number, column) {
         Some(position) => format!("{head}{file}:{}:{}{tail}", position.line, position.column),
         None => line.to_string(),
     }
+}
+
+/// The position in the file as written of a QuickJS position in `file`; the same position for a
+/// file the loader did not register.
+pub(crate) fn original_position(file: &str, line: u32, column: u32) -> Option<SourcePosition> {
+    REGISTRY.with(|registry| match registry.borrow().get(file) {
+        Some(entry) => entry.original(line, column),
+        None => Some(SourcePosition { line, column }),
+    })
 }
 
 fn split_location(location: &str) -> Option<(&str, u32, u32)> {

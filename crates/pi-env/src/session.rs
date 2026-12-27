@@ -66,6 +66,7 @@ pub(crate) fn start_session(
         writer: Mutex::new(Some(writer)),
         kill: Mutex::new(Some(kill)),
         last_seen: Mutex::new(Instant::now()),
+        ready: AtomicBool::new(false),
     });
     let (mut stdin, mut stdout, mut stderr) =
         (child.stdin.take().expect("piped"), child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));

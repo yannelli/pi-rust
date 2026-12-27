@@ -89,6 +89,7 @@ impl SourceLookup {
                 scope: SourceScope::Temporary,
                 origin: SourceOrigin::TopLevel,
                 base_dir: None,
+                changelog_path: None,
             };
         }
         let normalized = normalize(path);
@@ -108,6 +109,7 @@ impl SourceLookup {
                         scope,
                         origin: SourceOrigin::TopLevel,
                         base_dir,
+                        changelog_path: None,
                     };
                 }
             }
@@ -120,6 +122,7 @@ impl SourceLookup {
             scope: SourceScope::Temporary,
             origin: SourceOrigin::TopLevel,
             base_dir: Some(base_dir.display().to_string()),
+            changelog_path: None,
         }
     }
 

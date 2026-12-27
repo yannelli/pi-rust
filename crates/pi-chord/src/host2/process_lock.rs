@@ -166,8 +166,15 @@ mod file {
     fn accepting(path: &Path) -> bool {
         match UnixStream::connect(path) {
             Ok(_) => true,
-            Err(error) => !matches!(error.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound),
+            Err(error) => !nobody_accepts(&error),
         }
+    }
+
+    /// A connect's errors that mean nobody accepts on the path: a socket file nobody listens on, no socket there
+    /// (a regular file is ENOTSOCK on macOS, ECONNREFUSED on Linux), or no file.
+    fn nobody_accepts(error: &io::Error) -> bool {
+        matches!(error.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound)
+            || rustix::io::Errno::from_io_error(error) == Some(rustix::io::Errno::NOTSOCK)
     }
 
     /// A bound socket file and the thread that accepts (and drops) connections on it, so probes see it live.
@@ -206,6 +213,22 @@ mod file {
                 let _ = thread.join();
             }
             let _ = fs::remove_file(&self.path);
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::io;
+
+        use super::nobody_accepts;
+
+        #[test]
+        fn a_regular_file_at_the_path_is_no_holder() {
+            // What connect(2) to a regular file fails with on macOS; on Linux it is ECONNREFUSED.
+            let error = io::Error::from_raw_os_error(rustix::io::Errno::NOTSOCK.raw_os_error());
+            assert!(nobody_accepts(&error));
+            let error = io::Error::from_raw_os_error(rustix::io::Errno::ACCESS.raw_os_error());
+            assert!(!nobody_accepts(&error));
         }
     }
 }

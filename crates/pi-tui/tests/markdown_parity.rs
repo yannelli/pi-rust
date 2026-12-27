@@ -33,6 +33,8 @@ fn theme() -> MarkdownTheme {
         underline: wrap("4", "24"),
         highlight_code: None,
         code_block_indent: None,
+        resolve_link: None,
+        show_link_urls: false,
     }
 }
 

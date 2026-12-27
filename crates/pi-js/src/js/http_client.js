@@ -119,6 +119,12 @@ ClientRequest.prototype._implicitHeader = function () {
   this._storeHeader(`${this.method} ${this.path} HTTP/1.1\r\n`, this[kHeaders]);
 };
 
+// perf_hooks 'http' entries (internal/perf_net).
+ClientRequest.prototype._finish = function _finish() {
+  OutgoingMessage.prototype._finish.call(this);
+  internal.perfNet?.clientStart(this);
+};
+
 ClientRequest.prototype.abort = function () {
   if (this.aborted) return;
   this.aborted = true;
@@ -217,6 +223,7 @@ function tickOnSocket(req, socket) {
       return 1;
     }
     if (req.shouldKeepAlive && !shouldKeepAlive && !req.upgradeOrConnect) req.shouldKeepAlive = false;
+    internal.perfNet?.clientResponse(req, res);
     res.req = req;
     res.on("end", onResponseEnd);
     req.on("finish", onFinish);

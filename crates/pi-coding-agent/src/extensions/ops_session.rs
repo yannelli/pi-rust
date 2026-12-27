@@ -305,6 +305,10 @@ fn action(runner: &ExtensionRunner, session: &Arc<AgentSession>, name: &str, arg
             session.append_custom_entry(&args.str(1)?, data);
             Ok(done)
         }
+        "appendUsage" => {
+            session.append_extension_usage(&args.json(1));
+            Ok(done)
+        }
         "setSessionName" => session.set_session_name(&args.str(1)?).map(|_| done).map_err(error),
         "getSessionName" => Ok(json!(session.session_name())),
         "setLabel" => session.set_label(&args.str(1)?, args.opt_str(2).as_deref()).map(|_| done).map_err(error),

@@ -441,6 +441,14 @@ pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
             None => Ok(Value::new_undefined(ctx.clone())),
         }
     })?;
+    // [bytesWritten, bytesRead, framesReceived, framesSent] for the Http2Session performance entry.
+    set_fn(&object, "stats", |ctx: Ctx<'js>, id: u64| {
+        with_session(&ctx, id, |session| {
+            let counts = &session.settings.counts;
+            let [written, read] = [counts.bytes_written, counts.bytes_read].map(|bytes| bytes as f64);
+            vec![written, read, f64::from(counts.frames_received), f64::from(counts.frames_sent)]
+        })
+    })?;
     set_fn(&object, "endInput", |ctx: Ctx<'js>, id: u64| with_session(&ctx, id, |session| session.input = None))?;
     set_fn(&object, "request", |ctx: Ctx<'js>, id: u64, key: u64, headers: Vec<String>, end: bool| {
         command(&ctx, id, Command::Request(key, headers_arg(headers), end))

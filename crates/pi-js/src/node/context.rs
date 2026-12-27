@@ -1,6 +1,6 @@
 //! Natives for async context (`node:async_hooks` stores) and `node:v8` heap statistics.
 
-use rquickjs::{Ctx, Object, Persistent, Value, qjs};
+use rquickjs::{Ctx, Function, Object, Persistent, qjs};
 
 use super::set_fn;
 use crate::runtime::state::state;
@@ -18,16 +18,14 @@ fn memory_usage(ctx: &Ctx<'_>) -> qjs::JSMemoryUsage {
 }
 
 pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
-    let object = Object::new(ctx.clone())?;
-    set_fn(&object, "get", |ctx: Ctx<'js>| -> rquickjs::Result<Value<'js>> {
-        match state().async_frame.borrow().clone() {
-            Some(frame) => frame.restore(&ctx),
-            None => Ok(Value::new_undefined(ctx)),
-        }
-    })?;
-    set_fn(&object, "set", |ctx: Ctx<'js>, frame: Value<'js>| {
-        let frame = (!frame.is_undefined()).then(|| Persistent::save(&ctx, frame));
-        *state().async_frame.borrow_mut() = frame;
+    let global = ctx.globals();
+    let object: Object = global.get("__pi_async_context")?;
+    global.remove("__pi_async_context")?;
+    let slot: Object = object.get("rejectionSlot")?;
+    object.remove("rejectionSlot")?;
+    state().rejection_slot.replace(Some(Persistent::save(ctx, slot)));
+    set_fn(&object, "enable", |ctx: Ctx<'js>, reset: Function<'js>| {
+        state().reset_async_frame.replace(Some(Persistent::save(&ctx, reset)));
     })?;
     set_fn(&object, "memory", |ctx: Ctx<'js>| {
         let usage = memory_usage(&ctx);

@@ -2,6 +2,7 @@
 //! system prompt, queues, persistence, auto retry, compaction, tree navigation, and bash
 //! execution. Every mode (print, JSON, RPC, interactive) drives a session through this API.
 
+mod acp_tools;
 mod antigravity;
 pub mod auth;
 pub mod bash;
@@ -61,6 +62,7 @@ pub use self::llama_api::LlamaProgressFn;
 pub use self::model::ModelCycleResult;
 pub(crate) use self::model::next_cycle_level;
 pub use self::model_runtime::{ModelRuntime, ModelRuntimeOptions};
+pub(crate) use self::prompt::AcpSteeringError;
 pub use self::prompt::{BranchPrompt, PromptDisposition, PromptOptions, StreamingBehavior};
 pub use self::run_limits::{RUN_LIMIT_EXIT_CODE, RunLimitKind, RunLimitStop, RunLimits};
 pub use self::runtime::{
@@ -107,8 +109,11 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Mutable run state shared by the prompt loop and the agent event listener.
 #[derive(Default)]
 pub(crate) struct RunState {
+    pub acp_context: Option<(String, f64)>,
     pub steering: Vec<String>,
     pub follow_up: Vec<String>,
+    /// Text of each queued message whose images added hints to it, with the text the queues show.
+    pub queued_image_hints: Vec<(String, String)>,
     pub pending_next_turn: Vec<Message>,
     pub pending_custom: Vec<Message>,
     pub pending_bash: Vec<Message>,

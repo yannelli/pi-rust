@@ -172,6 +172,20 @@ fs.readv = function readv(fd, buffers, position, callback) {
   }
   process.nextTick(callback, null, total, buffers);
 };
+// Node names these callbacks' values for util.promisify and gives exists a promisified form.
+for (const [name, names] of [
+  ["read", ["bytesRead", "buffer"]],
+  ["readv", ["bytesRead", "buffers"]],
+  ["write", ["bytesWritten", "buffer"]],
+  ["writev", ["bytesWritten", "buffer"]],
+]) {
+  Object.defineProperty(fs[name], internal.customPromisifyArgs, { value: names, enumerable: false });
+}
+Object.defineProperty(fs.exists, Symbol.for("nodejs.util.promisify.custom"), {
+  value: function exists(target) {
+    return new Promise((resolve) => fs.exists(target, resolve));
+  },
+});
 
 class Dir {
   #entries;
@@ -239,20 +253,13 @@ Object.assign(fs, {
   W_OK: 2,
   X_OK: 1,
 });
-// The file is read when the Blob is made; Node reads it lazily.
+// The Blob reads the file when it is read, and fails if the file changed (internal/blob_file).
 fs.openAsBlob = function openAsBlob(target, options = {}) {
-  const { validate, codeError } = require("internal/errors");
+  const { validate } = require("internal/errors");
   validate.object(options, "options");
   const type = options.type || "";
   validate.string(type, "options.type");
-  const file = utils.toPath(target);
-  let bytes;
-  try {
-    bytes = runSync(ops.readFile(file));
-  } catch {
-    throw codeError(TypeError, "ERR_INVALID_ARG_VALUE", "Unable to open file as blob");
-  }
-  return Promise.resolve(new (require("buffer").Blob)([bytes], { type }));
+  return Promise.resolve(require("internal/blob_file").open(utils.toPath(target), fs.statSync, type));
 };
 fs.globSync = (pattern, options) => require("internal/glob").globSync(pattern, options);
 fs.glob = function glob(pattern, options, callback) {

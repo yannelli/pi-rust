@@ -203,6 +203,13 @@ impl ToolExecutionComponent {
         self.update_display();
     }
 
+    pub(in crate::interactive) fn refresh_display(&mut self, resolve: impl FnOnce(&str) -> ToolDisplay) {
+        self.display = resolve(&self.tool_name);
+        self.self_container.borrow_mut().clear();
+        self.content_box.borrow_mut().clear();
+        self.update_display();
+    }
+
     pub fn set_result_expander(&mut self, expander: Option<Rc<dyn ToolResultExpander>>) {
         self.expander = expander;
         self.update_display();

@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::grep::{build_walker, to_slash_relative};
 use super::operations::{FindGlobOptions, FindOperations, FindToolOptions};
-use super::path_utils::resolve_to_cwd;
+use super::path_utils::{PathLookup, Probed, find_existing, local_entry, lookup_failure, read_candidates};
 use super::truncate::{DEFAULT_MAX_BYTES, TruncationOptions, format_size, truncate_head};
 use super::{as_count, check_aborted, details_or_none, parse_args};
 
@@ -68,14 +68,21 @@ pub(crate) fn native_glob(
     ignore: &[String],
     cancel: &CancellationToken,
 ) -> anyhow::Result<Vec<String>> {
-    // Like fd --glob: match the basename, or the full path when the pattern contains '/'.
-    let full_path = pattern.contains('/');
-    let pattern = if full_path && !(pattern.starts_with('/') || pattern.starts_with("**/") || pattern == "**") {
-        format!("**/{pattern}")
-    } else {
-        pattern.to_string()
-    };
-    let matcher = GlobBuilder::new(&pattern).literal_separator(true).build()?.compile_matcher();
+    // Like fd --glob: match the basename, or the path when the pattern contains '/'. Full paths
+    // never contain "/./", so "./src/*.ts" would find nothing; drop the "./".
+    let mut pattern = pattern;
+    while let Some(rest) = pattern.strip_prefix("./") {
+        pattern = rest;
+    }
+    let path_pattern = pattern.contains('/');
+    // A relative path pattern is anchored at the search path, like grep's glob (upstream #12066):
+    // 'src/*.ts' finds 'src/a.ts' but not 'pkg/src/b.ts'; '**/src/*.ts' finds both. Absolute
+    // patterns are matched against the absolute path.
+    let relative_path_pattern = path_pattern && !Path::new(pattern).is_absolute();
+    // fd's smart case: an all-lowercase pattern matches case-insensitively.
+    let ignore_case = pattern == pattern.to_lowercase();
+    let matcher =
+        GlobBuilder::new(pattern).literal_separator(true).case_insensitive(ignore_case).build()?.compile_matcher();
     let ignore = ignore_set(ignore)?;
 
     let mut results = Vec::new();
@@ -87,12 +94,15 @@ pub(crate) fn native_glob(
         if entry.depth() == 0 || ignore.is_match(entry.path()) {
             continue;
         }
-        let matched =
-            if full_path { matcher.is_match(entry.path()) } else { matcher.is_match(Path::new(entry.file_name())) };
+        let mut display = to_slash_relative(entry.path(), search_path);
+        let matched = match (relative_path_pattern, path_pattern) {
+            (true, _) => matcher.is_match(&display),
+            (false, true) => matcher.is_match(entry.path()),
+            (false, false) => matcher.is_match(Path::new(entry.file_name())),
+        };
         if !matched {
             continue;
         }
-        let mut display = to_slash_relative(entry.path(), search_path);
         if entry.file_type().is_some_and(|t| t.is_dir()) {
             display.push('/');
         }
@@ -134,8 +144,7 @@ pub fn relativize_find_result_path(result_path: &str, search_path: &Path) -> Str
     if had_trailing_separator && !posix.ends_with('/') { format!("{posix}/") } else { posix }
 }
 
-fn run_find(args: FindArgs, cwd: &Path, cancel: &CancellationToken) -> anyhow::Result<AgentToolResult> {
-    let search_path = resolve_to_cwd(args.path.as_deref().unwrap_or("."), cwd);
+fn run_find(args: FindArgs, search_path: PathBuf, cancel: &CancellationToken) -> anyhow::Result<AgentToolResult> {
     let meta = std::fs::metadata(&search_path).map_err(|_| anyhow!("Path not found: {}", search_path.display()))?;
     if !meta.is_dir() {
         bail!("Not a directory: {}", search_path.display());
@@ -153,9 +162,20 @@ async fn run_custom_find(
     cwd: &Path,
     cancel: &CancellationToken,
 ) -> anyhow::Result<AgentToolResult> {
-    let search_path = resolve_to_cwd(args.path.as_deref().unwrap_or("."), cwd);
+    let probe = |candidate: PathBuf| async move { Ok(ops.exists(&candidate).await?.then_some(Probed::Exists)) };
+    let lookup = find_existing(&read_candidates(args.path.as_deref().unwrap_or("."), cwd), probe, cancel).await?;
+    check_aborted(cancel)?;
+    if let PathLookup::Failed { candidate, error } = &lookup {
+        return Err(lookup_failure(candidate, error));
+    }
+    let search_path = lookup.candidate().absolute_path.clone();
     let limit = as_count(args.limit).unwrap_or(DEFAULT_LIMIT).max(1) as usize;
-    if !ops.exists(&search_path).await.unwrap_or(false) {
+    let missing = match lookup {
+        PathLookup::Missing { .. } => true,
+        PathLookup::Found { answer: Probed::Exists, .. } => false,
+        _ => !ops.exists(&search_path).await.unwrap_or(false),
+    };
+    if missing {
         bail!("Path not found: {}", search_path.display());
     }
     check_aborted(cancel)?;
@@ -212,7 +232,7 @@ impl AgentTool for FindTool {
             "properties": {
                 "pattern": {
                     "type": "string",
-                    "description": "Glob pattern to match files, e.g. '*.ts', '**/*.json', or 'src/**/*.spec.ts'"
+                    "description": "Glob pattern relative to the search directory, e.g. 'src/**/*.ts'. Without '/', e.g. '*.ts', it matches file names at any depth"
                 },
                 "path": { "type": "string", "description": "Directory to search in (default: current directory)" },
                 "limit": { "type": "number", "description": "Maximum number of results (default: 1000)" }
@@ -243,7 +263,13 @@ impl AgentTool for FindTool {
         if let Some(ops) = &self.operations {
             return run_custom_find(ops.as_ref(), args, &self.cwd, &cancel).await;
         }
-        let cwd = self.cwd.clone();
-        tokio::task::spawn_blocking(move || run_find(args, &cwd, &cancel)).await?
+        let candidates = read_candidates(args.path.as_deref().unwrap_or("."), &self.cwd);
+        let lookup = find_existing(&candidates, local_entry, &cancel).await?;
+        check_aborted(&cancel)?;
+        if let PathLookup::Failed { candidate, error } = &lookup {
+            return Err(lookup_failure(candidate, error));
+        }
+        let search_path = lookup.candidate().absolute_path.clone();
+        tokio::task::spawn_blocking(move || run_find(args, search_path, &cancel)).await?
     }
 }

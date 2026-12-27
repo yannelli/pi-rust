@@ -133,7 +133,22 @@ fn parses_shell_like_arguments() {
         ("\"line1\nline2\" second", &["line1\nline2", "second"]),
         ("label-2\n\nHere is some description #2.", &["label-2", "Here", "is", "some", "description", "#2."]),
         ("a\n\n\tb  c", &["a", "b", "c"]),
-        ("\"quoted \\\"text\\\"\"", &["quoted \\text\\"]),
+        // A backslash escapes the enclosing quote character inside a quoted argument (upstream #11861).
+        ("\"quoted \\\"text\\\"\"", &["quoted \"text\""]),
+        ("'it\\'s here' next", &["it's here", "next"]),
+        // Other backslashes stay literal, so paths keep them; outside quotes a backslash is literal.
+        ("\"C:\\dir\\file\" '\\\\server\\share'", &["C:\\dir\\file", "\\\\server\\share"]),
+        ("\"it's\" 'a\\\"b'", &["it's", "a\\\"b"]),
+        ("say \\\"hi", &["say", "\\\"hi"]),
+        // Apostrophes inside words do not open a quote.
+        ("why doesn't the user's cache work", &["why", "doesn't", "the", "user's", "cache", "work"]),
+        ("why doesn't this work", &["why", "doesn't", "this", "work"]),
+        // A quote without a closing match is text.
+        ("'tis the season", &["'tis", "the", "season"]),
+        ("say \"hello world", &["say", "\"hello", "world"]),
+        ("a '", &["a", "'"]),
+        ("\"abc\\\"", &["\"abc\\\""]),
+        ("\"it's\" 'x", &["it's", "'x"]),
         ("a b c   ", &["a", "b", "c"]),
         ("   a b c", &["a", "b", "c"]),
     ];

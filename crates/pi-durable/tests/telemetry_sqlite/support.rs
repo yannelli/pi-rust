@@ -31,6 +31,15 @@ pub fn clock(start: f64) -> (TelemetryClock, Time) {
     (clock, now)
 }
 
+/// A clock whose wall and monotonic times are `wall` and `monotonic` until changed, as upstream's mocked `Date.now`
+/// and `performance.now`.
+pub fn stopped_clock(wall: f64, monotonic: f64) -> (TelemetryClock, Time, Time) {
+    let (wall, monotonic): (Time, Time) = (Arc::new(Mutex::new(wall)), Arc::new(Mutex::new(monotonic)));
+    let (read_wall, read_monotonic) = (wall.clone(), monotonic.clone());
+    let clock = TelemetryClock::new(move || *read_wall.lock().unwrap(), move || *read_monotonic.lock().unwrap());
+    (clock, wall, monotonic)
+}
+
 struct Gate {
     entered: Arc<Notify>,
     released: watch::Receiver<bool>,

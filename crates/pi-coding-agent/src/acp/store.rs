@@ -21,7 +21,7 @@ static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 /// Replace `path` with `text` through a temporary file in the same directory, so a reader in
 /// another pi process never sees a partly written file.
-fn write_atomically(path: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn write_atomically(path: &Path, text: &str) -> std::io::Result<()> {
     let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let temp = path.with_file_name(format!(
         ".{name}.{}.{}.tmp",

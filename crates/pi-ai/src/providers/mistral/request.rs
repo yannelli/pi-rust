@@ -107,11 +107,11 @@ fn tool_choice(choice: &str) -> Value {
     }
 }
 
-fn function_tools(tools: &[Tool]) -> Result<Vec<Value>, String> {
+fn function_tools(tools: &[Tool], supports_strict_mode: bool) -> Result<Vec<Value>, String> {
     tools
         .iter()
         .map(|tool| {
-            let strict = resolve_json_schema_strict_sampling(tool, true, None)?;
+            let strict = resolve_json_schema_strict_sampling(tool, supports_strict_mode, None)?;
             Ok(json!({"type": "function", "function": {
                 "name": tool.name, "description": tool.description,
                 "parameters": json_schema_tool_parameters(tool, strict == Some(true)), "strict": strict.unwrap_or(false),
@@ -137,7 +137,9 @@ pub(super) fn build_payload(model: &Model, context: &Context, options: &StreamOp
     payload.insert("messages".into(), Value::Array(chat_messages(&messages, model.supports_images())));
     let tools = current_tools(&transcript);
     if !tools.is_empty() {
-        payload.insert("tools".into(), Value::Array(function_tools(&tools)?));
+        // Strict tools are opt-in: Mistral Large 4 can go silent for minutes before a strict tool call (#12148).
+        let supports_strict_mode = compat_bool(model, "supportsStrictMode").unwrap_or(false);
+        payload.insert("tools".into(), Value::Array(function_tools(&tools, supports_strict_mode)?));
     }
     if let Some(temperature) = options.temperature {
         payload.insert("temperature".into(), json!(temperature));

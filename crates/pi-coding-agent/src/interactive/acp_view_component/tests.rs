@@ -43,10 +43,20 @@ fn enter_opens_menu_and_runs_items() {
     let _keys = setup();
     let (mut browser, calls) = browser();
     browser.handle_input(keys::ENTER);
+    let narrow = render_text(&mut browser, 40);
+    assert!(narrow.contains("Login status") && narrow.contains("Log out"), "{narrow}");
     let text = render_text(&mut browser, 120);
-    for label in
-        ["Log in", "Set as default", "Disable", "Move to project settings", "Edit", "Remove", "Provider: kiro-acp"]
-    {
+    for label in [
+        "Log in",
+        "Set as default",
+        "Disable",
+        "Move to project settings",
+        "Login status",
+        "Log out",
+        "Edit",
+        "Remove",
+        "Provider: kiro-acp",
+    ] {
         assert!(text.contains(label), "{label}: {text}");
     }
     browser.handle_input(keys::ENTER);
@@ -62,6 +72,20 @@ fn enter_opens_menu_and_runs_items() {
     browser.handle_input(keys::ENTER);
     assert_eq!(calls.take(), vec![AcpAction::Toggle("gemini".into(), AcpScope::Global)]);
     assert!(render_text(&mut browser, 120).contains("Enabling gemini agent"));
+}
+
+#[test]
+fn login_actions_target_selected_agent() {
+    let _keys = setup();
+    let (mut browser, calls) = browser();
+    for (steps, action) in [(4, AcpAction::LoginStatus("kiro".into())), (3, AcpAction::Logout("kiro".into()))] {
+        browser.handle_input(keys::ENTER);
+        for _ in 0..steps {
+            browser.handle_input(keys::UP);
+        }
+        browser.handle_input(keys::ENTER);
+        assert_eq!(calls.take(), vec![action]);
+    }
 }
 
 #[test]
@@ -179,6 +203,7 @@ fn validation_retains_input_for_empty_command_duplicate_id_and_bad_environment()
     assert!(calls.is_empty());
     browser.handle_input("agent-cli");
     browser.handle_input("\x1b[Z");
+    browser.handle_input("\x01");
     browser.handle_input("\x0b");
     browser.handle_input("kiro");
     browser.handle_input("\x13");
@@ -216,6 +241,7 @@ fn invalid_id_and_shell_words_stay_in_form() {
     let (mut browser, calls) = browser();
     add_form(&mut browser, "My Agent", "agent-cli");
     browser.handle_input("\x1b[Z");
+    browser.handle_input("\x01");
     browser.handle_input("\x0b");
     browser.handle_input("Bad_ID");
     browser.handle_input("\x13");

@@ -319,9 +319,14 @@ proto[customInspect] = function inspectBuffer() {
   return `<${this.constructor.name} ${bytes.join(" ")}${more}>`;
 };
 
+// For fs.openAsBlob a Blob holds a BlobFile (internal/blob_file) in place of its bytes: it has
+// Uint8Array's length and slice, and the read methods and type that Uint8Array lacks.
 class Blob {
   #bytes;
   #type;
+  static {
+    internal.blobParts = (blob) => blob.#bytes.parts ?? [blob.#bytes];
+  }
   constructor(parts = [], options = {}) {
     const chunks = [];
     for (const part of parts) {
@@ -331,28 +336,29 @@ class Blob {
       else if (part instanceof ArrayBuffer) chunks.push(new Uint8Array(part));
       else chunks.push(encoding.encode(String(part), "utf8"));
     }
-    this.#bytes = new Uint8Array(Buffer.concat(chunks));
+    this.#bytes = internal.blobFile?.(chunks) ?? new Uint8Array(Buffer.concat(chunks));
     this.#type = options.type ? String(options.type).toLowerCase() : "";
   }
   get size() {
     return this.#bytes.length;
   }
   get type() {
-    return this.#type;
+    return this.#bytes.type ?? this.#type;
   }
   slice(start, end, type) {
-    return new Blob([this.#bytes.slice(start, end)], { type });
+    return this.#bytes.blobSlice?.(start, end, type) ?? new Blob([this.#bytes.slice(start, end)], { type });
   }
   async arrayBuffer() {
-    return this.#bytes.slice().buffer;
+    return this.#bytes.arrayBuffer?.() ?? this.#bytes.slice().buffer;
   }
   async bytes() {
-    return this.#bytes.slice();
+    return this.#bytes.bytes?.() ?? this.#bytes.slice();
   }
   async text() {
-    return encoding.decode(internal.bytesToLatin1(this.#bytes), "utf8");
+    return this.#bytes.text?.() ?? encoding.decode(internal.bytesToLatin1(this.#bytes), "utf8");
   }
   stream() {
+    if (this.#bytes.stream) return this.#bytes.stream();
     const bytes = this.#bytes.slice();
     return new ReadableStream({
       start(controller) {

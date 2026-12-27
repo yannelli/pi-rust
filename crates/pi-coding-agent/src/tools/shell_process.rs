@@ -65,6 +65,13 @@ pub enum ShellExecError {
     Aborted,
     /// Timed out after the given seconds.
     TimedOut(f64),
+    /// Timed out after `timeout` seconds, but the shell itself had exited before the deadline: background
+    /// processes it started kept writing to the inherited stdout/stderr pipes (upstream `ShellTimeoutError`).
+    TimedOutAfterShellExit {
+        timeout: f64,
+        exit_code: i32,
+        after_seconds: f64,
+    },
     Failed(anyhow::Error),
 }
 
@@ -295,7 +302,9 @@ impl ShellOperations for LocalShellOperations {
             spawn_reader(stderr, tx);
         }
 
-        let deadline = timeout.map(|t| Instant::now() + t);
+        let started = Instant::now();
+        let mut shell_exited_after = None;
+        let deadline = timeout.map(|t| started + t);
         let far_future = Instant::now() + Duration::from_secs(86_400 * 365);
         let (mut status, mut streams_done, mut idle_deadline) = (None, false, far_future);
         let outcome = loop {
@@ -316,6 +325,7 @@ impl ShellOperations for LocalShellOperations {
                 },
                 result = child.wait(), if status.is_none() => {
                     status = Some(exit_code(result.map_err(anyhow::Error::from)?));
+                    shell_exited_after = Some(started.elapsed());
                     idle_deadline = Instant::now() + POST_EXIT_IDLE;
                 }
                 _ = tokio::time::sleep_until(idle_deadline), if status.is_some() => streams_done = true,
@@ -334,9 +344,16 @@ impl ShellOperations for LocalShellOperations {
         {
             (options.on_data)(&data);
         }
-        Err(match outcome {
-            Outcome::Aborted => ShellExecError::Aborted,
-            _ => ShellExecError::TimedOut(options.timeout.unwrap_or_default()),
+        let timeout = options.timeout.unwrap_or_default();
+        Err(match (outcome, status, shell_exited_after) {
+            (Outcome::Aborted, ..) => ShellExecError::Aborted,
+            // Still waiting at the deadline only because background processes kept writing (upstream #11613).
+            (_, Some(exit_code), Some(after)) => ShellExecError::TimedOutAfterShellExit {
+                timeout,
+                exit_code,
+                after_seconds: (after.as_secs_f64() * 10.0).round() / 10.0,
+            },
+            _ => ShellExecError::TimedOut(timeout),
         })
     }
 }

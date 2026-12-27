@@ -137,12 +137,27 @@ pub(super) fn migrate(settings: &mut Map<String, Value>) {
     }
 }
 
+/// Upstream `migrateSettings` of 88c6e00f7: `showCacheMissNotices` sets every notice, and keys
+/// already in `notices` win. The SDK `SettingsManager` replays an older upstream and keeps the key.
+fn migrate_notices(settings: &mut Map<String, Value>) {
+    if let Some(Value::Bool(shown)) = settings.get("showCacheMissNotices").cloned() {
+        let mut notices: Map<String, Value> =
+            super::schema::Notice::ALL.iter().map(|notice| (notice.key().to_string(), Value::Bool(shown))).collect();
+        if let Some(Value::Object(set)) = settings.get("notices") {
+            notices.extend(set.clone());
+        }
+        settings.insert("notices".into(), Value::Object(notices));
+    }
+    settings.shift_remove("showCacheMissNotices");
+}
+
 /// Parse settings text: a byte order mark is ignored and legacy keys migrate.
 pub(super) fn parse_text(text: &str) -> Result<Map<String, Value>, String> {
     let text = text.trim_start_matches('\u{feff}');
     match serde_json::from_str::<Value>(text).map_err(|error| error.to_string())? {
         Value::Object(mut map) => {
             migrate(&mut map);
+            migrate_notices(&mut map);
             Ok(map)
         }
         _ => Err("expected a JSON object".into()),

@@ -307,6 +307,119 @@ fn keeps_a_large_rotation_payload_free() {
     assert_eq!(apply_immutable(Some(&values(rows)), &operations).unwrap(), values(rotated));
 }
 
+fn rows_of(items: Vec<Json>) -> Json {
+    let mut map = JsonMap::new();
+    map.insert("rows", Json::array(items));
+    Json::object(map)
+}
+
+fn concat(parts: &[&[Json]]) -> Vec<Json> {
+    parts.concat()
+}
+
+#[test]
+fn finds_a_window_moved_by_k_items_by_identity_with_the_region_diffs_ops() {
+    let rows: Vec<Json> = (0..50).map(|id| json!({ "id": id })).collect();
+    let came = vec![json!({"id": 100}), json!({"id": 101})];
+    // Newest first: two rows on top, the last two gone.
+    expect_diff(
+        rows_of(rows.clone()),
+        rows_of(concat(&[&came, &rows[..48]])),
+        Json::array(vec![
+            json!(["p", ["rows"], 0, 0]).pushed(Json::array(came.clone())),
+            json!(["p", ["rows"], 50, 2, []]),
+        ]),
+    );
+    // Oldest first: the first two gone, two rows behind.
+    expect_diff(
+        rows_of(rows.clone()),
+        rows_of(concat(&[&rows[2..], &came])),
+        Json::array(vec![json!(["p", ["rows"], 0, 2, []]), json!(["p", ["rows"], 48, 0]).pushed(Json::array(came))]),
+    );
+    // The rows that left come back (a rotation): a permutation, as before.
+    let operations = diff_revisions(&rows_of(rows.clone()), &rows_of(concat(&[&rows[48..], &rows[..48]])));
+    assert_eq!(operations[0].verb(), "m");
+}
+
+#[test]
+fn reads_a_shifted_window_by_identity_into_its_two_splices() {
+    // Upstream counts the items read through a Proxy (2n + 9, before 8n + 10); a Rust slice cannot count its reads.
+    // What the shift's own path changes here: a window whose rows repeat one value, which the region passes align
+    // one row off (four ops), is two splices.
+    for length in [50, 500] {
+        let rows: Vec<Json> = (0..length).map(|id| json!({ "id": id })).collect();
+        let shifted = concat(&[&[json!({ "id": -1 })], &rows[..length - 1]]);
+        assert_eq!(diff_revisions(&rows_of(rows), &rows_of(shifted)).len(), 2);
+        let shared = json!({ "shared": true });
+        let came = json!({ "id": "came" });
+        let mut repeated = vec![json!({ "id": "first" })];
+        repeated.extend(std::iter::repeat_n(shared, length - 2));
+        repeated.push(json!({ "id": "last" }));
+        expect_diff(
+            rows_of(repeated.clone()),
+            rows_of(concat(&[std::slice::from_ref(&came), &repeated[..length - 1]])),
+            Json::array(vec![
+                json!(["p", ["rows"], 0, 0]).pushed(Json::array(vec![came.clone()])),
+                json!(["p", ["rows"], length, 1, []]),
+            ]),
+        );
+        expect_diff(
+            rows_of(repeated.clone()),
+            rows_of(concat(&[&repeated[1..], std::slice::from_ref(&came)])),
+            Json::array(vec![
+                json!(["p", ["rows"], 0, 1, []]),
+                json!(["p", ["rows"], length - 1, 0]).pushed(Json::array(vec![came.clone()])),
+            ]),
+        );
+    }
+}
+
+#[test]
+fn diffs_every_shift_rotation_and_near_shift_both_ways_into_ops_that_give_the_new_value() {
+    // Upstream's generator in JavaScript numbers (doubles); the high bits: its low bits repeat with a short period.
+    let mut seed = 7.0_f64;
+    let mut random = |below: usize| -> usize {
+        seed = (seed * 1_103_515_245.0 + 12_345.0) % 2_147_483_648.0;
+        (seed / 65_536.0).floor() as usize % below
+    };
+    for down in [true, false] {
+        for _ in 0..500 {
+            let length = 2 + random(30);
+            let rows: Vec<Json> = (0..length).map(|id| json!({ "id": id })).collect();
+            let k = 1 + random(length - 1);
+            let fresh: Vec<Json> = (0..k).map(|id| json!({ "id": 1_000 + id })).collect();
+            let left = if down { &rows[length - k..] } else { &rows[..k] };
+            // New rows, the rows that left coming back, some of each, or a copy of one (equal, not the same object).
+            let copy = json!({ "id": 0 });
+            let came = match random(4) {
+                0 => fresh.clone(),
+                1 => left.to_vec(),
+                2 => concat(&[&left[..1], &fresh[1..]]),
+                _ => concat(&[&fresh[1..], &[copy]]),
+            };
+            let mut after = if down { concat(&[&came, &rows[..length - k]]) } else { concat(&[&rows[k..], &came]) };
+            if random(4) == 0 {
+                let at = random(length);
+                after[at] = json!({ "id": -1 });
+            }
+            let operations = diff_revisions(&rows_of(rows.clone()), &rows_of(after.clone()));
+            assert_eq!(apply_immutable(Some(&rows_of(rows)), &operations).unwrap(), rows_of(after));
+        }
+    }
+}
+
+#[test]
+fn keeps_an_edited_one_row_rotation_narrow_no_shift_taken_from_the_wrong_end() {
+    let rows: Vec<Json> = (0..500).map(|id| json!({ "id": id, "label": "x".repeat(1024) })).collect();
+    for mut after in [concat(&[&rows[1..], &rows[..1]]), concat(&[&rows[499..], &rows[..499]])] {
+        after[250] = json!({ "id": 999, "label": "x".repeat(1024) });
+        let operations = diff_revisions(&rows_of(rows.clone()), &rows_of(after.clone()));
+        assert_eq!(apply_immutable(Some(&rows_of(rows.clone())), &operations).unwrap(), rows_of(after));
+        // One row moved and one leaf edit: none of the other 498 rows is sent again.
+        assert!(ops_json(&operations).to_string().len() < 2_000);
+    }
+}
+
 #[test]
 fn encodes_five_hundred_unshifts_without_snapshotting_retained_rows() {
     let retained: Vec<Json> = (0..10_000).map(|value| json!({"value": value, "payload": "x".repeat(100)})).collect();

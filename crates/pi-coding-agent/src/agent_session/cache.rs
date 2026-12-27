@@ -127,11 +127,11 @@ impl AgentSession {
         self.cache_warmer.start_with(model.clone(), options.clone(), || context.clone(), is_current);
     }
 
-    /// The cache miss a completed response paid for, with its notice, when `showCacheMissNotices`
+    /// The cache miss a completed response paid for, with its notice, when `notices.cacheMisses`
     /// is on. Call before the message is persisted.
     pub(crate) fn cache_miss_notice(&self, message: &AssistantMessage) -> Option<(CacheMiss, String)> {
         if matches!(message.stop_reason, StopReason::Error | StopReason::Aborted)
-            || !self.settings().show_cache_miss_notices()
+            || !self.settings().notices().shown(crate::settings::schema::Notice::CacheMisses)
         {
             return None;
         }

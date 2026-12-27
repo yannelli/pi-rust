@@ -20,9 +20,16 @@ function ServerResponse(req, options) {
     this.shouldKeepAlive = false;
   }
   this._rejectBody = !!(options && options.rejectNonStandardBodyWrites);
+  // perf_hooks 'http' entries (internal/perf_net).
+  internal.perfNet?.serverStart(this, req);
 }
 Object.setPrototypeOf(ServerResponse.prototype, OutgoingMessage.prototype);
 Object.setPrototypeOf(ServerResponse, OutgoingMessage);
+
+ServerResponse.prototype._finish = function _finish() {
+  internal.perfNet?.serverFinish(this);
+  OutgoingMessage.prototype._finish.call(this);
+};
 
 Object.assign(ServerResponse.prototype, {
   assignSocket(socket) {

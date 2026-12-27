@@ -20,5 +20,7 @@ pub mod live_support;
 pub mod models_support;
 pub mod sqlite_changes;
 #[allow(dead_code)]
+pub mod sqlite_compiles;
+#[allow(dead_code)]
 pub mod task_support;
 pub mod tools_support;

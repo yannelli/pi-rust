@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use pi_tui::testing::VirtualTerminal;
-use pi_tui::{Component, Terminal, TerminalSink, Tui, TuiOptions, TuiStopOptions, ui_loop};
+use pi_tui::{CURSOR_MARKER, Component, Terminal, TerminalSink, Tui, TuiOptions, TuiStopOptions, ui_loop};
 use render_common::{TestComponent, erased, main_tui, options_with_env, strings, test_component, wait_for_render};
 
 const MAX_RENDER_WRITE_CHARS: usize = 1024 * 1024;
@@ -38,6 +38,8 @@ impl Component for InputComponent {
 #[derive(Default)]
 struct BoundedWriteTerminal {
     writes: Vec<String>,
+    /// Defaults to 24.
+    rows: Option<usize>,
 }
 
 impl Terminal for BoundedWriteTerminal {
@@ -50,7 +52,7 @@ impl Terminal for BoundedWriteTerminal {
         80
     }
     fn rows(&self) -> usize {
-        24
+        self.rows.unwrap_or(24)
     }
     fn kitty_protocol_active(&self) -> bool {
         false
@@ -110,6 +112,43 @@ fn writes_redraw_logs_to_the_provided_directory() {
     let log = std::fs::read_to_string(log_dir.path().join("pi-tui-debug.log")).expect("debug log");
     assert!(log.contains("fullRender: first render"), "{log}");
     tui.stop(TuiStopOptions::default());
+}
+
+#[test]
+fn does_not_write_duplicate_cursor_markers_to_the_terminal() {
+    let terminal = Rc::new(RefCell::new(BoundedWriteTerminal::default()));
+    let tui = main_tui(&terminal);
+    // Regression for #9257: terminals may render the payload of a leaked APC marker.
+    let component = test_component(&[&format!("\x1b[31m界🙂\x1b[0m{CURSOR_MARKER} world{CURSOR_MARKER}")]);
+    tui.add_child(erased(&component));
+
+    tui.render_now(false).expect("render");
+
+    let output = terminal.borrow().writes.concat();
+    assert!(output.contains("\x1b[31m界🙂\x1b[0m world"), "visible styled text should be preserved");
+    assert!(!output.contains(CURSOR_MARKER), "internal cursor markers must not reach the terminal");
+    assert!(output.contains("\x1b[5G"), "the first marker should keep the cursor at visible column 4");
+}
+
+#[test]
+fn does_not_write_cursor_markers_from_other_visible_or_scrollback_lines() {
+    let terminal = Rc::new(RefCell::new(BoundedWriteTerminal { rows: Some(2), ..Default::default() }));
+    let tui = main_tui(&terminal);
+    // Regression for #9257: cursor extraction must not leave markers on other rendered lines.
+    let component = test_component(&[
+        &format!("offscreen{CURSOR_MARKER}"),
+        &format!("a{CURSOR_MARKER}"),
+        &format!("visible-b{CURSOR_MARKER}"),
+    ]);
+    tui.add_child(erased(&component));
+
+    tui.render_now(false).expect("render");
+
+    let output = terminal.borrow().writes.concat();
+    assert!(output.contains("offscreen"), "full renders should preserve scrollback content");
+    assert!(output.contains('a'), "full renders should preserve other visible lines");
+    assert!(!output.contains(CURSOR_MARKER), "internal cursor markers must not reach the terminal");
+    assert!(output.contains("\x1b[10G"), "the bottom visible marker should determine the cursor column");
 }
 
 #[test]

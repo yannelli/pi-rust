@@ -108,6 +108,7 @@ async fn extends_upstream_traces_and_merges_into_upstream_metric_series() {
     assert_eq!(summary(metric(&telemetry, "hits").await), [(3, 9.0)]);
     assert_eq!(summary(metric(&telemetry, "latency").await), [(2, 4.0)]);
     assert_eq!(summary(metric(&telemetry, "active").await), [(2, 0.0)]);
+    // The upstream file is a store of version 1 (milliseconds): opening it migrated it.
     let schema = db.all("SELECT version FROM telemetry_schema", &[]).await.unwrap();
-    assert_eq!(schema[0].integer("version").unwrap(), 1);
+    assert_eq!(schema[0].integer("version").unwrap(), 2);
 }

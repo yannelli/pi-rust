@@ -115,7 +115,9 @@ function formatError(value) {
   if (!stack) return `[${head}]`;
   const coded = typeof value.code === "string" ? `${name} [${value.code}]${message ? `: ${message}` : ""}` : null;
   if (stack.startsWith(head) || (coded && stack.startsWith(coded))) return stack.trimEnd();
-  return `${head}\n${stack.trimEnd()}`;
+  // A user error with a code property does not have Node's coded heading.
+  const title = coded && internal.nodeErrors?.has(value) ? coded : head;
+  return `${title}\n${stack.trimEnd()}`;
 }
 
 function fitsOnOneLine(ctx, output, start, base) {
@@ -228,7 +230,11 @@ function describe(ctx, value, name, prefix, keys) {
     return { base: stylize(ctx, text, "regexp"), keys: keys.filter((key) => key !== "lastIndex"), alone: true };
   }
   if (value instanceof Error || Object.prototype.toString.call(value) === "[object Error]") {
-    return { base: formatError(value), keys: keys.filter((key) => key !== "stack" && key !== "message"), alone: true };
+    // As Node, a 'name' the first line of the stack shows is left out; V8 writes that line from
+    // the name when the stack is first read.
+    const base = formatError(value);
+    const shown = (key) => key === "name" && typeof value.name === "string" && base.includes(value.name);
+    return { base, keys: keys.filter((key) => key !== "stack" && key !== "message" && !shown(key)), alone: true };
   }
   if (value instanceof Promise) {
     const state = native.util.promiseState(value);

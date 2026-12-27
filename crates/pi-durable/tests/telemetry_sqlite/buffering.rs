@@ -4,14 +4,15 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use pi_durable::telemetry_sqlite::SqliteTelemetryOptions;
+use pi_durable::storage::sqlite::SqliteDatabase;
+use pi_durable::telemetry_sqlite::{SqliteTelemetryOptions, create_sqlite_telemetry};
 use pi_telemetry::{
     HistogramOptions, InstrumentOptions, SpanAttributes, SpanOptions, TelemetryContextExt, TelemetryMetrics,
-    TelemetrySpan,
+    TelemetrySpan, TelemetryStore, TraceQuery,
 };
 use serde_json::{Value, json};
 
-use super::support::Fixture;
+use super::support::{Fixture, Spy, set, stopped_clock};
 
 type Slot = Arc<Mutex<Option<Arc<dyn TelemetrySpan>>>>;
 
@@ -28,6 +29,120 @@ fn add(f: &Fixture, name: &str, value: f64) {
 
 async fn root(f: &Fixture, name: &str) {
     f.telemetry.start_infallible_span(SpanOptions::new(name), |_| async {}).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn orders_spans_started_in_the_same_millisecond_as_they_started_a_traces_first_span_siblings() {
+    // Both clocks stopped: every span starts at the same microsecond, so only the start sequence orders them.
+    let clock = stopped_clock(20_001.0, 500.0).0;
+    let f = Fixture::new(SqliteTelemetryOptions { clock: Some(clock), ..Default::default() }).await;
+    f.telemetry
+        .start_infallible_span(SpanOptions::new("root"), |span| async move {
+            for index in 0..11 {
+                span.start_infallible_span(SpanOptions::new(format!("child {index}")), |_| async {}).await;
+            }
+        })
+        .await;
+    f.flush().await;
+    let query = TraceQuery { name: Some("root".into()), ..TraceQuery::default() };
+    let traces = f.telemetry.find_traces(query).await.unwrap().traces;
+    let names: Vec<&str> = traces[0].spans.iter().map(|span| span.name.as_str()).collect();
+    let expected: Vec<String> =
+        std::iter::once("root".into()).chain((0..11).map(|index| format!("child {index}"))).collect();
+    assert_eq!(names, expected);
+}
+
+#[tokio::test(start_paused = true)]
+async fn stores_span_times_in_whole_microseconds_read_back_as_milliseconds() {
+    let (clock, wall, monotonic) = stopped_clock(20_001.0, 500.0);
+    let f = Fixture::new(SqliteTelemetryOptions { clock: Some(clock), ..Default::default() }).await;
+    // The wall clock moves with the monotonic one, at microsecond resolution, as upstream's `telemetryNow` does.
+    let at = move |wall_ms: f64, monotonic_ms: f64| {
+        set(&wall, wall_ms);
+        set(&monotonic, monotonic_ms);
+    };
+    f.telemetry
+        .start_infallible_span(SpanOptions::new("root"), |span| async move {
+            at(20_001.125, 500.125);
+            let parent = span.clone();
+            span.start_infallible_span(SpanOptions::new("child"), |_| async move {
+                at(20_001.5, 500.5);
+                parent.add_event("half", SpanAttributes::new());
+            })
+            .await;
+        })
+        .await;
+    f.flush().await;
+    let rows = f.db.rows("SELECT name, started_us, ended_us, events FROM telemetry_spans ORDER BY started_us").await;
+    assert_eq!(
+        rows,
+        json!([
+            {
+                "name": "root",
+                "started_us": 20_001_000,
+                "ended_us": 20_001_500,
+                "events": r#"[{"name":"half","time_ms":0.5,"attributes":{}}]"#,
+            },
+            { "name": "child", "started_us": 20_001_125, "ended_us": 20_001_500, "events": "[]" },
+        ])
+    );
+    let query = TraceQuery { start_min: Some(20_001.0), start_max: Some(20_001.0), ..TraceQuery::default() };
+    let traces = f.telemetry.find_traces(query).await.unwrap().traces;
+    let times: Vec<(f64, f64)> = traces[0].spans.iter().map(|span| (span.started_ms, span.ended_ms)).collect();
+    assert_eq!(times, [(20_001.0, 20_001.5), (20_001.125, 20_001.5)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn migrates_a_store_of_version_1_milliseconds_to_microseconds_its_rows_kept() {
+    let db = Spy::open().await;
+    // Version 1 as it shipped: its tables and one span.
+    db.exec(
+        "CREATE TABLE telemetry_schema (singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+\t\t\t\tversion INTEGER NOT NULL CHECK (version >= 0)) STRICT",
+    )
+    .await;
+    db.run("INSERT INTO telemetry_schema VALUES (1, 1)", &[]).await;
+    db.exec(
+        "CREATE TABLE telemetry_spans (id TEXT PRIMARY KEY, trace_id TEXT NOT NULL, parent_id TEXT,
+\t\t\t\tname TEXT, started_ms REAL, ended_ms REAL NOT NULL, attributes TEXT, events TEXT, links TEXT, status TEXT)",
+    )
+    .await;
+    db.exec("CREATE INDEX telemetry_spans_started_ms ON telemetry_spans(started_ms)").await;
+    db.exec(
+        "CREATE TABLE telemetry_metrics (interval_ms INTEGER, series_key TEXT, name TEXT, kind TEXT,
+\t\t\t\tunit TEXT, attributes TEXT, count INTEGER, sum REAL, min REAL, max REAL, PRIMARY KEY(interval_ms, series_key))",
+    )
+    .await;
+    db.run(
+        r#"INSERT INTO telemetry_spans VALUES ('old:1', 'old:1', NULL, 'old', 1000, 1002.5, '{}', '[]', '[]', '{"status":"ok"}')"#,
+        &[],
+    )
+    .await;
+    let telemetry = create_sqlite_telemetry(db.clone(), SqliteTelemetryOptions::default()).await.unwrap();
+    assert_eq!(db.rows("SELECT version FROM telemetry_schema").await, json!([{ "version": 2 }]));
+    let rows = db.rows("SELECT started_us, ended_us FROM telemetry_spans").await;
+    assert_eq!(rows, json!([{ "started_us": 1_000_000, "ended_us": 1_002_500 }]));
+    let trace = telemetry.get_trace("old:1").await.unwrap().unwrap();
+    let times: Vec<(f64, f64)> = trace.spans.iter().map(|span| (span.started_ms, span.ended_ms)).collect();
+    assert_eq!(times, [(1000.0, 1002.5)]);
+    telemetry.close().await.unwrap();
+    db.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn span_id_scopes_are_uuidv7_in_creation_order() {
+    let mut scopes = Vec::new();
+    for _ in 0..3 {
+        let f = Fixture::new(Default::default()).await;
+        root(&f, "root").await;
+        f.flush().await;
+        let rows = f.db.rows("SELECT id FROM telemetry_spans").await;
+        let id = rows[0]["id"].as_str().unwrap().to_owned();
+        let (scope, _) = id.split_once(':').unwrap();
+        assert_eq!((scope.len(), &scope[14..15]), (36, "7"), "{scope}");
+        scopes.push(scope.to_owned());
+    }
+    assert!(scopes.windows(2).all(|pair| pair[0] < pair[1]), "{scopes:?}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -54,7 +169,7 @@ async fn does_not_execute_sql_while_recording_and_stores_only_settled_spans() {
     span.add_event("late", SpanAttributes::new());
     f.flush().await;
     let row = f.db.rows("SELECT * FROM telemetry_spans").await[0].clone();
-    assert!(row["ended_ms"].as_f64().unwrap() >= row["started_ms"].as_f64().unwrap());
+    assert!(row["ended_us"].as_i64().unwrap() >= row["started_us"].as_i64().unwrap());
     let events: Value = serde_json::from_str(row["events"].as_str().unwrap()).unwrap();
     assert_eq!(events.as_array().unwrap().len(), 1);
     assert_subset(&events[0], json!({ "name": "begin", "attributes": {} }));

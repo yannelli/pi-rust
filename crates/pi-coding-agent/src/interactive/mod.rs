@@ -2,6 +2,7 @@
 //! [`InteractiveMode`] with a virtual terminal through [`InteractiveOptions::terminal`].
 
 mod acp_actions;
+mod acp_history;
 mod acp_session;
 mod acp_view;
 mod auth;
@@ -32,6 +33,7 @@ mod layout;
 mod llama;
 mod mcp;
 mod message_display;
+mod message_patches;
 mod mode;
 mod model_refresh;
 mod moved_features;

@@ -137,7 +137,7 @@ impl Net {
     }
 
     /// The connection to a resolved link: an existing one, or a new downstream host connection.
-    pub(super) fn attach(&mut self, link: Arc<dyn Link>, name: String, principal: Json, reply: Reply<ConnId>) {
+    pub(super) fn admit(&mut self, link: Arc<dyn Link>, name: String, principal: Json, reply: Reply<ConnId>) {
         let existing = self.conns.values().find(|conn| std::ptr::addr_eq(Arc::as_ptr(&conn.link), Arc::as_ptr(&link)));
         let id = match existing {
             Some(conn) => Some(conn.id),
@@ -154,12 +154,7 @@ impl Net {
                 self.add(link, config)
             }
         };
-        match id {
-            Some(id) => self.when_synced(id, SyncWaiter::Reply(reply)),
-            None => {
-                let _ = reply.send(Err(unavailable(format!("link to {name} closed"))));
-            }
-        }
+        let _ = reply.send(id.ok_or_else(|| unavailable(format!("link to {name} closed"))));
     }
 
     /// Runs `waiter` once the peer is usable (a host peer runs this host's code version), or fails it.

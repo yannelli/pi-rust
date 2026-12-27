@@ -386,18 +386,31 @@ function exec(command, options, callback) {
   return execFile(command, [], { ...options, shell: (options && options.shell) || true }, callback);
 }
 
-function promisified(run) {
-  return (...args) => {
-    let child;
-    const promise = new Promise((resolve, reject) => {
-      child = run(...args, (error, stdout, stderr) => (error ? reject(Object.assign(error, { stdout, stderr })) : resolve({ stdout, stderr })));
+// Node's customPromiseExecFunction: named after the original, rejecting with stdout and stderr attached.
+function promisified(original) {
+  const fn = function (...args) {
+    let resolve;
+    let reject;
+    const promise = new Promise((onResolve, onReject) => {
+      resolve = onResolve;
+      reject = onReject;
     });
-    promise.child = child;
+    promise.child = original(...args, (error, stdout, stderr) => {
+      if (error !== null) {
+        error.stdout = stdout;
+        error.stderr = stderr;
+        reject(error);
+      } else {
+        resolve({ stdout, stderr });
+      }
+    });
     return promise;
   };
+  Object.defineProperty(fn, "name", { value: original.name });
+  return fn;
 }
-exec[kCustomPromisify] = promisified(exec);
-execFile[kCustomPromisify] = promisified(execFile);
+Object.defineProperty(exec, kCustomPromisify, { enumerable: false, value: promisified(exec) });
+Object.defineProperty(execFile, kCustomPromisify, { enumerable: false, value: promisified(execFile) });
 
 function spawnSync(file, args, options) {
   const spec = normalizeSpawn(file, args, options, true);

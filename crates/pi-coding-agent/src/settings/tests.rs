@@ -4,7 +4,7 @@ use pi_agent::QueueMode;
 use pi_ai::{Model, ThinkingLevel, Transport};
 use serde_json::{Value, json};
 
-use super::schema::{CacheWarmingMode, ExtensionRuntime, TuiMode};
+use super::schema::{CacheWarmingMode, ExtensionRuntime, Notice, NoticeSettings, TuiMode};
 use super::*;
 
 fn write(path: &Path, value: Value) {
@@ -252,6 +252,79 @@ fn context_exposure_defaults_to_direct() {
     assert_eq!(resolve_exposure(None, "agent", &exposure), ContextExposure::Direct);
     let invalid = SettingsManager::in_memory(json!({"contextExposure": {"skill": "hidden"}}));
     assert!(invalid.context_exposure().is_empty());
+}
+
+#[test]
+fn cache_warming_defaults_to_idle_and_ignores_project_settings() {
+    let dirs = Dirs::new();
+    assert_eq!(dirs.manager(true).cache_warming_mode(), CacheWarmingMode::Idle);
+
+    write(&dirs.project(), json!({"cacheWarming": "streaming"}));
+    assert_eq!(dirs.manager(true).cache_warming_mode(), CacheWarmingMode::Idle);
+
+    write(&dirs.global(), json!({"cacheWarming": "streaming"}));
+    assert_eq!(dirs.manager(true).cache_warming_mode(), CacheWarmingMode::Streaming);
+
+    write(&dirs.global(), json!({"cacheWarming": "bogus"}));
+    assert_eq!(dirs.manager(true).cache_warming_mode(), CacheWarmingMode::Idle);
+}
+
+#[test]
+fn notices_fill_in_defaults_for_unset_notices() {
+    let manager = SettingsManager::in_memory(json!({"notices": {"cacheMisses": true}}));
+    assert_eq!(manager.notices(), NoticeSettings { cache_misses: Some(true), ..NoticeSettings::DEFAULTS });
+}
+
+#[test]
+fn notices_migrate_show_cache_miss_notices_to_every_notice_and_drop_it_on_save() {
+    let dirs = Dirs::new();
+    write(&dirs.global(), json!({"showCacheMissNotices": false}));
+    let manager = dirs.manager(true);
+    assert_eq!(
+        manager.notices(),
+        NoticeSettings {
+            cache_misses: Some(false),
+            cache_warming: Some(false),
+            compaction_costs: Some(false),
+            reasoning_drops: Some(false),
+        }
+    );
+
+    manager.set_notice(Notice::ReasoningDrops, true);
+    assert_eq!(
+        read(&dirs.global()),
+        json!({"notices": {"cacheMisses": false, "cacheWarming": false, "compactionCosts": false, "reasoningDrops": true}})
+    );
+}
+
+#[test]
+fn notices_write_only_the_toggled_notice_to_global_settings() {
+    let dirs = Dirs::new();
+    write(&dirs.project(), json!({"notices": {"cacheMisses": false}}));
+    let manager = dirs.manager(true);
+    manager.set_notice(Notice::CacheWarming, false);
+
+    // Neither the project value nor the defaults of the other notices end up in global settings.
+    assert_eq!(read(&dirs.global()), json!({"notices": {"cacheWarming": false}}));
+    assert_eq!(
+        manager.notices(),
+        NoticeSettings { cache_misses: Some(false), cache_warming: Some(false), ..NoticeSettings::DEFAULTS }
+    );
+}
+
+#[test]
+fn notices_already_set_win_over_the_legacy_setting() {
+    let dirs = Dirs::new();
+    write(&dirs.global(), json!({"showCacheMissNotices": true, "notices": {"cacheWarming": false}}));
+    assert_eq!(
+        dirs.manager(true).notices(),
+        NoticeSettings {
+            cache_misses: Some(true),
+            cache_warming: Some(false),
+            compaction_costs: Some(true),
+            reasoning_drops: Some(true),
+        }
+    );
 }
 
 #[test]

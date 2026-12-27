@@ -209,7 +209,10 @@ return {
     assert_eq!(actual["empty"], json!([0, true, 0, true, [[100, 0]]]));
     assert_eq!(actual["elu"], json!([["idle", "active", "utilization"], true, true]));
     assert_eq!(actual["delay"], json!([[true, false], [true, false], true, true, true]));
-    assert_eq!(actual["types"], json!(["function", "mark", "measure"]));
+    assert_eq!(
+        actual["types"],
+        json!(["dns", "function", "gc", "http", "http2", "mark", "measure", "net", "resource"])
+    );
 }
 
 #[tokio::test]

@@ -2,6 +2,8 @@
 //! `autocompleteProviderWrappers`). The chain runs in JavaScript over a proxy of the built-in
 //! provider; cursor columns cross as UTF-16 indices.
 
+use std::sync::Weak;
+
 use pi_js::{HostValue, JsRef};
 use pi_tui::AutocompleteItem;
 use pi_tui::autocomplete::{
@@ -9,12 +11,15 @@ use pi_tui::autocomplete::{
     apply_default_completion,
 };
 use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
 
 use super::component::ComponentFactory;
 use super::ops_ui::{byte_to_utf16, utf16_to_byte};
+use super::runner::ExtensionRunner;
 
 /// The provider of a chain of extension factories.
 pub struct JsAutocompleteProvider {
+    runner: Weak<ExtensionRunner>,
     host: JsRef,
     chain: JsRef,
     triggers: Vec<String>,
@@ -37,7 +42,7 @@ impl JsAutocompleteProvider {
             .ok()
             .and_then(|value| serde_json::from_value::<Vec<String>>(value.into_json()).ok())
             .unwrap_or_default();
-        Ok(Self { host, chain, triggers })
+        Ok(Self { runner: first.runner(), host, chain, triggers })
     }
 
     /// Give `editor`, a custom editor of the same extension host, this chain.
@@ -92,10 +97,18 @@ impl AutocompleteProvider for JsAutocompleteProvider {
         options: SuggestionOptions,
     ) -> SuggestionsFuture {
         let col = byte_to_utf16(line(lines, cursor_line), cursor_col);
-        let args = self.args("getSuggestions", json!([lines, cursor_line, col, {"force": options.force}]));
-        let host = self.host.clone();
+        let mut args = self.args("getSuggestions", json!([lines, cursor_line, col, {"force": options.force}]));
+        let (host, runner) = (self.host.clone(), self.runner.clone());
         Box::pin(async move {
-            let result = host.call_method("autocomplete", args).await.ok()?.into_json();
+            let runner = runner.upgrade()?;
+            let token = CancellationToken::new();
+            let aborted = token.clone();
+            options.signal.on_abort(move || aborted.cancel());
+            let signal = runner.signal_for(&token);
+            args.push(json!(signal).into());
+            let result = host.call_method("autocomplete", args).await;
+            runner.release_signal(signal);
+            let result = result.ok()?.into_json();
             if options.signal.is_aborted() {
                 return None;
             }

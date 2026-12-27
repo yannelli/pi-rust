@@ -3,8 +3,8 @@
 use crate::render_common;
 
 use pi_tui::{
-    CURSOR_MARKER, Input, OverlayOptions, SizeValue, Tui, TuiOptions, TuiStopOptions, component, render_fake_cursor,
-    slice_by_column,
+    CURSOR_MARKER, Component, Input, OverlayOptions, SizeValue, Tui, TuiOptions, TuiStopOptions, component,
+    render_fake_cursor, slice_by_column,
 };
 use render_common::{LoggingTerminal, erased, main_tui, options, test_component, wait_for_render};
 
@@ -18,6 +18,7 @@ fn draws_the_focused_fake_cursor_in_reverse_video_and_omits_it_when_the_hardware
     let tui = main_tui(&terminal);
     let input = component(Input::default());
     input.borrow_mut().set_value("abc");
+    input.borrow_mut().handle_input("\x01"); // Ctrl+A: the cursor on "a"
     tui.add_child(erased(&input));
     tui.set_focus(Some(erased(&input)));
     tui.start();
@@ -39,6 +40,7 @@ fn keeps_the_fake_cursor_of_an_unfocused_input_when_the_hardware_cursor_is_shown
     let tui = Tui::new_main_screen(terminal.clone(), options_with_hardware_cursor(true));
     let input = component(Input::default());
     input.borrow_mut().set_value("abc");
+    input.borrow_mut().handle_input("\x01"); // Ctrl+A: the cursor on "a"
     tui.add_child(erased(&input));
     tui.start();
     wait_for_render();

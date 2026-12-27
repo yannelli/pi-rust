@@ -139,6 +139,23 @@ impl AgentSession {
         }
     }
 
+    /// Record usage that the session's messages do not carry (upstream `pi.appendUsage`), such as a
+    /// subagent's. `record` holds `kind`, `provider`, `model`, `usage` (stored as given), and `note`.
+    pub(crate) fn append_extension_usage(&self, record: &Value) {
+        let field = |key: &str| record[key].as_str().unwrap_or_default().to_string();
+        let appended = self.session_manager().append_usage_json(
+            &field("kind"),
+            &field("provider"),
+            &field("model"),
+            record.get("usage").cloned(),
+            record["note"].as_str(),
+        );
+        match appended {
+            Ok(id) => self.emit_entry(&id),
+            Err(error) => eprintln!("Warning: could not save session: {error:#}"),
+        }
+    }
+
     /// Register or remove the built-in `codemode` and `tool_search` tools as their toggles say.
     /// Both register inactive; the registry is refreshed by the caller.
     pub(crate) fn install_builtin_tools(&self) {

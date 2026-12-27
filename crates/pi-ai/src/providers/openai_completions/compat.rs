@@ -17,6 +17,10 @@ pub(crate) struct Compat {
     pub max_tokens_field: String,
     pub requires_tool_result_name: bool,
     pub requires_assistant_after_tool_result: bool,
+    /// Send `"tools": []` for requests without tools that have tool history.
+    pub requires_tools_with_tool_history: bool,
+    /// Replayed assistant messages without text send `""` instead of `null` content.
+    pub requires_non_null_assistant_content: bool,
     pub requires_thinking_as_text: bool,
     pub requires_reasoning_content: bool,
     pub thinking_format: String,
@@ -121,8 +125,9 @@ impl Compat {
         let text = |key: &str, default: &str| compat_str(model, key).unwrap_or(default).to_string();
         let object = |key: &str| compat_value(model, key).and_then(Value::as_object).cloned().unwrap_or_default();
         let present = |key: &str| compat_value(model, key).filter(|value| !value.is_null()).cloned();
-        let openrouter_developer =
-            detected.openrouter && (model.id.starts_with("anthropic/") || model.id.starts_with("openai/"));
+        // The developer role is OpenAI's. Other hosts' chat templates often reject it (#10741),
+        // and every host accepts system, so only OpenAI's own API gets developer by default.
+        let openai = model.provider == "openai" || model.base_url.contains("api.openai.com");
         let anthropic_cache_detected = model.provider == "openrouter" && model.id.starts_with("anthropic/");
         let budget_field = compat_str(model, "thinkingTokenBudgetField")
             .filter(|field| !field.is_empty())
@@ -131,10 +136,7 @@ impl Compat {
         let Detected { zai, together, moonshot, openrouter, cf_workers, cf_gateway, nvidia, ant_ling, .. } = detected;
         Self {
             supports_store: flag("supportsStore", !detected.non_standard),
-            supports_developer_role: flag(
-                "supportsDeveloperRole",
-                openrouter_developer || (!detected.non_standard && !openrouter),
-            ),
+            supports_developer_role: flag("supportsDeveloperRole", openai),
             supports_reasoning_effort: flag(
                 "supportsReasoningEffort",
                 !detected.grok && !zai && !moonshot && !together && !cf_gateway && !nvidia && !ant_ling,
@@ -147,6 +149,8 @@ impl Compat {
             ),
             requires_tool_result_name: flag("requiresToolResultName", false),
             requires_assistant_after_tool_result: flag("requiresAssistantAfterToolResult", false),
+            requires_tools_with_tool_history: flag("requiresToolsWithToolHistory", false),
+            requires_non_null_assistant_content: flag("requiresNonNullAssistantContent", false),
             requires_thinking_as_text: flag("requiresThinkingAsText", false),
             requires_reasoning_content: flag("requiresReasoningContentOnAssistantMessages", detected.deepseek),
             thinking_format: text("thinkingFormat", detected.thinking_format()),

@@ -6,11 +6,11 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 
 use super::OpenAICompletions;
-use super::test_support::{API, done, options, user_context};
+use super::test_support::{API, capture, done, options, user_context, with_role};
 use crate::providers::mock_server::{MockResponse, MockServer, collect, frame, kinds, test_model};
 use crate::registry::{ApiProvider, StreamOptions};
 use crate::stream::AssistantMessageEvent;
-use crate::types::{AssistantMessage, ContentBlock, Model, StopReason};
+use crate::types::{AssistantMessage, ContentBlock, Context, Message, Model, StopReason};
 
 fn data(chunks: &[Value]) -> Vec<String> {
     chunks.iter().map(|chunk| frame(None, chunk)).chain([done()]).collect()
@@ -292,6 +292,105 @@ async fn reasoning_details_are_merged_into_the_thinking_signature() {
     assert_eq!(thinking, "Let me");
     let expected = json!([text("Let me think", json!({"signature": "sig"})), encrypted, summary]);
     assert_eq!(serde_json::from_str::<Value>(thinking_signature.as_deref().unwrap()).unwrap(), expected);
+}
+
+/// Upstream's reasoning_details test model, an OpenRouter model without catalog compat.
+fn gemini_test() -> Model {
+    Model {
+        id: "google/gemini-test".into(),
+        name: "Gemini Test".into(),
+        input: vec!["text".into()],
+        ..test_model(API, "openrouter", "https://openrouter.ai/api/v1")
+    }
+}
+
+fn read_call_chunk() -> Value {
+    let call = json!({"index": 0, "id": "call_1", "type": "function",
+        "function": {"name": "read", "arguments": "{\"path\":\"README.md\"}"}});
+    choice("chatcmpl-test", json!({"tool_calls": [call]}), Value::Null)
+}
+
+fn details_chunk(details: Value) -> Value {
+    choice("chatcmpl-test", json!({"reasoning_details": details}), Value::Null)
+}
+
+/// Streams `chunks`, then returns the message and the `reasoning_details` replayed on the next turn.
+async fn stream_and_replay(chunks: &[Value]) -> (AssistantMessage, Value) {
+    let model = gemini_test();
+    let (_, message) = run_with(&model, chunks, options()).await;
+    let read = crate::types::Tool::new(
+        "read",
+        "Read a file",
+        json!({"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}),
+    );
+    let context =
+        Context { messages: vec![Message::Assistant(message.clone())], tools: vec![read], ..Context::default() };
+    let body = capture(&model, &context, options()).await;
+    let replayed = with_role(&body, "assistant")[0]["reasoning_details"].clone();
+    (message, replayed)
+}
+
+// https://github.com/earendil-works/pi/issues/9534
+#[tokio::test]
+async fn preserves_a_signature_delivered_in_a_text_less_reasoning_text_delta() {
+    let text_delta = json!({"type": "reasoning.text", "text": "I should call the read tool.", "index": 0});
+    let signature_only_delta = json!({"type": "reasoning.text", "signature": "sha256:late-signature", "format": "anthropic-claude-v1", "index": 0});
+    let expected = json!([{"type": "reasoning.text", "text": "I should call the read tool.", "index": 0,
+        "signature": "sha256:late-signature", "format": "anthropic-claude-v1"}]);
+    let chunks = [
+        details_chunk(json!([text_delta])),
+        details_chunk(json!([signature_only_delta])),
+        read_call_chunk(),
+        choice("chatcmpl-test", json!({}), json!("tool_calls")),
+    ];
+    let (message, replayed) = stream_and_replay(&chunks).await;
+    let thinking = message.content.iter().find(|block| matches!(block, ContentBlock::Thinking { .. }));
+    assert_eq!(
+        thinking,
+        Some(&ContentBlock::Thinking {
+            thinking: String::new(),
+            thinking_signature: Some(expected.to_string()),
+            redacted: false,
+        })
+    );
+    assert_eq!(replayed, expected);
+}
+
+// https://github.com/earendil-works/pi/issues/9534
+#[tokio::test]
+async fn normalizes_standalone_signature_only_reasoning_text_deltas_with_null_or_missing_text() {
+    let delta = json!({"type": "reasoning.text", "text": null, "signature": "sha256:standalone-signature",
+        "format": "anthropic-claude-v1", "index": 0});
+    let expected = json!([{"type": "reasoning.text", "text": "", "signature": "sha256:standalone-signature",
+        "format": "anthropic-claude-v1", "index": 0}]);
+    let done = choice("chatcmpl-test", json!({}), json!("tool_calls"));
+    let (_, replayed) = stream_and_replay(&[details_chunk(json!([delta])), read_call_chunk(), done.clone()]).await;
+    assert_eq!(replayed, expected);
+    let missing = json!({"type": "reasoning.text", "signature": "sha256:standalone-signature",
+        "format": "anthropic-claude-v1", "index": 0});
+    let (_, replayed) = stream_and_replay(&[details_chunk(json!([missing])), read_call_chunk(), done]).await;
+    assert_eq!(replayed, expected);
+}
+
+// https://github.com/earendil-works/pi/issues/12615
+#[tokio::test]
+async fn keeps_reasoning_text_entries_with_different_indexes_separate_so_both_signatures_survive() {
+    let format = "anthropic-claude-v1";
+    let expected = json!([
+        {"type": "reasoning.text", "index": 0, "text": "", "signature": "S0", "format": format},
+        {"type": "reasoning.text", "index": 1, "text": "Checking the calendar.", "signature": "S1", "format": format},
+    ]);
+    let chunks = [
+        details_chunk(json!([{"type": "reasoning.text", "index": 0, "text": "", "signature": "S0", "format": format}])),
+        details_chunk(
+            json!([{"type": "reasoning.text", "index": 1, "text": "Checking the calendar.", "format": format}]),
+        ),
+        details_chunk(json!([{"type": "reasoning.text", "index": 1, "signature": "S1", "format": format}])),
+        read_call_chunk(),
+        choice("chatcmpl-test", json!({}), json!("tool_calls")),
+    ];
+    let (_, replayed) = stream_and_replay(&chunks).await;
+    assert_eq!(replayed, expected);
 }
 
 #[tokio::test]

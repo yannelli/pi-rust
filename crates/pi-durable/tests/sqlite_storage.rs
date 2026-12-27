@@ -10,6 +10,7 @@ use pi_durable::testing::storage_conformance::StorageTest;
 use pi_durable::*;
 use rusqlite::Connection;
 use support::reopening::{Reopen, ReopeningStorage};
+use support::sqlite_compiles::CompileCounting;
 
 fn ctx() -> &'static pi_chord::Context {
     &BACKGROUND_CONTEXT
@@ -317,6 +318,38 @@ async fn reconstructs_recent_and_ancient_rewindable_points_after_reopen() {
     let value = |at| async move { reopened.document(id, DocumentPoint::At(at), ctx()).await.unwrap().unwrap().value };
     assert_eq!(value(ancient_at).await, json(r#"{"count":5}"#));
     assert_eq!(value(recent_at).await, json(r#"{"count":40}"#));
+}
+
+// With a bound `LIMIT ?`, SQLite compiled a scan's statement again at every call. The entries and documents scans
+// match an owner above 1: SQLite 3.55 also prepares a statement again when a `column = ?` it estimated holds 0 or 1
+// (the root conversation, the session's owner 0) as the cache clears its bindings, whatever its limit.
+#[tokio::test]
+async fn scans_of_another_limit_compile_nothing_once_their_statements_are_prepared() {
+    let db = CompileCounting::open();
+    let storage = SqliteStorage::open(Arc::new(db.clone())).await.unwrap();
+    create_root(&storage).await;
+    let owner = ConversationId(2);
+    let conversation = ConversationRecord { id: owner, parent: None, owner: None };
+    storage.commit(&[StorageWrite::Conversation { value: conversation }], &|_| {}, ctx()).await.unwrap();
+    let storage = &storage;
+    let scans = async |limit: usize| {
+        let entries = EntryQuery { conversation_id: owner, min_entry_id: None, max_entry_id: None, order: None };
+        let tasks = TaskQuery { status: Some(TaskStatus::Pending), ..TaskQuery::default() };
+        let scope = DocumentScope::Conversation { conversation_id: owner };
+        let documents = DocumentQuery { scope, at: DocumentPoint::Current, kind: None };
+        let conversations =
+            storage.scan_conversations(&ConversationQuery::default(), limit, None, ctx()).await.unwrap();
+        storage.scan_entries(&entries, limit, None, ctx()).await.unwrap();
+        storage.scan_tasks(&tasks, limit, None, ctx()).await.unwrap();
+        storage.scan_submissions(&SubmissionQuery::default(), limit, None, ctx()).await.unwrap();
+        storage.scan_documents(&documents, limit, None, ctx()).await.unwrap();
+        conversations.items.len()
+    };
+    scans(1).await;
+    let before = db.compiles();
+    let conversations = scans(5).await;
+    assert_eq!((conversations, db.compiles() - before), (2, 0));
+    storage.close(ctx()).await.unwrap();
 }
 
 #[path = "support/sqlite_files.rs"]

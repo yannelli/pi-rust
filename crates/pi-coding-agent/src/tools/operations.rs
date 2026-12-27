@@ -19,7 +19,8 @@ const IMAGE_TYPE_SNIFF_BYTES: usize = 4100;
 pub trait ReadOperations: Send + Sync {
     /// File contents.
     async fn read_file(&self, absolute_path: &Path) -> anyhow::Result<Vec<u8>>;
-    /// Fail when the file is not readable.
+    /// Fail when the file is not readable. Fail with an `ENOENT` error (an I/O `NotFound`) for a path that names
+    /// nothing: only then does the tool try the path's other spellings (Unicode spaces, macOS screenshot names).
     async fn access(&self, absolute_path: &Path) -> anyhow::Result<()>;
     /// Image MIME type of the file, `None` for other files. Default: no images.
     async fn detect_image_mime_type(&self, _absolute_path: &Path) -> anyhow::Result<Option<String>> {
@@ -40,7 +41,9 @@ pub trait WriteOperations: Send + Sync {
 pub trait EditOperations: Send + Sync {
     async fn read_file(&self, absolute_path: &Path) -> anyhow::Result<Vec<u8>>;
     async fn write_file(&self, absolute_path: &Path, content: &str) -> anyhow::Result<()>;
-    /// Fail when the file is not readable and writable.
+    /// Fail when the file is not readable and writable. Fail with an `ENOENT` error (an I/O `NotFound`) for a path
+    /// that names nothing: only then does the tool try the path's other spellings (Unicode spaces, macOS screenshot
+    /// names).
     async fn access(&self, absolute_path: &Path) -> anyhow::Result<()>;
 }
 
@@ -48,7 +51,8 @@ pub trait EditOperations: Send + Sync {
 /// runs ripgrep locally; these cover the path check and the context lines.
 #[async_trait]
 pub trait GrepOperations: Send + Sync {
-    /// Whether the path is a directory; fails when it does not exist.
+    /// Whether the path is a directory; fails when it does not exist, with an `ENOENT` error (an I/O `NotFound`):
+    /// only then does the tool try the path's other spellings (Unicode spaces, macOS screenshot names).
     async fn is_directory(&self, absolute_path: &Path) -> anyhow::Result<bool>;
     /// File text, for context lines.
     async fn read_file(&self, absolute_path: &Path) -> anyhow::Result<String>;
@@ -256,11 +260,14 @@ macro_rules! resolve_local {
 // The find tool runs its native search without custom operations, so it has no `resolve`.
 resolve_local!(WriteToolOptions: WriteOperations, EditToolOptions: EditOperations, GrepToolOptions: GrepOperations, LsToolOptions: LsOperations);
 
-/// Upstream-style error text of a backend failure: `Error code: ENOENT` for I/O errors,
-/// `Error: <message>` for others.
+/// Upstream-style error text of a backend failure (upstream `accessErrorText`): `Error code: ENOENT` for I/O errors
+/// and JavaScript errors with a code, `Error: <message>` for others.
 pub(crate) fn describe_error(error: &anyhow::Error) -> String {
-    match error.downcast_ref::<io::Error>() {
-        Some(io) => format!("Error code: {}", io_error_code(io.kind())),
+    if let Some(io) = error.downcast_ref::<io::Error>() {
+        return format!("Error code: {}", io_error_code(io.kind()));
+    }
+    match error.downcast_ref::<pi_js::JsError>().and_then(|js| js.code.as_deref()) {
+        Some(code) => format!("Error code: {code}"),
         None => format!("Error: {error}"),
     }
 }
@@ -270,6 +277,7 @@ pub(crate) fn io_error_code(kind: ErrorKind) -> String {
         ErrorKind::NotFound => "ENOENT".into(),
         ErrorKind::PermissionDenied => "EACCES".into(),
         ErrorKind::IsADirectory => "EISDIR".into(),
+        ErrorKind::NotADirectory => "ENOTDIR".into(),
         other => format!("{other:?}"),
     }
 }

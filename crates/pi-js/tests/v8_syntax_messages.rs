@@ -215,3 +215,56 @@ export const result = { of, values, deleted: C.drop(new C()) };
     .await;
     assert_eq!(result, serde_json::json!({ "of": 1, "values": [2, 3, 4], "deleted": true }));
 }
+
+/// A call used as a target runs once, before the right-hand side. A pattern still fails to parse.
+#[tokio::test]
+async fn strict_call_targets_throw_at_runtime() {
+    let result = result_of(
+        r#"const result = {};
+for (const expr of [
+  "f() = rhs()", "f() += rhs()", "++f()", "f()--", "(f()) = rhs()", "o.f() = rhs()", "f(...[]) = rhs()",
+  "for (f() of [1]) {}", "for (f() in { x: 1 }) {}", "for (f() of []) {}", "if (false) f() = rhs()",
+  "f() ||= 1", "f() ??= 1", "f?.() = 1", "[f()] = [1]", "({x:f()} = {x:1})", "(0, f()) = 1", "new f() = 1"
+]) {
+  let calls = 0;
+  const f = () => ++calls;
+  const rhs = () => { throw new Error("evaluated RHS"); };
+  let stage = "parse";
+  try {
+    const run = Function("f", "o", "rhs", "'use strict'; " + expr);
+    stage = "run";
+    run(f, { f }, rhs);
+    result[expr] = ["ok", calls];
+  } catch (e) {
+    result[expr] = [stage, calls, e.name, e.message];
+  }
+}
+export { result };
+"#,
+    )
+    .await;
+    // Node 22.22.2.
+    assert_same_keys(
+        &result,
+        &serde_json::json!({
+            "f() = rhs()": ["run", 1, "ReferenceError", "Invalid left-hand side in assignment"],
+            "f() += rhs()": ["run", 1, "ReferenceError", "Invalid left-hand side in assignment"],
+            "++f()": ["run", 1, "ReferenceError", "Invalid left-hand side expression in prefix operation"],
+            "f()--": ["run", 1, "ReferenceError", "Invalid left-hand side expression in postfix operation"],
+            "(f()) = rhs()": ["run", 1, "ReferenceError", "Invalid left-hand side in assignment"],
+            "o.f() = rhs()": ["run", 1, "ReferenceError", "Invalid left-hand side in assignment"],
+            "f(...[]) = rhs()": ["run", 1, "ReferenceError", "Invalid left-hand side in assignment"],
+            "for (f() of [1]) {}": ["run", 1, "ReferenceError", "Invalid left-hand side in for-loop"],
+            "for (f() in { x: 1 }) {}": ["run", 1, "ReferenceError", "Invalid left-hand side in for-loop"],
+            "for (f() of []) {}": ["ok", 0],
+            "if (false) f() = rhs()": ["ok", 0],
+            "f() ||= 1": ["parse", 0, "SyntaxError", "Invalid left-hand side in assignment"],
+            "f() ??= 1": ["parse", 0, "SyntaxError", "Invalid left-hand side in assignment"],
+            "f?.() = 1": ["parse", 0, "SyntaxError", "Invalid left-hand side in assignment"],
+            "[f()] = [1]": ["parse", 0, "SyntaxError", "Invalid destructuring assignment target"],
+            "({x:f()} = {x:1})": ["parse", 0, "SyntaxError", "Invalid destructuring assignment target"],
+            "(0, f()) = 1": ["parse", 0, "SyntaxError", "Invalid left-hand side in assignment"],
+            "new f() = 1": ["parse", 0, "SyntaxError", "Invalid left-hand side in assignment"]
+        }),
+    );
+}

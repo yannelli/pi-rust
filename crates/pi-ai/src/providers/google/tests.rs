@@ -143,7 +143,15 @@ async fn max_tokens_with_a_tool_call_stays_length() {
 
 #[tokio::test]
 async fn safety_and_malformed_finish_reasons_are_errors_with_raw_reason() {
-    for reason in ["MALFORMED_FUNCTION_CALL", "SAFETY"] {
+    let reasons = [
+        "MALFORMED_FUNCTION_CALL",
+        "SAFETY",
+        "MISSING_THOUGHT_SIGNATURE",
+        "ESCALATION",
+        "PUP_LIMITED_DISABLED",
+        "MODEL_ARMOR",
+    ];
+    for reason in reasons {
         let server = MockHttp::start(vec![Reply::sse(vec![finish(reason)])]).await;
         let stream = GoogleGenerativeAI.stream(&model(&server.base_url, "gemini-2.5-flash"), &context(), options());
         let (_, message) = collect(stream).await;

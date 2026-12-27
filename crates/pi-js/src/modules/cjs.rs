@@ -4,9 +4,9 @@ use std::path::Path;
 
 use rquickjs::context::EvalOptions;
 use rquickjs::function::Opt;
-use rquickjs::{Ctx, Function, Object, Value};
+use rquickjs::{Ctx, Function, IntoJs, Object, Value};
 
-use super::{embeddable, import_sync, require_sync, resolve_kind};
+use super::{embeddable, require_sync, resolve_kind};
 use crate::error::JsError;
 use crate::resolve::ResolveKind;
 use crate::runtime::JsScope;
@@ -36,15 +36,20 @@ pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     )?;
     object.set("compile", Function::new(ctx.clone(), compile)?)?;
     object.set("cjsExports", Function::new(ctx.clone(), cjs_exports)?)?;
-    object.set("importSync", Function::new(ctx.clone(), |ctx: Ctx<'js>, key: String| import_sync(&ctx, &key))?)?;
+    crate::node::set_fn(&object, "moduleRequests", module_requests)?;
+    crate::node::set_fn(&object, "registeredSource", |key: String| {
+        super::registered_source(&state().shared, &key).map(|source| source.to_string())
+    })?;
     let require = |ctx: Ctx<'js>, key: String, parent: Opt<Option<String>>| {
         require_sync(&ctx, &key, parent.0.flatten().as_deref())
     };
     object.set("requireSync", Function::new(ctx.clone(), require)?)?;
     object.set("virtualValue", Function::new(ctx.clone(), virtual_value)?)?;
-    crate::node::set_fn(&object, "settle", |promise: rquickjs::Promise<'js>| promise.finish::<Value<'js>>())?;
-    crate::node::set_fn(&object, "enableHooks", || state().module_hooks.set(true))?;
-    crate::node::set_fn(&object, "hooksEnabled", || state().module_hooks.get())?;
+    crate::node::set_fn(&object, "enableHooks", |ctx: Ctx<'js>, stack_types: Function<'js>| {
+        let state = state();
+        state.stack_types.replace(Some(rquickjs::Persistent::save(&ctx, stack_types)));
+        state.module_hooks.set(true);
+    })?;
     crate::node::set_fn(&object, "sourceMapTokens", |file: String| {
         crate::transpile::registered_tokens(&file).map(|tokens| tokens.into_iter().map(Vec::from).collect::<Vec<_>>())
     })?;
@@ -52,25 +57,52 @@ pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
         let transpiled = state()
             .shared
             .transpiler
-            .get_or_transpile(Path::new(&file), &source)
+            .get_or_transpile_in_memory(Path::new(&file), &source)
             .map_err(|error| throw(&ctx, &error))?;
         Ok::<_, rquickjs::Error>(if transpiled.format == ModuleFormat::Esm { "module" } else { "commonjs" })
     })?;
     Ok(object)
 }
 
+fn module_requests<'js>(ctx: Ctx<'js>, key: String, format: String, source: String) -> rquickjs::Result<Value<'js>> {
+    let path = super::hook_path(&key, &format);
+    let module =
+        state().shared.transpiler.get_or_transpile_in_memory(&path, &source).map_err(|error| throw(&ctx, &error))?;
+    if module.requests.attributes {
+        return from_json(&ctx, &crate::transpile::attributed_imports(&module.code));
+    }
+    module.requests.imports.clone().into_js(&ctx)
+}
+
+struct FileSource {
+    text: String,
+    from_disk: bool,
+}
+
+impl FileSource {
+    fn transpile(&self, path: &Path) -> Result<std::sync::Arc<crate::transpile::Transpiled>, JsError> {
+        let state = state();
+        let cache = &state.shared.transpiler;
+        if self.from_disk {
+            cache.get_or_transpile(path, &self.text)
+        } else {
+            cache.get_or_transpile_in_memory(path, &self.text)
+        }
+    }
+}
+
 /// The text of a file: `source` when given, a registered source, or the file's contents.
 /// `None` for an inline ES module.
-fn file_source(ctx: &Ctx<'_>, filename: &str, source: Option<String>) -> rquickjs::Result<Option<String>> {
+fn file_source(ctx: &Ctx<'_>, filename: &str, source: Option<String>) -> rquickjs::Result<Option<FileSource>> {
     let state = state();
     let registered = source.map(Into::into).or_else(|| super::registered_source(&state.shared, filename));
     if registered.is_none() && super::has_inline_source(&state, filename) {
         return Ok(None);
     }
     match registered {
-        Some(source) => Ok(Some(source.to_string())),
+        Some(source) => Ok(Some(FileSource { text: source.to_string(), from_disk: false })),
         None => std::fs::read_to_string(filename)
-            .map(Some)
+            .map(|text| Some(FileSource { text, from_disk: true }))
             .map_err(|error| throw(ctx, &JsError::from_io(&error, "open", Some(filename)))),
     }
 }
@@ -79,7 +111,6 @@ fn file_source(ctx: &Ctx<'_>, filename: &str, source: Option<String>) -> rquickj
 /// `source`, when given, replaces the file's text (`module._compile`, `load` hooks).
 fn compile<'js>(ctx: Ctx<'js>, filename: String, source: Opt<String>) -> rquickjs::Result<Object<'js>> {
     let result = Object::new(ctx.clone())?;
-    let state = state();
     let Some(source) = file_source(&ctx, &filename, source.0)? else {
         result.set("format", "esm")?;
         return Ok(result);
@@ -87,10 +118,10 @@ fn compile<'js>(ctx: Ctx<'js>, filename: String, source: Opt<String>) -> rquickj
     let path = Path::new(&filename);
     if path.extension().is_some_and(|ext| ext == "json") {
         result.set("format", "json")?;
-        result.set("text", source)?;
+        result.set("text", source.text)?;
         return Ok(result);
     }
-    let transpiled = state.shared.transpiler.get_or_transpile(path, &source).map_err(|error| throw(&ctx, &error))?;
+    let transpiled = source.transpile(path).map_err(|error| throw(&ctx, &error))?;
     if transpiled.format == ModuleFormat::Esm {
         result.set("format", "esm")?;
         return Ok(result);
@@ -122,7 +153,7 @@ fn cjs_exports<'js>(
         return Ok(None);
     }
     // As Node's lexer: a file the scan cannot parse has no names. Running it reports the error.
-    let Ok(transpiled) = state().shared.transpiler.get_or_transpile(path, &source) else {
+    let Ok(transpiled) = source.transpile(path) else {
         return exports_object(&ctx, &CjsExports::default()).map(Some);
     };
     if transpiled.format != ModuleFormat::CommonJs {
@@ -140,7 +171,8 @@ pub(super) fn exports_object<'js>(ctx: &Ctx<'js>, scanned: &CjsExports) -> rquic
 
 /// `{ source: true }` for source-backed virtual modules, else `{ value }` built once by the caller.
 fn virtual_value<'js>(ctx: Ctx<'js>, key: String) -> rquickjs::Result<Object<'js>> {
-    let module = state().shared.virtual_modules.read().unwrap_or_else(|poison| poison.into_inner()).get(&key).cloned();
+    let module =
+        state().shared.modules.virtual_modules.read().unwrap_or_else(|poison| poison.into_inner()).get(&key).cloned();
     let result = Object::new(ctx.clone())?;
     match module {
         None => return Err(throw(&ctx, &JsError::new(format!("Unknown virtual module {key}")))),

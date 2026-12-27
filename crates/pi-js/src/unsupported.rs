@@ -36,14 +36,16 @@ pub const UNSUPPORTED_APIS: &[&str] = &[
     "http2: performServerHandshake, altsvc and origin frames (ignored), and stream priority (h2 sends no \
      PRIORITY frames)",
     "dgram: IPv6 source-specific membership on Windows, and bind with a file descriptor",
-    "process: binding, dlopen (native .node addons; supported on the Node backend), \
-     setUncaughtExceptionCaptureCallback, and running code after process.exit when the embedder's on_exit \
-     callback returns (the runtime is shutting down)",
+    "process: dlopen (native .node addons; supported on the Node backend), and the process.binding members \
+     backed by Node's C++ handles and state: all of async_wrap, contextify, crypto, fs, fs_event_wrap, icu, \
+     inspector, js_stream, process_wrap, signal_wrap, spawn_sync, tls_wrap, and v8, the handle classes of \
+     cares_wrap, pipe_wrap, stream_wrap, tcp_wrap, tty_wrap, and udp_wrap, \
+     stream_wrap.streamBaseState, url apart from domainToASCII, domainToUnicode, and canParse, zlib apart \
+     from crc32, and uv.errname of a number that is not negative (Node aborts)",
     "v8: queryObjects",
     "vm: SourceTextModule, SyntheticModule, and Module (Node needs --experimental-vm-modules for them), \
      and breakOnSigint (accepted and ignored)",
-    "worker_threads: worker.getHeapSnapshot, postMessageToThread, and resourceLimits other than the heap \
-     and stack sizes (accepted)",
+    "worker_threads: worker.getHeapSnapshot",
     "sqlite: createSession, applyChangeset, enableLoadExtension(true), and loadExtension (the bundled SQLite \
      has no session extension, and native extensions do not load)",
     "test: coverage (the lcov reporter)",
@@ -55,16 +57,15 @@ pub const UNSUPPORTED_APIS: &[&str] = &[
 
 /// Supported behavior that differs from Node.
 pub const DIFFERENCES: &[&str] = &[
-    "errors: runtime, parser, and RegExp errors use V8's wording; a property name is cut after 64 \
-     bytes and a value after 128; an expression over 1 KB prints as (intermediate value), and a yield* \
-     in a statement over 1 KB names no value; some built-in argument checks keep QuickJS's short \
-     messages, such as \"not an object\", where V8 names the method; destructuring a pattern nested in \
-     another pattern, or a parameter with a default, can name the value differently; in strict code a \
-     call used as an assignment target, such as f() = 1, is an early SyntaxError where V8 throws a \
-     ReferenceError when the line runs",
+    "errors: runtime, parser, and RegExp errors use V8's wording; an expression over 1 KB prints as \
+     (intermediate value), and a yield* in a statement over 1 KB names no value; some built-in argument \
+     checks keep QuickJS's short messages, such as \"not an object\", where V8 names the method; \
+     destructuring a pattern nested in another pattern, or a parameter with a default, can name the \
+     value differently",
     "RegExp: modifier groups such as (?i:a) and a capture group name repeated in different alternatives \
      are accepted (ES2025); Node 22 rejects both",
-    "Intl.ListFormat: only English (en, en-US) list patterns and locale matching are supported",
+    "Intl: NumberFormat, DateTimeFormat, PluralRules and Collator use English rules. String.prototype.localeCompare \
+     validates locale lists but compares normalized code points rather than using ICU collation",
     "child_process: when the embedder sets an output sink, stdio 'inherit' sends a child's stdout and \
      stderr to the sink instead of the real terminal and gives its stdin no input (with the default \
      output, children inherit the real descriptors)",
@@ -73,36 +74,38 @@ pub const DIFFERENCES: &[&str] = &[
     "child_process.fork, and spawning process.execPath, run the script in this binary's JavaScript runner \
      (PI_JS_FORK) on the QuickJS backend, with IPC over a Unix socket or Windows named pipe; the Node \
      backend runs them on real Node",
-    "fs.openAsBlob reads the whole file when it is called, so later changes to the file do not show \
-     in the Blob (Node reads it lazily and fails the read if the file changed)",
     "CompressionStream and DecompressionStream reject a chunk that is not a string, TypedArray, DataView, \
      or ArrayBuffer (ERR_INVALID_ARG_TYPE, null as ERR_STREAM_NULL_VALUES) and accept an ArrayBuffer, as \
      Node 24 does; Node 22 leaves the write of such a chunk, and of an ArrayBuffer, pending",
     "tty.ReadStream works only for descriptor 0 (process.stdin); other descriptors fail with ERR_TTY_INIT_FAILED",
-    "PerformanceObserver sees function, mark, and measure entries only",
-    "process.exit calls the embedder's on_exit callback when one is set",
+    "perf_hooks: every 'gc' entry has kind NODE_PERFORMANCE_GC_MAJOR and flags 0, as QuickJS only runs \
+     full collections; Http2Session entries count the frames and bytes of the h2 crate, which can differ \
+     from nghttp2's",
+    "process.exit calls the embedder's on_exit callback when one is set, so the host process can keep \
+     running; the runtime then runs no more JavaScript. process.binding('natives') lists only the public \
+     built-in modules, with this runtime's JavaScript sources",
     "os.freemem and os.totalmem come from /proc, sysctl, or vm_stat; os.cpus reports zero times on \
      platforms other than Linux, macOS, and Windows",
     "readline: terminal mode has no tab completion, kill ring (Ctrl+Y), undo (Ctrl+_), or Ctrl+Z \
      suspend, and display widths come from Node's fallback width tables rather than ICU",
-    "module.register hooks run on the importing thread: a hook's promise must settle from microtasks alone, \
-     and hooks apply to import, not require",
+    "module.register: CommonJS source returned by a load hook can require an ES module here; \
+     Node 22.22.2 throws a TypeError reading exports",
     "import of a CommonJS file, as with jiti: a name Node's export scan misses still imports when the file \
      sets it, a namespace gains such names once the file ran, and the default export is exports.default \
      when __esModule is set (Node's is module.exports); an import of a name the file lacks fails after the \
      file ran, not before; a re-exported file that does not parse adds no names, where Node's lexer reads \
      through the syntax error",
     "async_hooks: createHook sees AsyncResource objects only, not timers, promises, or I/O; async context \
-     follows awaits through a source rewrite, and an await with a store set takes one extra microtask",
+     follows explicit awaits through a source rewrite, and an await with a store set takes one extra \
+     microtask; for-await loops in extension code do not restore the store",
     "v8: heap statistics come from QuickJS memory use, heap snapshots have no nodes, setFlagsFromString \
      and promiseHooks do nothing, and strings with only Latin-1 characters always count as one-byte",
-    "dns: lookup filters getaddrinfo results by family and hints after the call, and every failure other \
-     than a temporary one is ENOTFOUND. Record queries handle localhost and loopback PTRs locally, reject \
-     onion and invalid zones locally, and return EBADNAME for invalid IDNA. Replies must carry the response \
-     flag. UDP ignores datagrams without the matching transaction ID. An empty system server list stays \
-     empty. The resolver refreshes system \
-     settings and hosts in the background. Windows uses adapter metrics alone when the route table is \
-     unavailable and accepts only SystemRoot and windir variables in the registry hosts path",
+    "dns: host names go through UTS #46 (the idna crate) rather than ada, so a name only ada accepts, such \
+     as one with an xn-- label that decodes to ASCII, fails lookup with EINVAL and resolves as the root \
+     name. The resolver rereads system settings and the hosts file in the background, where c-ares reads \
+     settings once per channel and the hosts file when it changes. Windows uses adapter metrics alone when \
+     the route table is unavailable and accepts only SystemRoot and windir variables in the registry hosts \
+     path",
     "crypto: X509Certificate reports 'wrong tag' for most malformed DER in a PEM block, where OpenSSL can \
      name a more specific ASN.1 error; verify returns false for SHA-224 and SHA-3 signatures and for RSA-PSS \
      with an MGF1 digest other than the signature digest; postMessage does not clone X509Certificate objects",
@@ -135,11 +138,11 @@ pub const DIFFERENCES: &[&str] = &[
      `this` and `globalThis` inside it are that context's own global, not the object, globals the code \
      declares are copied to the object when each run ends, cached data is accepted but not used, and \
      microtaskMode 'afterEvaluate' runs every pending microtask of the runtime after the script",
-    "worker_threads: a SharedArrayBuffer shares its memory with workers, but growing it changes its \
-     byteLength only in the thread that grows it; a worker writes straight to the parent's output unless \
-     stdout or stderr is set; \
-     MessagePort is an EventEmitter with addEventListener and onmessage rather than an EventTarget; \
-     worker.performance reports no event loop use; moveMessagePortToContext returns the same port",
+    "worker_threads: QuickJS has one heap, so resourceLimits.maxYoungGenerationSizeMb sets how much a \
+     worker allocates between garbage collections, and codeRangeSizeMb is reported but limits nothing",
+    "worker_threads: postMessageToThread rejects an untimed send when its destination exits without \
+     replying instead of leaving it pending. A nested worker orphaned by its parent's exit is removed \
+     from the routing table rather than timing out on later sends",
     "zlib: deflate output can differ in bytes from Node's zlib (zlib-rs); memLevel and strategy are \
      validated but not applied; brotli error codes come from the Rust decoder",
     "sqlite: all(), get(), and run() prepare a StatementSync's SQL through the connection's statement \

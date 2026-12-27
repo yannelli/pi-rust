@@ -2,7 +2,6 @@
 //! record formatting in the shapes Node 22 (c-ares 1.34) returns.
 
 mod format;
-mod local;
 mod name;
 mod record;
 #[cfg(test)]
@@ -20,7 +19,6 @@ const NOTFOUND: &str = "ENOTFOUND";
 
 const HEADER: usize = 12;
 const CLASS_IN: u16 = 1;
-const FLAG_RESPONSE: u16 = 0x8000;
 const MASK_OPCODE: u16 = 0x7800;
 const FLAG_TC: u16 = 0x0200;
 const FLAG_RD: u16 = 0x0100;
@@ -88,8 +86,8 @@ impl Kind {
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Reply {
-    /// A message for another query: a UDP datagram under 2 bytes or with another ID, or a
-    /// well-formed message with another ID or question.
+    /// A message for another query: an empty datagram, or a well-formed message with another
+    /// ID or question.
     Unrelated,
     /// TC is set on a UDP reply; ask again over TCP.
     Truncated,
@@ -103,16 +101,13 @@ pub(crate) enum Reply {
 pub(crate) struct Question {
     name: Name,
     kind: Kind,
-    usage: local::Usage,
 }
 
 impl Question {
     /// Fails as c-ares does. `EBADNAME`: empty or long labels, over 255 bytes of labels and
     /// dots, bad escapes, bytes outside `[A-Za-z0-9-._/*]`. `EFORMERR`: over 255 characters.
     pub(crate) fn new(host: &str, kind: Kind) -> Result<Self, &'static str> {
-        let name = Name::from_text(host)?;
-        let usage = local::Usage::for_name(&name);
-        Ok(Self { name, kind, usage })
+        Ok(Self { name: Name::from_text(host)?, kind })
     }
 
     /// A recursive query (RD set) with one question and no EDNS record, as Node 22 sends.
@@ -127,12 +122,9 @@ impl Question {
         packet
     }
 
-    /// Checks one UDP datagram against the query sent with `id`. A datagram without that ID is
-    /// ignored before parsing; c-ares parses it first and fails the query with `EBADRESP`.
+    /// Checks one UDP datagram against the query sent with `id`. As in c-ares, a datagram that
+    /// does not parse fails the attempt with `EBADRESP` whatever its ID.
     pub(crate) fn answer(&self, id: u16, bytes: &[u8], ttl: bool) -> Result<Reply, &'static str> {
-        if !bytes.starts_with(&id.to_be_bytes()) {
-            return Ok(Reply::Unrelated);
-        }
         self.check(id, bytes, ttl, true)
     }
 
@@ -163,12 +155,8 @@ impl Question {
             return Err(BADRESP);
         }
         let sections = record::sections(bytes, at + 4, [word(3), word(4), word(5)])?;
-        if flags & FLAG_RESPONSE == 0
-            || word(0) != id
-            || !asked.same(&self.name)
-            || qtype != self.kind.code()
-            || qclass != CLASS_IN
-        {
+        // c-ares does not require the QR (response) flag.
+        if word(0) != id || !asked.same(&self.name) || qtype != self.kind.code() || qclass != CLASS_IN {
             return Ok(Reply::Unrelated);
         }
         if udp && flags & FLAG_TC != 0 {

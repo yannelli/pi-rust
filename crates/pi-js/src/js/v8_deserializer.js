@@ -1,5 +1,4 @@
 // internal/v8_deserializer: reads V8's ValueSerializer wire format (versions up to 15).
-const { Buffer } = require("buffer");
 const { invalidArgType } = require("internal/errors");
 const { VIEW_TAGS, ERROR_CTORS, REGEXP_FLAGS, VERSION, scratch } = require("internal/v8_serdes");
 
@@ -74,7 +73,7 @@ class Deserializer {
   }
   readRawBytes(length) {
     const offset = this._readRawBytes(length);
-    return Buffer.from(this.buffer.buffer, this.buffer.byteOffset + offset, length);
+    return require("buffer").Buffer.from(this.buffer.buffer, this.buffer.byteOffset + offset, length);
   }
   transferArrayBuffer(id, arrayBuffer) {
     this._transfers.set(id, arrayBuffer);
@@ -135,7 +134,9 @@ class Deserializer {
       case "^": {
         const id = this._varint();
         if (id >= this._objects.length) throw invalid();
-        return this._objects[id];
+        const value = this._objects[id];
+        return this._peek() === 0x56 && (value instanceof ArrayBuffer || value instanceof SharedArrayBuffer)
+          ? this._maybeView(value) : value;
       }
       case "o": {
         const object = this._keep({});
@@ -198,8 +199,12 @@ class Deserializer {
       }
       case "~": {
         const length = this._varint();
-        this._varint();
-        return this._maybeView(this._keep(new Uint8Array(this._raw(length)).buffer));
+        const maxByteLength = this._varint();
+        if (maxByteLength < length) throw invalid();
+        const bytes = this._raw(length);
+        const buffer = new ArrayBuffer(length, { maxByteLength });
+        new Uint8Array(buffer).set(bytes);
+        return this._maybeView(this._keep(buffer));
       }
       case "t": {
         const buffer = this._transfers.get(this._varint());
@@ -210,7 +215,9 @@ class Deserializer {
       case "\\": {
         const index = this._objects.push(undefined) - 1;
         if (typeof this._readHostObject !== "function") throw invalid();
-        return (this._objects[index] = this._readHostObject());
+        const object = (this._objects[index] = this._readHostObject());
+        // As in V8, a view can follow any buffer, and a shared one comes back as a host object.
+        return object instanceof SharedArrayBuffer ? this._maybeView(object) : object;
       }
     }
     throw invalid();
@@ -221,12 +228,18 @@ class Deserializer {
     const subtag = String.fromCharCode(this._byte());
     const offset = this._varint();
     const length = this._varint();
-    if (this._version >= 14) this._varint();
+    const flags = this._version >= 14 ? this._varint() : 0;
     const entry = VIEW_TAGS.find(([tag]) => tag === subtag);
     if (!entry) throw invalid();
     const Ctor = entry[1];
     const size = Ctor.BYTES_PER_ELEMENT || 1;
-    return this._keep(new Ctor(buffer, offset, Ctor === DataView ? length : length / size));
+    if (offset % size || length % size || offset + length > buffer.byteLength) throw invalid();
+    if (Boolean(flags & 2) !== Boolean(buffer.resizable)) throw invalid();
+    if (flags & 1) {
+      if (!buffer.resizable && !buffer.growable) throw invalid();
+      return this._keep(new Ctor(buffer, offset));
+    }
+    return this._keep(new Ctor(buffer, offset, length / size));
   }
   _error() {
     const index = this._objects.push(undefined) - 1;

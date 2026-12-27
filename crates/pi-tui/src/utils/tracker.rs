@@ -172,11 +172,15 @@ impl AnsiCodeTracker {
             || self.active_hyperlink.is_some()
     }
 
-    /// Codes to emit at a line end: underline off (so it does not bleed into padding) and a hyperlink close.
+    /// Codes to emit at a line end: underline and strikethrough off (so they do not bleed into padding) and a
+    /// hyperlink close.
     pub fn get_line_end_reset(&self) -> String {
         let mut result = String::new();
         if self.underline {
             result.push_str("\x1b[24m");
+        }
+        if self.strikethrough {
+            result.push_str("\x1b[29m"); // Re-opened at line start via get_active_codes()
         }
         if let Some(link) = &self.active_hyperlink {
             result.push_str(&format_osc8_close(link.terminator));
