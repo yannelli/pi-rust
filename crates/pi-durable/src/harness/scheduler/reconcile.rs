@@ -8,6 +8,7 @@ use super::index::Walk;
 use super::ownership::Overlay;
 use super::{Node, Scheduler, TaskNode, failed_outcome, with_abort_mark, with_state};
 use crate::errors::DurableResult;
+use crate::harness::WakeFn;
 use crate::harness::live::settle_scheduler_outcome;
 use crate::harness::util::lock;
 use crate::ids::TaskId;
@@ -265,8 +266,9 @@ impl Scheduler {
         }
     }
 
-    /// Recompute the wake off the Session line: arm the timer for the earliest sleep, or tell `on_wake` of a change.
+    /// Notify the host off the Session line. Without a host hook the reservation pass owns the timer.
     pub(crate) fn schedule_wake(&self) {
+        let Some(on_wake) = self.core.on_wake.clone() else { return };
         {
             let mut state = lock(&self.state);
             if state.wake_scheduled || state.closing || self.core.read_only {
@@ -275,23 +277,18 @@ impl Scheduler {
             state.wake_scheduled = true;
         }
         let Ok(scheduler) = self.arc() else { return };
-        tokio::spawn(async move { scheduler.deliver_wake() });
+        tokio::spawn(async move { scheduler.deliver_wake(&on_wake) });
     }
 
-    fn deliver_wake(&self) {
-        let enabled = {
+    fn deliver_wake(&self, on_wake: &WakeFn) {
+        {
             let mut state = lock(&self.state);
             state.wake_scheduled = false;
             if state.closing {
                 return;
             }
-            state.enabled
-        };
+        }
         let wake = self.wake();
-        let Some(on_wake) = &self.core.on_wake else {
-            self.arm_timer(if enabled { wake.at } else { None });
-            return;
-        };
         if lock(&self.state).last_wake == Some(wake) {
             return;
         }
@@ -306,7 +303,7 @@ impl Scheduler {
 
     /// Keep the timer for the earliest sleep. The pass it starts rechecks the clock, so a wake before `until` only
     /// arms it again.
-    fn arm_timer(&self, at: Option<f64>) {
+    pub(super) fn arm_timer(&self, at: Option<f64>) {
         let replaced: Option<Disarm> = {
             let mut state = lock(&self.state);
             if state.timer.is_some() && state.timer.as_ref().map(|(at, _)| *at) == at {
@@ -328,7 +325,7 @@ impl Scheduler {
                 scheduler.kick();
             }
         });
-        let disarm = self.core.timers.foreground(fire, at - self.core.now());
+        let disarm = self.core.timers.foreground(fire, (at - self.core.now()).max(0.0));
         let stale = lock(&self.state).timer.replace((at, disarm));
         if let Some((_, disarm)) = stale {
             disarm();
