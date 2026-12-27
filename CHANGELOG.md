@@ -2,6 +2,14 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.29] - 2026-12-26
+
+### Fixed
+
+- **mcp:** stop oauth credential requests following redirects ([cccc176](https://github.com/yannelli/pi-rust/commit/cccc176202959869c331dbcfb2cb050e90eb70bf))
+- **acp:** link built-in Kiro to ACP docs ([cc76c44](https://github.com/yannelli/pi-rust/commit/cc76c446e6818e05278e2f670c464ccb0796d297))
+- **acp:** select musl ACP registry targets ([40c2791](https://github.com/yannelli/pi-rust/commit/40c2791e0e70c89f6db429335e58805fc5fb71d6))
+
 ## [0.13.28] - 2026-12-26
 
 ### Fixed
