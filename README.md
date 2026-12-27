@@ -128,6 +128,7 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
 
   To run extensions on Node 22 or later, set `extensionRuntime` to `"node"` or `"auto"`, or use `--extension-runtime` or `PI_EXTENSION_RUNTIME`. On Node, native addons, `child_process.fork`, and V8-only modules work. If Node is missing, pi uses QuickJS. See [Node backend](docs/agents/node-compat.md#node-backend).
   The [extension package audit](docs/parity/extension-packages.md) compares the 70 most downloaded npm extension packages with upstream pi and lists the engine each one needs.
+- QuickJS child processes need `--input-type` for ES modules or TypeScript passed through `--eval` or stdin. `fork()` drops inherited eval and print options to run the child file. See [Extension runtime](docs/parity/GAPS.md#extension-runtime-pi-js).
 - QuickJS uses the ICU 78.2 list patterns from Node 22.22.2 for `Intl.ListFormat`. The Node backend uses the ICU data installed with Node.
 - QuickJS comes from a vendored copy of `rquickjs-sys` 0.14.0 with changes to `quickjs.c` for module loading and evaluation, `require()` of ES modules, CommonJS files that ES modules import, and V8's wording for runtime errors. See `[patch.crates-io]` in `Cargo.toml`.
 - `VERSION` of `@earendil-works/pi-coding-agent` is the upstream pi version that pi-rust has parity with, so version checks written for upstream releases pass. `PI_RUST_VERSION` is the pi-rust release. Upstream has no such export.
@@ -137,6 +138,8 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
   - As in upstream pi, `getEntries()` and `getBranch()` of the extension's own session return the same entry objects on each call, and a message entry holds the message object that the `message_end` handlers received. The `context` of `turn_end` and `agent_before_settle` holds these objects too.
   - `getBranch()` follows the `parentId` that each entry had when it was read from the session. If an extension changes `parentId` on a returned entry, later paths in upstream pi follow the new value, but paths in pi-rust do not.
   - The other reads, such as `getEntry()` and `getLeafEntry()`, return new copies on each call. Changes to returned entries do not change the session.
+- User packages can [supply extension factories before import](docs/extensions/loaders.md). Project packages cannot install loaders.
+- Extensions such as `@bismawy/pi-arnative` can wrap `InteractiveMode.prototype.showPackageUpdateNotification` and `setExtensionWidget` when they load. These wrappers do not change the native UI.
 - The `tui` object of extension component factories has `mode`, but not `layoutRoot`, the fullscreen layout tree that upstream keeps private. pi-rust has layout slots for extension components instead (see Additions).
 - The extension SDK still has gaps in child sessions, resource loading, and model runtimes.
   - A `DefaultResourceLoader` with extensions serves one child session for each `reload()`. Its factories run in the caller's extension host.
@@ -215,6 +218,7 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
 | `pi sessions` and `pi stats` | Lists and deletes sessions only in its session picker (`pi -r` and `/resume`). Shows usage only for the current session (`/session`). | [Sessions](crates/pi-coding-agent/docs/cli.md#sessions) |
 | `pi extensions` lists, installs, removes, enables, and disables extensions through the package and resource settings | | [Extensions](crates/pi-coding-agent/docs/cli.md#extensions) |
 | `marketplace:` package sources, `pi extensions search`, and `pi extensions info`, which use signed indexes and checksummed native binaries | Has no Rust extension marketplace | [Marketplace](crates/pi-coding-agent/docs/marketplace.md) |
+| `/experimental` lists settings for alpha, beta, and experimental features separately from `/settings` | Has no `/experimental` command | [/experimental](crates/pi-coding-agent/docs/commands.md#experimental) |
 | The `/extensions` browser searches, installs, updates, removes, enables, and disables extensions, then offers a reload | Has no `/extensions` command | [/extensions](crates/pi-coding-agent/docs/commands.md#extensions) |
 | Run limits (`--max-turns`, `--max-cost`) and structured output (`--output-schema`, `--output-retries`) | | [Run limits](crates/pi-coding-agent/docs/cli.md#run-limits) |
 | `pi --mode acp`, with several sessions per connection and the client's stdio and HTTP MCP servers | Needs the separate pi-acp adapter. pi-acp accepts no HTTP MCP servers, keeps one session per connection, rejects a prompt while pi runs on its own, and ends failed turns with `end_turn`. | [ACP mode](crates/pi-coding-agent/docs/acp.md) |

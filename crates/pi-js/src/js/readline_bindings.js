@@ -8,8 +8,13 @@ function callbacks() {
   return require("readline");
 }
 
-function abortError(message) {
-  return Object.assign(new Error(message), { name: "AbortError", code: "ABORT_ERR" });
+function closeQuestion(rl, k, message) {
+  rl.close();
+  const reject = rl[k.kQuestionReject];
+  if (!reject) return;
+  rl[k.kQuestionReject] = null;
+  rl[k.kQuestionCallback] = null;
+  reject(Object.assign(new Error(message), { name: "AbortError", code: "ABORT_ERR" }));
 }
 
 const kEmptyObject = Object.freeze({ __proto__: null });
@@ -73,8 +78,7 @@ function ctrlKey(k, key) {
       if (this.listenerCount("SIGINT") > 0) {
         this.emit("SIGINT");
       } else {
-        this.close();
-        this[k.kQuestionReject]?.(abortError("Aborted with Ctrl+C"));
+        closeQuestion(this, k, "Aborted with Ctrl+C");
       }
       break;
     case "h":
@@ -82,8 +86,7 @@ function ctrlKey(k, key) {
       break;
     case "d":
       if (this.cursor === 0 && this.line.length === 0) {
-        this.close();
-        this[k.kQuestionReject]?.(abortError("Aborted with Ctrl+D"));
+        closeQuestion(this, k, "Aborted with Ctrl+D");
       } else if (this.cursor < this.line.length) {
         this[k.kDeleteRight]();
       }

@@ -143,7 +143,7 @@ impl Runtime {
             pi_session: pi_session.into(),
             cwd,
             roots,
-            terminals: Default::default(),
+            terminals: super::terminal::Terminals::for_agent(&agent.provider, caps),
             read_only,
             checkpoints: Arc::new(Mutex::default()),
         };
@@ -209,9 +209,9 @@ impl Runtime {
                     Err(error) if matches!(error.code, -32601 | -32603) && method == "session/resume" && load => {
                         continue;
                     }
-                    Err(error) if matches!(error.code, -32002 | -32601 | -32603) => {
+                    Err(error) if matches!(error.code, -32601 | -32603) || error.is_missing_session(&id) => {
                         self.activity = Default::default();
-                        let reason = if error.code == -32002 {
+                        let reason = if error.is_missing_session(&id) {
                             "Saved agent session not found"
                         } else {
                             "Could not restore the saved agent session"

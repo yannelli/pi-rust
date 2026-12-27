@@ -449,7 +449,7 @@ pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
         let request = parse(&ctx, request)?;
         let data = data.0.flatten().map(|text| latin1_to_bytes(&text));
         let state = state();
-        let cwd = state.cwd.borrow().clone();
+        let cwd = state.cwd().clone();
         let output = run(request, data, &cwd, &state.shared).map_err(|error| throw(&ctx, &error))?;
         to_js(&ctx, output).map_err(|error| throw(&ctx, &error))
     })?;
@@ -457,7 +457,7 @@ pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
         let request = parse(&ctx, request)?;
         let data = data.0.flatten().map(|text| latin1_to_bytes(&text));
         let state = state();
-        let cwd = state.cwd.borrow().clone();
+        let cwd = state.cwd().clone();
         let shared = state.shared.clone();
         let work = async move {
             tokio::task::spawn_blocking(move || run(request, data, &cwd, &shared))

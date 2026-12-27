@@ -2,8 +2,8 @@
 //! edits a file with permission, `wait` runs until `session/cancel`, anything else echoes.
 //! `own-edit` edits files with the agent's own tools, `probe` tries what a read-only session
 //! refuses, `mcp` lists the MCP servers, `proxy-call` calls a tool of pi's MCP proxy,
-//! `wait-child` starts a `sleep` child and waits for `session/cancel`, and `/name` echoes a
-//! slash command. `FAKE_ACP_CONFIG` picks the config options (`fake_acp_config.rs`).
+//! `wait-child` starts a `sleep` child and waits for `session/cancel`, `edit-then-wait` changes a
+//! file without reporting it and waits for `session/cancel`, and `/name` echoes a slash command. `FAKE_ACP_CONFIG` picks the config options (`fake_acp_config.rs`).
 
 #[path = "fake_acp_config.rs"]
 mod fake_acp_config;
@@ -129,6 +129,17 @@ impl Agent {
         chunk("agent_message_chunk", &format!("exit={} outside-rejected={rejected}", output["exitStatus"]["exitCode"]));
     }
 
+    /// Reads messages until `session/cancel` or the end of input.
+    fn wait_for_cancel(&mut self) {
+        while !self.cancelled {
+            match self.lines.next() {
+                Some(Ok(line)) if line.contains("session/cancel") => self.cancelled = true,
+                Some(Ok(_)) => {}
+                _ => break,
+            }
+        }
+    }
+
     /// Changes files with the agent's own tools: an edit it announces, and a shell command that
     /// names no file.
     fn own_edit(&mut self, cwd: &str) {
@@ -140,6 +151,9 @@ impl Agent {
         let call = json!({"toolCallId": "e1", "title": "Edit b.txt", "kind": "edit"});
         let options = json!([{"optionId": "yes", "name": "Allow", "kind": "allow_once"}]);
         self.call("session/request_permission", json!({"sessionId": "s1", "toolCall": call, "options": options}));
+        // File times follow a coarse clock that can lag pi's turn snapshot, so a file created
+        // right after it looks older and is not counted as new.
+        std::thread::sleep(std::time::Duration::from_millis(20));
         let _ = std::fs::write(&edited, "agent edit\n");
         let _ = std::fs::write(&shell, "shell edit\n");
         let _ = std::fs::remove_file(format!("{cwd}/gone.txt"));
@@ -223,28 +237,34 @@ impl Agent {
             }
             "proxy-call" => self.proxy_call(),
             "drop-commands" => update(json!({"sessionUpdate": "available_commands_update", "availableCommands": []})),
+            "ignore-cancel" => {
+                std::fs::write("agent.pid", std::process::id().to_string()).unwrap();
+                self.call(
+                    "terminal/create",
+                    json!({"sessionId":"s1", "command":"sh",
+                    "args":["-c", "sleep 30 & echo $! > terminal.pid; wait"]}),
+                );
+                for line in self.lines.by_ref().map_while(Result::ok) {
+                    if line.contains("session/cancel") {
+                        std::fs::write("received-cancel", "").unwrap();
+                    }
+                }
+            }
             "wait-child" => {
                 let child = std::process::Command::new("sleep").arg("30").spawn().map(|child| child.id());
                 chunk("agent_message_chunk", &format!("child={}", child.unwrap_or_default()));
-                while !self.cancelled {
-                    match self.lines.next() {
-                        Some(Ok(line)) if line.contains("session/cancel") => self.cancelled = true,
-                        Some(Ok(_)) => {}
-                        _ => break,
-                    }
-                }
+                self.wait_for_cancel();
                 return json!({"stopReason": "cancelled"});
             }
             command if command.starts_with('/') => chunk("agent_message_chunk", &format!("command={command}")),
             "tools" => self.tools(cwd),
+            "edit-then-wait" => {
+                std::fs::write(format!("{cwd}/c.txt"), "shell edit\n").unwrap();
+                self.wait_for_cancel();
+                return json!({"stopReason": "cancelled"});
+            }
             "wait" => {
-                while !self.cancelled {
-                    match self.lines.next() {
-                        Some(Ok(line)) if line.contains("session/cancel") => self.cancelled = true,
-                        Some(Ok(_)) => {}
-                        _ => break,
-                    }
-                }
+                self.wait_for_cancel();
                 return json!({"stopReason": "cancelled"});
             }
             _ => {}
@@ -268,7 +288,17 @@ impl Agent {
             }
             if self.variant == "negotiated" {
                 let code = match params["sessionId"].as_str() {
-                    Some("load-only") if method == "session/resume" => Some(-32601),
+                    Some("load-only" | "unknown") if method == "session/resume" => Some(-32601),
+                    Some("unknown") if matches!(method.as_str(), "session/options" | "session/load") => {
+                        send(&json!({"jsonrpc":"2.0","id":id,"error":{
+                            "code":-32602,"message":"Invalid params: Unknown sessionId: unknown"
+                        }}));
+                        continue;
+                    }
+                    Some("invalid") if method == "session/resume" => {
+                        send(&json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":"Invalid params: cwd"}}));
+                        continue;
+                    }
                     Some("broken") if method == "session/resume" || method == "session/load" => Some(-32603),
                     Some("locked") if method == "session/resume" => Some(-32000),
                     Some("gone") if matches!(method.as_str(), "session/resume" | "session/options") => {

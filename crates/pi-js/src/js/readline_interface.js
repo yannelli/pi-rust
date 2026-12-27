@@ -22,7 +22,7 @@ const symbols = { kSawKeyPress, kSubstringSearch, kQuestion: Symbol("kQuestion")
   kQuestionCancel: Symbol("kQuestionCancel"), kLineObjectStream: Symbol("line object stream") };
 for (const name of names) symbols[`k${name[1].toUpperCase()}${name.slice(2)}`] = Symbol(name);
 const { kDecoder, kLine_buffer, kLineObjectStream, kNormalWrite, kOldPrompt, kOnLine, kPreviousKey, kPrompt,
-  kQuestion, kQuestionCallback, kRefreshLine, kSawReturnAt, kSetRawMode, kTtyWrite, kWriteToOutput,
+  kQuestion, kQuestionCallback, kQuestionReject, kRefreshLine, kSawReturnAt, kSetRawMode, kTtyWrite, kWriteToOutput,
   kAddHistory, kQuestionCancel, kPushToUndoStack, kBeforeEdit, kUndoStack, kRedoStack, kKillRing,
   kKillRingCursor } = symbols;
 
@@ -187,7 +187,7 @@ class Interface extends InterfaceConstructor {
       this[kWriteToOutput](this[kPrompt]);
     }
   }
-  [kQuestion](query, cb) {
+  [kQuestion](query, cb, reject) {
     if (this.closed) throw codeError(Error, "ERR_USE_AFTER_CLOSE", "readline was closed");
     if (this[kQuestionCallback]) {
       this.prompt();
@@ -195,6 +195,7 @@ class Interface extends InterfaceConstructor {
       this[kOldPrompt] = this[kPrompt];
       this.setPrompt(query);
       this[kQuestionCallback] = cb;
+      this[kQuestionReject] = reject;
       this.prompt();
     }
   }
@@ -202,6 +203,7 @@ class Interface extends InterfaceConstructor {
     if (this[kQuestionCallback]) {
       const cb = this[kQuestionCallback];
       this[kQuestionCallback] = null;
+      this[kQuestionReject] = null;
       this.setPrompt(this[kOldPrompt]);
       cb(line);
     } else {
@@ -214,6 +216,7 @@ class Interface extends InterfaceConstructor {
   [kQuestionCancel]() {
     if (this[kQuestionCallback]) {
       this[kQuestionCallback] = null;
+      this[kQuestionReject] = null;
       this.setPrompt(this[kOldPrompt]);
       this.clearLine();
     }

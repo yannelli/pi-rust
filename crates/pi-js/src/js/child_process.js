@@ -311,7 +311,20 @@ function fork(modulePath, args, options) {
   else if (typeof args === "object" && !Array.isArray(args)) [options, args] = [args, []];
   else if (!Array.isArray(args)) throw invalidArg("args", "an instance of Array", args);
   options = { ...options };
-  const execArgv = options.execArgv || process.execArgv;
+  let execArgv = options.execArgv || process.execArgv;
+  // Remove every inherited eval, not just the last source string. An earlier
+  // eval would become active again, and unrelated options can have the same value.
+  if (execArgv === process.execArgv && process._eval != null) {
+    const inherited = [];
+    for (let i = 0; i < execArgv.length; i++) {
+      const arg = execArgv[i];
+      if (arg === "-e" || arg === "--eval" || arg === "-pe") i++;
+      else if (arg === "-p" || arg === "--print") {
+        if (execArgv[i + 1] && !execArgv[i + 1].startsWith("-")) i++;
+      } else if (!arg.startsWith("--eval=") && !arg.startsWith("--print=")) inherited.push(arg);
+    }
+    execArgv = inherited;
+  }
   if (typeof options.stdio === "string") options.stdio = [options.stdio, options.stdio, options.stdio, "ipc"];
   else if (!Array.isArray(options.stdio)) options.stdio = options.silent ? ["pipe", "pipe", "pipe", "ipc"] : ["inherit", "inherit", "inherit", "ipc"];
   else if (!options.stdio.includes("ipc")) {

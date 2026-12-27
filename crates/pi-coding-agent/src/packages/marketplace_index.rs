@@ -58,6 +58,9 @@ pub struct MarketplaceEntry {
     pub cli: Vec<MarketplaceCommand>,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Exact npm releases with verified parity, e.g. `@scope/example@1.2.3`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub npm_parity: Vec<String>,
     #[serde(default)]
     pub platforms: Vec<String>,
 }

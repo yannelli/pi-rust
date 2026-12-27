@@ -14,14 +14,17 @@ impl Runtime {
         if let Some(roots) = setup.get("additionalDirectories") {
             params["additionalDirectories"] = roots.clone();
         }
-        let saved = setup.get("sessionId");
+        let saved = setup["sessionId"].as_str();
         if let Some(id) = saved {
-            params["sessionId"] = id.clone();
+            params["sessionId"] = json!(id);
         }
         let reply = match self.exchange("session/options", params, SESSION_TIMEOUT).await {
             Ok(reply) => reply,
             // A stale saved id is handled by the normal resume/load fallback.
-            Err(error) if error.code == -32601 || (saved.is_some() && matches!(error.code, -32002 | -32603)) => {
+            Err(error)
+                if error.code == -32601
+                    || saved.is_some_and(|id| error.code == -32603 || error.is_missing_session(id)) =>
+            {
                 return Ok(());
             }
             Err(error) => return Err(rpc(&self.agent.name, error)),

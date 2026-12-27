@@ -98,6 +98,7 @@ Interface.prototype._tabComplete = function (lastKeypressWasTab) {
   this.pause();
   const string = this.line.slice(0, this.cursor);
   this.completer(string, (err, value) => {
+    if (this.closed) return;
     this.resume();
     if (err) {
       this._writeToOutput(`Tab completion error: ${inspect(err)}`);

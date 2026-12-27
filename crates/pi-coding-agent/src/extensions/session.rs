@@ -67,22 +67,32 @@ pub async fn load_extensions_after(
     options: &LoadOptions,
     first: LoadedExtensions,
 ) -> LoadedExtensions {
+    load_with_flags(services, options, first, &options.flag_values).await
+}
+
+/// Loaders may see raw flags before registration. Only apply validated flags to the runtime.
+pub(crate) async fn load_with_flags(
+    services: &AgentSessionServices,
+    options: &LoadOptions,
+    first: LoadedExtensions,
+    flags: &BTreeMap<String, Value>,
+) -> LoadedExtensions {
     let entries = load_entries_of(services, options);
     if let Some(runner) = &first.runner {
         if continues(&first, runner, services, options, &entries) {
             // The time since the first pass went to other work, such as the trust prompt.
             crate::diagnostics::resume_timings(crate::diagnostics::timings::EXTENSIONS);
             let rest: Vec<LoadEntry> = entries.iter().filter(|entry| !first.entries.contains(entry)).cloned().collect();
-            runner.load_entries(&rest).await;
+            runner.load_batch(&rest, options).await;
             runner.order_extensions(&entries).await;
-            return finish_load(runner.clone(), services, options, first.diagnostics, entries).await;
+            return finish_load(runner.clone(), services, flags, first.inline, first.diagnostics, entries).await;
         }
         runner.unregister_models();
         runner.shutdown();
     }
     let loaded = start_and_load(services, options, entries).await;
     match loaded.runner {
-        Some(runner) => finish_load(runner, services, options, loaded.diagnostics, loaded.entries).await,
+        Some(runner) => finish_load(runner, services, flags, loaded.inline, loaded.diagnostics, loaded.entries).await,
         None => loaded,
     }
 }
@@ -116,7 +126,7 @@ async fn start_and_load(
         runner.set_load_mode(mode);
     }
     runner.load_inline(&options.inline).await;
-    runner.load_prefetched(&entries).await;
+    runner.load_prefetched(&entries, Some(options)).await;
     runner.end_prefetch();
     LoadedExtensions { runner: Some(runner), diagnostics, inline: options.inline.clone(), entries, finished: false }
 }
@@ -155,18 +165,19 @@ fn continues(
 async fn finish_load(
     runner: Arc<ExtensionRunner>,
     services: &AgentSessionServices,
-    options: &LoadOptions,
+    flags: &BTreeMap<String, Value>,
+    inline: Vec<Arc<dyn InlineExtension>>,
     mut diagnostics: Vec<RuntimeDiagnostic>,
     entries: Vec<LoadEntry>,
 ) -> LoadedExtensions {
-    for (name, value) in &options.flag_values {
+    for (name, value) in flags {
         let _ = runner.call_json("setFlag", vec![json!(name), value.clone()]).await;
     }
     let _ = services.model_runtime.bind_extension_models(runner.call_json("bindModels", Vec::new())).await;
     diagnostics.extend(runner.load_errors().into_iter().map(|error| {
         RuntimeDiagnostic::error(format!("Failed to load extension \"{}\": {}", error.path, error.error))
     }));
-    LoadedExtensions { runner: Some(runner), diagnostics, inline: options.inline.clone(), entries, finished: true }
+    LoadedExtensions { runner: Some(runner), diagnostics, inline, entries, finished: true }
 }
 
 impl ExtensionRunner {

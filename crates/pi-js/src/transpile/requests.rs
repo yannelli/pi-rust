@@ -22,12 +22,10 @@ pub struct ModuleRequests {
     pub attributes: bool,
 }
 
-/// The requests of `program`; for TypeScript, the program after the transform removed the imports
-/// that only types use. `source` is the text of the file.
-pub(crate) fn collect(program: &Program<'_>, source: &str) -> ModuleRequests {
-    let mut imports: Vec<String> = Vec::new();
-    let mut attributes = false;
-    for statement in &program.body {
+fn static_imports<'a>(
+    program: &'a Program<'a>,
+) -> impl Iterator<Item = (&'a str, Option<&'a oxc_ast::ast::WithClause<'a>>)> {
+    program.body.iter().filter_map(|statement| {
         let (specifier, with_clause) = match statement {
             Statement::ImportDeclaration(import) if import.import_kind.is_value() => {
                 (&import.source.value, &import.with_clause)
@@ -38,10 +36,38 @@ pub(crate) fn collect(program: &Program<'_>, source: &str) -> ModuleRequests {
             Statement::ExportFromDeclaration(export) if export.export_kind.is_value() => {
                 (&export.source.value, &export.with_clause)
             }
-            _ => continue,
+            _ => return None,
         };
+        Some((specifier.as_str(), with_clause.as_deref()))
+    })
+}
+
+/// Only reparse files with attributes when a loader hook needs their values.
+pub(crate) fn attributed_imports(source: &str) -> serde_json::Value {
+    let allocator = oxc_allocator::Allocator::default();
+    let parsed = super::parse(&allocator, source, oxc_span::SourceType::mjs());
+    static_imports(&parsed.program)
+        .map(|(specifier, clause)| {
+            let attributes = clause
+                .into_iter()
+                .flat_map(|c| &c.with_entries)
+                .map(|item| {
+                    (item.key.as_arena_str().to_string(), serde_json::Value::String(item.value.value.to_string()))
+                })
+                .collect::<serde_json::Map<_, _>>();
+            serde_json::json!({ "specifier": specifier, "attributes": attributes })
+        })
+        .collect()
+}
+
+/// The requests of `program`; for TypeScript, the program after the transform removed the imports
+/// that only types use. `source` is the text of the file.
+pub(crate) fn collect(program: &Program<'_>, source: &str) -> ModuleRequests {
+    let mut imports: Vec<String> = Vec::new();
+    let mut attributes = false;
+    for (specifier, with_clause) in static_imports(program) {
         attributes |= with_clause.is_some();
-        if !imports.iter().any(|known| known == specifier.as_str()) {
+        if !imports.iter().any(|known| known == specifier) {
             imports.push(specifier.to_string());
         }
     }

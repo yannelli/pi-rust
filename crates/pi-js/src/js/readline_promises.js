@@ -2,7 +2,7 @@
 // and Readline, ported from Node 22's lib/readline/promises.js and internal/readline/promises.js.
 const { addAbortListener } = require("events");
 const { invalidArgType, validate } = require("internal/errors");
-const { Interface: _Interface, kQuestion, kQuestionCancel, kQuestionReject } = require("internal/readline_interface");
+const { Interface: _Interface, kQuestion, kQuestionCancel } = require("internal/readline_interface");
 
 const kDispose = Symbol.dispose || Symbol.for("Symbol.dispose");
 
@@ -14,24 +14,28 @@ function abortError(cause) {
 class Interface extends _Interface {
   question(query, options = {}) {
     return new Promise((resolve, reject) => {
-      let cb = resolve;
+      let disposable;
       if (options?.signal) {
         const { signal } = options;
         if (typeof signal !== "object" || !("aborted" in signal)) {
           throw invalidArgType("options.signal", "an instance of AbortSignal", signal);
         }
         if (signal.aborted) return reject(abortError(signal.reason));
-        const disposable = addAbortListener(signal, () => {
+        disposable = addAbortListener(signal, () => {
           this[kQuestionCancel]();
           reject(abortError(signal.reason));
         });
-        cb = (answer) => {
-          disposable[kDispose]();
-          resolve(answer);
-        };
       }
-      this[kQuestionReject] = reject;
-      this[kQuestion](query, cb);
+      const settle = callback => value => {
+        disposable?.[kDispose]();
+        callback(value);
+      };
+      try {
+        this[kQuestion](query, settle(resolve), settle(reject));
+      } catch (error) {
+        disposable?.[kDispose]();
+        throw error;
+      }
     });
   }
 }

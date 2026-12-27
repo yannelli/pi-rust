@@ -27,9 +27,9 @@ impl InteractiveMode {
             "auto-approve" => self.acp_auto_approve(value.trim()),
             "sessions" | "delete" => self.acp_history(action == "delete"),
             "context" | "compact" | "status" | "login-mcp" => {
-                if !self.agent_control(action, value.trim()) {
-                    self.show_warning("The active agent does not offer this action.");
-                }
+                self.agent_control(action, value.trim(), |mode| {
+                    mode.show_warning("The active agent does not offer this action.");
+                });
             }
             _ => self.show_acp_browser(),
         }

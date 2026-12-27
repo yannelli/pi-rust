@@ -20,6 +20,7 @@ use crate::types::{
 /// What a reservation pass leaves to do once its commit lands.
 #[derive(Default)]
 struct Pass {
+    next_sleep: Option<f64>,
     /// Abandoned tasks the pass abort-marked.
     abandoned: Vec<TaskId>,
     /// Abort-marked tasks faulted by the restart limit, with their messages, to report.
@@ -67,6 +68,9 @@ impl Scheduler {
                 return Err(error);
             }
         };
+        if self.core.on_wake.is_none() {
+            self.arm_timer(pass.next_sleep);
+        }
         for (record, message) in pass.faulted {
             let (task, extension) = self.about_task(&record);
             let info = ReportInfo::TaskFaulted { task, extension, reason: FaultReason::RestartLimit };
@@ -114,13 +118,12 @@ impl Scheduler {
         }
         self.load_scopes(false).await?;
         let now = self.core.now();
-        {
-            // Every pass picks up sleeps whose time has come: a pass started by any change may be the first to run after
-            // a deadline, and the wake it schedules no longer keeps a timer for a due sleep.
+        // A later wake snapshot could drop a deadline that passed after this reservation.
+        let candidates: Vec<TaskId> = {
             let mut state = lock(&self.state);
-            state.wake_due(now);
-        }
-        let candidates: Vec<TaskId> = lock(&self.state).runnable.iter().copied().collect();
+            pass.next_sleep = state.wake_due(now);
+            state.runnable.iter().copied().collect()
+        };
         let mut snapshot: Option<RegistrySnapshot> = None;
         for id in candidates {
             let (record, below) = {

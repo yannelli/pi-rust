@@ -39,6 +39,45 @@ fn hello_loaded(ui: &Ui) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn suggests_a_verified_native_port_only_while_the_npm_package_is_enabled_and_loaded() {
+    local(async {
+        let mock = MockMarketplace::start().await;
+        let mut release = mock.release("v1.0.0", &["zentui"], "binary-v1");
+        release["extensions"][0]["npmParity"] = json!(["pi-zentui@0.36.0", "inactive@1.0.0"]);
+        mock.publish(&release);
+        let ui = support::start_with(
+            &[
+                (
+                    "npm/node_modules/pi-zentui/package.json",
+                    r#"{"name":"pi-zentui","version":"0.36.0","pi":{"extensions":["./index.ts"]}}"#,
+                ),
+                ("npm/node_modules/pi-zentui/index.ts", HELLO),
+                (
+                    "npm/node_modules/inactive/package.json",
+                    r#"{"name":"inactive","version":"1.0.0","pi":{"extensions":["./index.ts"]}}"#,
+                ),
+                ("npm/node_modules/inactive/index.ts", HELLO),
+            ],
+            json!({"packages":["npm:pi-zentui"]}),
+        )
+        .await;
+        let manager = ui.package_manager();
+        manager.add_source_to_settings("npm:inactive", false).unwrap();
+        ui.mode.show_extensions_browser(manager, mock.marketplace(&ui.agent_dir, false));
+        ui.wait_for("Native port: marketplace:zentui").await;
+        assert_eq!(ui.screen().matches("Native port:").count(), 1);
+        assert!(!ui.agent_dir.join("marketplace/packages/zentui").exists());
+        ui.send("pi-zentui").await;
+        ui.send("\r").await;
+        ui.wait_for("disable this package and install marketplace:zentui").await;
+        ui.send("\r").await;
+        ui.wait_for("installed, disabled").await;
+        assert!(!ui.screen().contains("Native port:"));
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn installs_and_removes_a_marketplace_extension() {
     local(async {
         let mock = MockMarketplace::start().await;

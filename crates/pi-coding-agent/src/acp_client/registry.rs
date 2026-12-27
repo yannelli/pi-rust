@@ -1,6 +1,8 @@
 //! The ACP registry index (`agentclientprotocol/registry`) and the built-in Kiro and Amp entries.
 
 use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -34,6 +36,13 @@ pub struct Distribution {
     pub binary: BTreeMap<String, BinaryTarget>,
     pub npx: Option<PackageTarget>,
     pub uvx: Option<PackageTarget>,
+}
+
+impl Distribution {
+    /// A binary for this host, `npx`, or `uvx`.
+    pub fn has_package_for_host(&self) -> bool {
+        platform_key().is_some_and(|key| self.binary.contains_key(key)) || self.npx.is_some() || self.uvx.is_some()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,7 +126,7 @@ pub fn builtin_agents() -> Vec<RegistryAgent> {
         id: "kiro".into(),
         name: "Kiro CLI (V3)".into(),
         description: "Kiro CLI V3 over ACP (kiro-cli acp --agent-engine=v3)".into(),
-        website: Some("https://kiro.dev/docs/cli/v3/".into()),
+        website: Some("https://kiro.dev/docs/cli/acp/".into()),
         builtin: true,
         local: Some(LocalCommand {
             program: "kiro-cli".into(),
@@ -146,25 +155,54 @@ pub fn builtin_agents() -> Vec<RegistryAgent> {
     vec![kiro, amp]
 }
 
-/// `agents` plus the built-in entries whose ID the registry does not list.
+/// `agents` plus the built-in entries whose ID the registry does not list, or lists with no
+/// package for this host, such as `amp-acp` on musl.
 pub fn with_builtins(mut agents: Vec<RegistryAgent>) -> Vec<RegistryAgent> {
     for builtin in builtin_agents() {
-        if !agents.iter().any(|agent| agent.id == builtin.id) {
-            agents.push(builtin);
+        match agents.iter().position(|agent| agent.id == builtin.id) {
+            Some(index) if !agents[index].distribution.has_package_for_host() => agents[index] = builtin,
+            Some(_) => {}
+            None => agents.push(builtin),
         }
     }
     agents
 }
 
-/// The registry platform key of this build, such as `darwin-aarch64`.
+/// The registry platform key of this host, such as `darwin-aarch64` or `linux-x86_64-musl`.
 pub fn platform_key() -> Option<&'static str> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => Some("darwin-aarch64"),
-        ("macos", "x86_64") => Some("darwin-x86_64"),
-        ("linux", "aarch64") => Some("linux-aarch64"),
-        ("linux", "x86_64") => Some("linux-x86_64"),
-        ("windows", "aarch64") => Some("windows-aarch64"),
-        ("windows", "x86_64") => Some("windows-x86_64"),
-        _ => None,
+    static KEY: LazyLock<Option<&'static str>> = LazyLock::new(|| {
+        let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+        platform_key_for(os, arch, os == "linux" && host_libc_is_musl(arch))
+    });
+    *KEY
+}
+
+/// On a musl host the registry wants the `-musl` target and no fallback to the glibc build.
+pub(super) fn platform_key_for(os: &str, arch: &str, musl: bool) -> Option<&'static str> {
+    Some(match (os, arch, musl) {
+        ("macos", "aarch64", _) => "darwin-aarch64",
+        ("macos", "x86_64", _) => "darwin-x86_64",
+        ("linux", "aarch64", false) => "linux-aarch64",
+        ("linux", "aarch64", true) => "linux-aarch64-musl",
+        ("linux", "x86_64", false) => "linux-x86_64",
+        ("linux", "x86_64", true) => "linux-x86_64-musl",
+        ("windows", "aarch64", _) => "windows-aarch64",
+        ("windows", "x86_64", _) => "windows-x86_64",
+        _ => return None,
+    })
+}
+
+/// pi's Linux builds link musl statically and run on glibc hosts too, so the host decides, not the build.
+fn host_libc_is_musl(arch: &str) -> bool {
+    let ldd = std::fs::read("/usr/bin/ldd").ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    libc_is_musl(ldd.as_deref(), || Path::new(&format!("/lib/ld-musl-{arch}.so.1")).exists())
+}
+
+/// The `ldd` script names its libc. Without one, the musl loader decides.
+pub(super) fn libc_is_musl(ldd: Option<&str>, musl_loader_exists: impl FnOnce() -> bool) -> bool {
+    match ldd {
+        Some(script) if script.contains("musl") => true,
+        Some(script) if script.contains("GNU C Library") => false,
+        _ => musl_loader_exists(),
     }
 }

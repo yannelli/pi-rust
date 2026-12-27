@@ -154,11 +154,11 @@ impl ModuleResolver {
         } else if is_path_specifier(specifier) {
             resolve_path(&normalize(&dir.join(specifier)), prefer_ts)
         } else {
-            self.resolve_package(specifier, dir, kind, prefer_ts)?
+            self.resolve_package(specifier, dir, from.unwrap_or(base_dir), kind, prefer_ts)?
         };
         match found {
             Some(path) => Ok(Resolved::File(canonical(&path))),
-            None => Err(not_found(specifier, from.unwrap_or(base_dir), kind)),
+            None => Err(not_found(specifier, from.unwrap_or(base_dir), dir, kind)),
         }
     }
 
@@ -187,7 +187,7 @@ impl ModuleResolver {
         }
         // Node resolves a bare target as a package name, so `#a` -> `#b` -> `#a` cannot loop.
         if target.starts_with('#') {
-            return self.resolve_package(&target, &package.dir, kind, prefer_ts);
+            return self.resolve_package(&target, &package.dir, dir, kind, prefer_ts);
         }
         match self.resolve(&target, None, &package.dir, kind, virtual_name)? {
             Resolved::File(path) => Ok(Some(path)),
@@ -200,6 +200,7 @@ impl ModuleResolver {
         &self,
         specifier: &str,
         dir: &Path,
+        from: &Path,
         kind: ResolveKind,
         prefer_ts: bool,
     ) -> Result<Option<PathBuf>, JsError> {
@@ -210,7 +211,7 @@ impl ModuleResolver {
             && own.name.as_deref() == Some(name)
             && own.exports.is_some()
         {
-            return self.package_entry(&own, &subpath, kind, prefer_ts);
+            return self.package_entry(&own, &subpath, from, kind, prefer_ts);
         }
         for ancestor in dir.ancestors() {
             if ancestor.file_name().is_some_and(|last| last == "node_modules") {
@@ -221,8 +222,8 @@ impl ModuleResolver {
                 continue;
             }
             return match self.package(&package_dir) {
-                Some(package) => self.package_entry(&package, &subpath, kind, prefer_ts),
-                None => Ok(resolve_path(&normalize(&package_dir.join(&subpath)), prefer_ts)),
+                Some(package) => self.package_entry(&package, &subpath, from, kind, prefer_ts),
+                None => package_subpath(&package_dir, &subpath, from, kind, prefer_ts),
             };
         }
         Ok(None)
@@ -232,15 +233,19 @@ impl ModuleResolver {
         &self,
         package: &PackageJson,
         subpath: &str,
+        from: &Path,
         kind: ResolveKind,
         prefer_ts: bool,
     ) -> Result<Option<PathBuf>, JsError> {
         if let Some(target) = package.resolve_export(subpath, kind.conditions())? {
             let path = normalize(&package.dir.join(target));
-            return Ok(path.is_file().then_some(path));
+            if path.is_file() {
+                return Ok(Some(path));
+            }
+            return if kind == ResolveKind::Import { Err(missing_target(&path, from)) } else { Ok(None) };
         }
         if subpath != "." {
-            return Ok(resolve_path(&normalize(&package.dir.join(subpath)), prefer_ts));
+            return package_subpath(&package.dir, subpath, from, kind, prefer_ts);
         }
         let fields = match kind {
             ResolveKind::Import => [package.module.as_deref(), package.main.as_deref()],
@@ -252,6 +257,31 @@ impl ModuleResolver {
             }
         }
         Ok(resolve_index(&package.dir, prefer_ts))
+    }
+}
+
+fn package_subpath(
+    dir: &Path,
+    subpath: &str,
+    from: &Path,
+    kind: ResolveKind,
+    prefer_ts: bool,
+) -> Result<Option<PathBuf>, JsError> {
+    let path = normalize(&dir.join(subpath));
+    let found = resolve_path(&path, prefer_ts);
+    if found.is_none() && kind == ResolveKind::Import && subpath != "." {
+        return Err(missing_target(&path, from));
+    }
+    Ok(found)
+}
+
+// Report the selected file even when package exports redirected the request.
+fn missing_target(path: &Path, from: &Path) -> JsError {
+    let error = JsError::new(format!("Cannot find module '{}' imported from {}", path.display(), from.display()))
+        .with_code("ERR_MODULE_NOT_FOUND");
+    match url::Url::from_file_path(path) {
+        Ok(url) => error.with_data("url", url.as_str()),
+        Err(()) => error,
     }
 }
 
@@ -359,12 +389,19 @@ pub fn canonical(path: &Path) -> PathBuf {
     }
 }
 
-fn not_found(specifier: &str, from: &Path, kind: ResolveKind) -> JsError {
-    let code = match kind {
-        ResolveKind::Import => "ERR_MODULE_NOT_FOUND",
-        ResolveKind::Require => "MODULE_NOT_FOUND",
-    };
-    JsError::new(format!("Cannot find module '{specifier}' imported from {}", from.display())).with_code(code)
+fn not_found(specifier: &str, from: &Path, dir: &Path, kind: ResolveKind) -> JsError {
+    let parent = from.display();
+    if matches!(kind, ResolveKind::Require) {
+        return JsError::new(format!("Cannot find module '{specifier}' imported from {parent}"))
+            .with_code("MODULE_NOT_FOUND");
+    }
+    let path =
+        file_url_path(specifier).or_else(|| is_path_specifier(specifier).then(|| normalize(&dir.join(specifier))));
+    if let Some(path) = path {
+        return missing_target(&path, from);
+    }
+    let name = split_package(specifier).map_or(specifier, |(name, _)| name);
+    JsError::new(format!("Cannot find package '{name}' imported from {parent}")).with_code("ERR_MODULE_NOT_FOUND")
 }
 
 #[cfg(test)]

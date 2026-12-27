@@ -27,10 +27,12 @@ impl InteractiveMode {
 
     /// The text of the editor shown now.
     pub(super) fn current_editor_text(&self) -> String {
-        let custom = self.state.borrow().extensions.editor.clone();
-        match custom.and_then(|editor| call_js(&editor, "getText", Vec::new())) {
+        let Some(editor) = self.state.borrow().extensions.editor.clone() else {
+            return self.editor.get_expanded_text();
+        };
+        match call_js(&editor, "getExpandedText", Vec::new()).or_else(|| call_js(&editor, "getText", Vec::new())) {
             Some(Value::String(text)) => text,
-            _ => self.editor.get_text(),
+            _ => String::new(),
         }
     }
 
@@ -133,10 +135,11 @@ impl InteractiveMode {
     }
 
     /// Whether the working status goes into the editor border: only the default editor draws it,
-    /// and a harbor box keeps its border free of labels.
+    /// and harbor and rail prompts keep the status separate.
     pub(super) fn embeds_working_status(&self) -> bool {
-        let harbor = self.state.borrow().chat_style.prompt_layout == Some(PromptLayout::Harbor);
-        self.editor.embed_working_status() && !self.has_custom_editor() && !harbor
+        let separate =
+            matches!(self.state.borrow().chat_style.prompt_layout, Some(PromptLayout::Harbor | PromptLayout::Rail));
+        self.editor.embed_working_status() && !self.has_custom_editor() && !separate
     }
 
     /// Put the active status indicator where the editor shown now wants it.
@@ -237,6 +240,11 @@ impl InteractiveMode {
         let layout = match prompt_layout {
             Some(PromptLayout::Caret) => EditorLayout::Caret(prompt()),
             Some(PromptLayout::Harbor) => EditorLayout::Harbor(prompt()),
+            Some(PromptLayout::Rail) => EditorLayout::Rail,
+            Some(PromptLayout::SpacedRail | PromptLayout::Spaced) => EditorLayout::Spaced {
+                rail: prompt_layout == Some(PromptLayout::SpacedRail),
+                metadata: self.state.borrow().chat_style.prompt_metadata.clone(),
+            },
             Some(PromptLayout::Frame) | None => EditorLayout::Lines,
         };
         self.editor.editor().set_layout(layout);
@@ -244,12 +252,23 @@ impl InteractiveMode {
 
     /// Message prefixes, collapsed thinking, and the editor frame and border; rebuilds the chat.
     pub(super) fn set_chat_style(&self, style: ChatStyle) {
+        let messages_changed = {
+            let current = &self.state.borrow().chat_style;
+            current.user_prefix != style.user_prefix
+                || current.user_message_style != style.user_message_style
+                || current.assistant_prefix != style.assistant_prefix
+                || current.collapse_thinking != style.collapse_thinking
+        };
         let rounded = style.rounded_editor || style.prompt_layout == Some(PromptLayout::Frame);
         self.editor.editor().set_rounded(rounded);
         self.state.borrow_mut().chat_style = style.clone();
         self.update_prompt_layout(self.session().is_streaming());
         self.update_editor_border_color();
         self.place_status_indicator();
+        if !messages_changed {
+            self.request_render();
+            return;
+        }
         let mut messages = self.ui.chat.borrow().children.clone();
         messages.extend(self.state.borrow().streaming_component.clone().map(|component| component as ComponentRef));
         for child in &messages {

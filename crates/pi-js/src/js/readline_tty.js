@@ -8,6 +8,10 @@ const { ttyWrite } = require("internal/readline_bindings");
 const kMaxUndoRedoStackSize = 2048;
 const kMaxLengthOfKillRing = 32;
 
+function pushEdit(stack, text, cursor) {
+  if (stack.push({ text, cursor }) > kMaxUndoRedoStackSize) stack.shift();
+}
+
 function callbacks() {
   return require("readline");
 }
@@ -71,9 +75,9 @@ function install(Interface, k) {
         this[k.kWriteToOutput](`Tab completion error: ${inspect(err)}`);
         return;
       } finally {
-        this.resume();
+        if (!this.closed) this.resume();
       }
-      this[k.kTabCompleter](lastKeypressWasTab, value);
+      if (!this.closed) this[k.kTabCompleter](lastKeypressWasTab, value);
     },
     [k.kTabCompleter](lastKeypressWasTab, { 0: completions, 1: completeOn }) {
       if (!completions || completions.length === 0) return;
@@ -227,11 +231,11 @@ function install(Interface, k) {
       this[k.kOnLine](line);
     },
     [k.kPushToUndoStack](text, cursor) {
-      if (this[k.kUndoStack].push({ text, cursor }) > kMaxUndoRedoStackSize) this[k.kUndoStack].shift();
+      pushEdit(this[k.kUndoStack], text, cursor);
     },
     [k.kUndo]() {
       if (this[k.kUndoStack].length <= 0) return;
-      this[k.kRedoStack].push({ text: this.line, cursor: this.cursor });
+      pushEdit(this[k.kRedoStack], this.line, this.cursor);
       const entry = this[k.kUndoStack].pop();
       this.line = entry.text;
       this.cursor = entry.cursor;
@@ -239,7 +243,7 @@ function install(Interface, k) {
     },
     [k.kRedo]() {
       if (this[k.kRedoStack].length <= 0) return;
-      this[k.kUndoStack].push({ text: this.line, cursor: this.cursor });
+      pushEdit(this[k.kUndoStack], this.line, this.cursor);
       const entry = this[k.kRedoStack].pop();
       this.line = entry.text;
       this.cursor = entry.cursor;

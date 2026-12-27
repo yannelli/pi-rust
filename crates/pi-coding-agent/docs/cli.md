@@ -213,7 +213,7 @@ pi config
 An installed package can add commands and flags to pi. For example, a package can add `pi agents` or `pi --bg "<prompt>"`. `pi --help` lists them under "Extension Commands", and the completion scripts include them. To declare them, see [Shell commands](../../../docs/extensions/native-protocol.md#shell-commands).
 
 - Only installed user packages add commands. Project packages (`-l`), `-e`, and disabled packages add none, so a project cannot change what `pi <name>` runs.
-- A command of pi always wins. A package cannot replace `pi update` or `--model`.
+- A command of pi always wins. A package cannot replace `pi update` or `--model`. With `--version` or `--help` beside a flag of a package, pi answers itself.
 - `pi <name>` runs the command only when `<name>` is the first argument. Without a package that adds `<name>`, the word stays a prompt. To send the word as a prompt when a package adds it, use `pi -- <name>`.
 - If two packages add the same name, pi uses the first one in `settings.json` and shows a warning.
 
@@ -244,5 +244,7 @@ PI_NODE_PATH=/opt/node22/bin/node pi --extension-runtime node
 - pi reads the choice from `--extension-runtime`, then `PI_EXTENSION_RUNTIME`, then `extensionRuntime` in the project settings, then in the global settings.
 - pi finds `node` in `PI_NODE_PATH`, then on `PATH`.
 - If Node is missing, older than version 22, or does not start, pi shows one warning and uses QuickJS.
+
+On QuickJS, pi caches the JavaScript it generates for larger extension files in `~/.pi/agent/cache/pi-js` (or `cache/pi-js` under your agent directory). Pi checks the file contents on each launch, so edits and package updates take effect without clearing the cache. You can delete this directory to reclaim disk space.
 
 See [Node backend](../../../docs/agents/node-compat.md#node-backend) for how the backend works.

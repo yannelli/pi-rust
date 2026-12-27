@@ -25,6 +25,8 @@ Extensions run on pi-js, an embedded QuickJS runtime with Node 22 built-in modul
 Before pi loads extensions, up to four worker threads follow the static imports and top-level `require` calls of the extension files. They transpile each file, and compile ES modules to bytecode in QuickJS engines of their own. The JavaScript thread still reads and resolves each file. It loads the bytecode only when the file has the text the worker compiled, and compiles the source otherwise.
 
 - Bytecode for extension files stays in the process that made it. pi does not write it to disk, because QuickJS cannot check bytecode it loads.
+- For files of at least 4 KiB, pi caches the transpiled JavaScript, source map, and import and export lists in a binary file with a checksum. The key covers the source text, file type, transform options, and cache version. Registered sources and code supplied by load hooks stay in memory.
+- The cache lives in `<agentDir>/cache/pi-js`. If the directory fails the same privacy check as the Node bootstrap, pi uses memory only. Up to four writes run in the background. The first write per runtime also removes entries older than seven days.
 - Files with import attributes compile from source. Bytecode does not keep the attributes.
 - The workers stop after 8,192 files or 64 MiB of source, and when the extensions are loaded. A single-core machine starts no workers.
 - If a change makes a module behave differently, compare it with the prefetch off: run `taskset -c 0 pi` on Linux.
