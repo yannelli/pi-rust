@@ -102,6 +102,25 @@ fn reencodes_as_jpeg_with_decreasing_quality_to_fit_bytes() {
     assert!(resize_image(&png, "image/png", Some(&limits(2000, 2000, 1))).is_none());
 }
 
+// Upstream #11551: PNG was returned whenever it fit, even when JPEG was much smaller.
+#[test]
+fn a_resized_photo_is_a_jpeg_and_a_flat_image_stays_a_png() {
+    let grain = noise(1200, 800);
+    let photo = RgbaImage::from_fn(1200, 800, |x, y| {
+        let grain = grain.get_pixel(x, y)[0] % 6;
+        let blue = (128.0 + (f64::from(x) / 30.0).sin() * 60.0) as u8;
+        Rgba([(x / 6) as u8 + grain, (y / 4) as u8 + grain, blue + grain, 255])
+    });
+    let input = encode_jpeg(&photo, 85).unwrap();
+    let result = resize_image(&input, "image/jpeg", Some(&limits(1000, 1000, 4_718_592))).unwrap();
+    assert_eq!((result.mime_type.as_str(), result.width, result.was_resized), ("image/jpeg", 1000, true));
+    assert!(result.data.len() < b64(&input).len() * 2);
+
+    let flat = encode_png(&RgbaImage::from_pixel(1200, 800, Rgba([10, 20, 30, 255]))).unwrap();
+    let result = resize_image(&flat, "image/png", Some(&limits(1000, 1000, 4_718_592))).unwrap();
+    assert_eq!(result.mime_type, "image/png");
+}
+
 /// A JPEG with an XMP APP1 segment, then an EXIF APP1 segment carrying `orientation`.
 fn jpeg_with_orientation(image: &RgbaImage, orientation: u8, big_endian: bool) -> Vec<u8> {
     let jpeg = encode_jpeg(image, 95).unwrap();
@@ -256,7 +275,7 @@ async fn read_tool_resizes_large_images() {
     let result = read(&ReadTool::new(dir.path().to_path_buf()), "wide.png").await;
     assert_eq!(
         result.content[0].as_text().unwrap(),
-        "Read image file wide.png [image/png]\n[Image: original 2400x30, displayed at 2000x25. Multiply coordinates by 1.20 to map to original image.]"
+        "Read image file wide.png [image/jpeg]\n[Image: original 2400x30, displayed at 2000x25. Multiply coordinates by 1.20 to map to original image.]"
     );
     let ContentBlock::Image { data, .. } = &result.content[1] else { panic!("expected an image") };
     assert_eq!(dims(data), (2000, 25));
