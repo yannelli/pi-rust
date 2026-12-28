@@ -1004,10 +1004,16 @@ mod tests {
     async fn the_reader_drives_its_producer_after_the_first_read() {
         let (sender, stream) = event_channel();
         let (started, mut start) = tokio::sync::oneshot::channel();
-        let (release, gate) = tokio::sync::oneshot::channel::<()>();
+        let (release, mut gate) = tokio::sync::oneshot::channel::<()>();
+        let gate_poller: Arc<Mutex<Option<tokio::task::Id>>> = Arc::default();
+        let poller = Arc::clone(&gate_poller);
         let stream = stream.with_producer(async move {
             let _ = started.send(());
-            let _ = gate.await;
+            let _ = std::future::poll_fn(|context| {
+                *poller.lock().unwrap() = tokio::task::try_id();
+                Pin::new(&mut gate).poll(context)
+            })
+            .await;
             for round in 0..200 {
                 tokio::task::yield_now().await;
                 let mut message = AssistantMessage::empty(&model());
@@ -1019,9 +1025,16 @@ mod tests {
         // It starts as a spawned task, before anything reads the stream.
         tokio::time::timeout(Duration::from_secs(5), &mut start).await.unwrap().unwrap();
         let reader = tokio::spawn(async move {
-            let id = tokio::task::id().to_string();
+            let id = tokio::task::id();
             let mut stream = stream;
+            // A read leaves the producer with its spawned task while that task is still
+            // returning from its first poll, so read until this task polls the gate itself.
+            while *gate_poller.lock().unwrap() != Some(id) {
+                assert!(futures::poll!(stream.next()).is_pending());
+                tokio::task::yield_now().await;
+            }
             let _ = release.send(());
+            let id = id.to_string();
             let mut ids = Vec::new();
             while let Some(event) = stream.next().await {
                 ids.push(event.partial().unwrap().response_id.clone().unwrap());
