@@ -170,7 +170,13 @@ fn some_json(args: &Args, index: usize) -> Option<Value> {
 fn write_manager(manager: &mut SessionManager, method: &str, args: &Args) -> Result<Value, JsError> {
     let id = |result: anyhow::Result<String>| result.map(Value::String).map_err(error);
     match method {
-        "appendMessage" => id(manager.append_message(&json_arg::<Message>(args, 2)?)),
+        "appendMessage" => {
+            // Extensions may re-append stored messages verbatim, including role-less
+            // compaction checkpoints from older files; the strict error still wins otherwise.
+            let message = json_arg::<Message>(args, 2)
+                .or_else(|error| crate::session::entry::parse_message_lenient(&args.json(2)).ok_or(error))?;
+            id(manager.append_message(&message))
+        }
         "appendThinkingLevelChange" => {
             let level = crate::model_resolver::parse_thinking_level(&args.str(2)?)
                 .ok_or_else(|| error("Invalid thinking level"))?;

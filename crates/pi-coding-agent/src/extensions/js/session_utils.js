@@ -123,7 +123,9 @@ export function sessionEntryToContextMessages(entry) {
 	}
 	if (entry.type === "compaction") {
 		const summary = createCompactionSummaryMessage(entry.summary, entry.tokensBefore, entry.timestamp);
-		return entry.systemMessage ? [entry.systemMessage, summary] : [summary];
+		// Files written before the checkpoint carried a role store it without one.
+		const system = entry.systemMessage;
+		return system ? [system.role ? system : { role: "system", ...system }, summary] : [summary];
 	}
 	return [];
 }

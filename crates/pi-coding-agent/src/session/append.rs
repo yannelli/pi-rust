@@ -137,7 +137,9 @@ impl SessionManager {
             ("details", compaction.details),
             ("usage", compaction.usage.as_ref().and_then(to_json)),
             ("fromHook", compaction.from_hook.map(Value::Bool)),
-            ("systemMessage", system.as_ref().and_then(to_json)),
+            // Serialize through `Message` so the checkpoint carries its `role`, like every
+            // other stored message; a bare `SystemMessage` has no role field to write.
+            ("systemMessage", system.as_ref().and_then(|system| to_json(&Message::System(system.clone())))),
         ]);
         self.append_entry(entry)
     }

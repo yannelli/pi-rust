@@ -283,3 +283,21 @@ fn tool_and_summary_usage_survive_a_reload() {
     assert_eq!((stats.user_messages, stats.assistant_messages, stats.tool_results, stats.total_messages), (1, 1, 1, 3));
     assert_eq!(stats.tokens.input, 1 + 10 * 3);
 }
+
+#[test]
+fn compaction_checkpoint_is_stored_with_its_role() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = SessionManager::create(dir.path(), Some(dir.path()));
+    let system: pi_ai::SystemMessage =
+        serde_json::from_value(json!({"content": "", "sections": {"preamble": "hi"}, "timestamp": 1})).unwrap();
+    session.append_message(&Message::System(system)).unwrap();
+    let kept = session.append_message(&user("question")).unwrap();
+    session.append_compaction("summary", &kept, 100).unwrap();
+    let file = std::fs::read_to_string(session.session_file().unwrap()).unwrap();
+    let compaction: serde_json::Value = file
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .find(|value: &serde_json::Value| value["type"] == "compaction")
+        .unwrap();
+    assert_eq!(compaction["systemMessage"]["role"], "system");
+}
