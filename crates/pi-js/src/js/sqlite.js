@@ -15,8 +15,6 @@ const UNKNOWN = 8;
 const MAX_I64 = 2n ** 63n - 1n;
 const MIN_I64 = -(2n ** 63n);
 
-process.emitWarning("SQLite is an experimental feature and might change at any time", "ExperimentalWarning");
-
 function argType(name, expected) {
   return codeError(TypeError, "ERR_INVALID_ARG_TYPE", `The "${name}" argument must be ${expected}.`);
 }

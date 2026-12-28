@@ -186,6 +186,22 @@ return out;
     check(body, expected).await;
 }
 
+// Node 24 loads node:sqlite without the ExperimentalWarning Node 22 printed (#603).
+#[tokio::test]
+async fn sqlite_loads_without_a_warning() {
+    let (_dir, root) = tempdir();
+    let (runtime, capture) = runtime(&root);
+    let body = r#"
+const warnings = [];
+process.on("warning", (warning) => warnings.push(warning.name));
+require("node:sqlite");
+await new Promise((resolve) => setTimeout(resolve, 10));
+return warnings;
+"#;
+    assert_eq!(run_cjs(&runtime, &root, body).await, serde_json::json!([]));
+    assert!(!capture.stderr().contains("SQLite"), "{}", capture.stderr());
+}
+
 // One row per next(): `tick()` counts the rows SQLite has produced. Iterators of one statement
 // share its cursor, as in Node, and closing the database finalizes them.
 const ITERATE: &str = r##"
