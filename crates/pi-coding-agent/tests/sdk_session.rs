@@ -20,11 +20,15 @@ export default function (pi) {
       resourceLoader: loader, sessionManager: manager, settingsManager: settings,
     });
     const events = [];
-    const unsubscribe = session.subscribe(event => events.push(event.type));
+    const updates = [];
+    const unsubscribe = session.subscribe(event => {
+      events.push(event.type);
+      if (event.type === 'message_update') updates.push([event.message?.role, event.assistantMessageEvent?.partial?.role]);
+    });
     await session.prompt('child question');
     unsubscribe();
     pi.appendEntry('child-result', {
-      events, messages: session.messages, model: session.model.id,
+      events, updates, messages: session.messages, model: session.model.id,
       thinkingLevel: session.thinkingLevel, sessionId: session.sessionId,
       managerId: manager.getSessionId(), branch: manager.getBranch(),
       context: manager.buildSessionContext(), streaming: session.isStreaming,
@@ -62,6 +66,11 @@ async fn child_session_streams_events_and_updates_its_manager() {
     for kind in ["agent_start", "message_start", "message_update", "message_end", "agent_end"] {
         assert!(events.contains(&json!(kind)), "{events:?}");
     }
+    assert!(
+        result["updates"].as_array().unwrap().iter().any(|update| update == &json!(["assistant", "assistant"])),
+        "{:?}",
+        result["updates"]
+    );
     let messages = result["messages"].as_array().unwrap();
     assert!(
         messages.iter().any(|message| message["role"] == "user" && message["content"][0]["text"] == "child question")

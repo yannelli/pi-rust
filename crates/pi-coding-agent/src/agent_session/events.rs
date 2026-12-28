@@ -275,6 +275,31 @@ impl AgentSessionEvent<'_> {
             Self::RunLimit(stop) => stop.to_json(),
         }
     }
+
+    /// The record an SDK `subscribe` listener receives (upstream `AgentSessionEvent`):
+    /// unlike the JSON/RPC wire form, `message_update` carries the cumulative message.
+    pub fn to_sdk_json(&self) -> Value {
+        match self {
+            Self::Agent(AgentEvent::MessageUpdate { message, assistant_message_event }) => {
+                let mut event = serde_json::to_value(assistant_message_event).unwrap_or(Value::Null);
+                if let Some(fields) = event.as_object_mut() {
+                    for key in ["partial", "message", "error"] {
+                        if let Some(message) = fields.get_mut(key).and_then(Value::as_object_mut)
+                            && !message.contains_key("role")
+                        {
+                            message.insert("role".into(), json!("assistant"));
+                        }
+                    }
+                }
+                json!({
+                    "type": "message_update",
+                    "message": serde_json::to_value(message.as_ref()).unwrap_or(Value::Null),
+                    "assistantMessageEvent": event,
+                })
+            }
+            other => other.to_json(),
+        }
+    }
 }
 
 pub(super) fn agent_event_kind(event: &AgentEvent) -> &'static str {
@@ -439,6 +464,11 @@ mod tests {
         assert_eq!(value["usage"]["output"], 3);
         assert_eq!(value["assistantMessageEvent"], json!({"type": "text_delta", "contentIndex": 0, "delta": "lo"}));
         assert!(value.get("message").is_none());
+        // SDK listeners get the cumulative message upstream puts on the event.
+        let sdk = AgentSessionEvent::Agent(&event).to_sdk_json();
+        assert_eq!(sdk["message"]["role"], "assistant");
+        assert_eq!(sdk["assistantMessageEvent"]["partial"]["role"], "assistant");
+        assert_eq!(sdk["assistantMessageEvent"]["delta"], "lo");
 
         partial.content =
             vec![ContentBlock::ToolCall(ToolCall { id: "c1".into(), name: "bash".into(), ..Default::default() })];

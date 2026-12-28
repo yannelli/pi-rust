@@ -48,7 +48,7 @@ fn subscribe(host: JsRef, sdk: &SdkState, id: u64, session: &Arc<AgentSession>, 
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let events = sender.clone();
     let listener = session.subscribe(move |event| {
-        let _ = events.send(Delivery::Event(event.to_json()));
+        let _ = events.send(Delivery::Event(event.to_sdk_json()));
     });
     let weak = Arc::downgrade(session);
     let task = tokio::spawn(async move {
