@@ -206,10 +206,10 @@ def run(spec: dict, cgroups: S.Cgroups, out: Path, provider_log: Path, port: int
     with open(provider_log) as log:
         log.seek(log_offset)
         entries = [json.loads(line) for line in log]
-    by_key = {s.key: s for s in sessions}
+    by_session = {s.key.rsplit('.', 1)[1]: s for s in sessions}
     for entry in entries:
-        if entry.get('key') in by_key:
-            by_key[entry['key']].log.append(entry)
+        if entry.get('session') in by_session:
+            by_session[entry['session']].log.append(entry)
 
     def judge(session: Session):
         stdout = (out / 'logs' / f'{session.number:03d}.out').read_text()

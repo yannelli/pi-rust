@@ -79,9 +79,8 @@ class RecordHandler(BaseHTTPRequestHandler):
         connection.request('POST', self.path, body=body, headers=headers)
         response = connection.getresponse()
         self.send_response(response.status)
-        for name in ('content-type', 'request-id', 'anthropic-ratelimit-unified-status'):
-            if response.getheader(name):
-                self.send_header(name, response.getheader(name))
+        content_type = response.getheader('content-type', 'text/event-stream')
+        self.send_header('Content-Type', content_type.replace('\r', '').replace('\n', ''))
         self.send_header('Connection', 'close')
         self.end_headers()
         events, block = [], []
@@ -169,7 +168,8 @@ class Replay:
 
     async def respond(self, writer, method, path, headers, body, received):
         key = headers.get('x-api-key') or headers.get('authorization', '').removeprefix('Bearer ')
-        entry = {'t': round(received, 4), 'key': key, 'path': path, 'bytes': len(body)}
+        # The log names the session that a benchmark key encodes and never stores the key a client sent.
+        entry = {'t': round(received, 4), 'path': path, 'bytes': len(body)}
 
         def fail(status: int, message: str):
             entry.update(status=status, error=message)
