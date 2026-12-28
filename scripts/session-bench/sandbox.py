@@ -55,7 +55,7 @@ def sandbox_env() -> dict[str, str]:
             'PI_TELEMETRY': '0'}
 
 
-def bwrap(home: Path, argv: list[str]) -> list[str]:
+def bwrap(home: Path, argv: list[str], *, auth_from_stdin: bool = False) -> list[str]:
     command = ['bwrap', '--die-with-parent', '--unshare-all', '--share-net', '--hostname', 'bench',
                '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc']
     for hidden in ('/home', '/tmp', '/run', '/var/tmp', '/mnt', '/media', '/srv', '/opt'):
@@ -63,6 +63,9 @@ def bwrap(home: Path, argv: list[str]) -> list[str]:
     for source, target in mounts():
         command += ['--ro-bind', str(source), target]
     command += ['--bind', str(home), SANDBOX_HOME, '--chdir', SANDBOX_WORK, '--clearenv']
+    if auth_from_stdin:
+        # A crash must not leave credentials in the recording directory.
+        command += ['--perms', '0600', '--ro-bind-data', '0', f'{SANDBOX_HOME}/.pi/agent/auth.json']
     for key, value in sandbox_env().items():
         command += ['--setenv', key, value]
     return command + ['--'] + argv
@@ -76,13 +79,10 @@ def replay_models(port: int, key: str) -> dict:
                                     'apiKey': key, 'models': [model]}}}
 
 
-def prepare_home(home: Path, task_dir: Path, models: dict, auth: dict | None = None):
+def prepare_home(home: Path, task_dir: Path, models: dict):
     agent = home / '.pi/agent'
     agent.mkdir(parents=True)
     (agent / 'models.json').write_text(json.dumps(models))
-    if auth:
-        (agent / 'auth.json').write_text(json.dumps(auth))
-        os.chmod(agent / 'auth.json', 0o600)
     shutil.copytree(task_dir / 'repo', home / 'work')
 
 

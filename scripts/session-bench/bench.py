@@ -183,24 +183,24 @@ def cmd_record(args):
     """Runs one task on upstream Node pi with the real model behind the recording proxy."""
     task_dir, task, prompt = load_task(args.task)
     out = S.ROOT / 'recordings' / args.task / time.strftime('%Y%m%dT%H%M%S')
+    out.mkdir(mode=0o700, parents=True)
     provider.RecordHandler.out_dir = out / 'requests'
-    (out / 'requests').mkdir(parents=True)
+    provider.RecordHandler.out_dir.mkdir()
     server = ThreadingHTTPServer(('127.0.0.1', 0), provider.RecordHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     port = server.server_address[1]
     login = dict(json.loads((Path.home() / '.pi/agent/auth.json').read_text())[args.auth_from])
-    # Only the access token is copied, so the recording can never rotate the real refresh token.
+    # Never let a recording rotate the original refresh token.
     login['refresh'] = 'session-bench-no-refresh'
+    auth = json.dumps({'anthropic': login}).encode()
     home = out / 'home'
-    S.prepare_home(home, task_dir, {'providers': {'anthropic': {'baseUrl': f'http://127.0.0.1:{port}'}}},
-                   {'anthropic': login})
+    S.prepare_home(home, task_dir, {'providers': {'anthropic': {'baseUrl': f'http://127.0.0.1:{port}'}}})
     harness = S.harnesses()['node-pi']
-    argv = S.bwrap(home, S.agent_argv(harness, 'anthropic', prompt, []))
+    argv = S.bwrap(home, S.agent_argv(harness, 'anthropic', prompt, []), auth_from_stdin=True)
     started = time.monotonic()
     with open(out / 'stdout.txt', 'w') as stdout, open(out / 'stderr.txt', 'w') as stderr:
-        code = subprocess.run(argv, stdout=stdout, stderr=stderr, stdin=subprocess.DEVNULL, timeout=1800).returncode
+        code = subprocess.run(argv, stdout=stdout, stderr=stderr, input=auth, timeout=1800).returncode
     seconds = round(time.monotonic() - started, 1)
-    (home / '.pi/agent/auth.json').unlink()
     passed, detail = check_task(task_dir, home / 'work')
     print(f'{args.task}: exit {code}, {seconds} s, check {"passed" if passed else "failed"}: {detail}', flush=True)
     meta = {'model': S.MODEL, 'thinking': 'high', 'recorded_with': f'{harness.label} {harness.version}',
@@ -221,7 +221,7 @@ def main():
     commands = parser.add_subparsers(dest='command', required=True)
     record = commands.add_parser('record', help='record one task with the real model')
     record.add_argument('task', choices=TASKS)
-    record.add_argument('--auth-from', default='anthropic', help='login in ~/.pi/agent/auth.json to copy')
+    record.add_argument('--auth-from', default='anthropic', help='login to use from ~/.pi/agent/auth.json')
     record.set_defaults(run=cmd_record)
     screen = commands.add_parser('screen', help='run each extension package alone')
     screen.add_argument('packages', help='file with one name@version per line, most downloaded first')

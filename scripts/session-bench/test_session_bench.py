@@ -2,10 +2,14 @@
 import asyncio
 import json
 import math
+import subprocess
 import tempfile
 import unittest
+from argparse import Namespace
 from pathlib import Path
+from unittest.mock import patch
 
+import bench
 import provider
 import traces
 
@@ -38,6 +42,35 @@ def recorded_session(directory: Path):
     for number, (messages, events) in enumerate([(first, reply('t1')), (second, reply(None, 'the answer'))], 1):
         record = {'number': number, 'path': '/v1/messages', 'status': 200, 'request': {'messages': messages}, 'events': events}
         (directory / f'{number:03d}.json').write_text(json.dumps(record))
+
+
+class RecordingTests(unittest.TestCase):
+    def test_timeout_leaves_no_login_in_recording(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            root = home / 'bench'
+            auth = home / '.pi/agent/auth.json'
+            auth.parent.mkdir(parents=True)
+            login = {'type': 'oauth', 'access': 'fake-access', 'refresh': 'fake-refresh'}
+            auth.write_text(json.dumps({'anthropic': login}))
+            harness = bench.S.Harness('node-pi', 'Node Pi', 'test', ['node'])
+            with (patch.object(Path, 'home', return_value=home), patch.object(bench.S, 'ROOT', root),
+                  patch.object(bench.S, 'mounts', return_value=[]),
+                  patch.object(bench.S, 'harnesses', return_value={'node-pi': harness}),
+                  patch.object(bench, 'ThreadingHTTPServer'),
+                  patch.object(subprocess, 'run', side_effect=subprocess.TimeoutExpired('bwrap', 1)) as run,
+                  self.assertRaises(subprocess.TimeoutExpired)):
+                bench.cmd_record(Namespace(task='fix-test', auth_from='anthropic'))
+            argv = run.call_args.args[0]
+            mount = argv.index('--ro-bind-data')
+            self.assertEqual(argv[mount + 1:mount + 3], ['0', '/home/bench/.pi/agent/auth.json'])
+            self.assertNotIn(login['access'], str(argv))
+            sent = json.loads(run.call_args.kwargs['input'])['anthropic']
+            self.assertEqual(sent['access'], login['access'])
+            self.assertNotEqual(sent['refresh'], login['refresh'])
+            for path in root.rglob('*'):
+                if path.is_file():
+                    self.assertNotIn(login['access'].encode(), path.read_bytes(), str(path))
 
 
 class TraceTests(unittest.TestCase):
@@ -107,8 +140,9 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(entry['status'], 400)
 
     def test_rejects_an_unknown_key(self):
-        response, entry = self.request([{'role': 'user', 'content': 'q'}], key='sk-real-key')
+        response, entry = self.request([{'role': 'user', 'content': 'q'}], key='invalid-test-key')
         self.assertTrue(response.startswith('HTTP/1.1 401'))
+        self.assertNotIn('invalid-test-key', json.dumps(entry))
 
 
 if __name__ == '__main__':
