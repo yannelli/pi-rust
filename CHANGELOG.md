@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.39] - 2026-12-28
+
+### Fixed
+
+- **bench:** protect session recording credentials ([6302129](https://github.com/yannelli/pi-rust/commit/63021293bf5b94164744a203fa8e97387e02a1eb))
+
 ## [0.13.38] - 2026-12-27
 
 ### Fixed
