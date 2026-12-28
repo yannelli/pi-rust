@@ -1,0 +1,1 @@
+{"name": "feature", "kind": "feature", "summary": "Add a --format json option to the services subcommand of a stdlib log summarizer CLI, with a unittest test.", "expect_answer_regex": null}

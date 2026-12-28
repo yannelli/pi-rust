@@ -1,0 +1,11 @@
+--- a/ledger/money.py
++++ b/ledger/money.py
+@@ -14,7 +14,7 @@
+     whole, _, fraction = cleaned.partition(".")
+     units = int(whole)
+     cents = int(fraction.ljust(2, "0"))
+-    if units < 0:
++    if whole.startswith("-"):
+         return units * 100 - cents
+     return units * 100 + cents
+ 

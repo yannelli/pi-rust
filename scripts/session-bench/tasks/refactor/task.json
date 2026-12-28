@@ -1,0 +1,1 @@
+{"name": "refactor", "kind": "refactor", "summary": "Rename get_carrier to lookup_carrier across a shipping-rate package, add a keyword-only include_suspended=False flag, and keep every caller's behaviour unchanged.", "expect_answer_regex": null}

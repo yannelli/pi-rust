@@ -1,0 +1,89 @@
+--- a/logsum/cli.py
++++ b/logsum/cli.py
+@@ -9,7 +9,12 @@
+ from pathlib import Path
+ 
+ from logsum import __version__
+-from logsum.formatters import format_levels, format_messages, format_services
++from logsum.formatters import (
++    format_levels,
++    format_messages,
++    format_services,
++    format_services_json,
++)
+ from logsum.parser import LEVELS, LogEntry, read_log
+ from logsum.stats import (
+     count_levels,
+@@ -32,7 +37,8 @@
+ 
+ def run_services(entries: list[LogEntry], args: argparse.Namespace) -> str:
+     summaries = summarize_services(entries)
+-    return format_services(summaries[: args.limit])
++    render = format_services_json if args.format == "json" else format_services
++    return render(summaries[: args.limit])
+ 
+ 
+ def run_messages(entries: list[LogEntry], args: argparse.Namespace) -> str:
+@@ -58,6 +64,9 @@
+         "services", parents=[common], help="totals and errors per service"
+     )
+     services.add_argument("--limit", type=positive_int, help="show the first N")
++    services.add_argument(
++        "--format", choices=("text", "json"), default="text", help="output format"
++    )
+     services.set_defaults(handler=run_services)
+ 
+     messages = commands.add_parser(
+--- a/logsum/formatters.py
++++ b/logsum/formatters.py
+@@ -1,7 +1,8 @@
+-"""Render aggregated results as text tables."""
++"""Render aggregated results as text tables or JSON."""
+ 
+ from __future__ import annotations
+ 
++import json
+ from collections.abc import Sequence
+ 
+ from logsum.stats import ServiceSummary
+@@ -34,6 +35,12 @@
+     return format_table(("SERVICE", "TOTAL", "ERRORS"), rows)
+ 
+ 
++def format_services_json(summaries: Sequence[ServiceSummary]) -> str:
++    return json.dumps(
++        [{"service": s.name, "total": s.total, "errors": s.errors} for s in summaries]
++    )
++
++
+ def format_messages(counts: Sequence[tuple[str, int]]) -> str:
+     if not counts:
+         return EMPTY_MESSAGE
+--- a/tests/test_cli.py
++++ b/tests/test_cli.py
+@@ -1,4 +1,5 @@
+ import io
++import json
+ import tempfile
+ import unittest
+ from contextlib import redirect_stderr, redirect_stdout
+@@ -40,6 +41,19 @@
+         )
+         self.assertIn("skipped 1 malformed", err)
+ 
++    def test_services_json(self):
++        code, out, _ = self.run_cli(
++            "services", str(self.logfile), "--format", "json"
++        )
++        self.assertEqual(code, 0)
++        self.assertEqual(
++            json.loads(out),
++            [
++                {"service": "api", "total": 2, "errors": 1},
++                {"service": "worker", "total": 1, "errors": 0},
++            ],
++        )
++
+     def test_empty_result(self):
+         code, out, _ = self.run_cli(
+             "levels", str(self.logfile), "--since", "2027-01-01"

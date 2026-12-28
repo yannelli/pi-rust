@@ -1,0 +1,512 @@
+{
+ "packages": [
+  {
+   "name": "pi-mcp-adapter",
+   "version": "7.0.1",
+   "rank": 1,
+   "monthly_downloads": 3009572,
+   "path": "/opt/ext/pi-mcp-adapter/node_modules/pi-mcp-adapter"
+  },
+  {
+   "name": "billion-context",
+   "version": "0.1.219",
+   "rank": 2,
+   "monthly_downloads": 2618033,
+   "path": "/opt/ext/billion-context/node_modules/billion-context"
+  },
+  {
+   "name": "pi-sleep-agent",
+   "version": "0.8.31",
+   "rank": 3,
+   "monthly_downloads": 1600398,
+   "path": "/opt/ext/pi-sleep-agent/node_modules/pi-sleep-agent"
+  },
+  {
+   "name": "pi-subagents",
+   "version": "0.91.0",
+   "rank": 4,
+   "monthly_downloads": 825370,
+   "path": "/opt/ext/pi-subagents/node_modules/pi-subagents"
+  },
+  {
+   "name": "pi-web-access",
+   "version": "0.49.0",
+   "rank": 5,
+   "monthly_downloads": 720699,
+   "path": "/opt/ext/pi-web-access/node_modules/pi-web-access"
+  },
+  {
+   "name": "openwiki",
+   "version": "0.11.0",
+   "rank": 7,
+   "monthly_downloads": 338674,
+   "path": "/opt/ext/openwiki/node_modules/openwiki"
+  },
+  {
+   "name": "pi-claude-bridge",
+   "version": "0.13.4",
+   "rank": 8,
+   "monthly_downloads": 331091,
+   "path": "/opt/ext/pi-claude-bridge/node_modules/pi-claude-bridge"
+  },
+  {
+   "name": "@dietrichgebert/ponytail",
+   "version": "5.4.0",
+   "rank": 9,
+   "monthly_downloads": 315142,
+   "path": "/opt/ext/_dietrichgebert_ponytail/node_modules/@dietrichgebert/ponytail"
+  },
+  {
+   "name": "cc-safety-net",
+   "version": "2.12.5",
+   "rank": 10,
+   "monthly_downloads": 252414,
+   "path": "/opt/ext/cc-safety-net/node_modules/cc-safety-net"
+  },
+  {
+   "name": "pi-intercom",
+   "version": "0.19.0",
+   "rank": 11,
+   "monthly_downloads": 250826,
+   "path": "/opt/ext/pi-intercom/node_modules/pi-intercom"
+  },
+  {
+   "name": "@juicesharp/rpiv-ask-user-question",
+   "version": "2.16.0",
+   "rank": 12,
+   "monthly_downloads": 207272,
+   "path": "/opt/ext/_juicesharp_rpiv-ask-user-question/node_modules/@juicesharp/rpiv-ask-user-question"
+  },
+  {
+   "name": "@tintinweb/pi-subagents",
+   "version": "0.27.0",
+   "rank": 13,
+   "monthly_downloads": 174458,
+   "path": "/opt/ext/_tintinweb_pi-subagents/node_modules/@tintinweb/pi-subagents"
+  },
+  {
+   "name": "pi-background-tasks",
+   "version": "2.8.1",
+   "rank": 15,
+   "monthly_downloads": 180386,
+   "path": "/opt/ext/pi-background-tasks/node_modules/pi-background-tasks"
+  },
+  {
+   "name": "pi-context-view",
+   "version": "0.10.0",
+   "rank": 16,
+   "monthly_downloads": 167023,
+   "path": "/opt/ext/pi-context-view/node_modules/pi-context-view"
+  },
+  {
+   "name": "@juicesharp/rpiv-todo",
+   "version": "2.16.0",
+   "rank": 18,
+   "monthly_downloads": 137561,
+   "path": "/opt/ext/_juicesharp_rpiv-todo/node_modules/@juicesharp/rpiv-todo"
+  },
+  {
+   "name": "pi-mcp-extension",
+   "version": "1.16.21",
+   "rank": 19,
+   "monthly_downloads": 133066,
+   "path": "/opt/ext/pi-mcp-extension/node_modules/pi-mcp-extension"
+  },
+  {
+   "name": "pi-rtk-optimizer",
+   "version": "0.9.0",
+   "rank": 20,
+   "monthly_downloads": 99876,
+   "path": "/opt/ext/pi-rtk-optimizer/node_modules/pi-rtk-optimizer"
+  },
+  {
+   "name": "pi-schedule-prompt",
+   "version": "0.5.1",
+   "rank": 21,
+   "monthly_downloads": 129743,
+   "path": "/opt/ext/pi-schedule-prompt/node_modules/pi-schedule-prompt"
+  },
+  {
+   "name": "pi-extensible-workflows",
+   "version": "6.4.0",
+   "rank": 22,
+   "monthly_downloads": 129627,
+   "path": "/opt/ext/pi-extensible-workflows/node_modules/pi-extensible-workflows"
+  },
+  {
+   "name": "@howaboua/pi-better-skills-tool",
+   "version": "0.0.20",
+   "rank": 23,
+   "monthly_downloads": 128388,
+   "path": "/opt/ext/_howaboua_pi-better-skills-tool/node_modules/@howaboua/pi-better-skills-tool"
+  },
+  {
+   "name": "@howaboua/pi-unicode-charts",
+   "version": "0.1.7",
+   "rank": 24,
+   "monthly_downloads": 127105,
+   "path": "/opt/ext/_howaboua_pi-unicode-charts/node_modules/@howaboua/pi-unicode-charts"
+  },
+  {
+   "name": "pi-advisor-flow",
+   "version": "0.19.0",
+   "rank": 25,
+   "monthly_downloads": 117329,
+   "path": "/opt/ext/pi-advisor-flow/node_modules/pi-advisor-flow"
+  },
+  {
+   "name": "@howaboua/pi-cache-hit-predictor",
+   "version": "0.0.2",
+   "rank": 26,
+   "monthly_downloads": 126880,
+   "path": "/opt/ext/_howaboua_pi-cache-hit-predictor/node_modules/@howaboua/pi-cache-hit-predictor"
+  },
+  {
+   "name": "@piewf/pi-ext-roles",
+   "version": "0.2.1",
+   "rank": 27,
+   "monthly_downloads": 126261,
+   "path": "/opt/ext/_piewf_pi-ext-roles/node_modules/@piewf/pi-ext-roles"
+  },
+  {
+   "name": "@opengsd/gsd-core",
+   "version": "1.26.0",
+   "rank": 29,
+   "monthly_downloads": 112014,
+   "path": "/opt/ext/_opengsd_gsd-core/node_modules/@opengsd/gsd-core"
+  },
+  {
+   "name": "@agimon-ai/po-logsink",
+   "version": "0.0.1-alpha.310",
+   "rank": 30,
+   "monthly_downloads": 110071,
+   "path": "/opt/ext/_agimon-ai_po-logsink/node_modules/@agimon-ai/po-logsink"
+  },
+  {
+   "name": "@langchain/langsmith-pi-extension",
+   "version": "0.3.0",
+   "rank": 31,
+   "monthly_downloads": 101726,
+   "path": "/opt/ext/_langchain_langsmith-pi-extension/node_modules/@langchain/langsmith-pi-extension"
+  },
+  {
+   "name": "@plannotator/pi-extension",
+   "version": "0.29.58",
+   "rank": 32,
+   "monthly_downloads": 107634,
+   "path": "/opt/ext/_plannotator_pi-extension/node_modules/@plannotator/pi-extension"
+  },
+  {
+   "name": "pi-simplify",
+   "version": "0.2.3",
+   "rank": 33,
+   "monthly_downloads": 100729,
+   "path": "/opt/ext/pi-simplify/node_modules/pi-simplify"
+  },
+  {
+   "name": "confluence-cli",
+   "version": "2.31.7",
+   "rank": 35,
+   "monthly_downloads": 82538,
+   "path": "/opt/ext/confluence-cli/node_modules/confluence-cli"
+  },
+  {
+   "name": "@getpipher/vision",
+   "version": "0.5.3",
+   "rank": 37,
+   "monthly_downloads": 91756,
+   "path": "/opt/ext/_getpipher_vision/node_modules/@getpipher/vision"
+  },
+  {
+   "name": "@datadog/pi-plugin",
+   "version": "0.7.25",
+   "rank": 38,
+   "monthly_downloads": 84172,
+   "path": "/opt/ext/_datadog_pi-plugin/node_modules/@datadog/pi-plugin"
+  },
+  {
+   "name": "pi-optchat",
+   "version": "0.16.1",
+   "rank": 39,
+   "monthly_downloads": 83028,
+   "path": "/opt/ext/pi-optchat/node_modules/pi-optchat"
+  },
+  {
+   "name": "@braintrust/pi-extension",
+   "version": "2.5.0",
+   "rank": 40,
+   "monthly_downloads": 76466,
+   "path": "/opt/ext/_braintrust_pi-extension/node_modules/@braintrust/pi-extension"
+  },
+  {
+   "name": "@lusor/pi-phone-use",
+   "version": "0.5.1",
+   "rank": 41,
+   "monthly_downloads": 69248,
+   "path": "/opt/ext/_lusor_pi-phone-use/node_modules/@lusor/pi-phone-use"
+  },
+  {
+   "name": "pi-goal-x",
+   "version": "0.39.4",
+   "rank": 42,
+   "monthly_downloads": 66129,
+   "path": "/opt/ext/pi-goal-x/node_modules/pi-goal-x"
+  },
+  {
+   "name": "pi-btw",
+   "version": "0.11.1",
+   "rank": 43,
+   "monthly_downloads": 63904,
+   "path": "/opt/ext/pi-btw/node_modules/pi-btw"
+  },
+  {
+   "name": "@juicesharp/rpiv-i18n",
+   "version": "2.16.0",
+   "rank": 44,
+   "monthly_downloads": 62056,
+   "path": "/opt/ext/_juicesharp_rpiv-i18n/node_modules/@juicesharp/rpiv-i18n"
+  },
+  {
+   "name": "pi-hermes-memory",
+   "version": "0.14.2",
+   "rank": 46,
+   "monthly_downloads": 56605,
+   "path": "/opt/ext/pi-hermes-memory/node_modules/pi-hermes-memory"
+  },
+  {
+   "name": "pi-voluntary-compaction",
+   "version": "1.0.19",
+   "rank": 47,
+   "monthly_downloads": 57337,
+   "path": "/opt/ext/pi-voluntary-compaction/node_modules/pi-voluntary-compaction"
+  },
+  {
+   "name": "pi-agent-browser-native",
+   "version": "0.9.98",
+   "rank": 48,
+   "monthly_downloads": null,
+   "path": "/opt/ext/pi-agent-browser-native/node_modules/pi-agent-browser-native"
+  },
+  {
+   "name": "@narumitw/pi-plan-mode",
+   "version": "0.68.0",
+   "rank": 49,
+   "monthly_downloads": null,
+   "path": "/opt/ext/_narumitw_pi-plan-mode/node_modules/@narumitw/pi-plan-mode"
+  },
+  {
+   "name": "@amaster.ai/pi-image-gen",
+   "version": "0.1.49",
+   "rank": 50,
+   "monthly_downloads": null,
+   "path": "/opt/ext/_amaster.ai_pi-image-gen/node_modules/@amaster.ai/pi-image-gen"
+  },
+  {
+   "name": "@narumitw/pi-goal",
+   "version": "0.59.0",
+   "rank": 52,
+   "monthly_downloads": null,
+   "path": "/opt/ext/_narumitw_pi-goal/node_modules/@narumitw/pi-goal"
+  },
+  {
+   "name": "pi-otel",
+   "version": "0.3.0",
+   "rank": 55,
+   "monthly_downloads": null,
+   "path": "/opt/ext/pi-otel/node_modules/pi-otel"
+  },
+  {
+   "name": "pi-fabric",
+   "version": "0.154.4",
+   "rank": 57,
+   "monthly_downloads": null,
+   "path": "/opt/ext/pi-fabric/node_modules/pi-fabric"
+  },
+  {
+   "name": "pi-straw-boss",
+   "version": "0.199.2",
+   "rank": 58,
+   "monthly_downloads": null,
+   "path": "/opt/ext/pi-straw-boss/node_modules/pi-straw-boss"
+  },
+  {
+   "name": "pi-dashscope",
+   "version": "1.0.5",
+   "rank": 59,
+   "monthly_downloads": null,
+   "path": "/opt/ext/pi-dashscope/node_modules/pi-dashscope"
+  },
+  {
+   "name": "@amaster.ai/pi-web-access",
+   "version": "0.1.49",
+   "rank": 60,
+   "monthly_downloads": null,
+   "path": "/opt/ext/_amaster.ai_pi-web-access/node_modules/@amaster.ai/pi-web-access"
+  },
+  {
+   "name": "pi-cache-optimizer",
+   "version": "2.10.14",
+   "rank": 62,
+   "monthly_downloads": null,
+   "path": "/opt/ext/pi-cache-optimizer/node_modules/pi-cache-optimizer"
+  },
+  {
+   "name": "pi-alibaba-bailian",
+   "version": "0.1.1",
+   "rank": 63,
+   "monthly_downloads": null,
+   "path": "/opt/ext/pi-alibaba-bailian/node_modules/pi-alibaba-bailian"
+  },
+  {
+   "name": "betterwright",
+   "version": "2.10.0",
+   "rank": 64,
+   "monthly_downloads": null,
+   "path": "/opt/ext/betterwright/node_modules/betterwright"
+  },
+  {
+   "name": "pi-qwen_dashscope",
+   "version": "1.1.0",
+   "rank": 65,
+   "monthly_downloads": null,
+   "path": "/opt/ext/pi-qwen_dashscope/node_modules/pi-qwen_dashscope"
+  },
+  {
+   "name": "@ff-labs/pi-fff",
+   "version": "0.12.1",
+   "rank": 67,
+   "monthly_downloads": null,
+   "path": "/opt/ext/_ff-labs_pi-fff/node_modules/@ff-labs/pi-fff"
+  },
+  {
+   "name": "@oqtopus-team/pi-qcaleval",
+   "version": "1.12.3",
+   "rank": 69,
+   "monthly_downloads": null,
+   "path": "/opt/ext/_oqtopus-team_pi-qcaleval/node_modules/@oqtopus-team/pi-qcaleval"
+  },
+  {
+   "name": "@oqtopus-team/pi-qdash",
+   "version": "1.12.3",
+   "rank": 70,
+   "monthly_downloads": null,
+   "path": "/opt/ext/_oqtopus-team_pi-qdash/node_modules/@oqtopus-team/pi-qdash"
+  }
+ ],
+ "tiers": {
+  "none": [],
+  "couple": [
+   "pi-mcp-adapter",
+   "billion-context"
+  ],
+  "few": [
+   "pi-mcp-adapter",
+   "billion-context",
+   "pi-sleep-agent",
+   "pi-subagents",
+   "pi-web-access",
+   "openwiki"
+  ],
+  "many": [
+   "pi-mcp-adapter",
+   "billion-context",
+   "pi-sleep-agent",
+   "pi-subagents",
+   "pi-web-access",
+   "openwiki",
+   "pi-claude-bridge",
+   "@dietrichgebert/ponytail",
+   "cc-safety-net",
+   "pi-intercom",
+   "@juicesharp/rpiv-ask-user-question",
+   "@tintinweb/pi-subagents",
+   "pi-background-tasks",
+   "pi-context-view",
+   "@juicesharp/rpiv-todo",
+   "pi-mcp-extension",
+   "pi-rtk-optimizer",
+   "pi-schedule-prompt",
+   "pi-extensible-workflows",
+   "@howaboua/pi-better-skills-tool",
+   "@howaboua/pi-unicode-charts",
+   "pi-advisor-flow",
+   "@howaboua/pi-cache-hit-predictor",
+   "@piewf/pi-ext-roles"
+  ],
+  "all": [
+   "pi-mcp-adapter",
+   "billion-context",
+   "pi-sleep-agent",
+   "pi-subagents",
+   "pi-web-access",
+   "openwiki",
+   "pi-claude-bridge",
+   "@dietrichgebert/ponytail",
+   "cc-safety-net",
+   "pi-intercom",
+   "@juicesharp/rpiv-ask-user-question",
+   "@tintinweb/pi-subagents",
+   "pi-background-tasks",
+   "pi-context-view",
+   "@juicesharp/rpiv-todo",
+   "pi-mcp-extension",
+   "pi-rtk-optimizer",
+   "pi-schedule-prompt",
+   "pi-extensible-workflows",
+   "@howaboua/pi-better-skills-tool",
+   "@howaboua/pi-unicode-charts",
+   "pi-advisor-flow",
+   "@howaboua/pi-cache-hit-predictor",
+   "@piewf/pi-ext-roles",
+   "@opengsd/gsd-core",
+   "@agimon-ai/po-logsink",
+   "@langchain/langsmith-pi-extension",
+   "@plannotator/pi-extension",
+   "pi-simplify",
+   "confluence-cli",
+   "@getpipher/vision",
+   "@datadog/pi-plugin",
+   "pi-optchat",
+   "@braintrust/pi-extension",
+   "@lusor/pi-phone-use",
+   "pi-goal-x",
+   "pi-btw",
+   "@juicesharp/rpiv-i18n",
+   "pi-hermes-memory",
+   "pi-voluntary-compaction",
+   "pi-agent-browser-native",
+   "@narumitw/pi-plan-mode",
+   "@amaster.ai/pi-image-gen",
+   "@narumitw/pi-goal",
+   "pi-otel",
+   "pi-fabric",
+   "pi-straw-boss",
+   "pi-dashscope",
+   "@amaster.ai/pi-web-access",
+   "pi-cache-optimizer",
+   "pi-alibaba-bailian",
+   "betterwright",
+   "pi-qwen_dashscope",
+   "@ff-labs/pi-fff",
+   "@oqtopus-team/pi-qcaleval",
+   "@oqtopus-team/pi-qdash"
+  ]
+ },
+ "excluded": {
+  "context-mode": "pi-rust only: its hook stops every bash call with NODE_TOO_OLD, because QuickJS reports Node v22.12.0.",
+  "pi-deltabox": "Changes tool results in both harnesses, so the recorded session cannot replay.",
+  "@onkernel/browser-loop": "pi-rust only: needs the native addon sharp, which QuickJS cannot load.",
+  "pi-lens": "Changes tool results in both harnesses, so the recorded session cannot replay.",
+  "@gotgenes/pi-permission-system": "Changes tool results in both harnesses, so the recorded session cannot replay.",
+  "pi-memory": "Adds model requests in both harnesses.",
+  "holyagent": "Changes tool results in both harnesses, so the recorded session cannot replay.",
+  "@quintinshaw/pi-dynamic-workflows": "pi-rust only: print mode prints nothing, so the final answer is missing.",
+  "gentle-pi": "pi-rust fails to load its pi-pretty.ts; Node pi changes tool results.",
+  "@cratis/pi": "Changes tool results in both harnesses, so the recorded session cannot replay.",
+  "pi-kiro-api": "Fails to load in both harnesses without KIRO_API_KEY.",
+  "@amaster.ai/pi-video-gen": "pi-rust only: needs the native addon sharp, which QuickJS cannot load.",
+  "@czottmann/pi-automode": "Adds model requests in both harnesses.",
+  "@gotgenes/pi-subagents": "Registers subagent tools that pi-subagents and @tintinweb/pi-subagents also register, so Node pi refuses to start with all three. pi-rust starts."
+ },
+ "source": "The 70 most downloaded npm packages with the pi-package keyword that declare pi.extensions, from scripts/compare-npm-extensions.mjs --top 70 on 2026-12-28. Downloads are for 2026-11-28 to 2026-12-27."
+}

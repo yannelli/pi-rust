@@ -1,0 +1,845 @@
+{
+ "task": "explore",
+ "meta": {
+  "model": "claude-sonnet-5-6",
+  "thinking": "high",
+  "recorded_with": "Node Pi 1.12.0",
+  "recorded_at": "2026-12-28",
+  "wall_seconds": 10.4
+ },
+ "final_text": "- **Deciding function:** `SlidingWindowLimiter.try_acquire` in `jobq/limits/window.py`. The check is `if len(hits) >= self.limit:`, which returns a refusal. `enforce_submit_rate` in `jobq/api/guards.py` only turns that refusal into the 429 response with a `Retry-After` header.\n- **Config key:** `submits_per_window` in the `[limits]` section. The environment variable is `JOBQ_LIMITS_SUBMITS_PER_WINDOW`.\n- **Value with no override:** **30** submissions per client, from `DEFAULTS` in `jobq/settings.py`. The window is `window_seconds`, 60 by default, so that's 30 in any sliding 60 seconds.\n\nTwo other numbers in the repo can mislead:\n- **100 (with a 1.0 s window):** these are the defaults in the `SlidingWindowLimiter` constructor. They don't apply in the app, because `Application.__init__` in `jobq/api/routes.py` always passes the values from settings.\n- **240:** this is set in `jobq.example.ini` and applies only if that file is loaded with `--config`. The run command in the README does load it, so a server started that way allows 240, unless the environment variable overrides it.\n\nClients are counted by their `X-Client-Id` header, or by remote address if they don't send one. I didn't change any files.",
+ "tool_calls": [
+  "grep",
+  "bash",
+  "read",
+  "read",
+  "read",
+  "read",
+  "read",
+  "read",
+  "read"
+ ],
+ "turns": [
+  {
+   "events": [
+    [
+     629.2,
+     "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-sonnet-5-6\",\"id\":\"msg_011CiTZCL6cYoxjV4HyPoDWv\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"container\":null,\"stop_reason\":null,\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":4,\"cache_creation_input_tokens\":3308,\"cache_read_input_tokens\":0,\"cache_creation\":{\"ephemeral_5m_input_tokens\":3308,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":17,\"service_tier\":\"standard\",\"inference_geo\":\"global\",\"speed\":\"standard\"},\"input_transformations\":[],\"diagnostics\":null}         }\n"
+    ],
+    [
+     629.2,
+     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_01NbZTKTYM9rUU93RefVPRJ2\",\"name\":\"grep\",\"input\":{},\"caller\":{\"type\":\"direct\"}}    }\n"
+    ],
+    [
+     629.2,
+     "event: ping\ndata: {\"type\": \"ping\"}\n"
+    ],
+    [
+     629.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\"}           }\n"
+    ],
+    [
+     1026.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"pattern\\\": \\\"rate|lim\"}           }\n"
+    ],
+    [
+     1026.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"it|throttl|quota\"}          }\n"
+    ],
+    [
+     1026.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"|429\"}            }\n"
+    ],
+    [
+     1026.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"|too many\"}     }\n"
+    ],
+    [
+     1026.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\"\"}            }\n"
+    ],
+    [
+     1075.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\", \\\"ignoreCase\\\": true\"}   }\n"
+    ],
+    [
+     1075.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"}\"}             }\n"
+    ],
+    [
+     1075.1,
+     "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0    }\n"
+    ],
+    [
+     1436.8,
+     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_014VYA818xsMb8isRb6PsdwZ\",\"name\":\"bash\",\"input\":{},\"caller\":{\"type\":\"direct\"}}      }\n"
+    ],
+    [
+     1436.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\"}            }\n"
+    ],
+    [
+     1436.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"command\\\": \\\"git ls-files \"}       }\n"
+    ],
+    [
+     1436.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"2>/dev/null |\"}   }\n"
+    ],
+    [
+     1436.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" head -200; ech\"}          }\n"
+    ],
+    [
+     1436.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"o ---; find . -type\"}         }\n"
+    ],
+    [
+     1436.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" f -not -path './.git\"}          }\n"
+    ],
+    [
+     1436.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"/*' |\"}              }\n"
+    ],
+    [
+     1436.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" head -200\"}           }\n"
+    ],
+    [
+     1558.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\", \\\"timeout\\\": null\"}  }\n"
+    ],
+    [
+     1558.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"}\"}           }\n"
+    ],
+    [
+     1558.7,
+     "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1          }\n"
+    ],
+    [
+     1562.1,
+     "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null,\"stop_details\":null,\"container\":null},\"usage\":{\"input_tokens\":4,\"cache_creation_input_tokens\":3308,\"cache_read_input_tokens\":0,\"output_tokens\":199,\"output_tokens_details\":{\"thinking_tokens\":0}}             }\n"
+    ],
+    [
+     1562.1,
+     "event: message_stop\ndata: {\"type\":\"message_stop\"            }\n"
+    ]
+   ],
+   "tool_use_ids": [
+    "toolu_01NbZTKTYM9rUU93RefVPRJ2",
+    "toolu_014VYA818xsMb8isRb6PsdwZ"
+   ],
+   "tool_results": [
+    {
+     "id": "toolu_01NbZTKTYM9rUU93RefVPRJ2",
+     "is_error": false,
+     "sha256": "c8c2caec3c1d7ab9",
+     "chars": 1868
+    },
+    {
+     "id": "toolu_014VYA818xsMb8isRb6PsdwZ",
+     "is_error": false,
+     "sha256": "15cf18fb4709c561",
+     "chars": 297
+    }
+   ],
+   "stop_reason": "tool_use",
+   "text_chars": 0,
+   "thinking_chars": 0,
+   "usage": {
+    "input_tokens": 4,
+    "cache_creation_input_tokens": 3308,
+    "cache_read_input_tokens": 0,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 3308,
+     "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 199,
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard",
+    "output_tokens_details": {
+     "thinking_tokens": 0
+    }
+   },
+   "request_bytes": 9266
+  },
+  {
+   "events": [
+    [
+     712.6,
+     "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-sonnet-5-6\",\"id\":\"msg_011CiTZCSqvEnufjgbwokGWn\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"container\":null,\"stop_reason\":null,\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":1273,\"cache_read_input_tokens\":3308,\"cache_creation\":{\"ephemeral_5m_input_tokens\":1273,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":21,\"service_tier\":\"standard\",\"inference_geo\":\"global\",\"speed\":\"standard\"},\"input_transformations\":[],\"diagnostics\":null}     }\n"
+    ],
+    [
+     1076.9,
+     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_01BhKM2c4edJUUbsWCWHgMR4\",\"name\":\"read\",\"input\":{},\"caller\":{\"type\":\"direct\"}}         }\n"
+    ],
+    [
+     1077.0,
+     "event: ping\ndata: {\"type\": \"ping\"}\n"
+    ],
+    [
+     1077.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\"}          }\n"
+    ],
+    [
+     1077.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\": \\\"jobq\"}      }\n"
+    ],
+    [
+     1077.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"/limits/window.py\"}        }\n"
+    ],
+    [
+     1077.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\", \\\"offset\\\": null\"}               }\n"
+    ],
+    [
+     1164.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\", \\\"limit\\\": null\"} }\n"
+    ],
+    [
+     1164.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"}\"}       }\n"
+    ],
+    [
+     1164.3,
+     "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0          }\n"
+    ],
+    [
+     1529.6,
+     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_01To2bT7bKnk6eX1kpqYrGJC\",\"name\":\"read\",\"input\":{},\"caller\":{\"type\":\"direct\"}}             }\n"
+    ],
+    [
+     1529.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\"}}\n"
+    ],
+    [
+     1529.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\": \\\"jobq\"}  }\n"
+    ],
+    [
+     1529.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"/api/guards.py\"}}\n"
+    ],
+    [
+     1529.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\", \\\"offset\\\": null\"}         }\n"
+    ],
+    [
+     1601.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\", \\\"limit\\\": null\"}}\n"
+    ],
+    [
+     1601.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"}\"}          }\n"
+    ],
+    [
+     1601.1,
+     "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n"
+    ],
+    [
+     1736.8,
+     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_015khGvMAUJ2a3QuLAaXLpaJ\",\"name\":\"read\",\"input\":{},\"caller\":{\"type\":\"direct\"}}           }\n"
+    ],
+    [
+     1736.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\"}       }\n"
+    ],
+    [
+     1736.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\": \\\"jobq\"}       }\n"
+    ],
+    [
+     1736.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"/api/routes.py\"}            }\n"
+    ],
+    [
+     2147.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\", \\\"offset\\\": null\"}         }\n"
+    ],
+    [
+     2147.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\", \\\"limit\\\": null\"}               }\n"
+    ],
+    [
+     2147.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"}\"}}\n"
+    ],
+    [
+     2147.3,
+     "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":2}\n"
+    ],
+    [
+     2147.4,
+     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":3,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_01M9efR7d1NuCR9eKVpRCHEf\",\"name\":\"read\",\"input\":{},\"caller\":{\"type\":\"direct\"}} }\n"
+    ],
+    [
+     2147.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\"}               }\n"
+    ],
+    [
+     2147.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\": \\\"jobq\"}               }\n"
+    ],
+    [
+     2147.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"/settings.py\"}     }\n"
+    ],
+    [
+     2607.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\", \\\"offset\\\": null\"}             }\n"
+    ],
+    [
+     2607.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\", \\\"limit\\\": null\"}        }\n"
+    ],
+    [
+     2607.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"}\"}        }\n"
+    ],
+    [
+     2607.3,
+     "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":3            }\n"
+    ],
+    [
+     2607.3,
+     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":4,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_01BikrAYWZYiRbh5Cmc9FpzG\",\"name\":\"read\",\"input\":{},\"caller\":{\"type\":\"direct\"}}     }\n"
+    ],
+    [
+     2607.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":4,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\"} }\n"
+    ],
+    [
+     2607.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":4,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\": \\\"jobq.example\"}       }\n"
+    ],
+    [
+     2607.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":4,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\".ini\"}    }\n"
+    ],
+    [
+     2967.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":4,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\", \\\"offset\\\": null\"}   }\n"
+    ],
+    [
+     2967.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":4,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\", \\\"limit\\\": null\"}              }\n"
+    ],
+    [
+     2967.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":4,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"}\"} }\n"
+    ],
+    [
+     2967.5,
+     "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":4 }\n"
+    ],
+    [
+     2967.5,
+     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":5,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_01EmHgkEwATNcSuk924thSjE\",\"name\":\"read\",\"input\":{},\"caller\":{\"type\":\"direct\"}}               }\n"
+    ],
+    [
+     2967.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":5,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\"}               }\n"
+    ],
+    [
+     2967.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":5,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\": \\\"jobq/__main__\"}         }\n"
+    ],
+    [
+     2979.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":5,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\".py\"}             }\n"
+    ],
+    [
+     3357.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":5,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\", \\\"offset\\\": null\"}  }\n"
+    ],
+    [
+     3357.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":5,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\", \\\"limit\\\": null\"}      }\n"
+    ],
+    [
+     3357.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":5,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"}\"}}\n"
+    ],
+    [
+     3357.0,
+     "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":5    }\n"
+    ],
+    [
+     3377.5,
+     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":6,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_01PwsWH2AQ7EeXkouKcxVJR1\",\"name\":\"read\",\"input\":{},\"caller\":{\"type\":\"direct\"}}  }\n"
+    ],
+    [
+     3377.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\"}         }\n"
+    ],
+    [
+     3377.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\": \\\"README.md\"}   }\n"
+    ],
+    [
+     3559.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\", \\\"offset\\\": null\"}     }\n"
+    ],
+    [
+     3669.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\", \\\"limit\\\": null\"}               }\n"
+    ],
+    [
+     3669.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":6,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"}\"}               }\n"
+    ],
+    [
+     3669.7,
+     "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":6      }\n"
+    ],
+    [
+     3672.2,
+     "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null,\"stop_details\":null,\"container\":null},\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":1273,\"cache_read_input_tokens\":3308,\"output_tokens\":663,\"output_tokens_details\":{\"thinking_tokens\":0}}         }\n"
+    ],
+    [
+     3672.2,
+     "event: message_stop\ndata: {\"type\":\"message_stop\"              }\n"
+    ]
+   ],
+   "tool_use_ids": [
+    "toolu_01BhKM2c4edJUUbsWCWHgMR4",
+    "toolu_01To2bT7bKnk6eX1kpqYrGJC",
+    "toolu_015khGvMAUJ2a3QuLAaXLpaJ",
+    "toolu_01M9efR7d1NuCR9eKVpRCHEf",
+    "toolu_01BikrAYWZYiRbh5Cmc9FpzG",
+    "toolu_01EmHgkEwATNcSuk924thSjE",
+    "toolu_01PwsWH2AQ7EeXkouKcxVJR1"
+   ],
+   "tool_results": [
+    {
+     "id": "toolu_01BhKM2c4edJUUbsWCWHgMR4",
+     "is_error": false,
+     "sha256": "91c4c50545aaade6",
+     "chars": 1809
+    },
+    {
+     "id": "toolu_01To2bT7bKnk6eX1kpqYrGJC",
+     "is_error": false,
+     "sha256": "b9beb673468e0e70",
+     "chars": 1962
+    },
+    {
+     "id": "toolu_015khGvMAUJ2a3QuLAaXLpaJ",
+     "is_error": false,
+     "sha256": "cd43e152e2c68e16",
+     "chars": 3186
+    },
+    {
+     "id": "toolu_01M9efR7d1NuCR9eKVpRCHEf",
+     "is_error": false,
+     "sha256": "34eff2a285d07b8b",
+     "chars": 2416
+    },
+    {
+     "id": "toolu_01BikrAYWZYiRbh5Cmc9FpzG",
+     "is_error": false,
+     "sha256": "26bddf3ae86f79f7",
+     "chars": 224
+    },
+    {
+     "id": "toolu_01EmHgkEwATNcSuk924thSjE",
+     "is_error": false,
+     "sha256": "16723e617c8ecfaf",
+     "chars": 2424
+    },
+    {
+     "id": "toolu_01PwsWH2AQ7EeXkouKcxVJR1",
+     "is_error": false,
+     "sha256": "0650d08bb9606c30",
+     "chars": 957
+    }
+   ],
+   "stop_reason": "tool_use",
+   "text_chars": 0,
+   "thinking_chars": 0,
+   "usage": {
+    "input_tokens": 2,
+    "cache_creation_input_tokens": 1273,
+    "cache_read_input_tokens": 3308,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 1273,
+     "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 663,
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard",
+    "output_tokens_details": {
+     "thinking_tokens": 0
+    }
+   },
+   "request_bytes": 12253
+  },
+  {
+   "events": [
+    [
+     686.7,
+     "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-sonnet-5-6\",\"id\":\"msg_011CiTZCiWzqNNnr5xTHg3h8\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"container\":null,\"stop_reason\":null,\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":5552,\"cache_read_input_tokens\":4581,\"cache_creation\":{\"ephemeral_5m_input_tokens\":5552,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":3,\"service_tier\":\"standard\",\"inference_geo\":\"global\",\"speed\":\"standard\"},\"input_transformations\":[],\"diagnostics\":null} }\n"
+    ],
+    [
+     686.7,
+     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}               }\n"
+    ],
+    [
+     1063.9,
+     "event: ping\ndata: {\"type\": \"ping\"}\n"
+    ],
+    [
+     1063.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"\"}     }\n"
+    ],
+    [
+     3565.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"\"}         }\n"
+    ],
+    [
+     3565.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"The limit check is in SlidingWindowLimiter.try_acquire, where it compares the hit count to the limit, and guards.enforce_submit_rate turns a refusal into a 429. It's set by submits_per_window under [limits] or the JOBQ_LIMITS_SUBMITS_PER_WINDOW env var, defaulting to 30 in settings.py. The constructor's 100 gets overridden by Application, and the 240 in the example ini only applies when --config is passed.\\n\\nThe README's run command uses the example ini, so that gives 240 there. The window is 60 seconds. The 503 for a full queue is a separate check I'd hit later, and it isn't about rate. I don't need to run anything, but I could grep for other constructions of SlidingWindowLimiter; so far only routes.py shows up.\\n\\n\"}}\n"
+    ],
+    [
+     4799.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"CAQSxQoKEAgkGAI4AUIIdGhpbmtpbmcSDOROiqRbrBv6g5KRBRoMNwzh89JOTBYK284uIjDEeAvN71W2n3raBDQAkvjNtc99C8wgxNbyNs/2Dw6X71JZzuPGRBp6zRmO2qdIq80q4gnf9UW22QRX7AxGpkNtbyUjnBNSisuV7oR3LcdUdWoJuDPlHCqy7xyg5VWJrMkA8jCGrprNftxsaGl0CXW1LKQ6ebkuMWro9N7OylXqDF6H550vjV4hJDhquJKGeLCutXqeCzAvzwbIkYqQo4MZPMTRDBEpYuFqGQTgd2FdGn5qTlWIHKNcw+ng+bWkSbfXmLNHFm6LzszLPWvFs1Il0dSVsgmRJR/KH0jckE09shuh2AAYmOrIoxq4ZhclB4g5SOAjZPvuEzs9S9oJZtvwnRc+1YxqOF9t1yzeQMb9jqg64pKQeBadbMum+1AhVCelzqDvlqLC7TVYhrMTGfkCjmqHs8mHV5HO9UTrgCaogrKEcOJ6enaGmg2hWODj9NLzu27/8yqIjI1iQTXYTn3PF2wCmlEQRw5umpC7lsoesoQAosyySGsV5J0fKNuAIXEfXiIuEnpUbpiwqz+rfmd+nqJDC6+ooWb9r9pW37k05FJPcbh5tfYtkdtYrB2CIc/d4sF7pnQxX6RxT5ayg2VauJLDSl5WuZuI5up5CzTX3dJFbycuKRoSJmc2RA7/GPCfoPiJDIxUe45z8DUBaMJLkhRoAEgu21CrxClFqQZ5+VFK0xlDP6gqlhZiaaDpfVnNc7atTTm78QQ1kX/Mgl1/RQYFzt7m9yaet4FrtYj1/sPT65ejVkLfLYFSmRsfBbrN4BUctqoCV2rMZXlje+yxga7I9OdoUqXUVhoo6lkAO/Gj/ku6O4S7811h8cVh8VL4dOaNZMr9d5Zz7eL0IjnpybQ4qhuAf5B6nOSHl9M8R7Uc4eDrZUQb+fqzccte3k4fYMGExXmKZXxddwhC4lBbVN5fpZv62AzQQ6Kx7QcrAuMr8mRFswIwGF8j4tgabAZ0cMOS0AfF+Kdngx53P2SGi5yEV3FwRn5pmhddf5i+MzgIfyV2bUV6cWGplwWEzY8J7Pi4ZFIWeGXDQI66R6hdc/4cl0aQWze8QdNry/odc1pf+WW3jJmKFP8RKlW9ZYINCvscJL44vllz2lcATPk+f+fr0j7P+JSssM6fF+wgbvgaodr9C7Ly3oDMcR/u3XQ9R3ZT12U2JOBZjkolEovylMncdeP/UVbVNBKc6n0eQmBlUwwzfY3bwwE9f+VplWjQDT3BKbqxv1pm3EE/8qTiIuaihiloBZB8q9488/PzDwtB45sfOOV13l8Zag3xwBueYNAUuPy5DmK34nZvyGVYXozu/7hJ9dXa2ryI3FdDpxum311S7W/CVkOeysjGCVH5qLxE6c6oLnzeDLmpmQDHzoz2120/DRDrT8PtAetogZKn7WaZ4LBSXS7Q0oIbGDbDQrRhj4K89IPq9KKaJFF++T9S7/OzcIu63dsBRJfwgLm4aLnl7TWZ3s7iLYeu0KF3MwCI3eFJsH5Zx6K+sDORYjwsP8if0qFLFbbNsVMgcgD0vvlmY88VD/LpPSZj/B+GfNTuUm7AhlmbBvXnFX1sGx9jmQo/3gdLPOEpfb/yCyPLti8NPRSX0GtZs31ysyLwmZjGr+zelPZo6P+s0tw1A4zJVcf3L31IUadRkThui7SsNX+22nA3RlHWBtqdTG1fBERGZmTr8NHzrfkU74qN2/WT3aTzR571SfKMUGFBF5y+Hz/2Gt13gCnZ10HQKzgMIrQ8ExgB\"}    }\n"
+    ],
+    [
+     4799.2,
+     "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0      }\n"
+    ],
+    [
+     4799.2,
+     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}            }\n"
+    ],
+    [
+     4799.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"-\"}      }\n"
+    ],
+    [
+     4799.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" **Deciding function\"}         }\n"
+    ],
+    [
+     4799.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\":** `Slid\"}      }\n"
+    ],
+    [
+     4799.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"ingWindowLimi\"}   }\n"
+    ],
+    [
+     4799.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"ter.try_acquire\"}        }\n"
+    ],
+    [
+     4799.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"` in `jobq/\"} }\n"
+    ],
+    [
+     4799.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"limits/window.py`\"}      }\n"
+    ],
+    [
+     4799.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\". The check is `if len\"}             }\n"
+    ],
+    [
+     4799.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"(hits) >= self\"}          }\n"
+    ],
+    [
+     4799.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\".limit:`, which\"}              }\n"
+    ],
+    [
+     4799.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" returns a refusal.\"}}\n"
+    ],
+    [
+     4799.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" `enforce_submit\"}              }\n"
+    ],
+    [
+     4799.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"_rate` in `j\"}            }\n"
+    ],
+    [
+     4799.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"obq/api/guards.\"}       }\n"
+    ],
+    [
+     4799.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"py` only turns that refus\"}               }\n"
+    ],
+    [
+     4799.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"al into the 429 response with\"}               }\n"
+    ],
+    [
+     4799.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" a `Retry-After`\"}              }\n"
+    ],
+    [
+     4799.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" header.\\n- **Config key\"}       }\n"
+    ],
+    [
+     4799.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\":** `submits_per_\"}           }\n"
+    ],
+    [
+     4799.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"window` in the `[limits\"}            }\n"
+    ],
+    [
+     4799.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"]` section. The environment vari\"}        }\n"
+    ],
+    [
+     4799.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"able is `JOBQ\"}           }\n"
+    ],
+    [
+     4799.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"_LIMITS_S\"}        }\n"
+    ],
+    [
+     4799.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"UBMITS_PER\"}  }\n"
+    ],
+    [
+     4799.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"_WINDOW`.\"}        }\n"
+    ],
+    [
+     4799.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"\\n- **Value with\"}             }\n"
+    ],
+    [
+     4799.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" no override:** **30\"}            }\n"
+    ],
+    [
+     4799.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"** submissions per client\"}        }\n"
+    ],
+    [
+     4799.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\", from `DEF\"} }\n"
+    ],
+    [
+     4799.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"AULTS` in\"}   }\n"
+    ],
+    [
+     4799.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" `jobq/sett\"}            }\n"
+    ],
+    [
+     4799.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"ings.py`. The\"}              }\n"
+    ],
+    [
+     4799.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" window is `window_se\"} }\n"
+    ],
+    [
+     4799.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"conds`, 60\"}          }\n"
+    ],
+    [
+     4799.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" by default, so that\"}             }\n"
+    ],
+    [
+     4799.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"'s 30 in any\"}      }\n"
+    ],
+    [
+     4799.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" sliding 60 se\"} }\n"
+    ],
+    [
+     4799.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"conds.\"}              }\n"
+    ],
+    [
+     4799.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"\\n\\nTwo other numbers\"}               }\n"
+    ],
+    [
+     4799.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" in the repo can\"}               }\n"
+    ],
+    [
+     4799.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" mislead:\\n-\"}          }\n"
+    ],
+    [
+     4799.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" **100 (with a\"}            }\n"
+    ],
+    [
+     4799.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" 1.0 s\"}  }\n"
+    ],
+    [
+     4799.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" window):** these are the\"}   }\n"
+    ],
+    [
+     4799.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" defaults in the `\"}          }\n"
+    ],
+    [
+     4799.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"SlidingWind\"}             }\n"
+    ],
+    [
+     4799.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"owLimiter`\"}          }\n"
+    ],
+    [
+     4799.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" constructor. They don\"} }\n"
+    ],
+    [
+     4799.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"'t apply in the app\"}               }\n"
+    ],
+    [
+     4799.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\", because `Application.\"}     }\n"
+    ],
+    [
+     4799.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"__init__` in `\"}    }\n"
+    ],
+    [
+     4799.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"jobq/api/\"}           }\n"
+    ],
+    [
+     4799.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"routes.py` always pass\"}               }\n"
+    ],
+    [
+     4799.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"es the values from settings.\"}         }\n"
+    ],
+    [
+     4799.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"\\n- **240:** this\"} }\n"
+    ],
+    [
+     4799.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" is set in `jobq\"}    }\n"
+    ],
+    [
+     4799.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\".example.ini` and\"}          }\n"
+    ],
+    [
+     4799.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" applies only if that file is\"}  }\n"
+    ],
+    [
+     4799.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" loaded with `--config\"}         }\n"
+    ],
+    [
+     4799.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"`. The run command in the\"}  }\n"
+    ],
+    [
+     4799.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" README does load it, so a\"} }\n"
+    ],
+    [
+     4799.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" server started that way all\"}   }\n"
+    ],
+    [
+     4799.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"ows 240, un\"}}\n"
+    ],
+    [
+     4799.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"less the environment vari\"}     }\n"
+    ],
+    [
+     4799.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"able overrides it\"}           }\n"
+    ],
+    [
+     4799.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\".\\n\\nClients are\"}        }\n"
+    ],
+    [
+     4799.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" counted by their `X\"}               }\n"
+    ],
+    [
+     4799.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"-Client-Id\"}    }\n"
+    ],
+    [
+     4799.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"` header, or by rem\"}               }\n"
+    ],
+    [
+     4799.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"ote address if they don't\"}              }\n"
+    ],
+    [
+     4799.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" send one. I didn\"}}\n"
+    ],
+    [
+     4799.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"'t change any files.\"}            }\n"
+    ],
+    [
+     4799.8,
+     "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1             }\n"
+    ],
+    [
+     4802.9,
+     "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"stop_details\":null,\"container\":null},\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":5552,\"cache_read_input_tokens\":4581,\"output_tokens\":708,\"output_tokens_details\":{\"thinking_tokens\":243}} }\n"
+    ],
+    [
+     4802.9,
+     "event: message_stop\ndata: {\"type\":\"message_stop\"        }\n"
+    ]
+   ],
+   "tool_use_ids": [],
+   "tool_results": [],
+   "stop_reason": "end_turn",
+   "text_chars": 1216,
+   "thinking_chars": 723,
+   "usage": {
+    "input_tokens": 2,
+    "cache_creation_input_tokens": 5552,
+    "cache_read_input_tokens": 4581,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 5552,
+     "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 708,
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard",
+    "output_tokens_details": {
+     "thinking_tokens": 243
+    }
+   },
+   "request_bytes": 27857
+  }
+ ]
+}

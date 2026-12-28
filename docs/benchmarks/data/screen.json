@@ -1,0 +1,1660 @@
+{
+ "baseline": {
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.238,
+   "peak_mib": 30.5,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.505,
+   "peak_mib": 112.5,
+   "stderr": []
+  }
+ },
+ "pi-mcp-adapter": {
+  "rank": 1,
+  "version": "7.0.1",
+  "path": "/opt/ext/pi-mcp-adapter/node_modules/pi-mcp-adapter",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.593,
+   "peak_mib": 133.2,
+   "stderr": [
+    "Turned off Pi's built-in MCP so it doesn't run next to pi-mcp-adapter. If you remove the adapter, turn it back on in `pi config` \u2192 Built-in."
+   ]
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 2.088,
+   "peak_mib": 409.9,
+   "stderr": [
+    "Turned off Pi's built-in MCP so it doesn't run next to pi-mcp-adapter. If you remove the adapter, turn it back on in `pi config` \u2192 Built-in."
+   ]
+  }
+ },
+ "billion-context": {
+  "rank": 2,
+  "version": "0.1.219",
+  "path": "/opt/ext/billion-context/node_modules/billion-context",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.891,
+   "peak_mib": 253.8,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 1.139,
+   "peak_mib": 160.5,
+   "stderr": []
+  }
+ },
+ "pi-sleep-agent": {
+  "rank": 3,
+  "version": "0.8.31",
+  "path": "/opt/ext/pi-sleep-agent/node_modules/pi-sleep-agent",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.427,
+   "peak_mib": 125.6,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.721,
+   "peak_mib": 197.2,
+   "stderr": []
+  }
+ },
+ "pi-subagents": {
+  "rank": 4,
+  "version": "0.91.0",
+  "path": "/opt/ext/pi-subagents/node_modules/pi-subagents",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.697,
+   "peak_mib": 119.7,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 2.088,
+   "peak_mib": 466.0,
+   "stderr": []
+  }
+ },
+ "pi-web-access": {
+  "rank": 5,
+  "version": "0.49.0",
+  "path": "/opt/ext/pi-web-access/node_modules/pi-web-access",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.39,
+   "peak_mib": 117.1,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 1.636,
+   "peak_mib": 401.7,
+   "stderr": []
+  }
+ },
+ "context-mode": {
+  "rank": 6,
+  "version": "2.2.25",
+  "path": "/opt/ext/context-mode/node_modules/context-mode",
+  "pi-rust": {
+   "valid": 0,
+   "sessions": 4,
+   "problems": [
+    "check: FAIL: services --format json exited 2: logsum: error: unrecognized arguments: --format json",
+    "check: old name get_carrier still appears in shiprate/admin.py",
+    "turn 1: tool error flags differ",
+    "turn 2: tool error flags differ",
+    "turn 3: tool error flags differ"
+   ],
+   "seconds": 0.339,
+   "peak_mib": 155.4,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.715,
+   "peak_mib": 145.0,
+   "stderr": []
+  }
+ },
+ "openwiki": {
+  "rank": 7,
+  "version": "0.11.0",
+  "path": "/opt/ext/openwiki/node_modules/openwiki",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.383,
+   "peak_mib": 102.2,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.625,
+   "peak_mib": 134.8,
+   "stderr": []
+  }
+ },
+ "pi-claude-bridge": {
+  "rank": 8,
+  "version": "0.13.4",
+  "path": "/opt/ext/pi-claude-bridge/node_modules/pi-claude-bridge",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.559,
+   "peak_mib": 189.3,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 1.298,
+   "peak_mib": 279.7,
+   "stderr": []
+  }
+ },
+ "@dietrichgebert/ponytail": {
+  "rank": 9,
+  "version": "5.4.0",
+  "path": "/opt/ext/_dietrichgebert_ponytail/node_modules/@dietrichgebert/ponytail",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.286,
+   "peak_mib": 79.3,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.524,
+   "peak_mib": 116.5,
+   "stderr": []
+  }
+ },
+ "cc-safety-net": {
+  "rank": 10,
+  "version": "2.12.5",
+  "path": "/opt/ext/cc-safety-net/node_modules/cc-safety-net",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.361,
+   "peak_mib": 98.2,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.721,
+   "peak_mib": 118.7,
+   "stderr": []
+  }
+ },
+ "pi-intercom": {
+  "rank": 11,
+  "version": "0.19.0",
+  "path": "/opt/ext/pi-intercom/node_modules/pi-intercom",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.341,
+   "peak_mib": 134.8,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 1.066,
+   "peak_mib": 312.0,
+   "stderr": []
+  }
+ },
+ "@juicesharp/rpiv-ask-user-question": {
+  "rank": 12,
+  "version": "2.16.0",
+  "path": "/opt/ext/_juicesharp_rpiv-ask-user-question/node_modules/@juicesharp/rpiv-ask-user-question",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.3,
+   "peak_mib": 77.6,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.784,
+   "peak_mib": 195.3,
+   "stderr": []
+  }
+ },
+ "@tintinweb/pi-subagents": {
+  "rank": 13,
+  "version": "0.27.0",
+  "path": "/opt/ext/_tintinweb_pi-subagents/node_modules/@tintinweb/pi-subagents",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.386,
+   "peak_mib": 97.0,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 2.593,
+   "peak_mib": 309.5,
+   "stderr": []
+  }
+ },
+ "pi-deltabox": {
+  "rank": 14,
+  "version": "0.1.7",
+  "path": "/opt/ext/pi-deltabox/node_modules/pi-deltabox",
+  "pi-rust": {
+   "valid": 0,
+   "sessions": 4,
+   "problems": [
+    "check: FAIL: services --format json exited 2: logsum: error: unrecognized arguments: --format json",
+    "check: old name get_carrier still appears in shiprate/admin.py",
+    "check: test suite failed: FAILED (failures=2)",
+    "turn 1: tool error flags differ",
+    "turn 2: tool error flags differ"
+   ],
+   "seconds": 0.144,
+   "peak_mib": 76.2,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 0,
+   "sessions": 4,
+   "problems": [
+    "check: FAIL: services --format json exited 2: logsum: error: unrecognized arguments: --format json",
+    "check: old name get_carrier still appears in shiprate/admin.py",
+    "check: test suite failed: FAILED (failures=2)",
+    "turn 1: tool error flags differ",
+    "turn 2: tool error flags differ"
+   ],
+   "seconds": 0.522,
+   "peak_mib": 160.0,
+   "stderr": []
+  }
+ },
+ "pi-background-tasks": {
+  "rank": 15,
+  "version": "2.8.1",
+  "path": "/opt/ext/pi-background-tasks/node_modules/pi-background-tasks",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.377,
+   "peak_mib": 97.4,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 1.023,
+   "peak_mib": 287.6,
+   "stderr": []
+  }
+ },
+ "pi-context-view": {
+  "rank": 16,
+  "version": "0.10.0",
+  "path": "/opt/ext/pi-context-view/node_modules/pi-context-view",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.314,
+   "peak_mib": 89.9,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 1.317,
+   "peak_mib": 323.2,
+   "stderr": []
+  }
+ },
+ "@onkernel/browser-loop": {
+  "rank": 17,
+  "version": "0.12.1",
+  "path": "/opt/ext/_onkernel_browser-loop/node_modules/@onkernel/browser-loop",
+  "pi-rust": {
+   "valid": 0,
+   "sessions": 4,
+   "problems": [
+    "0 requests (0 served), trace has 3",
+    "0 requests (0 served), trace has 4",
+    "check: FAIL: services --format json exited 2: logsum: error: unrecognized arguments: --format json",
+    "check: old name get_carrier still appears in shiprate/admin.py",
+    "check: test suite failed: FAILED (failures=2)"
+   ],
+   "seconds": 0.188,
+   "peak_mib": 79.6,
+   "stderr": [
+    "Hint: Start without extensions using \"pi -ne\".",
+    "- Add platform-specific dependencies:",
+    "- Consult the installation documentation:",
+    "- Ensure optional dependencies can be installed:",
+    "- Ensure your package manager supports multi-platform installation:",
+    "ERR_PI_UNSUPPORTED: process.dlopen is not supported in pi-rust",
+    "Error: Failed to load extension \"/opt/ext/_onkernel_browser-loop/node_modules/@onkernel/browser-loop/src/pi-extension/index.ts\": Failed to load extension: Could not load the \"sharp\" module using the linux-arm64 runtime",
+    "Possible solutions:",
+    "See https://sharp.pixelplumbing.com/install",
+    "See https://sharp.pixelplumbing.com/install#cross-platform",
+    "npm install --include=optional sharp",
+    "npm install --os=linux --cpu=arm64 sharp"
+   ]
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 1.011,
+   "peak_mib": 223.4,
+   "stderr": []
+  }
+ },
+ "@juicesharp/rpiv-todo": {
+  "rank": 18,
+  "version": "2.16.0",
+  "path": "/opt/ext/_juicesharp_rpiv-todo/node_modules/@juicesharp/rpiv-todo",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.324,
+   "peak_mib": 77.1,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.77,
+   "peak_mib": 191.0,
+   "stderr": []
+  }
+ },
+ "pi-mcp-extension": {
+  "rank": 19,
+  "version": "1.16.21",
+  "path": "/opt/ext/pi-mcp-extension/node_modules/pi-mcp-extension",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.419,
+   "peak_mib": 106.8,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 2.134,
+   "peak_mib": 308.3,
+   "stderr": []
+  }
+ },
+ "pi-rtk-optimizer": {
+  "rank": 20,
+  "version": "0.9.0",
+  "path": "/opt/ext/pi-rtk-optimizer/node_modules/pi-rtk-optimizer",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.424,
+   "peak_mib": 83.1,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 1.013,
+   "peak_mib": 203.0,
+   "stderr": []
+  }
+ },
+ "pi-schedule-prompt": {
+  "rank": 21,
+  "version": "0.5.1",
+  "path": "/opt/ext/pi-schedule-prompt/node_modules/pi-schedule-prompt",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.329,
+   "peak_mib": 84.0,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.82,
+   "peak_mib": 199.3,
+   "stderr": []
+  }
+ },
+ "pi-extensible-workflows": {
+  "rank": 22,
+  "version": "6.4.0",
+  "path": "/opt/ext/pi-extensible-workflows/node_modules/pi-extensible-workflows",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.378,
+   "peak_mib": 129.8,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 2.814,
+   "peak_mib": 520.9,
+   "stderr": []
+  }
+ },
+ "@howaboua/pi-better-skills-tool": {
+  "rank": 23,
+  "version": "0.0.20",
+  "path": "/opt/ext/_howaboua_pi-better-skills-tool/node_modules/@howaboua/pi-better-skills-tool",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.329,
+   "peak_mib": 83.1,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.657,
+   "peak_mib": 156.5,
+   "stderr": []
+  }
+ },
+ "@howaboua/pi-unicode-charts": {
+  "rank": 24,
+  "version": "0.1.7",
+  "path": "/opt/ext/_howaboua_pi-unicode-charts/node_modules/@howaboua/pi-unicode-charts",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.286,
+   "peak_mib": 79.1,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.516,
+   "peak_mib": 114.7,
+   "stderr": []
+  }
+ },
+ "pi-advisor-flow": {
+  "rank": 25,
+  "version": "0.19.0",
+  "path": "/opt/ext/pi-advisor-flow/node_modules/pi-advisor-flow",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.342,
+   "peak_mib": 102.7,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 1.393,
+   "peak_mib": 356.3,
+   "stderr": []
+  }
+ },
+ "@howaboua/pi-cache-hit-predictor": {
+  "rank": 26,
+  "version": "0.0.2",
+  "path": "/opt/ext/_howaboua_pi-cache-hit-predictor/node_modules/@howaboua/pi-cache-hit-predictor",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.285,
+   "peak_mib": 78.0,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.538,
+   "peak_mib": 116.1,
+   "stderr": []
+  }
+ },
+ "@piewf/pi-ext-roles": {
+  "rank": 27,
+  "version": "0.2.1",
+  "path": "/opt/ext/_piewf_pi-ext-roles/node_modules/@piewf/pi-ext-roles",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.299,
+   "peak_mib": 84.7,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.758,
+   "peak_mib": 193.5,
+   "stderr": []
+  }
+ },
+ "pi-lens": {
+  "rank": 28,
+  "version": "4.9.0",
+  "path": "/opt/ext/pi-lens/node_modules/pi-lens",
+  "pi-rust": {
+   "valid": 3,
+   "sessions": 4,
+   "problems": [
+    "check: test suite failed: FAILED (failures=2)",
+    "turn 3: tool error flags differ"
+   ],
+   "seconds": 1.41,
+   "peak_mib": 305.3,
+   "stderr": [
+    "Uncaught Error: spawn /home/bench/work/jobq/api/node_modules/.bin/basedpyright-langserver ENOENT",
+    "Uncaught Error: spawn /home/bench/work/jobq/api/node_modules/.bin/pyright-langserver ENOENT",
+    "Uncaught Error: spawn /home/bench/work/jobq/limits/node_modules/.bin/basedpyright-langserver ENOENT",
+    "Uncaught Error: spawn /home/bench/work/jobq/limits/node_modules/.bin/pyright-langserver ENOENT",
+    "Uncaught Error: spawn /home/bench/work/jobq/node_modules/.bin/basedpyright-langserver ENOENT",
+    "Uncaught Error: spawn /home/bench/work/jobq/node_modules/.bin/pyright-langserver ENOENT",
+    "Uncaught Error: spawn /home/bench/work/ledger/node_modules/.bin/basedpyright-langserver ENOENT",
+    "Uncaught Error: spawn /home/bench/work/ledger/node_modules/.bin/pyright-langserver ENOENT",
+    "Uncaught Error: spawn marksman ENOENT",
+    "Uncaught Error: spawn typos-lsp ENOENT",
+    "at launchLSP (/opt/ext/pi-lens/node_modules/pi-lens/dist/core.cjs:44572:50)",
+    "at spawn (node:child_process:179:38)",
+    "at spawn (node:child_process:291:15)",
+    "at trySpawn (/opt/ext/pi-lens/node_modules/pi-lens/dist/core.cjs:44451:20)"
+   ]
+  },
+  "node-pi": {
+   "valid": 3,
+   "sessions": 4,
+   "problems": [
+    "check: test suite failed: FAILED (failures=2)",
+    "turn 3: tool error flags differ"
+   ],
+   "seconds": 71.504,
+   "peak_mib": 248.1,
+   "stderr": []
+  }
+ },
+ "@opengsd/gsd-core": {
+  "rank": 29,
+  "version": "1.26.0",
+  "path": "/opt/ext/_opengsd_gsd-core/node_modules/@opengsd/gsd-core",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.647,
+   "peak_mib": 94.2,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.929,
+   "peak_mib": 135.9,
+   "stderr": []
+  }
+ },
+ "@agimon-ai/po-logsink": {
+  "rank": 30,
+  "version": "0.0.1-alpha.310",
+  "path": "/opt/ext/_agimon-ai_po-logsink/node_modules/@agimon-ai/po-logsink",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.603,
+   "peak_mib": 156.6,
+   "stderr": [
+    "Log sink registry lookup failed: Error"
+   ]
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.903,
+   "peak_mib": 193.3,
+   "stderr": []
+  }
+ },
+ "@langchain/langsmith-pi-extension": {
+  "rank": 31,
+  "version": "0.3.0",
+  "path": "/opt/ext/_langchain_langsmith-pi-extension/node_modules/@langchain/langsmith-pi-extension",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.354,
+   "peak_mib": 104.0,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.725,
+   "peak_mib": 171.6,
+   "stderr": []
+  }
+ },
+ "@plannotator/pi-extension": {
+  "rank": 32,
+  "version": "0.29.58",
+  "path": "/opt/ext/_plannotator_pi-extension/node_modules/@plannotator/pi-extension",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.372,
+   "peak_mib": 89.8,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 1.466,
+   "peak_mib": 302.9,
+   "stderr": []
+  }
+ },
+ "pi-simplify": {
+  "rank": 33,
+  "version": "0.2.3",
+  "path": "/opt/ext/pi-simplify/node_modules/pi-simplify",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.303,
+   "peak_mib": 76.8,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.515,
+   "peak_mib": 117.7,
+   "stderr": []
+  }
+ },
+ "@gotgenes/pi-permission-system": {
+  "rank": 34,
+  "version": "58.1.1",
+  "path": "/opt/ext/_gotgenes_pi-permission-system/node_modules/@gotgenes/pi-permission-system",
+  "pi-rust": {
+   "valid": 0,
+   "sessions": 4,
+   "problems": [
+    "check: FAIL: services --format json exited 2: logsum: error: unrecognized arguments: --format json",
+    "check: old name get_carrier still appears in shiprate/admin.py",
+    "check: test suite failed: FAILED (failures=2)",
+    "turn 1: tool error flags differ",
+    "turn 2: tool error flags differ"
+   ],
+   "seconds": 0.306,
+   "peak_mib": 133.8,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 0,
+   "sessions": 4,
+   "problems": [
+    "check: FAIL: services --format json exited 2: logsum: error: unrecognized arguments: --format json",
+    "check: old name get_carrier still appears in shiprate/admin.py",
+    "check: test suite failed: FAILED (failures=2)",
+    "turn 1: tool error flags differ",
+    "turn 2: tool error flags differ"
+   ],
+   "seconds": 2.009,
+   "peak_mib": 601.2,
+   "stderr": []
+  }
+ },
+ "confluence-cli": {
+  "rank": 35,
+  "version": "2.31.7",
+  "path": "/opt/ext/confluence-cli/node_modules/confluence-cli",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.291,
+   "peak_mib": 77.7,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.661,
+   "peak_mib": 165.3,
+   "stderr": []
+  }
+ },
+ "pi-memory": {
+  "rank": 36,
+  "version": "0.4.2",
+  "path": "/opt/ext/pi-memory/node_modules/pi-memory",
+  "pi-rust": {
+   "valid": 0,
+   "sessions": 4,
+   "problems": [
+    "4 requests (4 served), trace has 3",
+    "5 requests (5 served), trace has 4"
+   ],
+   "seconds": 0.319,
+   "peak_mib": 82.3,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 0,
+   "sessions": 4,
+   "problems": [
+    "4 requests (4 served), trace has 3",
+    "5 requests (5 served), trace has 4"
+   ],
+   "seconds": 0.748,
+   "peak_mib": 190.1,
+   "stderr": []
+  }
+ },
+ "@getpipher/vision": {
+  "rank": 37,
+  "version": "0.5.3",
+  "path": "/opt/ext/_getpipher_vision/node_modules/@getpipher/vision",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.295,
+   "peak_mib": 84.1,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.794,
+   "peak_mib": 199.6,
+   "stderr": []
+  }
+ },
+ "@datadog/pi-plugin": {
+  "rank": 38,
+  "version": "0.7.25",
+  "path": "/opt/ext/_datadog_pi-plugin/node_modules/@datadog/pi-plugin",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.358,
+   "peak_mib": 106.0,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 1.285,
+   "peak_mib": 293.7,
+   "stderr": []
+  }
+ },
+ "pi-optchat": {
+  "rank": 39,
+  "version": "0.16.1",
+  "path": "/opt/ext/pi-optchat/node_modules/pi-optchat",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.339,
+   "peak_mib": 95.2,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 1.633,
+   "peak_mib": 309.2,
+   "stderr": []
+  }
+ },
+ "@braintrust/pi-extension": {
+  "rank": 40,
+  "version": "2.5.0",
+  "path": "/opt/ext/_braintrust_pi-extension/node_modules/@braintrust/pi-extension",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.317,
+   "peak_mib": 78.9,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.522,
+   "peak_mib": 114.1,
+   "stderr": []
+  }
+ },
+ "@lusor/pi-phone-use": {
+  "rank": 41,
+  "version": "0.5.1",
+  "path": "/opt/ext/_lusor_pi-phone-use/node_modules/@lusor/pi-phone-use",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.346,
+   "peak_mib": 90.2,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 1.041,
+   "peak_mib": 209.0,
+   "stderr": []
+  }
+ },
+ "pi-goal-x": {
+  "rank": 42,
+  "version": "0.39.4",
+  "path": "/opt/ext/pi-goal-x/node_modules/pi-goal-x",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.298,
+   "peak_mib": 85.1,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.623,
+   "peak_mib": 150.9,
+   "stderr": []
+  }
+ },
+ "pi-btw": {
+  "rank": 43,
+  "version": "0.11.1",
+  "path": "/opt/ext/pi-btw/node_modules/pi-btw",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.32,
+   "peak_mib": 87.0,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.877,
+   "peak_mib": 204.3,
+   "stderr": []
+  }
+ },
+ "@juicesharp/rpiv-i18n": {
+  "rank": 44,
+  "version": "2.16.0",
+  "path": "/opt/ext/_juicesharp_rpiv-i18n/node_modules/@juicesharp/rpiv-i18n",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.455,
+   "peak_mib": 84.7,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.657,
+   "peak_mib": 157.0,
+   "stderr": []
+  }
+ },
+ "holyagent": {
+  "rank": 45,
+  "version": "0.5.1",
+  "path": "/opt/ext/holyagent/node_modules/holyagent",
+  "pi-rust": {
+   "valid": 0,
+   "sessions": 4,
+   "problems": [
+    "check: FAIL: services --format json exited 2: logsum: error: unrecognized arguments: --format json",
+    "check: old name get_carrier still appears in shiprate/admin.py",
+    "turn 1: tool error flags differ",
+    "turn 2: tool error flags differ",
+    "turn 3: tool error flags differ"
+   ],
+   "seconds": 0.381,
+   "peak_mib": 329.9,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 3,
+   "sessions": 4,
+   "problems": [
+    "turn 1: tool error flags differ"
+   ],
+   "seconds": 3.236,
+   "peak_mib": 713.2,
+   "stderr": []
+  }
+ },
+ "pi-hermes-memory": {
+  "rank": 46,
+  "version": "0.14.2",
+  "path": "/opt/ext/pi-hermes-memory/node_modules/pi-hermes-memory",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.789,
+   "peak_mib": 107.3,
+   "stderr": [
+    "(Use `pi --trace-warnings ...` to show where the warning was created)",
+    "(node:2) ExperimentalWarning: SQLite is an experimental feature and might change at any time"
+   ]
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 2.227,
+   "peak_mib": 346.0,
+   "stderr": []
+  }
+ },
+ "pi-voluntary-compaction": {
+  "rank": 47,
+  "version": "1.0.19",
+  "path": "/opt/ext/pi-voluntary-compaction/node_modules/pi-voluntary-compaction",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.36,
+   "peak_mib": 89.9,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 1.222,
+   "peak_mib": 228.3,
+   "stderr": []
+  }
+ },
+ "pi-agent-browser-native": {
+  "rank": 48,
+  "version": "0.9.98",
+  "path": "/opt/ext/pi-agent-browser-native/node_modules/pi-agent-browser-native",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.311,
+   "peak_mib": 78.6,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.636,
+   "peak_mib": 152.7,
+   "stderr": []
+  }
+ },
+ "@narumitw/pi-plan-mode": {
+  "rank": 49,
+  "version": "0.68.0",
+  "path": "/opt/ext/_narumitw_pi-plan-mode/node_modules/@narumitw/pi-plan-mode",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.344,
+   "peak_mib": 88.8,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 1.139,
+   "peak_mib": 250.1,
+   "stderr": []
+  }
+ },
+ "@amaster.ai/pi-image-gen": {
+  "rank": 50,
+  "version": "0.1.49",
+  "path": "/opt/ext/_amaster.ai_pi-image-gen/node_modules/@amaster.ai/pi-image-gen",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.378,
+   "peak_mib": 84.4,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.653,
+   "peak_mib": 156.0,
+   "stderr": []
+  }
+ },
+ "@quintinshaw/pi-dynamic-workflows": {
+  "rank": 51,
+  "version": "3.19.1",
+  "path": "/opt/ext/_quintinshaw_pi-dynamic-workflows/node_modules/@quintinshaw/pi-dynamic-workflows",
+  "pi-rust": {
+   "valid": 0,
+   "sessions": 4,
+   "problems": [
+    "final answer missing from stdout"
+   ],
+   "seconds": 0.365,
+   "peak_mib": 86.0,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 1.231,
+   "peak_mib": 309.3,
+   "stderr": []
+  }
+ },
+ "@narumitw/pi-goal": {
+  "rank": 52,
+  "version": "0.59.0",
+  "path": "/opt/ext/_narumitw_pi-goal/node_modules/@narumitw/pi-goal",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.329,
+   "peak_mib": 85.4,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 1.034,
+   "peak_mib": 208.4,
+   "stderr": []
+  }
+ },
+ "gentle-pi": {
+  "rank": 53,
+  "version": "5.6.1",
+  "path": "/opt/ext/gentle-pi/node_modules/gentle-pi",
+  "pi-rust": {
+   "valid": 0,
+   "sessions": 4,
+   "problems": [
+    "0 requests (0 served), trace has 3",
+    "0 requests (0 served), trace has 4",
+    "check: FAIL: services --format json exited 2: logsum: error: unrecognized arguments: --format json",
+    "check: old name get_carrier still appears in shiprate/admin.py",
+    "check: test suite failed: FAILED (failures=2)"
+   ],
+   "seconds": 0.312,
+   "peak_mib": 168.0,
+   "stderr": [
+    "Hint: Start without extensions using \"pi -ne\".",
+    "Error: Failed to load extension \"/opt/ext/gentle-pi/node_modules/gentle-pi/extensions/pi-pretty.ts\": Failed to load extension: Could not find export 'registerHooks' in module 'node:module'"
+   ]
+  },
+  "node-pi": {
+   "valid": 2,
+   "sessions": 4,
+   "problems": [
+    "check: old name get_carrier still appears in shiprate/admin.py",
+    "final answer missing from stdout",
+    "turn 2: tool results for other calls",
+    "turn 3: tool error flags differ"
+   ],
+   "seconds": 10.276,
+   "peak_mib": 604.9,
+   "stderr": []
+  }
+ },
+ "@gotgenes/pi-subagents": {
+  "rank": 54,
+  "version": "27.0.0",
+  "path": "/opt/ext/_gotgenes_pi-subagents/node_modules/@gotgenes/pi-subagents",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.335,
+   "peak_mib": 88.0,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 1.166,
+   "peak_mib": 293.1,
+   "stderr": []
+  }
+ },
+ "pi-otel": {
+  "rank": 55,
+  "version": "0.3.0",
+  "path": "/opt/ext/pi-otel/node_modules/pi-otel",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.593,
+   "peak_mib": 116.4,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.758,
+   "peak_mib": 175.7,
+   "stderr": []
+  }
+ },
+ "@cratis/pi": {
+  "rank": 56,
+  "version": "8.65.14",
+  "path": "/opt/ext/_cratis_pi/node_modules/@cratis/pi",
+  "pi-rust": {
+   "valid": 1,
+   "sessions": 4,
+   "problems": [
+    "check: FAIL: services --format json exited 2: logsum: error: unrecognized arguments: --format json",
+    "check: old name get_carrier still appears in shiprate/admin.py",
+    "turn 1: tool error flags differ",
+    "turn 2: tool error flags differ",
+    "turn 3: tool error flags differ"
+   ],
+   "seconds": 0.702,
+   "peak_mib": 95.9,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 1,
+   "sessions": 4,
+   "problems": [
+    "check: FAIL: services --format json exited 2: logsum: error: unrecognized arguments: --format json",
+    "check: old name get_carrier still appears in shiprate/admin.py",
+    "turn 1: tool error flags differ",
+    "turn 2: tool error flags differ",
+    "turn 3: tool error flags differ"
+   ],
+   "seconds": 1.235,
+   "peak_mib": 234.2,
+   "stderr": []
+  }
+ },
+ "pi-fabric": {
+  "rank": 57,
+  "version": "0.154.4",
+  "path": "/opt/ext/pi-fabric/node_modules/pi-fabric",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.408,
+   "peak_mib": 95.3,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.774,
+   "peak_mib": 149.1,
+   "stderr": []
+  }
+ },
+ "pi-straw-boss": {
+  "rank": 58,
+  "version": "0.199.2",
+  "path": "/opt/ext/pi-straw-boss/node_modules/pi-straw-boss",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.482,
+   "peak_mib": 108.2,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 3.814,
+   "peak_mib": 563.1,
+   "stderr": []
+  }
+ },
+ "pi-dashscope": {
+  "rank": 59,
+  "version": "1.0.5",
+  "path": "/opt/ext/pi-dashscope/node_modules/pi-dashscope",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.413,
+   "peak_mib": 81.4,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.648,
+   "peak_mib": 151.7,
+   "stderr": []
+  }
+ },
+ "@amaster.ai/pi-web-access": {
+  "rank": 60,
+  "version": "0.1.49",
+  "path": "/opt/ext/_amaster.ai_pi-web-access/node_modules/@amaster.ai/pi-web-access",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.331,
+   "peak_mib": 86.3,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.727,
+   "peak_mib": 177.9,
+   "stderr": []
+  }
+ },
+ "pi-kiro-api": {
+  "rank": 61,
+  "version": "0.3.1",
+  "path": "/opt/ext/pi-kiro-api/node_modules/pi-kiro-api",
+  "pi-rust": {
+   "valid": 0,
+   "sessions": 4,
+   "problems": [
+    "0 requests (0 served), trace has 3",
+    "0 requests (0 served), trace has 4",
+    "check: FAIL: services --format json exited 2: logsum: error: unrecognized arguments: --format json",
+    "check: old name get_carrier still appears in shiprate/admin.py",
+    "check: test suite failed: FAILED (failures=2)"
+   ],
+   "seconds": 0.138,
+   "peak_mib": 67.6,
+   "stderr": [
+    "Hint: Start without extensions using \"pi -ne\".",
+    "Error: Failed to load extension \"/opt/ext/pi-kiro-api/node_modules/pi-kiro-api/extension.ts\": Failed to load extension: KIRO_API_KEY is not set. The Kiro provider discovers its model list from the API at startup and needs the key to do so."
+   ]
+  },
+  "node-pi": {
+   "valid": 0,
+   "sessions": 4,
+   "problems": [
+    "0 requests (0 served), trace has 3",
+    "0 requests (0 served), trace has 4",
+    "check: FAIL: services --format json exited 2: logsum: error: unrecognized arguments: --format json",
+    "check: old name get_carrier still appears in shiprate/admin.py",
+    "check: test suite failed: FAILED (failures=2)"
+   ],
+   "seconds": 0.64,
+   "peak_mib": 157.0,
+   "stderr": [
+    "Error: Failed to load extension \"/opt/ext/pi-kiro-api/node_modules/pi-kiro-api/extension.ts\": Failed to load extension: KIRO_API_KEY is not set. The Kiro provider discovers its model list from the API at startup and needs the key to do so.",
+    "Hint: Start without extensions using \"pi -ne\"."
+   ]
+  }
+ },
+ "pi-cache-optimizer": {
+  "rank": 62,
+  "version": "2.10.14",
+  "path": "/opt/ext/pi-cache-optimizer/node_modules/pi-cache-optimizer",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.338,
+   "peak_mib": 95.7,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 1.562,
+   "peak_mib": 317.0,
+   "stderr": []
+  }
+ },
+ "pi-alibaba-bailian": {
+  "rank": 63,
+  "version": "0.1.1",
+  "path": "/opt/ext/pi-alibaba-bailian/node_modules/pi-alibaba-bailian",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.3,
+   "peak_mib": 84.2,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.82,
+   "peak_mib": 151.9,
+   "stderr": []
+  }
+ },
+ "betterwright": {
+  "rank": 64,
+  "version": "2.10.0",
+  "path": "/opt/ext/betterwright/node_modules/betterwright",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.344,
+   "peak_mib": 89.9,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.598,
+   "peak_mib": 130.4,
+   "stderr": []
+  }
+ },
+ "pi-qwen_dashscope": {
+  "rank": 65,
+  "version": "1.1.0",
+  "path": "/opt/ext/pi-qwen_dashscope/node_modules/pi-qwen_dashscope",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.293,
+   "peak_mib": 83.3,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.621,
+   "peak_mib": 152.7,
+   "stderr": []
+  }
+ },
+ "@amaster.ai/pi-video-gen": {
+  "rank": 66,
+  "version": "0.1.49",
+  "path": "/opt/ext/_amaster.ai_pi-video-gen/node_modules/@amaster.ai/pi-video-gen",
+  "pi-rust": {
+   "valid": 0,
+   "sessions": 4,
+   "problems": [
+    "0 requests (0 served), trace has 3",
+    "0 requests (0 served), trace has 4",
+    "check: FAIL: services --format json exited 2: logsum: error: unrecognized arguments: --format json",
+    "check: old name get_carrier still appears in shiprate/admin.py",
+    "check: test suite failed: FAILED (failures=2)"
+   ],
+   "seconds": 0.165,
+   "peak_mib": 83.6,
+   "stderr": [
+    "Hint: Start without extensions using \"pi -ne\".",
+    "- Add platform-specific dependencies:",
+    "- Consult the installation documentation:",
+    "- Ensure optional dependencies can be installed:",
+    "- Ensure your package manager supports multi-platform installation:",
+    "ERR_PI_UNSUPPORTED: process.dlopen is not supported in pi-rust",
+    "Error: Failed to load extension \"/opt/ext/_amaster.ai_pi-video-gen/node_modules/@amaster.ai/pi-video-gen/dist/index.js\": Failed to load extension: Could not load the \"sharp\" module using the linux-arm64 runtime",
+    "Possible solutions:",
+    "See https://sharp.pixelplumbing.com/install",
+    "See https://sharp.pixelplumbing.com/install#cross-platform",
+    "npm install --include=optional sharp",
+    "npm install --os=linux --cpu=arm64 sharp"
+   ]
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.773,
+   "peak_mib": 191.1,
+   "stderr": []
+  }
+ },
+ "@ff-labs/pi-fff": {
+  "rank": 67,
+  "version": "0.12.1",
+  "path": "/opt/ext/_ff-labs_pi-fff/node_modules/@ff-labs/pi-fff",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.393,
+   "peak_mib": 81.6,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.843,
+   "peak_mib": 194.7,
+   "stderr": []
+  }
+ },
+ "@czottmann/pi-automode": {
+  "rank": 68,
+  "version": "1.18.0",
+  "path": "/opt/ext/_czottmann_pi-automode/node_modules/@czottmann/pi-automode",
+  "pi-rust": {
+   "valid": 0,
+   "sessions": 4,
+   "problems": [
+    "4 requests (4 served), trace has 3",
+    "7 requests (7 served), trace has 4",
+    "8 requests (8 served), trace has 4",
+    "check: FAIL: services --format json exited 2: logsum: error: unrecognized arguments: --format json",
+    "check: old name get_carrier still appears in shiprate/admin.py"
+   ],
+   "seconds": 0.149,
+   "peak_mib": 76.8,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 0,
+   "sessions": 4,
+   "problems": [
+    "4 requests (4 served), trace has 3",
+    "7 requests (7 served), trace has 4",
+    "8 requests (8 served), trace has 4",
+    "check: FAIL: services --format json exited 2: logsum: error: unrecognized arguments: --format json",
+    "check: old name get_carrier still appears in shiprate/admin.py"
+   ],
+   "seconds": 0.707,
+   "peak_mib": 208.8,
+   "stderr": []
+  }
+ },
+ "@oqtopus-team/pi-qcaleval": {
+  "rank": 69,
+  "version": "1.12.3",
+  "path": "/opt/ext/_oqtopus-team_pi-qcaleval/node_modules/@oqtopus-team/pi-qcaleval",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.295,
+   "peak_mib": 76.8,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.706,
+   "peak_mib": 167.7,
+   "stderr": []
+  }
+ },
+ "@oqtopus-team/pi-qdash": {
+  "rank": 70,
+  "version": "1.12.3",
+  "path": "/opt/ext/_oqtopus-team_pi-qdash/node_modules/@oqtopus-team/pi-qdash",
+  "pi-rust": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 0.351,
+   "peak_mib": 124.7,
+   "stderr": []
+  },
+  "node-pi": {
+   "valid": 4,
+   "sessions": 4,
+   "problems": [],
+   "seconds": 2.705,
+   "peak_mib": 325.7,
+   "stderr": []
+  }
+ }
+}
