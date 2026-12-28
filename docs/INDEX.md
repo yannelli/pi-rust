@@ -1,11 +1,11 @@
 # Documentation index
 
-Created: 2026-10-29. Last updated: 2026-12-24.
+Created: 2026-10-29. Last updated: 2026-12-28.
 
 | Document | Use it when |
 | --- | --- |
 | [../crates/pi-coding-agent/docs/settings.md](../crates/pi-coding-agent/docs/settings.md) | You configure list overflow or reduced-motion behavior in selectable TUI lists. |
-| [benchmarks/README.md](benchmarks/README.md) | You measure startup, turn times or memory, or check that a change to the agent loop or the extension bridge does not slow down sessions (pi-agent-bench). |
+| [benchmarks/README.md](benchmarks/README.md) | You need the memory, CPU or startup of pi-rust sessions with and without extensions, or you rerun the session benchmark in `scripts/session-bench/`. |
 | [parity/README.md](parity/README.md) | You look for gaps against upstream pi or port an upstream commit. |
 | [parity/GAPS.md](parity/GAPS.md) | You need the open parity gaps and the pi-rust extensions. |
 | [parity/extension-packages.md](parity/extension-packages.md) | You want to check which published Pi extensions run, compare npm extension packages with upstream pi (`scripts/compare-npm-extensions.mjs`), or repeat the checks against a local build. |

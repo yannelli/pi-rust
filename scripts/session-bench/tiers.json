@@ -506,7 +506,7 @@
   "pi-kiro-api": "Fails to load in both harnesses without KIRO_API_KEY.",
   "@amaster.ai/pi-video-gen": "pi-rust only: needs the native addon sharp, which QuickJS cannot load.",
   "@czottmann/pi-automode": "Adds model requests in both harnesses.",
-  "@gotgenes/pi-subagents": "Registers subagent tools that pi-subagents and @tintinweb/pi-subagents also register, so Node pi refuses to start with all three."
+  "@gotgenes/pi-subagents": "Registers subagent tools that pi-subagents and @tintinweb/pi-subagents also register, so Node pi refuses to start with all three. pi-rust starts."
  },
  "source": "The 70 most downloaded npm packages with the pi-package keyword that declare pi.extensions, from scripts/compare-npm-extensions.mjs --top 70 on 2026-12-28. Downloads are for 2026-11-28 to 2026-12-27."
 }
