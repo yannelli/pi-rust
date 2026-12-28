@@ -82,10 +82,17 @@ const HELD_INPUTS: &str = r#"export default function (pi) {
 	let release;
 	let held = 0;
 	const released = new Promise((resolve) => { release = resolve; });
-	pi.on("input", () => {
+	let resume;
+	const resumed = new Promise((resolve) => { resume = resolve; });
+	pi.on("input", (event) => {
+		if (event.text === "resume") {
+			resume();
+			return { action: "handled" };
+		}
 		if (++held === 2) release();
 		return released.then(() => undefined);
 	});
+	pi.on("before_agent_start", () => resumed.then(() => undefined));
 }
 "#;
 
@@ -104,8 +111,16 @@ async fn prompts_released_together_share_one_run() {
             let options = PromptOptions { streaming_behavior: behavior, ..PromptOptions::default() };
             tokio::spawn(async move { session.prompt_with(text, options).await })
         });
-        let [first, second] = prompts;
-        let results = [first.await.unwrap(), second.await.unwrap()];
+        let [mut first, mut second] = prompts;
+        // The run waits in `before_agent_start` until the other prompt has its answer, so it
+        // cannot end before that prompt reaches it.
+        let (answered, starter) = tokio::select! {
+            result = &mut first => (result.unwrap(), second),
+            result = &mut second => (result.unwrap(), first),
+        };
+        let resume = h.session.prompt("resume", Vec::new()).await.unwrap();
+        assert!(matches!(resume, PromptDisposition::Handled), "{resume:?}");
+        let results = [answered, starter.await.unwrap()];
         let started = results.iter().filter(|result| matches!(result, Ok(PromptDisposition::Started))).count();
         assert_eq!(started, 1, "{results:?}");
         assert_eq!(h.events_of("agent_start").len(), 1);
