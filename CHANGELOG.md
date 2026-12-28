@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.40] - 2026-12-28
+
+### Fixed
+
+- **agent-session:** run /mcp before the prompt preflight guard ([e76a987](https://github.com/yannelli/pi-rust/commit/e76a9873fcf3a6b8115b88352d77c4d7b03f832d))
+
 ## [0.13.39] - 2026-12-28
 
 ### Fixed
