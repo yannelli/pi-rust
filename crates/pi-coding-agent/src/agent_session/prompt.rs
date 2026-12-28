@@ -179,12 +179,12 @@ impl AgentSession {
             }
             return Ok(PromptDisposition::Handled);
         }
-        let mut preflight_guard = Some(PreflightGuard::begin(self)?);
         let preflight = |disposition| {
             if let Some(callback) = &options.preflight_result {
                 callback(disposition);
             }
         };
+        // Upstream's `/mcp` is an extension command, so it skips the guard (`/mcp login` can take minutes).
         if options.expand_prompt_templates
             && let Some(args) = mcp_command_args(text)
             && self.mcp_manager().is_some()
@@ -193,6 +193,7 @@ impl AgentSession {
             self.run_mcp_command(args).await;
             return Ok(PromptDisposition::Handled);
         }
+        let mut preflight_guard = Some(PreflightGuard::begin(self)?);
         // The commands above run at once, as an aborted run may be waiting for one of them.
         self.wait_for_aborted_run().await;
         let from_extension = source == "extension";

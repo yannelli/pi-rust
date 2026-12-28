@@ -2,11 +2,15 @@
 //! exposure, `--tools` and `--exclude-tools`, codemode and tool_search reachability, resources,
 //! and per-tool exposure.
 
+use std::time::Duration;
+
 use pi_agent::ToolAnnotations;
 use pi_ai::ContentBlock;
 use pi_ai::providers::faux::FauxResponse;
+use pi_coding_agent::agent_session::NavigateTreeOptions;
 use serde_json::{Value, json};
 
+use crate::agent_session::harness::wait_until;
 use crate::agent_session::mcp_fake::{FakeOptions, TINY_PNG};
 use crate::agent_session::tool_support::{
     SetupOptions, declared_description, declared_tool_names, last_line, result_text, setup, tool_result,
@@ -327,6 +331,34 @@ async fn mcp_commands_name_servers_with_spaces() {
     let last = s.notifications.lock().unwrap().last().cloned().unwrap();
     assert_eq!(last, "No stored credentials for MCP server \"My Docs\".");
     session.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tree_navigation_runs_while_an_mcp_command_waits() {
+    let fake = FakeOptions { initialize_delay: Some(Duration::from_secs(1)), ..FakeOptions::default() };
+    let s = setup(json!({ "exposure": "direct" }), SetupOptions { fake, ..SetupOptions::default() }).await;
+    let session = s.h.session.clone();
+    session.mcp_pending().await;
+    for (question, answer) in [("first", "one"), ("second", "two")] {
+        s.h.provider.push(FauxResponse::text(answer));
+        session.prompt(question, Vec::new()).await.unwrap();
+    }
+    let entries = s.h.entries();
+    let second = entries.iter().filter(|entry| entry["message"]["role"] == "user").nth(1).unwrap();
+    let second = second["id"].as_str().unwrap().to_string();
+
+    let initializes = || s.fake.received.lock().unwrap().iter().filter(|m| m.method() == Some("initialize")).count();
+    let reconnect = tokio::spawn({
+        let session = session.clone();
+        async move { session.prompt("/mcp reconnect", Vec::new()).await }
+    });
+    wait_until(|| initializes() == 2).await;
+    assert!(!reconnect.is_finished(), "the server still holds initialize");
+    let result = session.navigate_tree(&second, NavigateTreeOptions::default()).await.unwrap();
+    assert_eq!(result.editor_text.as_deref(), Some("second"));
+    assert_eq!(reconnect.await.unwrap().unwrap().as_str(), "handled");
+    let last = s.notifications.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(last, "Reconnected to MCP server \"docs\" (connected · 3 tools).");
 }
 
 #[tokio::test]
