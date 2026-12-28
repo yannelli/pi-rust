@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.38] - 2026-12-27
+
+### Fixed
+
+- **mcp:** cap oauth response bodies ([1bed9a4](https://github.com/yannelli/pi-rust/commit/1bed9a432c1b3127ce38cc3adf1195eaf6d60fdc))
+
 ## [0.13.37] - 2026-12-27
 
 ### Added
