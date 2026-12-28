@@ -80,7 +80,7 @@ Run `pi --help` to see all options. In interactive mode, type `/` to see the com
 | [Terminal](crates/pi-coding-agent/docs/terminal.md) | Themes, notifications, and the `marketplace:iterm2` extension |
 | [ACP mode](crates/pi-coding-agent/docs/acp.md) | `pi --mode acp` for Zed and other editors |
 | [ACP agents](crates/pi-coding-agent/docs/acp-providers.md) | Kiro CLI, Amp, and ACP registry agents as providers, `/acp`, and the `acpAgents` setting |
-| [Benchmarks](docs/benchmarks/README.md) | Memory, CPU and startup of 20 to 400 concurrent sessions against Node pi, with no extensions up to 56 npm extension packages |
+| [Benchmarks](docs/benchmarks/README.md) | Memory, CPU time and startup for pi-rust and Node pi with up to 400 concurrent sessions |
 | [Docs index](docs/INDEX.md) | Agent playbooks, parity, and the protocol notes of the subscription providers |
 
 ## Configuration
