@@ -1,0 +1,198 @@
+--- a/README.md
++++ b/README.md
+@@ -11,9 +11,10 @@
+ 
+ ## Carriers
+ 
+-`get_carrier(registry, code)` returns the carrier registered under `code`.
++`lookup_carrier(registry, code)` returns the carrier registered under `code`.
+ Codes are case-insensitive and surrounding whitespace is ignored. An unknown
+-code raises `UnknownCarrierError`.
++code raises `UnknownCarrierError`, and so does a suspended carrier unless
++`include_suspended=True` is passed.
+ 
+ A suspended carrier stays in the registry so it can be reinstated later. It
+ cannot be quoted, and carrier comparison leaves it out.
+--- a/shiprate/admin.py
++++ b/shiprate/admin.py
+@@ -9,7 +9,7 @@
+ 
+ def suspend(registry: carrier_registry.CarrierRegistry, code: str) -> carrier_registry.Carrier:
+     """Stop new quotes for a carrier. Suspending twice is harmless."""
+-    carrier = carrier_registry.get_carrier(registry, code)
++    carrier = carrier_registry.lookup_carrier(registry, code, include_suspended=True)
+     updated = replace(carrier, suspended=True)
+     registry.save(updated)
+     return updated
+@@ -17,7 +17,7 @@
+ 
+ def reinstate(registry: carrier_registry.CarrierRegistry, code: str) -> carrier_registry.Carrier:
+     """Allow quotes again for a suspended carrier."""
+-    carrier = carrier_registry.get_carrier(registry, code)
++    carrier = carrier_registry.lookup_carrier(registry, code, include_suspended=True)
+     updated = replace(carrier, suspended=False)
+     registry.save(updated)
+     return updated
+--- a/shiprate/carriers/__init__.py
++++ b/shiprate/carriers/__init__.py
+@@ -5,7 +5,7 @@
+     DuplicateCarrierError,
+     ShiprateError,
+     UnknownCarrierError,
+-    get_carrier,
++    lookup_carrier,
+ )
+ 
+ __all__ = [
+@@ -15,5 +15,5 @@
+     "DuplicateCarrierError",
+     "ShiprateError",
+     "UnknownCarrierError",
+-    "get_carrier",
++    "lookup_carrier",
+ ]
+--- a/shiprate/carriers/registry.py
++++ b/shiprate/carriers/registry.py
+@@ -78,9 +78,14 @@
+         return len(self._carriers)
+ 
+ 
+-def get_carrier(registry: CarrierRegistry, code: str) -> Carrier:
+-    """Return the carrier registered under ``code``."""
++def lookup_carrier(
++    registry: CarrierRegistry, code: str, *, include_suspended: bool = False
++) -> Carrier:
++    """Return the carrier registered under ``code``.
++
++    A suspended carrier is treated as unknown unless ``include_suspended``.
++    """
+     carrier = registry.find(code)
+-    if carrier is None:
++    if carrier is None or (carrier.suspended and not include_suspended):
+         raise UnknownCarrierError(normalize_code(code))
+     return carrier
+--- a/shiprate/quoting/calculator.py
++++ b/shiprate/quoting/calculator.py
+@@ -9,7 +9,7 @@
+     CarrierRegistry,
+     CarrierSuspendedError,
+     ShiprateError,
+-    get_carrier,
++    lookup_carrier,
+ )
+ 
+ 
+@@ -52,7 +52,7 @@
+ 
+ def quote(registry: CarrierRegistry, code: str, parcel: Parcel, zone: int) -> Quote:
+     """Price ``parcel`` to ``zone``. Suspended carriers are refused by name."""
+-    carrier = get_carrier(registry, code)
++    carrier = lookup_carrier(registry, code, include_suspended=True)
+     if carrier.suspended:
+         raise CarrierSuspendedError(carrier.code)
+     if zone not in carrier.zone_percent:
+--- a/shiprate/quoting/compare.py
++++ b/shiprate/quoting/compare.py
+@@ -4,7 +4,7 @@
+ 
+ from collections.abc import Iterable
+ 
+-from ..carriers import CarrierRegistry, ShiprateError, get_carrier
++from ..carriers import CarrierRegistry, ShiprateError, lookup_carrier
+ from .calculator import Parcel, ParcelTooHeavyError, Quote, UnsupportedZoneError, quote
+ 
+ 
+@@ -25,7 +25,8 @@
+     """
+     quotes: list[Quote] = []
+     for code in registry.codes() if codes is None else codes:
+-        if get_carrier(registry, code).suspended:
++        carrier = lookup_carrier(registry, code, include_suspended=True)
++        if carrier.suspended:
+             continue
+         try:
+             quotes.append(quote(registry, code, parcel, zone))
+--- a/shiprate/report.py
++++ b/shiprate/report.py
+@@ -5,11 +5,11 @@
+ from collections.abc import Iterable
+ 
+ from .carriers.registry import CarrierRegistry
+-from .carriers.registry import get_carrier as _carrier
++from .carriers.registry import lookup_carrier as _carrier
+ 
+ 
+ def status_line(registry: CarrierRegistry, code: str) -> str:
+-    carrier = _carrier(registry, code)
++    carrier = _carrier(registry, code, include_suspended=True)
+     state = "suspended" if carrier.suspended else "active"
+     limit_kg = carrier.max_weight_g // 1_000
+     return f"{carrier.code:<6} {carrier.name:<18} {state:<9} max {limit_kg} kg"
+--- a/tests/test_carriers.py
++++ b/tests/test_carriers.py
+@@ -6,7 +6,7 @@
+     CarrierRegistry,
+     DuplicateCarrierError,
+     UnknownCarrierError,
+-    get_carrier,
++    lookup_carrier,
+ )
+ 
+ 
+@@ -22,18 +22,25 @@
+     return Carrier(code=code, **fields)
+ 
+ 
+-class GetCarrierTests(unittest.TestCase):
++class LookupCarrierTests(unittest.TestCase):
+     def setUp(self) -> None:
+         self.registry = CarrierRegistry([make_carrier("acme"), make_carrier("bolt")])
+ 
+-    def test_get_carrier_normalizes_the_code(self) -> None:
+-        self.assertEqual(get_carrier(self.registry, "  Acme ").code, "ACME")
++    def test_lookup_carrier_normalizes_the_code(self) -> None:
++        self.assertEqual(lookup_carrier(self.registry, "  Acme ").code, "ACME")
+ 
+     def test_unknown_code_raises(self) -> None:
+         with self.assertRaises(UnknownCarrierError) as caught:
+-            get_carrier(self.registry, "nope")
++            lookup_carrier(self.registry, "nope")
+         self.assertEqual(caught.exception.code, "NOPE")
+ 
++    def test_suspended_carrier_is_unknown_by_default(self) -> None:
++        self.registry.add(make_carrier("idle", suspended=True))
++        with self.assertRaises(UnknownCarrierError):
++            lookup_carrier(self.registry, "idle")
++        found = lookup_carrier(self.registry, "idle", include_suspended=True)
++        self.assertEqual(found.code, "IDLE")
++
+     def test_duplicate_code_is_rejected(self) -> None:
+         with self.assertRaises(DuplicateCarrierError):
+             self.registry.add(make_carrier("ACME"))
+--- a/tests/test_quoting.py
++++ b/tests/test_quoting.py
+@@ -5,7 +5,7 @@
+     CarrierRegistry,
+     CarrierSuspendedError,
+     UnknownCarrierError,
+-    get_carrier,
++    lookup_carrier,
+ )
+ from shiprate.quoting import (
+     NoCarrierAvailableError,
+@@ -55,10 +55,12 @@
+             quote(self.registry, "acme", anvil, zone=1)
+ 
+     def test_quote_looks_the_carrier_up_once(self) -> None:
+-        target = "shiprate.quoting.calculator.get_carrier"
+-        with mock.patch(target, wraps=get_carrier) as lookup:
++        target = "shiprate.quoting.calculator.lookup_carrier"
++        with mock.patch(target, wraps=lookup_carrier) as lookup:
+             quote(self.registry, "acme", SMALL, zone=1)
+-        lookup.assert_called_once_with(self.registry, "acme")
++        lookup.assert_called_once_with(
++            self.registry, "acme", include_suspended=True
++        )
+ 
+ 
+ class CompareTests(unittest.TestCase):

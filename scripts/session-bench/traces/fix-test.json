@@ -1,0 +1,889 @@
+{
+ "task": "fix-test",
+ "meta": {
+  "model": "claude-sonnet-5-6",
+  "thinking": "high",
+  "recorded_with": "Node Pi 1.12.0",
+  "recorded_at": "2026-12-28",
+  "wall_seconds": 10.0
+ },
+ "final_text": "I fixed the bug, and all 11 tests now pass.\n\n**Cause:** `parse_amount` in `ledger/money.py` turned negative amounts smaller than one unit, such as `-0.45`, into positive ones. It checked the sign with `units < 0`, but `int(\"-0\")` is just `0`. The March data's `-0.45` rounding adjustment was therefore added instead of subtracted, leaving Birch & Sons and the grand total 0.90 too high.\n\n**Fix:** the sign now comes from the text itself. I also checked `-0.45`, `-0.5`, `-0`, `-3.25` and `0.45` directly, and all parse correctly. I didn't change any tests.\n\n- **Past statements:** any produced with this code from data containing amounts between -1.00 and 0 overstated the balance, so they're worth checking.\n- **Test coverage:** `test_money.py` only tests a credit larger than one unit (`-3.25`); only the report tests caught this. You may want to add a `-0.45` case there.",
+ "tool_calls": [
+  "bash",
+  "bash",
+  "edit",
+  "bash"
+ ],
+ "turns": [
+  {
+   "events": [
+    [
+     521.1,
+     "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-sonnet-5-6\",\"id\":\"msg_011CiTZG4Kwtoz8nn12kRS82\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"container\":null,\"stop_reason\":null,\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":4,\"cache_creation_input_tokens\":1149,\"cache_read_input_tokens\":2261,\"cache_creation\":{\"ephemeral_5m_input_tokens\":1149,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":17,\"service_tier\":\"standard\",\"inference_geo\":\"global\",\"speed\":\"standard\"},\"input_transformations\":[],\"diagnostics\":null}   }\n"
+    ],
+    [
+     836.8,
+     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_019HXL3CccUzsasqGzExrcY1\",\"name\":\"bash\",\"input\":{},\"caller\":{\"type\":\"direct\"}}    }\n"
+    ],
+    [
+     836.8,
+     "event: ping\ndata: {\"type\": \"ping\"}\n"
+    ],
+    [
+     836.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\"}        }\n"
+    ],
+    [
+     836.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"command\\\": \\\"cd /home/b\"}     }\n"
+    ],
+    [
+     836.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"ench/work && git status --short\"}        }\n"
+    ],
+    [
+     836.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" 2>/\"}         }\n"
+    ],
+    [
+     836.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"dev/null; ls -\"}             }\n"
+    ],
+    [
+     836.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"R\"}           }\n"
+    ],
+    [
+     836.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" .\"}          }\n"
+    ],
+    [
+     836.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" | grep -v pycache\"}              }\n"
+    ],
+    [
+     847.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" | head -50; python3 \"}           }\n"
+    ],
+    [
+     885.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"-m unittest -q \"}}\n"
+    ],
+    [
+     925.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"2>&1 | tail\"}               }\n"
+    ],
+    [
+     959.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" -60\"}             }\n"
+    ],
+    [
+     1144.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\", \\\"timeout\\\": 120\"}       }\n"
+    ],
+    [
+     1144.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"}\"}             }\n"
+    ],
+    [
+     1144.1,
+     "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0              }\n"
+    ],
+    [
+     1146.6,
+     "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null,\"stop_details\":null,\"container\":null},\"usage\":{\"input_tokens\":4,\"cache_creation_input_tokens\":1149,\"cache_read_input_tokens\":2261,\"output_tokens\":131,\"output_tokens_details\":{\"thinking_tokens\":0}}            }\n"
+    ],
+    [
+     1146.6,
+     "event: message_stop\ndata: {\"type\":\"message_stop\"       }\n"
+    ]
+   ],
+   "tool_use_ids": [
+    "toolu_019HXL3CccUzsasqGzExrcY1"
+   ],
+   "tool_results": [
+    {
+     "id": "toolu_019HXL3CccUzsasqGzExrcY1",
+     "is_error": false,
+     "sha256": "039e370d59ca5c5a",
+     "chars": 1919
+    }
+   ],
+   "stop_reason": "tool_use",
+   "text_chars": 0,
+   "thinking_chars": 0,
+   "usage": {
+    "input_tokens": 4,
+    "cache_creation_input_tokens": 1149,
+    "cache_read_input_tokens": 2261,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 1149,
+     "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 131,
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard",
+    "output_tokens_details": {
+     "thinking_tokens": 0
+    }
+   },
+   "request_bytes": 9515
+  },
+  {
+   "events": [
+    [
+     564.7,
+     "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-sonnet-5-6\",\"id\":\"msg_011CiTZG9S2ZfUX8oea5Qq2f\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"container\":null,\"stop_reason\":null,\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":912,\"cache_read_input_tokens\":3410,\"cache_creation\":{\"ephemeral_5m_input_tokens\":912,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":17,\"service_tier\":\"standard\",\"inference_geo\":\"global\",\"speed\":\"standard\"},\"input_transformations\":[],\"diagnostics\":null}           }\n"
+    ],
+    [
+     796.8,
+     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_01DkAnuzAsA4FRfJbnzKvhW2\",\"name\":\"bash\",\"input\":{},\"caller\":{\"type\":\"direct\"}} }\n"
+    ],
+    [
+     796.8,
+     "event: ping\ndata: {\"type\": \"ping\"}\n"
+    ],
+    [
+     796.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\"}              }\n"
+    ],
+    [
+     796.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"command\\\": \\\"cd /home/b\"}          }\n"
+    ],
+    [
+     796.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"ench/work && for\"}}\n"
+    ],
+    [
+     796.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" f in ledger/*.\"}            }\n"
+    ],
+    [
+     796.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"py tests/*.py README\"}               }\n"
+    ],
+    [
+     796.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\".md; do echo \\\\\\\"=\"}             }\n"
+    ],
+    [
+     829.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"== $f\\\\\\\"; cat $\"}   }\n"
+    ],
+    [
+     865.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"f; done\"}         }\n"
+    ],
+    [
+     1047.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\", \\\"timeout\\\": null\"}  }\n"
+    ],
+    [
+     1047.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"}\"} }\n"
+    ],
+    [
+     1047.6,
+     "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0    }\n"
+    ],
+    [
+     1051.7,
+     "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null,\"stop_details\":null,\"container\":null},\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":912,\"cache_read_input_tokens\":3410,\"output_tokens\":115,\"output_tokens_details\":{\"thinking_tokens\":0}}     }\n"
+    ],
+    [
+     1051.8,
+     "event: message_stop\ndata: {\"type\":\"message_stop\"              }\n"
+    ]
+   ],
+   "tool_use_ids": [
+    "toolu_01DkAnuzAsA4FRfJbnzKvhW2"
+   ],
+   "tool_results": [
+    {
+     "id": "toolu_01DkAnuzAsA4FRfJbnzKvhW2",
+     "is_error": false,
+     "sha256": "7694310212df9c77",
+     "chars": 10331
+    }
+   ],
+   "stop_reason": "tool_use",
+   "text_chars": 0,
+   "thinking_chars": 0,
+   "usage": {
+    "input_tokens": 2,
+    "cache_creation_input_tokens": 912,
+    "cache_read_input_tokens": 3410,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 912,
+     "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 115,
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard",
+    "output_tokens_details": {
+     "thinking_tokens": 0
+    }
+   },
+   "request_bytes": 12001
+  },
+  {
+   "events": [
+    [
+     582.0,
+     "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-sonnet-5-6\",\"id\":\"msg_011CiTZGDy8b4NpueqSzdrZ8\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"container\":null,\"stop_reason\":null,\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":4428,\"cache_read_input_tokens\":4322,\"cache_creation\":{\"ephemeral_5m_input_tokens\":4428,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":3,\"service_tier\":\"standard\",\"inference_geo\":\"global\",\"speed\":\"standard\"},\"input_transformations\":[],\"diagnostics\":null} }\n"
+    ],
+    [
+     582.0,
+     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}\n"
+    ],
+    [
+     1024.7,
+     "event: ping\ndata: {\"type\": \"ping\"}\n"
+    ],
+    [
+     1024.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"\"}      }\n"
+    ],
+    [
+     2273.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"I'm checking the sign of \\\"-0.45\\\": the whole part \\\"-0\\\" parses to 0, so the sign is lost and the amount comes out as +45 cents. The fix is to read the sign from the string itself before converting the whole part.\\n\\n\"}         }\n"
+    ],
+    [
+     2273.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"\"}        }\n"
+    ],
+    [
+     3019.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"CAQSpAcKEAgkGAI4AUIIdGhpbmtpbmcSDA9IyH2I09Mv2m9YsRoMqungJcQafCNbf+Q7IjDMXI7DrCcWPj2Zl03sfFTWrczSWeGCWBMThNlSerwDK001NamWcQLPmmDAhwCRwEQqwQarFNfAUrMlqSrYrIiCY5apIyGjR0IbXoXarVMuS4Q6dRHh62E5P5mQIMFZtd37LMqdvKYCnYscuCb7uBlAomiWETZlNZegptmpGkiJBqF1NVjz6j8fbePZWctoaZXOfkNi8bo3D+xJI6Bs9gEwAMy+0lYlt25gFxtChDK9S2WuBXvUDNZYIQmw6tT7FUEK3hQazbbtad3C6tYUSGy8DXZSpOwSYbpfODAK7+BqiP4qSWqbaNKVVssnQOoAuO22NGEITwmJD06PSLOhOlTTtn43u0QYogL0V5Gx6VNxn10pVp8R5549MaPCNbBRzAipxt7/CCdjDAibw5tqroOpnCscZp6zqJI9eMCyyOoIx2TZbcwBaquM3L58rU6fZKOBBh2vu59mmMiLFDy86qMLdeE0u0jr7qRar+7BkbHeE8466Zf7DoTUtbhJjQYqMh3q1DFhFjMZAL1Sl0/Hz6L+BrSd4PG/nuu+jBJek+FWXcWyhVyDiUX5pm3MHoUQc6rWjggwh61flLyqgFaMbZrPkn1LPZuVulJJt8y2qf4tvpkD9kY6KPh6TJ5uh1TjfWnPKyPce/KV7JUrkq+0Ct2b/CqValcn6oIbTYHuway1jCAA05TKf0mEgxTHlgdxYnKkNsNPEFTM2feJakSAj9m1mO0c7mrSNztQYbqPus976gKFV0Cx9zSiqpVjm9JfewLpAeL1nSKkMTQiqfDzvRIsNV8HADnB+yC07a4C0F45iH9jnKCS8xUqeYbh4Fc0m9FAdGI7as7y8eo7rWqLGrYasZJ7+yxw9zB0s89jkM4qX/IYgFz1KxPfqX5TrOTgWhOR9Qx/UjEpxjiaPmh1bxKuTewpzUGqMw/VDivFPErQr4vfjKUwNRYNAScSwwF8iEG65U2bdk1e+dWL2xKxMJoAzsH0YfFnfSAyMHkjqr0i2BQ1aobhpc8bE3MdY38wZAKqNPnR+xroiDix+xXtAI145QtezF/yJ4TXIn39x3wR6hSVfeOUgUPTiU7hpDNy1naG0bVnfmNxenUlN2h2dFHuK1DODCM4ymu4uMlgRahlTCiKLuVQGPF1UsFSqdWJX2/asCoUhu/WoqJMGosiaGGCBUt3pxgB\"} }\n"
+    ],
+    [
+     3019.0,
+     "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0         }\n"
+    ],
+    [
+     3019.0,
+     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}         }\n"
+    ],
+    [
+     3019.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"The balance is\"}              }\n"
+    ],
+    [
+     3019.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\" \"}        }\n"
+    ],
+    [
+     3019.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"90 cents off\"}            }\n"
+    ],
+    [
+     3019.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\", tw\"}}\n"
+    ],
+    [
+     3019.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"ice the -\"}              }\n"
+    ],
+    [
+     3019.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"0.45 rounding ad\"}       }\n"
+    ],
+    [
+     3019.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"justment, because `parse\"}     }\n"
+    ],
+    [
+     3019.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"_amount` turns \\\"-\"}       }\n"
+    ],
+    [
+     3019.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"0\\\" into 0 and\"}  }\n"
+    ],
+    [
+     3019.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\" drops the s\"}        }\n"
+    ],
+    [
+     3019.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"ign. I'm taking the\"}             }\n"
+    ],
+    [
+     3019.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\" sign from the text instead.\"} }\n"
+    ],
+    [
+     3019.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"\\n\\n\"}        }\n"
+    ],
+    [
+     3019.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"CAQSzgcKEQgkGAI4AUIJbmFycmF0aW9uEgzOZcXdT1c/AhPYHrcaDC63V3IOF7zqVAcNtiIwiX4zrgRZUElpAeXOoqKJ4p7FJuAqhSABsXJX2nEKZ9fbZmwJu+9TarQfUSM9NWiaKuoGwizIdNzP5z0qgX1UNXBJDGhXFAYxyPDBXATFACXC+RuY43VO88rv7vvGIxbWxXLuLxn7noPVPXKTVnGMZsKkAly/+muFMkBC6Em6gGJPySK/aB10ZFvXk1KrzKIp6h6EykpLiogvq5A7H2orN78jGEblKQipUQmwtyBleYvzd6G6YVd5racjx1dNtJfvllLI7jfnHiHpaLOH/bFIpv6QXlh9+szxZAK/MI7o1Fzv/7oQsYk2A+tGoxn1BXWSTz/v7T5udHD4UoM7Ic/CFLAUkpDYmMtuWqrFIOCl6GAkjZt2WsbgVgsT09AlT+tUlpwF4cqkn1DXU2SvgXttJisFp1PWW/7XSI3WCPrMW11TewQa+fkuNns7a+/Xh1FHJDkcuSncqbyPgrjQWS8HObyGsz/r1Ub9owClpntSUyFJTFa0gi5kb3figuE3ExclnkacQL7bcSno6HEAesvOOv63+bdebvivcV1hQWrcXR1hyGAnA16N2ZWlVK1yTg5vGkREuKJ+fbTavaNWtZWdbtKiwm1kE5Nvhp+JyD7Ws4R7ZJ97RO4EqluCPHB4v0uFCI6aPj9uLQ9PZBWIUjFx5ZXQokA3OMjCD9/TGK76D88OI/cgQe5Nu63QLxYNoE9w6EVcGsRoF2/TAXzjWcmwr1To2nTHFdUiNYrTCQi843ZTYZqU6Idyp2kXjrCPTOCqUSA82RsJPkixgrwQ7AEjh/GWQJyRY32XnSvW+awzRTL4T55epBynMbQB+XjgyJjbN5Wbma4orgtTitDoRxb2QqZa75JCRT+kWHISTkeBs/6pts7PxEHJNmD9TMCNP4YfTvncOLN8NdYnECelruCgqkF15MPV7IDtk0VZRT8Mv6EUEbj6Tf/0BJrqZ5lWJhHcoujgqa6xwWQ6VtldQgMxA7yhi7tO4QTxW3tH1YkXG/XLAN2msnxRh8Ybr9MMb8QOIepms2A/iwLCx1YWMmH0iA/Qd6pL+xPAzAiR5428c3EjH89J6dmLr7ipGFLApLRE1l99xTs5WLnjFOxsA5e4zPQI30+LUlXCvMllgttn2E8m2sc3p5RwmOcjRnPDmCLh2WYW5VHAIGJ/ax+A9tYOwWButiqOWRbRVfdU8YPL9poP+g4SISBtGqe/kKQLfpK14FfrFHqzMypFcq0GDxgB\"}  }\n"
+    ],
+    [
+     3019.2,
+     "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1         }\n"
+    ],
+    [
+     3019.2,
+     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_01CXdt3tXTCwn338NQWXkiv9\",\"name\":\"edit\",\"input\":{},\"caller\":{\"type\":\"direct\"}}}\n"
+    ],
+    [
+     3019.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\"}}\n"
+    ],
+    [
+     3019.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\": \\\"/home/\"} }\n"
+    ],
+    [
+     3019.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"bench/work/ledger\"}          }\n"
+    ],
+    [
+     3019.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"/money.py\"}    }\n"
+    ],
+    [
+     3413.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\", \\\"edits\\\": [{\\\"oldText\\\":\"}            }\n"
+    ],
+    [
+     3413.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\"    units = int(whole\"}   }\n"
+    ],
+    [
+     3413.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\")\\\\n    cents = int\"}         }\n"
+    ],
+    [
+     3413.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"(fraction.ljust\"}     }\n"
+    ],
+    [
+     3413.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"(2, \\\\\\\"0\\\\\\\"\"}     }\n"
+    ],
+    [
+     3414.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"))\\\\n    if units < \"}         }\n"
+    ],
+    [
+     3414.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"0:\\\\n        return units *\"}       }\n"
+    ],
+    [
+     3414.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" 100 - cents\\\\n\"}          }\n"
+    ],
+    [
+     3414.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"    return units * 100\"}          }\n"
+    ],
+    [
+     3414.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" + cents\\\",\\\"new\"}              }\n"
+    ],
+    [
+     3414.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"Text\\\":\\\"    total =\"}      }\n"
+    ],
+    [
+     3414.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" abs(int(wh\"}              }\n"
+    ],
+    [
+     3414.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"ole)) * 100\"}   }\n"
+    ],
+    [
+     3414.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" + int(fra\"}           }\n"
+    ],
+    [
+     3414.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"ction.ljust(\"}   }\n"
+    ],
+    [
+     3414.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"2, \\\\\\\"0\\\\\"}  }\n"
+    ],
+    [
+     3414.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\"))\\\\n    #\"}       }\n"
+    ],
+    [
+     3414.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" Read the sign from the\"}}\n"
+    ],
+    [
+     3414.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" text: int(\\\\\\\"-\"}}\n"
+    ],
+    [
+     3414.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"0\\\\\\\") is 0 \"}     }\n"
+    ],
+    [
+     3414.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"and would lose it.\\\\\"}               }\n"
+    ],
+    [
+     3414.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"n    return -total if wh\"}}\n"
+    ],
+    [
+     3414.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"ole.startswith(\\\\\"}}\n"
+    ],
+    [
+     3414.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\"-\\\\\\\") else total\\\"\"}}\n"
+    ],
+    [
+     3414.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"}]\"}        }\n"
+    ],
+    [
+     3414.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"}\"}   }\n"
+    ],
+    [
+     3414.2,
+     "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":2        }\n"
+    ],
+    [
+     3492.5,
+     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":3,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_012B2XGPXsHrc4as9qiMxiit\",\"name\":\"bash\",\"input\":{},\"caller\":{\"type\":\"direct\"}}            }\n"
+    ],
+    [
+     3492.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\"} }\n"
+    ],
+    [
+     3492.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"command\\\": \\\"cd /home/bench/\"}      }\n"
+    ],
+    [
+     3533.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"work && python3 -m un\"} }\n"
+    ],
+    [
+     3569.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"ittest -q 2>\"}       }\n"
+    ],
+    [
+     3603.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"&1; python3 -\"}               }\n"
+    ],
+    [
+     3638.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"c 'from ledger\"}             }\n"
+    ],
+    [
+     3674.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" import parse_amount as\"}               }\n"
+    ],
+    [
+     3709.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" p; print([p(x\"}              }\n"
+    ],
+    [
+     3744.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\") for x in (\\\\\\\"-\"}       }\n"
+    ],
+    [
+     3779.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"0.45\\\\\\\",\\\\\\\"-0.\"}    }\n"
+    ],
+    [
+     3814.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"5\\\\\\\",\\\\\\\"-0\\\\\\\",\\\\\\\"-3\"}      }\n"
+    ],
+    [
+     3851.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\".25\\\\\\\",\\\\\\\"0.45\\\\\\\")\"}}\n"
+    ],
+    [
+     3885.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"])'\"}      }\n"
+    ],
+    [
+     4077.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\", \\\"timeout\\\": 120\"}   }\n"
+    ],
+    [
+     4077.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"}\"}              }\n"
+    ],
+    [
+     4077.0,
+     "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":3   }\n"
+    ],
+    [
+     4081.7,
+     "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null,\"stop_details\":null,\"container\":null},\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":4428,\"cache_read_input_tokens\":4322,\"output_tokens\":609,\"output_tokens_details\":{\"thinking_tokens\":125}}    }\n"
+    ],
+    [
+     4081.7,
+     "event: message_stop\ndata: {\"type\":\"message_stop\"           }\n"
+    ]
+   ],
+   "tool_use_ids": [
+    "toolu_01CXdt3tXTCwn338NQWXkiv9",
+    "toolu_012B2XGPXsHrc4as9qiMxiit"
+   ],
+   "tool_results": [
+    {
+     "id": "toolu_01CXdt3tXTCwn338NQWXkiv9",
+     "is_error": false,
+     "sha256": "bb2c2e32d76578cc",
+     "chars": 69
+    },
+    {
+     "id": "toolu_012B2XGPXsHrc4as9qiMxiit",
+     "is_error": false,
+     "sha256": "0c21b0baa843f092",
+     "chars": 122
+    }
+   ],
+   "stop_reason": "tool_use",
+   "text_chars": 0,
+   "thinking_chars": 383,
+   "usage": {
+    "input_tokens": 2,
+    "cache_creation_input_tokens": 4428,
+    "cache_read_input_tokens": 4322,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 4428,
+     "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 609,
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard",
+    "output_tokens_details": {
+     "thinking_tokens": 125
+    }
+   },
+   "request_bytes": 23388
+  },
+  {
+   "events": [
+    [
+     625.7,
+     "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-sonnet-5-6\",\"id\":\"msg_011CiTZGXfzfZMKKxyXa4RGQ\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"container\":null,\"stop_reason\":null,\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":745,\"cache_read_input_tokens\":8750,\"cache_creation\":{\"ephemeral_5m_input_tokens\":745,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":3,\"service_tier\":\"standard\",\"inference_geo\":\"global\",\"speed\":\"standard\"},\"input_transformations\":[],\"diagnostics\":null}             }\n"
+    ],
+    [
+     625.7,
+     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}           }\n"
+    ],
+    [
+     1796.1,
+     "event: ping\ndata: {\"type\": \"ping\"}\n"
+    ],
+    [
+     1796.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"\"}           }\n"
+    ],
+    [
+     1796.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"I'm noting that the test_money suite may be missing a case for -0.45, which is worth a brief mention. I also need to flag that previously generated statements could be wrong because of the stored data, and I want to keep this concise.\\n\\n\"}         }\n"
+    ],
+    [
+     3287.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"CAQSmAcKEAgkGAI4AUIIdGhpbmtpbmcSDJ/DItjS4ipo/UfCJRoMGTyQgzZlprbho/5+IjDzxA4giVAe5awtYzClNfaH8fMqI78zzTjkuvRigfwsr2HMlG+WrEUIf3DvJJwoQEgqtQbpsqB9h34H6hGWoDGCoI2b77KfMlQmq9myYibe0cIi8sA0OAvT6oU+Crp1PRk2pbh8XxkLr9XKqjdS+90ckzlEEUqB15ce24u7QAKFp+rp2ggTgwd5qoH8sK590eGnFMvAlB+uKLkgMkTLCwq2k4/Km0l13LNe4HUvrMh1ibVEtm7Jd3NfT8iCA+EwSaTPQbdbqg+APIai9BgkQ6EUzQqkm6ZD6Dq3z4glws0MPix2PFCqJnjd1gKVdXvSKCIwAOll3p1D/buWzXLhj528XpU24RxY4sbCRxEqBcJleJRAoCf7uF9PFg5gWOfLL86N9dTSCUMoNC4Mm1KW6x4jLhY/rwjGWKVsSmxaDnjdbbjCWm4W3532fDWQxdJ6Twx2UHGPdXcvqYJsGORC59CYgVqwW61Te4LTrD6f65IDXL6LMnn1sFS/6RwbDIRgTGjYCtYf/aX9FJGzwk+jh0ZMNGg5EEDitMZNBGvM0S4IAk+r1yYH/WQ3QCUC4yPYL7FGMF6AmhNd/J0wERFxykrj7eExgXqJodEz3YvgNYkDW5Jq5j4w5L647A2XovIee7FjzhvC5cVo9AAEmPsRauzUI/RCuiotTJq/OD4fReR2Thc4ZQP3SwBHNrovtnv7k4Tqri/gWnebpvRjyaHzkfihC4CRWxwvxhTne1H2w1F1992YuogaR71l3DAeynrmsuqW2h9k/Xdx5FCahKw/hQjYydDBrBsNMCneJXYmzrN5iFOK3ECEy4MXou35oSicjCFmj79ON/9ouY3+cPvlSwNBHHKBp5b9YcOneVOAAauvNh9KyXHX1eeWE0ddS6mtI7OMKkTdRshuAO8e/r83w2aC17aH+lYs8Sg0jOL2z3deWldf21MASuKIdNtz0rCrfq44CfpouiO4HHtMVGKUyBJcACKn4j2s39DM410QBlT7wVAgYFPhTWekQ7e6CE2vi9Ggd1lJIltSNvDH7p6GC9zDTzE7ee5KO1g3CBxs1d80Yq6Wa5rCE1uCbPdRivftUyFhf2n5HghpZJTROsiy8QxWE8kKsmTNOrJ7EcndMF4uc4h72ABb6xZGB8Wk3zv8QBhmVjcP9VwrghgB\"}      }\n"
+    ],
+    [
+     3287.3,
+     "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0          }\n"
+    ],
+    [
+     3287.4,
+     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n"
+    ],
+    [
+     3287.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"I fixed\"}       }\n"
+    ],
+    [
+     3287.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" the bug, and all 11\"}     }\n"
+    ],
+    [
+     3287.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" tests now pass.\"}     }\n"
+    ],
+    [
+     3287.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"\\n\\n**Cause:** `par\"}          }\n"
+    ],
+    [
+     3287.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"se_amount` in `\"}          }\n"
+    ],
+    [
+     3287.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"ledger/money.py` tur\"} }\n"
+    ],
+    [
+     3287.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"ned negative amounts sm\"}   }\n"
+    ],
+    [
+     3287.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"aller than one unit, such\"}             }\n"
+    ],
+    [
+     3287.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" as `-0.45`,\"}       }\n"
+    ],
+    [
+     3287.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" into positive ones. It chec\"}         }\n"
+    ],
+    [
+     3287.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"ked the sign with\"}          }\n"
+    ],
+    [
+     3287.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" `units\"}     }\n"
+    ],
+    [
+     3287.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" < 0`, but `int\"}  }\n"
+    ],
+    [
+     3287.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"(\\\"-0\\\")` is just\"}    }\n"
+    ],
+    [
+     3287.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" `0`. The March data\"}              }\n"
+    ],
+    [
+     3287.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"'s `\"}  }\n"
+    ],
+    [
+     3287.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"-0.45` rounding\"}      }\n"
+    ],
+    [
+     3287.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" adjustment was therefore\"}             }\n"
+    ],
+    [
+     3287.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" added instead of sub\"}      }\n"
+    ],
+    [
+     3287.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"tracted, leaving\"}          }\n"
+    ],
+    [
+     3287.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" Birch & Sons and\"} }\n"
+    ],
+    [
+     3287.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" the grand total \"}     }\n"
+    ],
+    [
+     3287.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"0.90 too\"}          }\n"
+    ],
+    [
+     3287.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" high.\\n\\n**\"}     }\n"
+    ],
+    [
+     3287.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"Fix:** the s\"}       }\n"
+    ],
+    [
+     3287.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"ign now comes from the\"}         }\n"
+    ],
+    [
+     3287.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" text itself. I also\"}  }\n"
+    ],
+    [
+     3287.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" checked `-0.\"}  }\n"
+    ],
+    [
+     3287.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"45`, `-0\"}}\n"
+    ],
+    [
+     3287.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\".5`, `-\"}             }\n"
+    ],
+    [
+     3287.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"0`, `-3\"}       }\n"
+    ],
+    [
+     3287.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\".25` and `0\"} }\n"
+    ],
+    [
+     3287.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\".45` directly,\"}     }\n"
+    ],
+    [
+     3287.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" and all parse\"}     }\n"
+    ],
+    [
+     3287.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" correctly.\"}        }\n"
+    ],
+    [
+     3287.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" I didn't\"}           }\n"
+    ],
+    [
+     3287.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" change any tests\"}        }\n"
+    ],
+    [
+     3287.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\".\\n\\n- **\"}             }\n"
+    ],
+    [
+     3287.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"Past statements\"}              }\n"
+    ],
+    [
+     3287.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\":** any produ\"}            }\n"
+    ],
+    [
+     3287.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"ced with this code\"}  }\n"
+    ],
+    [
+     3287.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" from data containing\"}    }\n"
+    ],
+    [
+     3287.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" amounts between\"}   }\n"
+    ],
+    [
+     3287.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" -1.00 \"}         }\n"
+    ],
+    [
+     3287.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"and 0 over\"}            }\n"
+    ],
+    [
+     3287.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"stated the balance\"}        }\n"
+    ],
+    [
+     3287.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\", so they're wor\"}      }\n"
+    ],
+    [
+     3287.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"th checking.\"}      }\n"
+    ],
+    [
+     3287.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"\\n- **Test co\"}              }\n"
+    ],
+    [
+     3287.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"verage:** `\"}   }\n"
+    ],
+    [
+     3287.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"test_money.py\"}           }\n"
+    ],
+    [
+     3287.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"` only tests a\"}           }\n"
+    ],
+    [
+     3287.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" credit larger than\"}            }\n"
+    ],
+    [
+     3287.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" one unit (`\"}     }\n"
+    ],
+    [
+     3287.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"-3.25`\"} }\n"
+    ],
+    [
+     3287.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"); only the report t\"}       }\n"
+    ],
+    [
+     3287.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"ests caught this.\"}       }\n"
+    ],
+    [
+     3287.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" You may want to\"}  }\n"
+    ],
+    [
+     3287.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" add a `-0\"}  }\n"
+    ],
+    [
+     3287.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\".45` case there\"}        }\n"
+    ],
+    [
+     3287.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\".\"}        }\n"
+    ],
+    [
+     3287.9,
+     "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1   }\n"
+    ],
+    [
+     3292.7,
+     "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"stop_details\":null,\"container\":null},\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":745,\"cache_read_input_tokens\":8750,\"output_tokens\":390,\"output_tokens_details\":{\"thinking_tokens\":52}}         }\n"
+    ],
+    [
+     3292.7,
+     "event: message_stop\ndata: {\"type\":\"message_stop\"       }\n"
+    ]
+   ],
+   "tool_use_ids": [],
+   "tool_results": [],
+   "stop_reason": "end_turn",
+   "text_chars": 874,
+   "thinking_chars": 236,
+   "usage": {
+    "input_tokens": 2,
+    "cache_creation_input_tokens": 745,
+    "cache_read_input_tokens": 8750,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 745,
+     "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 390,
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard",
+    "output_tokens_details": {
+     "thinking_tokens": 52
+    }
+   },
+   "request_bytes": 27816
+  }
+ ]
+}

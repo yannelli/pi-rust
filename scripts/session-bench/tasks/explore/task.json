@@ -1,0 +1,10 @@
+{
+  "name": "explore",
+  "kind": "explore",
+  "summary": "Trace the job submission rate limit in a small HTTP job queue: the deciding function, its config key and the default.",
+  "expect_answer_regex": [
+    "\\btry_acquire\\b",
+    "submits_per_window",
+    "(?<![\\d.])30(?!\\d|\\.\\d)"
+  ]
+}

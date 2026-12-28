@@ -1,0 +1,1 @@
+Rename get_carrier to lookup_carrier everywhere, and give it a keyword-only argument include_suspended=False: unless it is True, a suspended carrier is treated like an unknown code and raises UnknownCarrierError. Update every caller and the tests so that quoting, comparison, the admin actions and the status report behave exactly as they do today, and make sure the suite passes.

@@ -1,0 +1,1317 @@
+{
+ "task": "feature",
+ "meta": {
+  "model": "claude-sonnet-5-6",
+  "thinking": "high",
+  "recorded_with": "Node Pi 1.12.0",
+  "recorded_at": "2026-12-28",
+  "wall_seconds": 12.9
+ },
+ "final_text": "I added `--format {text,json}` to `services`. `text` is the default and its output is unchanged. All 11 tests pass, including the two new ones.\n\n- **`logsum/formatters.py`:** new `format_services_json()`, and an updated module docstring.\n- **`logsum/cli.py`:** added the option. `--limit` is applied before either format, so both show the same rows in the same order.\n- **`tests/test_cli.py`:** one test for the JSON output and one for the empty `[]` case.\n- **`README.md`:** documented the option.\n\nI also ran the command on a small sample log with `--limit`, `--min-level` and `--since`, and each filtered the JSON as expected. The \"skipped N malformed line(s)\" warning still goes to stderr, so stdout contains only the JSON. If the log file can't be read, stdout is empty, the error goes to stderr and the exit code is 1.",
+ "tool_calls": [
+  "bash",
+  "bash",
+  "bash"
+ ],
+ "turns": [
+  {
+   "events": [
+    [
+     506.8,
+     "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-sonnet-5-6\",\"id\":\"msg_011CiTZG4JxDU9G9A32vZ22F\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"container\":null,\"stop_reason\":null,\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":4,\"cache_creation_input_tokens\":219,\"cache_read_input_tokens\":3171,\"cache_creation\":{\"ephemeral_5m_input_tokens\":219,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":17,\"service_tier\":\"standard\",\"inference_geo\":\"global\",\"speed\":\"standard\"},\"input_transformations\":[],\"diagnostics\":null}  }\n"
+    ],
+    [
+     876.3,
+     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_018YVg3ZWJcimKEyBgEKSBK8\",\"name\":\"bash\",\"input\":{},\"caller\":{\"type\":\"direct\"}}   }\n"
+    ],
+    [
+     876.3,
+     "event: ping\ndata: {\"type\": \"ping\"}\n"
+    ],
+    [
+     876.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\"}     }\n"
+    ],
+    [
+     876.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"command\\\": \\\"cd /home/b\"}  }\n"
+    ],
+    [
+     876.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"ench/work;\"}              }\n"
+    ],
+    [
+     876.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" git status 2>&1 \"}     }\n"
+    ],
+    [
+     876.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"| head; find\"}             }\n"
+    ],
+    [
+     876.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" . -type f -not -path\"}         }\n"
+    ],
+    [
+     876.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" './.git/*' |\"}         }\n"
+    ],
+    [
+     876.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" head -100\"}             }\n"
+    ],
+    [
+     987.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\", \\\"timeout\\\": null\"}       }\n"
+    ],
+    [
+     987.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"}\"}         }\n"
+    ],
+    [
+     987.2,
+     "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0           }\n"
+    ],
+    [
+     991.5,
+     "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null,\"stop_details\":null,\"container\":null},\"usage\":{\"input_tokens\":4,\"cache_creation_input_tokens\":219,\"cache_read_input_tokens\":3171,\"output_tokens\":109,\"output_tokens_details\":{\"thinking_tokens\":0}}}\n"
+    ],
+    [
+     991.5,
+     "event: message_stop\ndata: {\"type\":\"message_stop\"         }\n"
+    ]
+   ],
+   "tool_use_ids": [
+    "toolu_018YVg3ZWJcimKEyBgEKSBK8"
+   ],
+   "tool_results": [
+    {
+     "id": "toolu_018YVg3ZWJcimKEyBgEKSBK8",
+     "is_error": false,
+     "sha256": "99db3f37efe7d763",
+     "chars": 335
+    }
+   ],
+   "stop_reason": "tool_use",
+   "text_chars": 0,
+   "thinking_chars": 0,
+   "usage": {
+    "input_tokens": 4,
+    "cache_creation_input_tokens": 219,
+    "cache_read_input_tokens": 3171,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 219,
+     "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 109,
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard",
+    "output_tokens_details": {
+     "thinking_tokens": 0
+    }
+   },
+   "request_bytes": 9483
+  },
+  {
+   "events": [
+    [
+     538.8,
+     "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-sonnet-5-6\",\"id\":\"msg_011CiTZG8cvARdHun8vARiPt\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"container\":null,\"stop_reason\":null,\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":282,\"cache_read_input_tokens\":3390,\"cache_creation\":{\"ephemeral_5m_input_tokens\":282,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":17,\"service_tier\":\"standard\",\"inference_geo\":\"global\",\"speed\":\"standard\"},\"input_transformations\":[],\"diagnostics\":null}               }\n"
+    ],
+    [
+     755.3,
+     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_018hHpU7JfaTp2DpVdfZ2Fzs\",\"name\":\"bash\",\"input\":{},\"caller\":{\"type\":\"direct\"}}}\n"
+    ],
+    [
+     755.4,
+     "event: ping\ndata: {\"type\": \"ping\"}\n"
+    ],
+    [
+     755.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\"}     }\n"
+    ],
+    [
+     755.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"command\\\": \\\"cd /home/b\"}        }\n"
+    ],
+    [
+     755.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"ench/work; for f in log\"}     }\n"
+    ],
+    [
+     755.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"sum/*.py README.\"}    }\n"
+    ],
+    [
+     755.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"md tests/*.py;\"}      }\n"
+    ],
+    [
+     768.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" do echo \\\\\\\"=== $f\"}}\n"
+    ],
+    [
+     804.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\\\\"; cat \\\\\\\"$f\\\\\\\"\"}     }\n"
+    ],
+    [
+     839.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"; done; python3\"} }\n"
+    ],
+    [
+     876.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" --version; python3 -\"}          }\n"
+    ],
+    [
+     912.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"m unittest 2>&\"}       }\n"
+    ],
+    [
+     948.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"1 | tail -20\"} }\n"
+    ],
+    [
+     1166.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\", \\\"timeout\\\": null\"}   }\n"
+    ],
+    [
+     1166.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"}\"}             }\n"
+    ],
+    [
+     1166.5,
+     "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0    }\n"
+    ],
+    [
+     1169.6,
+     "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null,\"stop_details\":null,\"container\":null},\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":282,\"cache_read_input_tokens\":3390,\"output_tokens\":143,\"output_tokens_details\":{\"thinking_tokens\":0}}               }\n"
+    ],
+    [
+     1169.7,
+     "event: message_stop\ndata: {\"type\":\"message_stop\"            }\n"
+    ]
+   ],
+   "tool_use_ids": [
+    "toolu_018hHpU7JfaTp2DpVdfZ2Fzs"
+   ],
+   "tool_results": [
+    {
+     "id": "toolu_018hHpU7JfaTp2DpVdfZ2Fzs",
+     "is_error": false,
+     "sha256": "6f3378f500e1525c",
+     "chars": 12766
+    }
+   ],
+   "stop_reason": "tool_use",
+   "text_chars": 0,
+   "thinking_chars": 0,
+   "usage": {
+    "input_tokens": 2,
+    "cache_creation_input_tokens": 282,
+    "cache_read_input_tokens": 3390,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 282,
+     "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 143,
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard",
+    "output_tokens_details": {
+     "thinking_tokens": 0
+    }
+   },
+   "request_bytes": 10291
+  },
+  {
+   "events": [
+    [
+     525.6,
+     "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-sonnet-5-6\",\"id\":\"msg_011CiTZGDoi7d1XnWEjH7Ntz\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"container\":null,\"stop_reason\":null,\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":5205,\"cache_read_input_tokens\":3672,\"cache_creation\":{\"ephemeral_5m_input_tokens\":5205,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":6,\"service_tier\":\"standard\",\"inference_geo\":\"global\",\"speed\":\"standard\"},\"input_transformations\":[],\"diagnostics\":null}       }\n"
+    ],
+    [
+     525.7,
+     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}   }\n"
+    ],
+    [
+     844.6,
+     "event: ping\ndata: {\"type\": \"ping\"}\n"
+    ],
+    [
+     844.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"\"}           }\n"
+    ],
+    [
+     2241.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"I'm going\"}       }\n"
+    ],
+    [
+     2241.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\" to implement the JSON form\"}        }\n"
+    ],
+    [
+     2241.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"atter in formatters.py\"}      }\n"
+    ],
+    [
+     2241.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\" and\"}            }\n"
+    ],
+    [
+     2241.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\" update its docstring. War\"}        }\n"
+    ],
+    [
+     2241.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"nings already go to stderr\"}}\n"
+    ],
+    [
+     2241.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\", and\"}        }\n"
+    ],
+    [
+     2241.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\" stdout has\"}         }\n"
+    ],
+    [
+     2241.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\" to stay a\"}     }\n"
+    ],
+    [
+     2241.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\" pure JSON array, so\"}  }\n"
+    ],
+    [
+     2241.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\" err\"}        }\n"
+    ],
+    [
+     2241.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"ors go there\"}               }\n"
+    ],
+    [
+     2241.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\" too. I'll also add\"}   }\n"
+    ],
+    [
+     2241.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\" a brief README update and\"}  }\n"
+    ],
+    [
+     2241.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\" keep the default ensure_\"}              }\n"
+    ],
+    [
+     2241.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"ascii behavior. For\"}      }\n"
+    ],
+    [
+     2241.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\" t\"}           }\n"
+    ],
+    [
+     2242.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"ests, I'll add a cou\"}         }\n"
+    ],
+    [
+     2242.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"ple of\"}   }\n"
+    ],
+    [
+     2242.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\" unittest cases.\"}          }\n"
+    ],
+    [
+     2242.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"\\n\\n\"} }\n"
+    ],
+    [
+     2242.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"CAQSlAgKEAgkGAI4AUIIdGhpbmtpbmcSDAd3iJ0uceA2wYdt5BoMv5YkBXFB/UGQhnsXIjCNhlHCtKaMd3UfjgS0vYw6flqfDmQKfvY4Uv5ICoemtWSx2k1mpvZh8ZpfHyn8JcAqsQdF0uqCalIomQ3Wt0N5fLVCjmyJZuhF/GPkcOxXXLkSRFWKW5mkbhjAp3ZASIFjtIc6j+LLh7v5D1Rwj6PAvSX6erhKK2jS22jtAA32pW60JiCqVnZHPOhzZMIguwH63rDOY0txvQ7ls8pnI7N97oDc00Oyp+qkhJjfHi7xjOejz/9LRjsSs2a67XBpiKdePInXfqtHgBO3AXLC4wWTJemuQZAh2iDYKapAd/GZxZN4ewiCyJYktfCp+CB24MTWhmxRmAf/eOV9jiPlh6icsWM/MLlD1cZ1KfeZmWEe7Ues1EcEaWcAbp3IbGqIHj1STs/SadYTG8xLjbpWbDTtjikBwI7ODjVjwIJGu3IlSoS6fCpNV2hJVFvnamcrd6YD9YNCRkRVRm2MbwU3zg7npnusC7q5T4PulOYN1jeUT5UfFR2bqRYqUQ01Okj8euVJNDvtJ9iM1ZiXdiDELOm9gRPUVhodd4B18wXu+wLAjj3OFIOo8aGpALPh7DbHlfqBlz3CAy5Yq6eR2ouTTvI7obvf4iz+MYtuiigad7ufZCAi5H5O3jhK1/LtaXRG6uR5+0N+RQY3n3BuwBTkxLKDIWCnnNJ0RAL2HpwGZPu9SqINHXwIQHNUZITDjby9JLuqxqoHUgcpqXjP/rQebp/GuVrmtxxkIf+9Clz3rZ2oqlmQlZYVLPHNkFgRONihNRQKMgDZ46bJ4L4OeTMVrgA34GXyK7MjygU82AoGVo8wl1Y8XmirnRGb9Ha0iMrdqwXTM/i5xvct7qiZqYoOw3E2yNPin69gm7WARAb62sNlmRsFwUOc2mfHTjDJDUkKnSb4FauHHMrC2N1L4PkQ0h3kosXCqKUj5PXUDB6CTcD9p49YLZ/LuzqpIUXn32zq0i6aNclFbn5KRi7o7zd5k6gvACvElgsaclQKGbYTq3k7vxqTjX9Utl+p7pyVh24tY2bODnGH193lFNgmllI6RUXWl/1RFWq2P3RSeQBNVlSgTcv1eELHoTOoBJcFq5f4GeXL4Wx6UWmoeVljjff+perkvVLZr5eFa7/jlRCvHKQqMJOTPBYn86/ORwQoH0K5bxW7G2eRIBjI+1oLqboSlnNXXlQ/ZI+vSI08KP3h/IIvGGlMkr6Hmt+E1S9bTuljtOUXtxhae9sNWx4Q3cEfCFukoIMfKfT7+wV3eInj9bpKHigF7nAJcnmP2Eeu/cV04EqqjdjPYzawY9ZOoXYlC/16blbwbC4O6GYUZx6vAke86b6Xc4YYAQ==\"}           }\n"
+    ],
+    [
+     2242.0,
+     "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0    }\n"
+    ],
+    [
+     2242.0,
+     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_01ErLkN6JR4HvfGPhDjgtTHV\",\"name\":\"bash\",\"input\":{},\"caller\":{\"type\":\"direct\"}}    }\n"
+    ],
+    [
+     2242.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\"}              }\n"
+    ],
+    [
+     2242.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"command\\\": \\\"c\"}      }\n"
+    ],
+    [
+     2242.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"d /home/bench/work\"}          }\n"
+    ],
+    [
+     2242.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\";\"}  }\n"
+    ],
+    [
+     2242.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" python3 - <<'E\"}  }\n"
+    ],
+    [
+     2242.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"OF'\\\\nfrom\"}     }\n"
+    ],
+    [
+     2242.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" pathlib import Path\"}            }\n"
+    ],
+    [
+     2242.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\n\\\\ndef sub(path, old,\"}         }\n"
+    ],
+    [
+     2242.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" new):\\\\n    p = Path\"}               }\n"
+    ],
+    [
+     2242.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"(path)\\\\n    s = p\"}       }\n"
+    ],
+    [
+     2242.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\".read_text(encoding\"}  }\n"
+    ],
+    [
+     2242.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"=\\\\\\\"utf-8\\\\\\\")\\\\n    \"}               }\n"
+    ],
+    [
+     2242.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"assert s.count(old)\"}   }\n"
+    ],
+    [
+     2242.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" == 1, (path, old\"}          }\n"
+    ],
+    [
+     2242.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\")\\\\n    p.write_text\"}               }\n"
+    ],
+    [
+     2242.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"(s.replace(old,\"} }\n"
+    ],
+    [
+     2242.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" new), encoding=\\\\\\\"utf\"} }\n"
+    ],
+    [
+     2242.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"-8\\\\\\\")\\\\n\\\\nf = \\\\\\\"log\"}}\n"
+    ],
+    [
+     2242.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"sum/formatters.py\"}           }\n"
+    ],
+    [
+     2242.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\\\\"\\\\nsub(f,\"} }\n"
+    ],
+    [
+     2242.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" '\\\\\\\"\\\\\\\"\\\\\\\"Render agg\"}     }\n"
+    ],
+    [
+     2260.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"regated results as text tables\"} }\n"
+    ],
+    [
+     2295.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\".\\\\\\\"\\\\\\\"\\\\\\\"', '\\\\\\\"\\\\\\\"\\\\\\\"\"}             }\n"
+    ],
+    [
+     2329.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"Render aggregated results as\"}       }\n"
+    ],
+    [
+     2364.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" text tables or JSON\"}     }\n"
+    ],
+    [
+     2398.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\".\\\\\\\"\\\\\\\"\\\\\\\"')\\\\nsub(\"}      }\n"
+    ],
+    [
+     2433.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"f, 'from __future\"}          }\n"
+    ],
+    [
+     2473.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"__ import annotations\\\\\\\\n\"}         }\n"
+    ],
+    [
+     2513.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\\\\\nfrom collections.\"}             }\n"
+    ],
+    [
+     2553.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"abc', 'from __future\"} }\n"
+    ],
+    [
+     2592.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"__ import annotations\\\\\\\\n\"}      }\n"
+    ],
+    [
+     2627.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\\\\\nimport json\\\\\\\\n\"}}\n"
+    ],
+    [
+     2661.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"from collections.ab\"}        }\n"
+    ],
+    [
+     2696.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"c')\\\\nsub(f\"}     }\n"
+    ],
+    [
+     2730.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\", 'def format_mess\"}     }\n"
+    ],
+    [
+     2765.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"ages(', '''def format\"}        }\n"
+    ],
+    [
+     2800.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"_services_json(summa\"}}\n"
+    ],
+    [
+     2834.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"ries: Sequence[\"} }\n"
+    ],
+    [
+     2868.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"ServiceSummary\"}}\n"
+    ],
+    [
+     2908.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"]) -> str:\\\\n    \"}}\n"
+    ],
+    [
+     2949.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"return json.dumps(\"}       }\n"
+    ],
+    [
+     2989.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\n        [{\\\\\\\"service\\\\\\\": s.\"}              }\n"
+    ],
+    [
+     3029.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"name, \\\\\\\"total\\\\\\\": s.total\"}            }\n"
+    ],
+    [
+     3062.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\", \\\\\\\"errors\\\\\\\": s.\"}     }\n"
+    ],
+    [
+     3096.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"errors} for s in summ\"}       }\n"
+    ],
+    [
+     3130.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"aries]\\\\n    )\\\\n\"}      }\n"
+    ],
+    [
+     3164.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\n\\\\ndef format_messages(''\"}             }\n"
+    ],
+    [
+     3202.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"')\\\\n\\\\nc = \\\\\\\"logs\"} }\n"
+    ],
+    [
+     3234.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"um/cli.py\\\\\\\"\"}               }\n"
+    ],
+    [
+     3266.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\nsub(c, \"}      }\n"
+    ],
+    [
+     3306.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"'from logsum.format\"}    }\n"
+    ],
+    [
+     3345.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"ters import format_levels, format\"}            }\n"
+    ],
+    [
+     3385.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"_messages, format_services\\\\\\\\\"}         }\n"
+    ],
+    [
+     3424.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"n', '''from logsum\"}       }\n"
+    ],
+    [
+     3463.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\".formatters import (\\\\n    \"}    }\n"
+    ],
+    [
+     3500.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"format_levels,\\\\n    format\"}         }\n"
+    ],
+    [
+     3536.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"_messages,\\\\n    format_\"}              }\n"
+    ],
+    [
+     3573.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"services,\\\\n    format_services_\"}   }\n"
+    ],
+    [
+     3608.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"json,\\\\n)\\\\n''')\"}       }\n"
+    ],
+    [
+     3645.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\nsub(c, '''    \"}  }\n"
+    ],
+    [
+     3681.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"summaries = summarize_\"}   }\n"
+    ],
+    [
+     3718.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"services(entries)\\\\n    return\"}      }\n"
+    ],
+    [
+     3754.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" format_services(summaries[\"}           }\n"
+    ],
+    [
+     3790.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\": args.limit])\\\\n''\"}  }\n"
+    ],
+    [
+     3826.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"', '''    summaries =\"}               }\n"
+    ],
+    [
+     3863.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" summarize_services(entries\"}        }\n"
+    ],
+    [
+     3900.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\")[: args.limit]\"}        }\n"
+    ],
+    [
+     3931.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\n    if args.format ==\"}       }\n"
+    ],
+    [
+     3963.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" \\\\\\\"json\\\\\\\":\\\\n        return format\"}              }\n"
+    ],
+    [
+     4001.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"_services_json(summaries\"}               }\n"
+    ],
+    [
+     4037.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\")\\\\n    return format_services(\"}     }\n"
+    ],
+    [
+     4074.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"summaries)\\\\n''')\"}    }\n"
+    ],
+    [
+     4111.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\nsub(c, '''help\"}      }\n"
+    ],
+    [
+     4150.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"=\\\\\\\"show the first N\\\\\\\")\\\\n''\"}       }\n"
+    ],
+    [
+     4186.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"', '''help=\\\\\\\"show the first\"}        }\n"
+    ],
+    [
+     4223.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" N\\\\\\\")\\\\n    services.add_\"}    }\n"
+    ],
+    [
+     4260.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"argument(\\\\n        \\\\\\\"--format\"}             }\n"
+    ],
+    [
+     4297.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\\\\", choices=(\\\\\\\"text\\\\\\\", \\\\\\\"\"}      }\n"
+    ],
+    [
+     4334.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"json\\\\\\\"), default=\\\\\\\"text\\\\\\\", help\"}              }\n"
+    ],
+    [
+     4366.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"=\\\\\\\"output format\\\\\\\"\\\\n    )\"}          }\n"
+    ],
+    [
+     4398.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\n''')\\\\n\\\\nr = \\\\\\\"\"}}\n"
+    ],
+    [
+     4435.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"README.md\\\\\\\"\\\\nsub(\"}     }\n"
+    ],
+    [
+     4473.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"r, '    python3 -\"}             }\n"
+    ],
+    [
+     4510.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"m logsum services app.log\"}             }\n"
+    ],
+    [
+     4547.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" --limit 5\\\\\\\\n',\"} }\n"
+    ],
+    [
+     4587.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" '    python3 -m log\"}         }\n"
+    ],
+    [
+     4621.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"sum services app.log --lim\"}        }\n"
+    ],
+    [
+     4658.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"it 5\\\\\\\\n    python3\"}      }\n"
+    ],
+    [
+     4695.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" -m logsum services app\"}         }\n"
+    ],
+    [
+     4732.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\".log --format json\\\\\\\\n')\"}    }\n"
+    ],
+    [
+     4770.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\nsub(r, '`\"}            }\n"
+    ],
+    [
+     4801.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"services` and `messages`\"}              }\n"
+    ],
+    [
+     4838.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" accept `--limit N`\"}          }\n"
+    ],
+    [
+     4874.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\".\\\\\\\\n', '''`services\"}}\n"
+    ],
+    [
+     4911.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"` and `messages` accept\"}            }\n"
+    ],
+    [
+     4948.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" `--limit N`.\"}   }\n"
+    ],
+    [
+     4985.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\n`services` accepts `--\"} }\n"
+    ],
+    [
+     5022.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"format {text,json}` (\"}  }\n"
+    ],
+    [
+     5058.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"default `text`). JSON\"}         }\n"
+    ],
+    [
+     5094.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" output is an\\\\narray of objects\"}          }\n"
+    ],
+    [
+     5132.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" with `service`, `total`\"}          }\n"
+    ],
+    [
+     5168.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" and `errors` keys,\"}      }\n"
+    ],
+    [
+     5205.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" or `[]` if noth\"}           }\n"
+    ],
+    [
+     5241.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"ing\\\\nmatches.\\\\n''')\"}  }\n"
+    ],
+    [
+     5277.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\n\\\\nt = \\\\\\\"tests/test\"}        }\n"
+    ],
+    [
+     5315.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"_cli.py\\\\\\\"\\\\ns\"}   }\n"
+    ],
+    [
+     5350.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"ub(t, 'import io\"}      }\n"
+    ],
+    [
+     5386.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\\\\\nimport tempfile\"}  }\n"
+    ],
+    [
+     5422.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"', 'import io\\\\\\\\nim\"}            }\n"
+    ],
+    [
+     5458.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"port json\\\\\\\\nimport temp\"}             }\n"
+    ],
+    [
+     5494.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"file')\\\\nsub(t\"}       }\n"
+    ],
+    [
+     5532.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\", '    def test_empty\"}}\n"
+    ],
+    [
+     5567.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"_result(self):', '''\"}}\n"
+    ],
+    [
+     5603.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"    def test_services_json(\"}     }\n"
+    ],
+    [
+     5640.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"self):\\\\n        code, out,\"}            }\n"
+    ],
+    [
+     5676.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" _ = self.run_c\"}    }\n"
+    ],
+    [
+     5713.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"li(\\\\\\\"services\\\\\\\", str(self.\"}               }\n"
+    ],
+    [
+     5749.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"logfile), \\\\\\\"--format\\\\\\\",\"} }\n"
+    ],
+    [
+     5785.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" \\\\\\\"json\\\\\\\")\\\\n        self.ass\"}             }\n"
+    ],
+    [
+     5821.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"ertEqual(code, \"}          }\n"
+    ],
+    [
+     5857.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"0)\\\\n        self.assert\"}   }\n"
+    ],
+    [
+     5893.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"Equal(\\\\n            json.\"}    }\n"
+    ],
+    [
+     5930.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"loads(out),\\\\n            [\"}           }\n"
+    ],
+    [
+     5966.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\n                {\\\\\\\"service\\\\\\\": \\\\\\\"api\"}   }\n"
+    ],
+    [
+     6002.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\\\\", \\\\\\\"total\\\\\\\": 2, \\\\\\\"\"}              }\n"
+    ],
+    [
+     6038.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"errors\\\\\\\": 1},\\\\n                \"}    }\n"
+    ],
+    [
+     6075.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\\\\\"service\\\\\\\": \\\\\\\"worker\\\\\\\",\"}}\n"
+    ],
+    [
+     6107.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" \\\\\\\"total\\\\\\\": 1, \\\\\\\"\"}         }\n"
+    ],
+    [
+     6142.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"errors\\\\\\\": 0},\"}               }\n"
+    ],
+    [
+     6176.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\n            ],\\\\n        )\\\\n\\\\n    \"} }\n"
+    ],
+    [
+     6214.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"def test_services_json_emp\"}             }\n"
+    ],
+    [
+     6250.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"ty(self):\\\\n        code,\"}       }\n"
+    ],
+    [
+     6288.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" out, _ = self.run\"}              }\n"
+    ],
+    [
+     6324.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"_cli(\\\\n            \\\\\\\"services\"}         }\n"
+    ],
+    [
+     6362.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\\\\", str(self.logfile\"}    }\n"
+    ],
+    [
+     6398.6,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"), \\\\\\\"--format\\\\\\\", \\\\\\\"json\\\\\\\",\"}         }\n"
+    ],
+    [
+     6437.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" \\\\\\\"--since\\\\\\\", \\\\\\\"2027-\"}          }\n"
+    ],
+    [
+     6474.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"01-01\\\\\\\"\\\\n        )\"}            }\n"
+    ],
+    [
+     6510.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\n        self.assertEqual\"}              }\n"
+    ],
+    [
+     6543.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"((code, out), (0\"}           }\n"
+    ],
+    [
+     6576.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\", \\\\\\\"[]\\\\\\\\\\\\\\\\n\"}  }\n"
+    ],
+    [
+     6608.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\\\\"))\\\\n\\\\n    def test_\"} }\n"
+    ],
+    [
+     6642.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"empty_result(self):\"}         }\n"
+    ],
+    [
+     6679.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"''')\\\\nEOF\\\\npython\"}               }\n"
+    ],
+    [
+     6717.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"3 -m unittest \"} }\n"
+    ],
+    [
+     6755.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"2>&1 | tail\"}      }\n"
+    ],
+    [
+     6793.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" -5\\\\nprintf '2026\"}             }\n"
+    ],
+    [
+     6831.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"-03-01T08:00\"}             }\n"
+    ],
+    [
+     6869.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\":00 INFO api a\"}            }\n"
+    ],
+    [
+     6907.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\\\\\n2026-03-01\"}     }\n"
+    ],
+    [
+     6944.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"T08:05:00 \"}          }\n"
+    ],
+    [
+     6977.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"ERROR api b\\\\\\\\n\"} }\n"
+    ],
+    [
+     7011.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"bad\\\\\\\\n2026-\"}       }\n"
+    ],
+    [
+     7043.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"03-02T09:00\"}            }\n"
+    ],
+    [
+     7076.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\":00 WARN wor\"}}\n"
+    ],
+    [
+     7114.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"ker c\\\\\\\\n' > /t\"}   }\n"
+    ],
+    [
+     7152.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"mp/s.log\\\\nfor\"}       }\n"
+    ],
+    [
+     7190.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" a in \\\\\\\"\\\\\\\" \\\\\\\"--format text\"}}\n"
+    ],
+    [
+     7228.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\\\\" \\\\\\\"--format json\\\\\\\" \\\\\\\"--\"}        }\n"
+    ],
+    [
+     7266.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"format json --limit 1\\\\\\\"\"}             }\n"
+    ],
+    [
+     7304.4,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" \\\\\\\"--format json --min-level\"} }\n"
+    ],
+    [
+     7341.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" WARN\\\\\\\" \\\\\\\"--format json\"}      }\n"
+    ],
+    [
+     7380.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" --since 2026-03-\"}    }\n"
+    ],
+    [
+     7415.7,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"02\\\\\\\" \\\\\\\"--format json --min\"}             }\n"
+    ],
+    [
+     7452.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"-level CRITICAL\"}}\n"
+    ],
+    [
+     7488.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\\\\\"; do echo \\\\\\\"## $\"}          }\n"
+    ],
+    [
+     7524.5,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"a\\\\\\\"; python3 -B\"} }\n"
+    ],
+    [
+     7560.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" -m logsum services /t\"}              }\n"
+    ],
+    [
+     7597.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"mp/s.log $a\"}            }\n"
+    ],
+    [
+     7633.3,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"; done; rm /tm\"} }\n"
+    ],
+    [
+     7669.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"p/s.log\"}     }\n"
+    ],
+    [
+     7851.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\", \\\"timeout\\\": null\"}             }\n"
+    ],
+    [
+     7851.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"}\"}           }\n"
+    ],
+    [
+     7851.2,
+     "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1       }\n"
+    ],
+    [
+     7857.2,
+     "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null,\"stop_details\":null,\"container\":null},\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":5205,\"cache_read_input_tokens\":3672,\"output_tokens\":1506,\"output_tokens_details\":{\"thinking_tokens\":134}}           }\n"
+    ],
+    [
+     7857.2,
+     "event: message_stop\ndata: {\"type\":\"message_stop\"  }\n"
+    ]
+   ],
+   "tool_use_ids": [
+    "toolu_01ErLkN6JR4HvfGPhDjgtTHV"
+   ],
+   "tool_results": [
+    {
+     "id": "toolu_01ErLkN6JR4HvfGPhDjgtTHV",
+     "is_error": false,
+     "sha256": "7342a7ebf9aae859",
+     "chars": 959
+    }
+   ],
+   "stop_reason": "tool_use",
+   "text_chars": 0,
+   "thinking_chars": 311,
+   "usage": {
+    "input_tokens": 2,
+    "cache_creation_input_tokens": 5205,
+    "cache_read_input_tokens": 3672,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 5205,
+     "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 1506,
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard",
+    "output_tokens_details": {
+     "thinking_tokens": 134
+    }
+   },
+   "request_bytes": 24249
+  },
+  {
+   "events": [
+    [
+     2296.8,
+     "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-sonnet-5-6\",\"id\":\"msg_011CiTZGpdxpv5yRuZz24o4C\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"container\":null,\"stop_reason\":null,\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":1937,\"cache_read_input_tokens\":8877,\"cache_creation\":{\"ephemeral_5m_input_tokens\":1937,\"ephemeral_1h_input_tokens\":0},\"output_tokens\":292,\"service_tier\":\"standard\",\"inference_geo\":\"global\",\"speed\":\"standard\"},\"input_transformations\":[],\"diagnostics\":null}            }\n"
+    ],
+    [
+     2296.8,
+     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}            }\n"
+    ],
+    [
+     2296.8,
+     "event: ping\ndata: {\"type\": \"ping\"}\n"
+    ],
+    [
+     2296.8,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"I\"}   }\n"
+    ],
+    [
+     2296.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" added\"}    }\n"
+    ],
+    [
+     2296.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" `--format {text,json}\"}          }\n"
+    ],
+    [
+     2296.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"` to `services\"}     }\n"
+    ],
+    [
+     2296.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"`. `text` is the default\"}      }\n"
+    ],
+    [
+     2296.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" and its output is unchanged\"}         }\n"
+    ],
+    [
+     2296.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\". All 11 tests p\"} }\n"
+    ],
+    [
+     2296.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ass, including the two new ones\"}            }\n"
+    ],
+    [
+     2296.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\".\\n\\n- **`logsum\"}     }\n"
+    ],
+    [
+     2296.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"/formatters.py`:\"}    }\n"
+    ],
+    [
+     2296.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"** new `format_services_json\"}             }\n"
+    ],
+    [
+     2296.9,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"()`, and an\"}           }\n"
+    ],
+    [
+     2297.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" updated module docstring.\"}       }\n"
+    ],
+    [
+     2297.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"\\n- **`logsum/c\"}     }\n"
+    ],
+    [
+     2297.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"li.py`:** added the\"}               }\n"
+    ],
+    [
+     2297.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" option. `--limit` is\"}               }\n"
+    ],
+    [
+     2297.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" applied before either format,\"}     }\n"
+    ],
+    [
+     2297.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" so both show\"}      }\n"
+    ],
+    [
+     2297.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" the same r\"}      }\n"
+    ],
+    [
+     2297.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ows in the same order.\"}              }\n"
+    ],
+    [
+     2297.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"\\n- **`tests/test\"}      }\n"
+    ],
+    [
+     2297.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"_cli.py`:**\"}         }\n"
+    ],
+    [
+     2297.0,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" one\"}    }\n"
+    ],
+    [
+     2297.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" test for the\"}           }\n"
+    ],
+    [
+     2297.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" JSON output and one for the\"}            }\n"
+    ],
+    [
+     2297.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" empty `\"}             }\n"
+    ],
+    [
+     2297.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"[]` case.\\n- **\"}              }\n"
+    ],
+    [
+     2297.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"`README.md`:** docum\"}           }\n"
+    ],
+    [
+     2297.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ented the option.\\n\\nI also \"}      }\n"
+    ],
+    [
+     2297.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ran the\"}}\n"
+    ],
+    [
+     2297.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" command\"} }\n"
+    ],
+    [
+     2297.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" on a small\"}             }\n"
+    ],
+    [
+     2297.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" sample log with\"}               }\n"
+    ],
+    [
+     2297.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" `--limit`, `\"}          }\n"
+    ],
+    [
+     2297.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"--min-level` and `\"}               }\n"
+    ],
+    [
+     2297.1,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"--since`, and each fil\"}    }\n"
+    ],
+    [
+     2297.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"tered the JSON as\"}     }\n"
+    ],
+    [
+     2297.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" expected. The \\\"skip\"}      }\n"
+    ],
+    [
+     2297.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ped N malformed line(\"}           }\n"
+    ],
+    [
+     2297.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"s)\\\" warning still go\"}            }\n"
+    ],
+    [
+     2297.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"es to stderr, so\"}              }\n"
+    ],
+    [
+     2297.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" stdout contains only the\"}   }\n"
+    ],
+    [
+     2297.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" JSON. If the log\"}   }\n"
+    ],
+    [
+     2297.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" file can't be read, st\"}          }\n"
+    ],
+    [
+     2297.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"dout is empty, the error\"}     }\n"
+    ],
+    [
+     2297.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" goes to stderr and\"}              }\n"
+    ],
+    [
+     2297.2,
+     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" the exit code is 1.\"}   }\n"
+    ],
+    [
+     2297.2,
+     "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0           }\n"
+    ],
+    [
+     2299.5,
+     "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"stop_details\":null,\"container\":null},\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":1937,\"cache_read_input_tokens\":8877,\"output_tokens\":292,\"output_tokens_details\":{\"thinking_tokens\":0}}              }\n"
+    ],
+    [
+     2299.5,
+     "event: message_stop\ndata: {\"type\":\"message_stop\" }\n"
+    ]
+   ],
+   "tool_use_ids": [],
+   "tool_results": [],
+   "stop_reason": "end_turn",
+   "text_chars": 824,
+   "thinking_chars": 0,
+   "usage": {
+    "input_tokens": 2,
+    "cache_creation_input_tokens": 1937,
+    "cache_read_input_tokens": 8877,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 1937,
+     "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 292,
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard",
+    "output_tokens_details": {
+     "thinking_tokens": 0
+    }
+   },
+   "request_bytes": 30794
+  }
+ ]
+}
