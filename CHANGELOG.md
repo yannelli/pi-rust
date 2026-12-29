@@ -2,6 +2,25 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.44] - 2026-12-29
+
+### Added
+
+- **extensions:** detect newer Node engines ([ead74ce](https://github.com/yannelli/pi-rust/commit/ead74ce87e686c96c114a4b3a5c4d6ab03c85927))
+- **js:** support synchronous module hooks ([6772506](https://github.com/yannelli/pi-rust/commit/6772506c7ddb6558a8672183fa612791052f8666))
+
+### Fixed
+
+- **bench:** omit logged request URLs ([b89883f](https://github.com/yannelli/pi-rust/commit/b89883fd478ff2fb9d7c78a7c34b4ea1a71da759))
+- **bench:** validate synchronized replay results ([0f02ed7](https://github.com/yannelli/pi-rust/commit/0f02ed76ed8d499cbe31457f09b7d55107b6621e))
+- **js:** preserve implicit JSON imports ([cf0ae65](https://github.com/yannelli/pi-rust/commit/cf0ae65c6e678b7500076555dd43e4156a5625c6))
+- **extensions:** limit automatic Node selection ([80ae336](https://github.com/yannelli/pi-rust/commit/80ae336f650da2c274ef80a6311d0b4dc67413e4))
+- **coding-agent:** bound print replies to prompts ([21a3d7b](https://github.com/yannelli/pi-rust/commit/21a3d7bb0ce61f2467caa32185b9a41bfffc7620))
+- **js:** restore native module loading ([f097cae](https://github.com/yannelli/pi-rust/commit/f097caec65c64ec055e3f67a5fbe49d707164c4e))
+- **bench:** retain session exit statuses ([c485642](https://github.com/yannelli/pi-rust/commit/c4856428f1ca6035cdefcb252e733bc300373811))
+- **cli:** print replies before extension notes ([c784759](https://github.com/yannelli/pi-rust/commit/c78475975950bb395646d7d6b2c7de316a987773))
+- **env:** stage large remote overwrites (upstream 011a543e5) ([e1f7bab](https://github.com/yannelli/pi-rust/commit/e1f7babb0fa3b59968fbf4fe6905598bfca8ff57))
+
 ## [0.13.43] - 2026-12-29
 
 ### Fixed
