@@ -271,6 +271,24 @@ export function createHost(config) {
 			dirty = true;
 			host.flush();
 		},
+		/** Upstream `detectExtensionConflicts`. A tool of another extension replaces a built-in one instead. */
+		conflicts() {
+			const conflicts = [];
+			const owners = { tools: new Map(), flags: new Map() };
+			for (const extension of runner.extensions) {
+				if (extension.path.startsWith("builtin:")) continue;
+				for (const kind of ["tools", "flags"]) {
+					for (const name of extension[kind].keys()) {
+						const owner = owners[kind].get(name);
+						if (owner && owner !== extension.path) {
+							const label = kind === "tools" ? `Tool "${name}"` : `Flag "--${name}"`;
+							conflicts.push({ path: extension.path, error: `${label} conflicts with ${owner}` });
+						} else owners[kind].set(name, extension.path);
+					}
+				}
+			}
+			return conflicts;
+		},
 		bindModels: () => runtime.bindModels(),
 		contextProvider: (method, name, config) => plain(runtime.contextProvider(method, name, config), method) ?? null,
 		flagValues: () => Object.fromEntries(runtime.flagValues),

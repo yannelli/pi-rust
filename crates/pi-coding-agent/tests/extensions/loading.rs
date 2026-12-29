@@ -323,7 +323,13 @@ fn outcome(loaded: &LoadedExtensions, services: &AgentSessionServices) -> Value 
     let runner = loaded.runner.as_ref().expect("runner");
     let all = services.model_runtime.all_models();
     let models: Vec<String> = all.into_iter().filter(|model| model.provider == "dup").map(|model| model.id).collect();
-    let errors: Vec<&str> = loaded.diagnostics.iter().map(|diagnostic| diagnostic.message.as_str()).collect();
+    // Every file registers `level`; which one the conflict names follows the list.
+    let errors: Vec<&str> = loaded
+        .diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.message.as_str())
+        .filter(|message| !message.contains("Flag \"--level\" conflicts with"))
+        .collect();
     let level = runner.registry().flag("level").map(|flag| flag.default.clone());
     let mut extensions = runner.extension_paths();
     extensions.sort();
@@ -424,6 +430,44 @@ async fn an_extension_that_fails_to_load_does_not_decide_project_trust() {
     std::fs::write(extensions.join("b.ts"), format!("{server}{handler}}}\n")).unwrap();
     let (pass, _) = extension_trust_pass(&options, &cwd).await;
     assert!(pass.expect("a pass").decision().is_none(), "the second claim of a server name fails the extension");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_or_flag_of_two_extensions_is_a_load_error() {
+    let root = tempfile::tempdir().unwrap();
+    let agent_dir = root.path().join("agent");
+    std::fs::create_dir_all(&agent_dir).unwrap();
+    let entries: Vec<LoadEntry> = ["a", "b", "c"]
+        .into_iter()
+        .map(|name| {
+            let tool = if name == "c" { "own" } else { "shared" };
+            let source = format!(
+                "import {{ Type }} from \"typebox\";\nexport default function (pi) {{\n\
+                 \tpi.registerTool({{ name: \"{tool}\", label: \"x\", description: \"x\", parameters: Type.Object({{}}),\n\
+                 \t\tasync execute() {{ return {{ content: [{{ type: \"text\", text: \"{name}\" }}] }}; }} }});\n\
+                 \tpi.registerFlag(\"mode\", {{ type: \"string\", default: \"{name}\" }});\n}}\n"
+            );
+            let path = root.path().join(format!("{name}.ts"));
+            std::fs::write(&path, source).unwrap();
+            LoadEntry::file(path)
+        })
+        .collect();
+    let services = create_agent_session_services(CreateServicesOptions::new(root.path(), &agent_dir)).await;
+    let options = LoadOptions { entries: Some(entries.clone()), ..LoadOptions::default() };
+    let loaded = load_extensions(&services, &options).await;
+    let errors: Vec<&str> = loaded.diagnostics.iter().map(|diagnostic| diagnostic.message.as_str()).collect();
+    let [a, b, c] = [0, 1, 2].map(|index| entries[index].path.as_str());
+    assert_eq!(
+        errors,
+        [
+            format!("Failed to load extension \"{b}\": Tool \"shared\" conflicts with {a}"),
+            format!("Failed to load extension \"{b}\": Flag \"--mode\" conflicts with {a}"),
+            format!("Failed to load extension \"{c}\": Flag \"--mode\" conflicts with {a}"),
+        ]
+    );
+    let runner = loaded.runner.expect("runner");
+    assert_eq!(runner.extension_paths().len(), 3, "the extensions stay loaded, as upstream");
+    runner.shutdown();
 }
 
 #[tokio::test(flavor = "multi_thread")]

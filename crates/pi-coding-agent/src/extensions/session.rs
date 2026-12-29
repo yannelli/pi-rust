@@ -174,6 +174,7 @@ async fn finish_load(
         let _ = runner.call_json("setFlag", vec![json!(name), value.clone()]).await;
     }
     let _ = services.model_runtime.bind_extension_models(runner.call_json("bindModels", Vec::new())).await;
+    runner.add_conflicts().await;
     diagnostics.extend(runner.load_errors().into_iter().map(|error| {
         RuntimeDiagnostic::error(format!("Failed to load extension \"{}\": {}", error.path, error.error))
     }));
