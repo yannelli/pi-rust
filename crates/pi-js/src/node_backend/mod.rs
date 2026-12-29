@@ -11,4 +11,4 @@ mod transport;
 mod wire;
 
 pub(crate) use bootstrap::start;
-pub use executable::{MIN_NODE_MAJOR, NODE_PATH_ENV, NodeVersion, find_executable, probe};
+pub use executable::{MIN_NODE_MAJOR, NODE_PATH_ENV, NodeVersion, find_executable, probe, probe_tracked};

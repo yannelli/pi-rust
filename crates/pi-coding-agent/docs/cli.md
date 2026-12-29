@@ -239,7 +239,7 @@ PI_NODE_PATH=/opt/node22/bin/node pi --extension-runtime node
 | --- | --- |
 | `quickjs` | The embedded QuickJS engine. This is the default. |
 | `node` | A `node` process. |
-| `auto` | Node for an extension package that requests `pi.runtime: "node"`, declares `pi.extensions` and an `engines.node` range requiring a higher Node major than QuickJS, or ships a `.node` addon in its tree or installed runtime dependencies. Otherwise QuickJS. |
+| `auto` | Node for an extension package that requests `pi.runtime: "node"`, declares `pi.extensions` and an `engines.node` range requiring a higher Node major than QuickJS, or ships a `.node` addon in its tree or installed runtime dependencies. An `engines.node` range alone needs a Node that meets it. Otherwise QuickJS. |
 
 - pi reads the choice from `--extension-runtime`, then `PI_EXTENSION_RUNTIME`, then `extensionRuntime` in the project settings, then in the global settings.
 - pi uses `PI_NODE_PATH` if set, otherwise the first `node` on `PATH`. It does not search for a version that matches each package. The selected engine runs all extensions in the session.

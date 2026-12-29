@@ -164,6 +164,12 @@ fn load_errors_of(value: &Value) -> Vec<ExtensionLoadError> {
         .collect()
 }
 
+/// During startup, registers Node children so an interrupt stops them before a handle exists.
+pub(crate) fn startup_node_tracker() -> Option<pi_js::NodeChildTracker> {
+    super::startup_output::STARTUP_OUTPUT.try_with(|_| ()).ok()?;
+    Some(Arc::new(|pid| Box::new(crate::signals::DetachedChildGuard::new(Some(pid)))))
+}
+
 fn js_error(error: JsError) -> anyhow::Error {
     anyhow::anyhow!(error.display_with_stack())
 }
@@ -201,9 +207,8 @@ impl ExtensionRunner {
         let startup_output = super::startup_output::STARTUP_OUTPUT.try_with(Arc::clone).ok();
         if let Some(output) = &startup_output {
             options.output = output.clone();
-            options.track_node_start =
-                Some(Arc::new(|pid| Box::new(crate::signals::DetachedChildGuard::new(Some(pid)))));
         }
+        options.track_node_start = startup_node_tracker();
         options.on_exit = Some(Arc::new(move |code| {
             pi_tui::process_terminal::restore_active_terminal();
             if let Some(output) = &startup_output {

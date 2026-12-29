@@ -22,8 +22,8 @@ pub use error::{JsError, UNSUPPORTED_CODE};
 pub use host::{HostFunction, HostFunctions, HostValue};
 pub use rquickjs;
 pub use runtime::{
-    ExitCallback, JsBackend, JsHandle, JsRef, JsRuntime, JsRuntimeOptions, JsScope, OutputSink, OutputStream,
-    StdOutput, UncaughtCallback, UncaughtKind,
+    ExitCallback, JsBackend, JsHandle, JsRef, JsRuntime, JsRuntimeOptions, JsScope, NodeChildTracker, OutputSink,
+    OutputStream, StdOutput, UncaughtCallback, UncaughtKind,
 };
 pub use transpile::{ModuleFormat, TranspileCache, TranspileOptions, Transpiled};
 pub use virtual_modules::{PI_VIRTUAL_MODULES, VIRTUAL_MODULE_ALIASES, VirtualModule, VirtualModules};
