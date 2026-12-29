@@ -49,9 +49,7 @@ impl Subscription {
 fn subscribe(host: JsRef, sdk: &SdkState, id: u64, session: &Arc<AgentSession>, key: u64) {
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let events = sender.clone();
-    // One mirror per subscription: deltas after the first in a run go out compact and the
-    // JavaScript side reassembles the cumulative message.
-    let mirror = Arc::new(std::sync::Mutex::new(SdkEventMirror::default()));
+    let mirror = std::sync::Mutex::new(SdkEventMirror::default());
     let listener = session.subscribe(move |event| {
         let _ = events.send(Delivery::Event(event.to_sdk_json_with(&mut lock(&mirror))));
     });

@@ -32,6 +32,36 @@ function resourceOptions(loader) {
 	return { systemPrompt: loader.getSystemPrompt?.() ?? "", appendSystemPrompt: loader.getAppendSystemPrompt?.() ?? [] };
 }
 
+// Apply a parser edit or a change to a provider-supplied argument object.
+function applyArgumentsChange(block, { op, path, value, text }) {
+	// Tool arguments only expose an object root, even for malformed JSON.
+	if (!path.length) {
+		if (op === "set") block.arguments = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+		return;
+	}
+	if (typeof path[0] !== "string") return;
+	let parent = block.arguments;
+	for (let i = 0; i < path.length; i++) {
+		if (!parent || typeof parent !== "object") return;
+		if (Array.isArray(parent) !== (typeof path[i] === "number")) return;
+		if (Array.isArray(parent) && path[i] > parent.length) return;
+		if (i === path.length - 1) break;
+		if (!Object.hasOwn(parent, path[i])) return;
+		parent = parent[path[i]];
+	}
+	const key = path.at(-1);
+	if (op === "set") {
+		// JSON keys such as __proto__ are ordinary data, not setters.
+		Object.defineProperty(parent, key, { value, writable: true, enumerable: true, configurable: true });
+	} else if (op === "append" && Object.hasOwn(parent, key) && typeof parent[key] === "string") {
+		parent[key] += text;
+	} else if (op === "pop" && Object.hasOwn(parent, key) && Array.isArray(parent[key])) {
+		parent[key].pop();
+	} else if (op === "delete") {
+		delete parent[key];
+	}
+}
+
 // Upstream ignores option keys it does not define, such as the `modelRegistry` that extensions pass
 // for older pi versions.
 export async function createAgentSession(options = {}) {
@@ -92,36 +122,9 @@ export async function createAgentSession(options = {}) {
 		return callAsync(`sdk.${name}`, result.id, ...args).then(optional);
 	};
 	const persist = (options) => options?.persist === true;
-	// The streaming assistant message, mirrored from SDK records: the host sends it whole
-	// on non-delta updates and, within a run of deltas, only the delta, the content-free
-	// fields when they changed (`meta`), and for tool calls the changes to the parsed
-	// `arguments` since the previous record. Mirroring here keeps a long stream linear
-	// instead of resending a growing snapshot (or growing arguments) per delta.
-	const applyArgumentsChange = (block, change) => {
-		const { op, path } = change;
-		if (path.length === 0) {
-			if (op === "set") block.arguments = change.value;
-			else if (op === "delete") block.arguments = {};
-			return;
-		}
-		let parent = block.arguments;
-		for (const segment of path.slice(0, -1)) {
-			parent = parent?.[segment];
-			if (parent == null) return;
-		}
-		const key = path[path.length - 1];
-		if (op === "set") {
-			if (Array.isArray(parent) && key === parent.length) parent.push(change.value);
-			else parent[key] = change.value;
-		} else if (op === "append") {
-			if (typeof parent[key] === "string") parent[key] += change.text;
-		} else if (op === "delete") {
-			if (Array.isArray(parent)) parent.splice(key, 1);
-			else delete parent[key];
-		}
-	};
 	let streamingMessage;
 	const mirrorMessageUpdate = (event) => {
+		if (event.type === "message_end") streamingMessage = undefined;
 		if (event.type !== "message_update") return event;
 		const update = event.assistantMessageEvent;
 		if (event.message) {

@@ -7,7 +7,7 @@ mod scalars;
 
 use std::sync::Arc;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::json::parse_tool_call_arguments;
 use crate::types::JsonObject;
@@ -15,7 +15,8 @@ use crate::types::JsonObject;
 pub use parser::StreamingJsonParser;
 
 /// One step of a [`JsonPath`]: an object member key or an array index.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize)]
+#[serde(untagged)]
 pub enum PathSegment {
     Key(String),
     Index(usize),
@@ -101,13 +102,53 @@ pub struct ToolCallArgumentsStream {
 /// applies every edit in order equals [`ToolCallArgumentsStream::partial`], at a cost linear in
 /// the piece rather than in the arguments.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct ArgumentsEdit {
+pub struct ArgumentsEdit {
     hide: Option<parser::Overlay>,
     changes: Vec<JsonChange>,
     show: Option<parser::Pending>,
 }
 
 impl ArgumentsEdit {
+    /// Ordered operations for a JSON consumer mirroring the visible argument object.
+    /// The parser temporarily shows an incomplete number or literal between pieces.
+    pub fn to_json(&self) -> Value {
+        use parser::{Overlay, Pending};
+
+        let mut edits = Vec::with_capacity(self.changes.len() + 2);
+        let child = |parent: &[PathSegment], key: Value| {
+            let mut path = json!(parent);
+            path.as_array_mut().unwrap().push(key);
+            path
+        };
+        match &self.hide {
+            Some(Overlay::Member(parent, key, previous)) => {
+                let path = child(parent, json!(key));
+                edits.push(match previous {
+                    Some(value) => json!({"op": "set", "path": path, "value": value}),
+                    None => json!({"op": "delete", "path": path}),
+                });
+            }
+            Some(Overlay::Element(path)) => edits.push(json!({"op": "pop", "path": &**path})),
+            Some(Overlay::Root) | None => {}
+        }
+        for change in &self.changes {
+            edits.push(match change {
+                JsonChange::Set { path, value } => json!({"op": "set", "path": &**path, "value": value}),
+                JsonChange::Append { path, text } => json!({"op": "append", "path": &**path, "text": text}),
+            });
+        }
+        match &self.show {
+            Some(Pending::Member(parent, key, value)) => {
+                edits.push(json!({"op": "set", "path": child(parent, json!(key)), "value": value}));
+            }
+            Some(Pending::Element(parent, index, value)) => {
+                edits.push(json!({"op": "set", "path": child(parent, json!(index)), "value": value}));
+            }
+            Some(Pending::Root(_)) | None => {}
+        }
+        Value::Array(edits)
+    }
+
     /// Append `text` to the string member `key`, as the raw input of a grammar tool grows.
     pub(crate) fn append_string(key: &str, text: &str) -> Self {
         let path: JsonPath = Arc::from([PathSegment::Key(key.to_owned())]);

@@ -8,9 +8,8 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::Partial;
-use crate::streaming_json::ArgumentsEdit;
-use crate::types::{AssistantMessage, ContentBlock, JsonObject, Message};
+use super::{ArgumentDelta, Partial};
+use crate::types::{AssistantMessage, ContentBlock, Message};
 
 /// Replicas kept for reuse: the snapshot the consumer holds last, the one catching up, and spares
 /// for consumers that keep a few more for a while, such as a render queue.
@@ -23,9 +22,7 @@ const MAX_LAG: u64 = 4096;
 pub(super) enum Edit {
     Text(usize, String),
     Thinking(usize, String),
-    Arguments(usize, ArgumentsEdit),
-    /// The call's whole arguments, from a stream that parses them itself.
-    SetArguments(usize, JsonObject),
+    Arguments(usize, ArgumentDelta),
 }
 
 impl Edit {
@@ -43,12 +40,10 @@ impl Edit {
             }
             Self::Arguments(index, edit) => {
                 if let Some(ContentBlock::ToolCall(call)) = content.get_mut(*index) {
-                    edit.apply(&mut call.arguments);
-                }
-            }
-            Self::SetArguments(index, arguments) => {
-                if let Some(ContentBlock::ToolCall(call)) = content.get_mut(*index) {
-                    call.arguments.clone_from(arguments);
+                    match edit {
+                        ArgumentDelta::Changes(changes) => changes.apply(&mut call.arguments),
+                        ArgumentDelta::Replacement(arguments) => call.arguments.clone_from(arguments),
+                    }
                 }
             }
         }
@@ -83,6 +78,10 @@ impl Replay {
 
     /// Apply the next delta. Returns the message after it, with `meta`'s fields around the content.
     pub(super) fn advance(&mut self, edit: Edit, meta: AssistantMessage) -> Partial {
+        let arguments = match &edit {
+            Edit::Arguments(_, delta) => Some(delta.clone()),
+            _ => None,
+        };
         self.log.push_back(edit);
         self.version += 1;
         let free = self
@@ -108,7 +107,7 @@ impl Replay {
         *message = meta;
         message.content = content;
         replica.version = *version;
-        let partial = Partial::from_shared(Arc::clone(&replica.message), *id);
+        let partial = Partial::from_shared(Arc::clone(&replica.message), *id, arguments);
 
         let newest = *version;
         replicas.retain(|replica| newest - replica.version <= MAX_LAG);
