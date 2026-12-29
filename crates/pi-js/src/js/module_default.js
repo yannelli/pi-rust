@@ -9,7 +9,7 @@ function fileFormat(key) {
   if (ext === ".mts") return "module-typescript";
   if (ext === ".cts") return "commonjs-typescript";
   if (ext !== ".js" && ext !== ".ts") return formats[ext];
-  const type = native.modules.packageType(key);
+  const type = path.isAbsolute(key) ? native.modules.packageType(key) : undefined;
   const kind = type === "commonjs" || type === "module" ? type : undefined;
   return ext === ".js" ? kind : kind && kind + "-typescript";
 }
@@ -116,7 +116,9 @@ function load(url, { format, importAttributes = {} }, sync = false) {
         format = formats[path.extname(key)] ?? native.modules.detectFormat(key, source.toString());
         if (sync && key.endsWith(".ts")) format += "-typescript";
       }
-      validateAttributes(url, format, importAttributes);
+      // pi also accepts local JSON imports without attributes on its native loader.
+      const implicitJson = sync && format === "json" && key.endsWith(".json") && !Object.keys(importAttributes).length;
+      if (!implicitJson) validateAttributes(url, format, importAttributes);
       return { format, source: !sync && format === "commonjs" ? null : source, responseURL: url };
     };
     if (registered != null) return finish(Buffer.from(registered));

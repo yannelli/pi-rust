@@ -33,9 +33,9 @@ Before pi loads extensions, up to four worker threads follow the static imports 
 
 ## Synchronous module hooks
 
-`node:module.registerHooks` runs resolve and load hooks in the importing QuickJS context, newest first. They wrap the worker hooks from `module.register` for ES imports. CommonJS `require` and `createRequire` use the synchronous hooks. When the last synchronous hook deregisters, in-flight imports finish linking and subsequent imports use the native loader unless a worker is registered. Loaded modules keep their identity.
+`node:module.registerHooks` runs resolve and load hooks in the importing QuickJS context, newest first. They wrap the worker hooks from `module.register` for ES imports. CommonJS `require` and `createRequire` use the synchronous hooks. When the last synchronous hook deregisters, imports already in preparation finish linking and subsequent imports use the native loader unless a worker is registered. Loaded modules keep their identity. The synchronous default loader accepts local JSON imports without attributes, like pi's native loader.
 
-Package exports use the default import or require conditions even if a hook changes `context.conditions`. CommonJS calls resolve hooks again for cached files. Hook-supplied TypeScript needs a TypeScript filename extension to select the transpiler.
+Package exports use the default import or require conditions even if a hook changes `context.conditions`. CommonJS calls resolve hooks again for cached files. QuickJS queues dynamic imports, so await the import before deregistering its hooks. With both APIs active, nested `require` in worker-supplied CommonJS imported as ES modules can skip synchronous hooks. Hook-supplied TypeScript needs a TypeScript filename extension to select the transpiler.
 
 ## Node backend
 

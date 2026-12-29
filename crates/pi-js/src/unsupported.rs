@@ -96,7 +96,9 @@ pub const DIFFERENCES: &[&str] = &[
     "readline: Ctrl+Z emits SIGTSTP on Unix but does not suspend the host or emit SIGCONT",
     "module.registerHooks: package exports use the built-in import or require conditions even when a \
      hook changes context.conditions; CommonJS resolves a request again on a cache hit; TypeScript \
-     sources need a TypeScript filename extension; hook handles omit Node's private identifier symbol",
+     sources need a TypeScript filename extension; hook handles omit Node's private identifier symbol; \
+     import() resolves in a queued job; nested require in worker-supplied CommonJS imported from ESM \
+     can skip synchronous hooks",
     "module.register: CommonJS source returned by a load hook can require an ES module here; \
      Node 22.22.2 throws a TypeError reading exports",
     "import of a CommonJS file, as with jiti: a name Node's export scan misses still imports when the file \

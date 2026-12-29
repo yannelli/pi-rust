@@ -51,18 +51,17 @@ function resolve(specifier, parentURL, importAttributes) {
 async function prepare(job, resolution) {
   const { key, attributes } = job;
   if (preparedModule(key, attributes, true)) return [];
-  let load;
+  const synchronous = !sendAsync || internal.syncHooks?.chains.load.length;
   try {
-    load = dispatch("load", resolution);
+    const result = job.result = await dispatch("load", resolution);
+    if (result?.format === "commonjs" && key.startsWith("file:")) result.filename = fileURLToPath(key);
+    if (result?.source == null || result.format === "commonjs" || result.format === "json") return [];
+    return resolveEdges(job, resolution.url, result);
   } catch (error) {
-    // Only asynchronous load rejections stay cached.
-    jobs.delete(id(key, attributes?.type));
+    // Synchronous hooks can retry both loading and parsing. Worker rejections stay cached.
+    if (synchronous) jobs.delete(id(key, attributes?.type));
     throw error;
   }
-  const result = job.result = await load;
-  if (result?.format === "commonjs" && key.startsWith("file:")) result.filename = fileURLToPath(key);
-  if (result?.source == null || result.format === "commonjs" || result.format === "json") return [];
-  return resolveEdges(job, resolution.url, result);
 }
 
 function resolveEdges(job, parentURL, result) {

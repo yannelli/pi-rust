@@ -53,10 +53,55 @@ return [before.default, after.default, entry.default.value, same, alias === entr
 }
 
 #[tokio::test]
+async fn active_hooks_allow_local_json_without_weakening_attribute_checks() {
+    let (_dir, root) = tempdir();
+    write(&root, "settings.json", r#"{"n":7}"#);
+    write(&root, "other.json", "{}");
+    write(&root, "local.ts", "import settings from './settings.json'; export default settings.n");
+    write(&root, "not-json.mjs", "export default 42");
+    let (runtime, _) = runtime(&root);
+    let result = run_cjs_within(
+        &runtime,
+        &root,
+        r#"
+require('fs').writeFileSync(require('path').join(__dirname, 'stage'), 'active JSON');
+const { registerHooks } = require('node:module');
+let seen;
+const hook = registerHooks({
+  load(url, ctx, next) {
+    if (url.endsWith('/settings.json')) seen = [ctx.format, Object.keys(ctx.importAttributes)];
+    return next(url, ctx);
+  }
+});
+const local = await import('./local.ts');
+const code = promise => promise.then(() => 'loaded', error => error.code);
+const invalid = await code(import('./other.json', {with: {type: 'text'}}));
+const incompatible = await code(import('./not-json.mjs', {with: {type: 'json'}}));
+const data = await code(import('data:application/json,{}'));
+hook.deregister();
+return [local.default, seen, invalid, incompatible, data];
+"#,
+        20,
+    )
+    .await;
+    assert_eq!(
+        result,
+        json!([
+            7,
+            ["json", []],
+            "ERR_IMPORT_ATTRIBUTE_UNSUPPORTED",
+            "ERR_IMPORT_ATTRIBUTE_TYPE_INCOMPATIBLE",
+            "ERR_IMPORT_ATTRIBUTE_MISSING"
+        ])
+    );
+}
+
+#[tokio::test]
 async fn synchronous_load_failures_are_retried() {
     let (_dir, root) = tempdir();
     write(&root, "first.mjs", "export default 1");
     write(&root, "second.mjs", "export default 2");
+    write(&root, "third.mjs", "export default 3");
     let (runtime, _) = runtime(&root);
     let result = run_cjs_within(
         &runtime,
@@ -67,19 +112,24 @@ const { registerHooks } = require('module');
 const seen = new Set();
 const hook = registerHooks({
   load(url, ctx, next) {
-    if (!seen.has(url)) { seen.add(url); throw new Error('once'); }
+    if (!seen.has(url)) {
+      seen.add(url);
+      if (url.endsWith('/third.mjs')) return {format:'module',source:'export const ;',shortCircuit:true};
+      throw new Error('once');
+    }
     return next(url);
   }
 });
 const load = name => import(name).then(m => m.default, e => e.message);
 const values = [await load('./first.mjs'), await load('./first.mjs'), await load('./second.mjs')];
+values.push(await import('./third.mjs').catch(e => e.name), await load('./third.mjs'));
 hook.deregister();
 return [...values, await load('./second.mjs')];
 "#,
         20,
     )
     .await;
-    assert_eq!(result, json!(["once", 1, "once", 2]));
+    assert_eq!(result, json!(["once", 1, "once", "SyntaxError", 3, 2]));
 }
 
 #[tokio::test]
