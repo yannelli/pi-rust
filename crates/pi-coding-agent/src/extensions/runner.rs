@@ -152,6 +152,18 @@ fn extension_files(entries: &[super::loader::LoadEntry]) -> Vec<PathBuf> {
     entries.iter().filter(|entry| entry.native.is_none()).map(|entry| entry.resolved_path.clone()).collect()
 }
 
+/// The `[{path, error}]` list the host returns.
+fn load_errors_of(value: &Value) -> Vec<ExtensionLoadError> {
+    let Value::Array(errors) = value else { return Vec::new() };
+    errors
+        .iter()
+        .map(|error| ExtensionLoadError {
+            path: error["path"].as_str().unwrap_or_default().to_string(),
+            error: error["error"].as_str().unwrap_or_default().to_string(),
+        })
+        .collect()
+}
+
 fn js_error(error: JsError) -> anyhow::Error {
     anyhow::anyhow!(error.display_with_stack())
 }
@@ -403,14 +415,7 @@ impl ExtensionRunner {
             args.extend([json!(self.loaders), json!(options.flag_values)]);
         }
         let errors = match self.call_json("load", args).await {
-            Ok(Value::Array(errors)) => errors
-                .iter()
-                .map(|error| ExtensionLoadError {
-                    path: error["path"].as_str().unwrap_or_default().to_string(),
-                    error: error["error"].as_str().unwrap_or_default().to_string(),
-                })
-                .collect(),
-            Ok(_) => Vec::new(),
+            Ok(errors) => load_errors_of(&errors),
             Err(error) => {
                 vec![ExtensionLoadError { path: RUNTIME_LOAD_ERROR_PATH.into(), error: error.display_with_stack() }]
             }
@@ -422,6 +427,13 @@ impl ExtensionRunner {
     pub(crate) async fn order_extensions(&self, entries: &[super::loader::LoadEntry]) {
         let paths: Vec<&str> = entries.iter().map(|entry| entry.path.as_str()).collect();
         let _ = self.call_json("order", vec![json!(paths)]).await;
+    }
+
+    /// Keep a tool or flag that two extensions register as a load error of the later one.
+    pub(crate) async fn add_conflicts(&self) {
+        if let Ok(conflicts) = self.call_json("conflicts", Vec::new()).await {
+            lock(&self.load_errors).extend(load_errors_of(&conflicts));
+        }
     }
 
     pub fn load_errors(&self) -> Vec<ExtensionLoadError> {
