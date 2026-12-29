@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.41] - 2026-12-28
+
+### Fixed
+
+- **pi-js:** load node:sqlite without a warning ([e892294](https://github.com/yannelli/pi-rust/commit/e8922945ad17fb3cebaa2cf32588b5080af47c97))
+
 ## [0.13.40] - 2026-12-28
 
 ### Fixed
