@@ -43,3 +43,48 @@ async fn extensions_read_the_current_theme_from_the_global_symbols() {
     assert_eq!(data["reads"], json!([first, first, first, first]), "{data}");
     assert_eq!(&data["after"], first, "{data}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_global_theme_keeps_its_identity_until_the_theme_changes() {
+    let extension = r#"export default function (pi) {
+	const key = Symbol.for("@earendil-works/pi-coding-agent:theme");
+	const old = Symbol.for("@mariozechner/pi-coding-agent:theme");
+	let cached;
+	pi.registerCommand("cache", { handler: async () => {
+		cached = { theme: globalThis[key], line: globalThis[key].fg("accent", "x") };
+	} });
+	pi.registerCommand("compare", { handler: async (label) => {
+		const current = globalThis[key];
+		pi.appendEntry("theme-identity", {
+			label,
+			name: current.name,
+			same: cached.theme === current,
+			shared: globalThis[old] === current,
+			line: cached.line === current.fg("accent", "x"),
+		});
+	} });
+}
+"#;
+    let h = harness(Setup {
+        files: vec![("theme-identity.ts", extension.into())],
+        load: vec!["theme-identity.ts"],
+        ..Setup::default()
+    })
+    .await;
+    let before = pi_coding_agent::theme::theme().name().unwrap_or_default().to_owned();
+    h.session.prompt("/cache", Vec::new()).await.unwrap();
+    h.session.prompt("/compare hit", Vec::new()).await.unwrap();
+    let other = if before == "light" { "dark" } else { "light" };
+    pi_coding_agent::theme::set_theme(other, false).unwrap();
+    h.session.prompt("/compare miss", Vec::new()).await.unwrap();
+    if !before.is_empty() {
+        let _ = pi_coding_agent::theme::set_theme(&before, false);
+    }
+    let entries = h.entries();
+    let compared: Vec<_> =
+        entries.iter().filter(|entry| entry["customType"] == "theme-identity").map(|entry| &entry["data"]).collect();
+    assert_eq!(compared.len(), 2, "{compared:?}");
+    let (hit, miss) = (compared[0], compared[1]);
+    assert_eq!((&hit["same"], &hit["shared"], &hit["line"]), (&json!(true), &json!(true), &json!(true)), "{hit}");
+    assert_eq!((&miss["name"], &miss["same"], &miss["shared"]), (&json!(other), &json!(false), &json!(true)), "{miss}");
+}

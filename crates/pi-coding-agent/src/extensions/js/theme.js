@@ -113,12 +113,14 @@ export class Theme {
 }
 
 let current;
+let currentSnapshot;
 let fresh = false;
 
 /** The theme the UI shows now. */
 export function currentTheme() {
 	if (!fresh || !current) {
-		current = new Theme(call("theme.current"));
+		currentSnapshot = call("theme.current");
+		current = new Theme(currentSnapshot);
 		fresh = true;
 		queueMicrotask(() => {
 			fresh = false;
@@ -145,11 +147,32 @@ export const theme = new Proxy(
 	},
 );
 
+let published;
+let publishedFrom;
+let publishedKey;
+
+/** Upstream's global theme instance: the same object until the theme or its palette changes. */
+function publishedTheme() {
+	const target = currentTheme();
+	if (target === publishedFrom) return published;
+	publishedFrom = target;
+	const key = JSON.stringify(currentSnapshot);
+	if (key !== publishedKey) {
+		publishedKey = key;
+		published = new Theme(currentSnapshot);
+		// Upstream's own proxy forwards calls with itself as `this`, which private fields reject.
+		for (const [name, { value }] of Object.entries(Object.getOwnPropertyDescriptors(Theme.prototype))) {
+			if (name !== "constructor" && typeof value === "function") published[name] = value.bind(published);
+		}
+	}
+	return published;
+}
+
 // Upstream `setGlobalTheme` publishes the theme under these keys, and extensions read them directly.
-// The proxy binds methods: upstream's own proxy forwards calls with itself as `this`, which private fields reject.
-// The host owns the theme, so assignments (such as from a bundled copy of upstream's theme module) are ignored.
+// Extensions cache rendered lines by its identity. The host owns the theme, so assignments (such as
+// from a bundled copy of upstream's theme module) are ignored.
 for (const key of ["@earendil-works/pi-coding-agent:theme", "@mariozechner/pi-coding-agent:theme"]) {
-	Object.defineProperty(globalThis, Symbol.for(key), { configurable: true, get: () => theme, set() {} });
+	Object.defineProperty(globalThis, Symbol.for(key), { configurable: true, get: publishedTheme, set() {} });
 }
 
 export function highlightCode(code, lang) {
