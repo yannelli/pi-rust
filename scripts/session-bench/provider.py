@@ -115,11 +115,28 @@ def record(port: int, out_dir: Path):
 # ---------------------------------------------------------------- replay
 
 
+class StartGate:
+    """Release the first replies only when every distinct session has reached the provider."""
+
+    def __init__(self, size: int):
+        self.size = size
+        self.arrivals: set[str] = set()
+        self.ready = asyncio.Event()
+
+    async def arrive(self, session: str):
+        self.arrivals.add(session)
+        if len(self.arrivals) == self.size:
+            self.ready.set()
+        await asyncio.wait_for(self.ready.wait(), timeout=90)
+
+
 class Replay:
-    def __init__(self, traces: dict[str, dict], speed: float, log_path: Path):
+    def __init__(self, traces: dict[str, dict], speed: float, log_path: Path, sync_size: int = 0):
         self.traces = traces
         self.speed = speed
         self.log = open(log_path, 'a', buffering=1)
+        self.sync_size = sync_size
+        self.gates: dict[str, StartGate] = {}
 
     def check(self, trace: dict, messages: list[dict], turn: int) -> list[str]:
         """Differences between the conversation a harness sent and the recorded one."""
@@ -194,13 +211,24 @@ class Replay:
         problems = self.check(trace, messages, turn)
         # Warm-up sessions only load files into the page cache, so they get their replies at once.
         speed = math.inf if session.startswith('warm') else self.speed
+        start = received
         if turn:
             entry['tool_results'] = last_tool_results(messages)
+        elif self.sync_size and not session.startswith('warm'):
+            batch = session.rsplit('-', 1)[0]
+            if batch not in self.gates:
+                self.gates[batch] = StartGate(self.sync_size)
+            try:
+                await self.gates[batch].arrive(session)
+            except TimeoutError:
+                return fail(503, 'not all sessions reached the start gate')
+            start = time.monotonic()
+            entry['gate_seconds'] = round(start - received, 4)
         writer.write(b'HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n'
                      b'Connection: close\r\n\r\n')
         first = None
         for offset_ms, block in trace['turns'][turn]['events']:
-            due = received + offset_ms / 1000 / speed
+            due = start + offset_ms / 1000 / speed
             delay = due - time.monotonic()
             if delay > 0:
                 await asyncio.sleep(delay)
@@ -216,8 +244,9 @@ def load_traces(trace_dir: Path) -> dict[str, dict]:
     return {path.stem: json.loads(path.read_text()) for path in sorted(trace_dir.glob('*.json'))}
 
 
-async def serve(port: int, trace_dir: Path, speed: float, log_path: Path, ready_path: Path | None = None):
-    replay = Replay(load_traces(trace_dir), speed, log_path)
+async def serve(port: int, trace_dir: Path, speed: float, log_path: Path, ready_path: Path | None = None,
+                sync_size: int = 0):
+    replay = Replay(load_traces(trace_dir), speed, log_path, sync_size)
     server = await asyncio.start_server(replay.handle, '127.0.0.1', port, backlog=1024)
     if ready_path:
         ready_path.write_text(str(server.sockets[0].getsockname()[1]))
@@ -232,7 +261,8 @@ def main():
     elif command == 'serve':
         port, trace_dir, speed, log_path = int(sys.argv[2]), Path(sys.argv[3]), float(sys.argv[4]), Path(sys.argv[5])
         ready = Path(sys.argv[6]) if len(sys.argv) > 6 else None
-        asyncio.run(serve(port, trace_dir, math.inf if speed <= 0 else speed, log_path, ready))
+        sync_size = int(sys.argv[7]) if len(sys.argv) > 7 else 0
+        asyncio.run(serve(port, trace_dir, math.inf if speed <= 0 else speed, log_path, ready, sync_size))
     else:
         raise SystemExit(f'unknown command {command}')
 

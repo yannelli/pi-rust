@@ -4,11 +4,13 @@ import json
 import math
 import subprocess
 import tempfile
+import threading
 import unittest
 from argparse import Namespace
 from pathlib import Path
 from unittest.mock import patch
 
+import batch
 import bench
 import provider
 import traces
@@ -42,6 +44,32 @@ def recorded_session(directory: Path):
     for number, (messages, events) in enumerate([(first, reply('t1')), (second, reply(None, 'the answer'))], 1):
         record = {'number': number, 'path': '/v1/messages', 'status': 200, 'request': {'messages': messages}, 'events': events}
         (directory / f'{number:03d}.json').write_text(json.dumps(record))
+
+
+class BatchTests(unittest.TestCase):
+    def test_exit_status_survives_later_launches(self):
+        sessions = {}
+        for number in range(3):
+            session = batch.Session(number, 't', 'key', Path(), Path())
+            session.process = subprocess.Popen(['/bin/sh', '-c', f'exit {number}'])
+            sessions[session.process.pid] = session
+        done = threading.Event()
+        batch.reap(sessions, done)
+        self.assertTrue(done.is_set())
+        self.assertEqual([s.status for s in sessions.values()], [0, 1, 2])
+        self.assertTrue(all(s.process.returncode == s.status for s in sessions.values()))
+
+
+class StartGateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_only_distinct_sessions_open_the_gate(self):
+        gate = provider.StartGate(2)
+        first = asyncio.create_task(gate.arrive('a'))
+        duplicate = asyncio.create_task(gate.arrive('a'))
+        await asyncio.sleep(0)
+        self.assertFalse(gate.ready.is_set())
+        await asyncio.wait_for(gate.arrive('b'), timeout=1)
+        await asyncio.gather(first, duplicate)
+        self.assertTrue(gate.ready.is_set())
 
 
 class RecordingTests(unittest.TestCase):
@@ -124,6 +152,14 @@ class ReplayTests(unittest.TestCase):
         response, entry = self.request([{'role': 'user', 'content': 'question'}])
         self.assertIn('"id":"t1"', response)
         self.assertEqual((entry['turn'], entry['problems']), (0, []))
+
+    def test_synchronized_batches_have_separate_start_gates(self):
+        self.replay.sync_size = 1
+        for session in ['warm-pi-rust-001', 'sync-r1-pi-rust-001', 'sync-r2-pi-rust-001']:
+            response, entry = self.request([{'role': 'user', 'content': 'q'}], provider.session_key('t', session))
+            self.assertTrue(response.startswith('HTTP/1.1 200'))
+            self.assertEqual('gate_seconds' in entry, not session.startswith('warm'))
+        self.assertEqual(set(self.replay.gates), {'sync-r1-pi-rust', 'sync-r2-pi-rust'})
 
     def test_flags_a_tool_result_with_another_error_flag(self):
         messages = [{'role': 'user', 'content': 'q'},
