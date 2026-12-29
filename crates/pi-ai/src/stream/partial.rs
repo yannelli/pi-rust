@@ -6,22 +6,36 @@ use std::sync::Arc;
 
 use serde::{Serialize, Serializer};
 
-use crate::types::{AssistantMessage, Message};
+use crate::streaming_json::ArgumentsEdit;
+use crate::types::{AssistantMessage, JsonObject, Message};
+
+/// How a tool delta changed its partial arguments. Some providers supply their own
+/// parsed object instead of streaming JSON.
+#[derive(Clone)]
+pub enum ArgumentDelta {
+    Changes(Arc<ArgumentsEdit>),
+    Replacement(Arc<JsonObject>),
+}
 
 /// A snapshot of an assistant message while it streams. A snapshot never changes, and cloning
 /// one shares it: handing the same partial to every consumer of an event copies nothing.
 #[derive(Clone)]
-pub struct Partial(Arc<Message>, u64);
+pub struct Partial(Arc<Message>, u64, Option<ArgumentDelta>);
 
 impl Partial {
     pub fn new(message: AssistantMessage) -> Self {
-        Self(Arc::new(Message::Assistant(message)), 0)
+        Self(Arc::new(Message::Assistant(message)), 0, None)
     }
 
     /// The run of deltas the snapshot belongs to: between two snapshots of one run, the message
     /// changed only by the deltas of the events in between. `None` outside a run.
     pub fn delta_run(&self) -> Option<u64> {
         (self.1 != 0).then_some(self.1)
+    }
+
+    /// The edit for a tool call delta within a run, without scanning the accumulated arguments.
+    pub fn argument_delta(&self) -> Option<&ArgumentDelta> {
+        self.2.as_ref()
     }
 
     /// The snapshot as a transcript message, shared rather than copied.
@@ -42,9 +56,9 @@ impl Partial {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
-    pub(super) fn from_shared(message: Arc<Message>, run: u64) -> Self {
+    pub(super) fn from_shared(message: Arc<Message>, run: u64, arguments: Option<ArgumentDelta>) -> Self {
         debug_assert!(matches!(*message, Message::Assistant(_)));
-        Self(message, run)
+        Self(message, run, arguments)
     }
 }
 

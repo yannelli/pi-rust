@@ -16,7 +16,7 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-pub use partial::Partial;
+pub use partial::{ArgumentDelta, Partial};
 use producer::Producer;
 use replay::Edit;
 
@@ -213,7 +213,7 @@ impl QueuedEvent {
                 ThinkingDelta { content_index, delta, partial }
             }
             ToolcallDelta { content_index, delta, partial } => {
-                let edit = self.edit.unwrap_or_else(|| Edit::Arguments(content_index, ArgumentsEdit::default()));
+                let edit = self.edit.expect("a queued tool delta carries its argument edit");
                 let partial = replay.advance(edit, partial.into_message());
                 ToolcallDelta { content_index, delta, partial }
             }
@@ -357,7 +357,7 @@ impl DeltaQueue {
         // Most providers send a call's arguments in one piece: outside a run, a call's first piece
         // goes out whole.
         let run = self.replay.is_some() || !arguments.text().is_empty();
-        let edit = Edit::Arguments(content_index, arguments.append_edit(delta));
+        let edit = Edit::Arguments(content_index, ArgumentDelta::Changes(Arc::new(arguments.append_edit(delta))));
         self.edit_tool_call(message, sender, content_index, delta.to_owned(), edit, run);
     }
 
@@ -454,7 +454,7 @@ impl DeltaEvents {
     ) -> bool {
         let is_call = matches!(message.content.get(index), Some(ContentBlock::ToolCall(_)));
         if is_call {
-            let edit = Edit::SetArguments(index, arguments);
+            let edit = Edit::Arguments(index, ArgumentDelta::Replacement(Arc::new(arguments)));
             self.0.edit_tool_call(message, sender, index, delta.to_owned(), edit, true);
         }
         is_call
@@ -516,7 +516,7 @@ impl MessageBuilder {
 
     /// Append `text` to the string argument `key` of the call at `index`, emitting `delta`.
     pub(crate) fn append_tool_string(&mut self, index: usize, key: &str, text: &str, delta: String) {
-        let edit = Edit::Arguments(index, ArgumentsEdit::append_string(key, text));
+        let edit = Edit::Arguments(index, ArgumentDelta::Changes(Arc::new(ArgumentsEdit::append_string(key, text))));
         self.deltas.edit_tool_call(&mut self.message, &self.sender, index, delta, edit, true);
     }
 
@@ -880,6 +880,37 @@ mod tests {
             }
         }
         assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn tool_partials_share_edits_without_changing_the_serialized_message() {
+        let (sender, mut stream) = event_channel();
+        let mut builder = MessageBuilder::new(&model(), sender);
+        builder.start();
+        let handle = builder.tool_call_start("a", "write");
+        builder.tool_call_delta(handle, r#"{"items":[1"#);
+        builder.tool_call_delta(handle, "2");
+        builder.tool_call_delta(handle, r#","a"#);
+        builder.tool_call_delta(handle, r#"b"]}"#);
+        builder.finish(StopReason::ToolUse);
+        let mut edits = Vec::new();
+        while let Some(event) = stream.next().await {
+            if let AssistantMessageEvent::ToolcallDelta { partial, .. } = event {
+                assert_eq!(serde_json::json!(partial), serde_json::json!(*partial));
+                if let Some(ArgumentDelta::Changes(changes)) = partial.argument_delta() {
+                    edits.push(changes.to_json());
+                }
+            }
+        }
+        assert_eq!(edits.len(), 3);
+        assert_eq!(
+            edits[0],
+            serde_json::json!([
+                {"op":"pop", "path":["items"]},
+                {"op":"set", "path":["items",0], "value":12}
+            ])
+        );
+        assert_eq!(edits[2], serde_json::json!([{"op":"append", "path":["items",1], "text":"b"}]));
     }
 
     #[tokio::test]
