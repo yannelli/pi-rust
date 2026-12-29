@@ -2,7 +2,7 @@
 
 With 100 concurrent sessions and no extensions, pi-rust used about a fifth of Node pi's peak memory: 1,716 MiB versus 8,683 MiB.
 
-Both ran the same four short coding tasks in print mode. A local provider replayed recorded model replies at their original pace. All 6,300 sessions passed the [replay checks](#replay-checks).
+Both ran the same four short coding tasks in print mode. A local provider replayed recorded model replies at their original pace. All 6,300 sessions in the main suite passed the [replay checks](#replay-checks).
 
 The main suite ran each configuration three times. Tables show the median and, in parentheses, the range. Pass counts cover all three rounds.
 
@@ -73,6 +73,50 @@ The 50 GiB batch limit capped how many sessions both harnesses could run at each
 | 56 | 20 | 13,633 (13,618–13,646) | 28,249 (27,795–28,286) | 2.1× | 10.10 | 50.62 |
 
 Without extensions, peak memory grew roughly in proportion to the session count up to 200 sessions. At 400 sessions, the longest time from launch to first request was 1.48 s for pi-rust and 16.11 s for Node pi.
+
+## Larger batches without extensions
+
+All 2,200 pi-rust sessions reached their first request before the provider sent a reply. The batch peaked at 41.96 GiB, about 41 MiB below the 42 GiB limit. We stopped increasing the load there.
+
+Each configuration ran once on the same host with the same four tasks and normal CPU priority (weight 100). All 14,450 sessions in the 20 completed batches passed. "In replay" is the peak number of sessions between their first request and final reply. First request is the median time from launch.
+
+### Normal replay
+
+The provider started each replay as soon as the session connected. In the 2,200-session batch, some sessions finished before others sent their first request. Node pi reached 39.36 GiB at 600 sessions, so we stopped testing larger Node pi batches.
+
+| Sessions | Harness | Peak (GiB) | In replay | First request (s) | Elapsed (s) |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 500 | pi-rust | 8.04 | 500 | 1.38 | 25.8 |
+| 500 | Node pi | 35.16 | 434 | 13.47 | 44.1 |
+| 600 | pi-rust | 9.72 | 600 | 1.45 | 26.8 |
+| 600 | Node pi | 39.36 | 462 | 16.18 | 54.1 |
+| 1,000 | pi-rust | 16.31 | 1,000 | 2.96 | 31.0 |
+| 1,600 | pi-rust | 16.79 | 970 | 5.81 | 45.0 |
+| 2,200 | pi-rust | 18.09 | 952 | 15.81 | 58.3 |
+
+### Synchronized replay
+
+The provider waited for every session's first request before streaming any replies. Both harnesses ran the same mix of tasks at each shared session count. Elapsed time includes the wait.
+
+At 250 sessions, pi-rust peaked at 4.32 GiB and Node pi at 21.23 GiB. The median time to first request was 0.59 s for pi-rust and 5.54 s for Node pi.
+
+| Sessions | Harness | Peak (GiB) | In replay | First request (s) | Elapsed (s) |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 25 | pi-rust | 0.47 | 25 | 0.08 | 23.4 |
+| 25 | Node pi | 2.18 | 25 | 0.61 | 24.1 |
+| 50 | pi-rust | 0.92 | 50 | 0.12 | 23.5 |
+| 50 | Node pi | 4.29 | 50 | 1.17 | 24.8 |
+| 100 | pi-rust | 1.76 | 100 | 0.24 | 23.9 |
+| 100 | Node pi | 8.55 | 100 | 2.48 | 26.6 |
+| 250 | pi-rust | 4.32 | 250 | 0.59 | 24.9 |
+| 250 | Node pi | 21.23 | 250 | 5.54 | 31.5 |
+| 400 | pi-rust | 7.07 | 400 | 1.29 | 26.6 |
+| 400 | Node pi | 33.92 | 400 | 9.19 | 37.5 |
+| 1,600 | pi-rust | 31.82 | 1,600 | 6.33 | 49.4 |
+| 2,000 | pi-rust | 38.80 | 2,000 | 6.28 | 51.8 |
+| 2,200 | pi-rust | 41.96 | 2,200 | 9.13 | 79.1 |
+
+At 2,000 synchronized sessions, the largest delay beyond the recorded reply timing was 0.61 s. At 2,200 it reached 13.92 s. The 600-session Node pi run also had a 5.33 s delay. Those batch times include time waiting on the replay server.
 
 ## Single-session startup
 
@@ -190,6 +234,13 @@ python3 bench.py suite startup --plan 'none:1;couple:1;few:1;many:1;all:1' --rou
 python3 report.py ../../docs/benchmarks/data/results.json "$root/results/main" "$root/results/startup"
 ```
 
+To repeat one larger batch, set the session count and choose a harness. Omit `--sync-start` for normal replay. The synchronized run needs enough memory for every session at once.
+
+```sh
+python3 bench.py suite scale --harnesses pi-rust --sessions 2000 --rounds 1 \
+  --tiers none --cpu-weight 100 --memory-max 42G --sync-start
+```
+
 Other commands in `scripts/session-bench/`:
 
 - `python3 -m unittest -q` runs the tests.
@@ -199,4 +250,5 @@ Other commands in `scripts/session-bench/`:
 ## Data
 
 - [Results](data/results.json): batches keyed by `<suite>/<harness>/<tier>/<sessions>`. Each `sessions_detail` row lists the task, cgroup peak and harness RSS in KiB, then CPU time, time to first request and duration in seconds.
+- [Larger batches](data/scale.json): one record per run. `scale` uses normal replay and `sync` waits for all first requests. Memory is in MiB and times are in seconds.
 - [Extension checks](data/screen.json): pass counts, failures, timing, peak memory and stderr for each package. These checks ran without a warm-up, so peaks include the first read of package files.
