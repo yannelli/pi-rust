@@ -4,14 +4,19 @@
 use std::collections::HashMap;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
 use tokio::sync::watch;
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 const DEFAULT_LIMIT: usize = 1024 * 1024;
+/// How long the exit status waits for output still in the pipes. A background process started by
+/// the command can hold them open long after the command exits.
+const OUTPUT_DRAIN: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 struct Output {
@@ -46,7 +51,7 @@ fn append(output: &Mutex<Output>, chunk: &[u8], limit: usize) {
     }
 }
 
-fn pump(reader: impl AsyncRead + Unpin + Send + 'static, output: Arc<Mutex<Output>>, limit: usize) {
+fn pump(reader: impl AsyncRead + Unpin + Send + 'static, output: Arc<Mutex<Output>>, limit: usize) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut reader = reader;
         let mut buffer = [0u8; 8192];
@@ -56,7 +61,7 @@ fn pump(reader: impl AsyncRead + Unpin + Send + 'static, output: Arc<Mutex<Outpu
             }
             append(&output, &buffer[..read], limit);
         }
-    });
+    })
 }
 
 fn exit_status(status: std::io::Result<std::process::ExitStatus>) -> Value {
@@ -68,7 +73,14 @@ fn exit_status(status: std::io::Result<std::process::ExitStatus>) -> Value {
     json!({"exitCode": status.and_then(|status| status.code()), "signal": signal.map(|signal| signal.to_string())})
 }
 
-async fn supervise(mut child: Child, exit: watch::Sender<Option<Value>>, kill: CancellationToken) {
+/// Publishes the exit status once the command exits and its output is read, so `terminal/output`
+/// after `terminal/wait_for_exit` has all of it.
+async fn supervise(
+    mut child: Child,
+    pumps: Vec<JoinHandle<()>>,
+    exit: watch::Sender<Option<Value>>,
+    kill: CancellationToken,
+) {
     let status = tokio::select! {
         status = child.wait() => status,
         () = kill.cancelled() => {
@@ -77,6 +89,10 @@ async fn supervise(mut child: Child, exit: watch::Sender<Option<Value>>, kill: C
             child.wait().await
         }
     };
+    let deadline = tokio::time::Instant::now() + OUTPUT_DRAIN;
+    for pump in pumps {
+        let _ = tokio::time::timeout_at(deadline, pump).await;
+    }
     let _ = exit.send(Some(exit_status(status)));
 }
 
@@ -119,15 +135,16 @@ impl Terminals {
         let mut child = process.spawn().map_err(|error| format!("Cannot run {command}: {error}"))?;
         let limit = params["outputByteLimit"].as_u64().map_or(DEFAULT_LIMIT, |limit| limit as usize);
         let output: Arc<Mutex<Output>> = Arc::default();
+        let mut pumps = Vec::new();
         if let Some(stdout) = child.stdout.take() {
-            pump(stdout, output.clone(), limit);
+            pumps.push(pump(stdout, output.clone(), limit));
         }
         if let Some(stderr) = child.stderr.take() {
-            pump(stderr, output.clone(), limit);
+            pumps.push(pump(stderr, output.clone(), limit));
         }
         let (sender, exit) = watch::channel(None);
         let kill = self.cancel.child_token();
-        tokio::spawn(supervise(child, sender, kill.clone()));
+        tokio::spawn(supervise(child, pumps, sender, kill.clone()));
         let id = format!("term-{}", crate::auth::oauth::random_uuid());
         let terminal = Terminal { output, released: false, exit, kill };
         self.open.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(id.clone(), terminal);
@@ -184,6 +201,8 @@ impl Terminals {
 
 #[cfg(all(test, unix))]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
     use crate::providers::acp::client::ClientContext;
 
@@ -197,21 +216,43 @@ mod tests {
         output["output"].as_str().unwrap().to_string()
     }
 
+    fn context(provider: &str, cwd: PathBuf) -> ClientContext {
+        ClientContext {
+            provider: provider.into(),
+            agent_name: "Test".into(),
+            pi_session: "test".into(),
+            cwd,
+            roots: Vec::new(),
+            terminals: Terminals::for_agent(provider, &Value::Null),
+            read_only: false,
+            checkpoints: Default::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn output_after_exit_includes_what_a_background_process_wrote() {
+        let dir = tempfile::tempdir().unwrap();
+        let context = context("other-acp", dir.path().to_path_buf());
+        let late = json!({"command":"sh", "args":["-c", "(sleep 0.3; printf late) & printf early"]});
+        assert_eq!(run(&context, late).await, "earlylate");
+    }
+
+    #[tokio::test]
+    async fn exit_waits_a_bounded_time_for_a_background_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let context = context("other-acp", dir.path().to_path_buf());
+        let started = std::time::Instant::now();
+        let held = json!({"command":"sh", "args":["-c", "sleep 6 & printf done"]});
+        assert_eq!(run(&context, held).await, "done");
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+    }
+
     #[tokio::test]
     async fn kiro_shell_lines_use_the_workspace_and_explicit_arguments_stay_literal() {
         let dir = tempfile::tempdir().unwrap();
         let cwd = dir.path().canonicalize().unwrap();
         std::fs::write(cwd.join("sample.txt"), "hello").unwrap();
-        let mut context = ClientContext {
-            provider: "kiro-acp".into(),
-            agent_name: "Kiro CLI".into(),
-            pi_session: "test".into(),
-            cwd: cwd.clone(),
-            roots: Vec::new(),
-            terminals: Terminals::for_agent("kiro-acp", &Value::Null),
-            read_only: false,
-            checkpoints: Default::default(),
-        };
+        let mut context = context("kiro-acp", cwd.clone());
         for request in [json!({"command":"pwd && ls -la"}), json!({"command":"pwd; ls -la", "args":[], "cwd":cwd})] {
             let text = run(&context, request).await;
             assert!(text.contains(cwd.to_str().unwrap()) && text.contains("sample.txt"), "{text}");
