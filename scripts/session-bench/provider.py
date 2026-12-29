@@ -98,8 +98,7 @@ class RecordHandler(BaseHTTPRequestHandler):
                 block = []
         if block:
             events.append([round((time.monotonic() - received) * 1000, 1), ''.join(block)])
-        record = {'number': number, 'path': self.path, 'status': response.status,
-                  'request': json.loads(body), 'events': events}
+        record = {'number': number, 'status': response.status, 'request': json.loads(body), 'events': events}
         (self.out_dir / f'{number:03d}.json').write_text(json.dumps(record))
         self.close_connection = True
 
@@ -194,8 +193,8 @@ class Replay:
 
     async def respond(self, writer, method, path, headers, body, received):
         key = headers.get('x-api-key') or headers.get('authorization', '').removeprefix('Bearer ')
-        # The log names the session that a benchmark key encodes and never stores the key a client sent.
-        entry = {'t': round(received, 4), 'path': path, 'bytes': len(body)}
+        # Headers and request URLs can contain credentials.
+        entry = {'t': round(received, 4), 'bytes': len(body)}
 
         def fail(status: int, message: str):
             entry.update(status=status, error=message)
@@ -205,13 +204,13 @@ class Replay:
                          f'Connection: close\r\n\r\n{payload}'.encode())
 
         if method != 'POST' or not path.split('?', 1)[0].endswith('/messages'):
-            return fail(404, f'no route {method} {path}')
-        if not key.startswith(KEY_PREFIX):
+            return fail(404, 'unknown route')
+        task, _, session = key.removeprefix(KEY_PREFIX).partition('.')
+        if not key.startswith(KEY_PREFIX) or not session:
             return fail(401, 'unknown key')
-        task, session = key[len(KEY_PREFIX):].split('.', 1)
         trace = self.traces.get(task)
         if trace is None:
-            return fail(404, f'no trace for {task}')
+            return fail(404, 'unknown task')
         messages = json.loads(body).get('messages', [])
         turn = sum(1 for m in messages if m.get('role') == 'assistant')
         entry.update(task=task, session=session, turn=turn)

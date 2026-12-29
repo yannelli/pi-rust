@@ -216,13 +216,14 @@ class ReplayTests(unittest.TestCase):
         self.log.close()
         Path(self.log.name).unlink()
 
-    def request(self, messages: list[dict], key: str = provider.session_key('t', 's1')) -> tuple[str, dict]:
+    def request(self, messages: list[dict], key: str = provider.session_key('t', 's1'),
+                path: str = '/v1/messages?beta=true') -> tuple[str, dict]:
         async def exchange():
             server = await asyncio.start_server(self.replay.handle, '127.0.0.1', 0)
             port = server.sockets[0].getsockname()[1]
             reader, writer = await asyncio.open_connection('127.0.0.1', port)
             body = json.dumps({'messages': messages}).encode()
-            writer.write(b'POST /v1/messages?beta=true HTTP/1.1\r\nHost: x\r\nx-api-key: ' + key.encode() +
+            writer.write(f'POST {path} HTTP/1.1\r\nHost: x\r\nx-api-key: '.encode() + key.encode() +
                          b'\r\nContent-Length: ' + str(len(body)).encode() + b'\r\n\r\n' + body)
             await writer.drain()
             response = (await reader.read()).decode()
@@ -259,6 +260,12 @@ class ReplayTests(unittest.TestCase):
         response, entry = self.request([{'role': 'user', 'content': 'q'}, assistant, assistant])
         self.assertTrue(response.startswith('HTTP/1.1 400'))
         self.assertEqual(entry['status'], 400)
+
+    def test_request_urls_stay_out_of_logs_and_errors(self):
+        for route, status in [('/v1/messages', 200), ('/other', 404)]:
+            response, entry = self.request([], path=f'{route}?token=test-only-value')
+            self.assertEqual(entry['status'], status)
+            self.assertNotIn('test-only-value', json.dumps(entry) + response)
 
     def test_rejects_an_unknown_key(self):
         response, entry = self.request([{'role': 'user', 'content': 'q'}], key='invalid-test-key')
