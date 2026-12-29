@@ -4,6 +4,9 @@
 
 #[cfg(unix)]
 mod chord2_child;
+#[cfg(unix)]
+#[path = "chord2_manager_child/startup.rs"]
+mod startup;
 
 #[cfg(not(unix))]
 fn main() {}
@@ -51,7 +54,7 @@ mod unix {
     type Case = (&'static str, fn() -> BoxFuture<()>);
 
     fn run_tests() -> ExitCode {
-        let cases: [Case; 9] = [
+        let cases: [Case; 11] = [
             ("starts_a_child_host_links_it_and_stops_it_gracefully", || Box::pin(starts_links_and_stops())),
             ("large_payloads_cross_the_ipc_link_packed_both_ways", || Box::pin(large_payloads_cross_packed())),
             ("a_child_without_a_lock_does_not_inherit_the_parents_lock", || Box::pin(no_inherited_lock())),
@@ -61,6 +64,8 @@ mod unix {
             ("a_graceful_exit_still_takes_the_childs_descendants_with_it", || Box::pin(graceful_exit_kills_tree())),
             ("kills_the_process_tree_when_a_child_ignores_shutdown_past_the_grace", || Box::pin(grace_kills_tree())),
             ("reports_a_fatal_or_exiting_child_as_a_failed_start", || Box::pin(fatal_child_fails_start())),
+            ("preserves_a_fatal_reason_before_start", || Box::pin(super::startup::early_fatal())),
+            ("starts_after_an_early_ready", || Box::pin(super::startup::early_ready())),
             ("stops_an_idle_child_when_keep_alive_says_so", || Box::pin(keep_alive_stops_idle_child())),
             ("taps_the_childs_output_and_messages", || Box::pin(taps_output_and_messages())),
         ];
@@ -93,7 +98,7 @@ mod unix {
         std::env::current_exe().expect("current exe")
     }
 
-    fn options(env: &[(&str, &str)], lock: Option<&str>) -> ForkDriverOptions {
+    pub(super) fn options(env: &[(&str, &str)], lock: Option<&str>) -> ForkDriverOptions {
         let mut options = ForkDriverOptions::new(program());
         let env = [("HOST_NAME", "w1")].iter().chain(env);
         options.env = env.map(|(key, value)| (key.into(), value.into())).collect();
@@ -135,7 +140,7 @@ mod unix {
     }
 
     /// Calls `member` on the worker over the instance's link and returns the result payload.
-    async fn call(instance: &Arc<dyn Instance>, id: u64, member: &str, args: Json) -> Payload {
+    pub(super) async fn call(instance: &Arc<dyn Instance>, id: u64, member: &str, args: Json) -> Payload {
         let link = instance.link();
         let results: Arc<Mutex<Vec<CallResult>>> = Arc::default();
         let sink = results.clone();
