@@ -79,7 +79,7 @@ node scripts/builtin-providers.mjs <upstream-checkout>
 2. Use the table above to find the Rust counterpart. Keep names, JSON shapes, and error messages the same as upstream.
 3. Port the tests too. Tests use the `faux` provider or a local mock server. Tests do not use real provider keys or the network.
 4. Write `upstream <sha>` with the 9-character SHA in the commit message, for example `fix(ai): recover from Copilot request-size overflow (upstream 73f8de80b)`. The report marks a commit as ported only when it finds that text.
-5. If every commit up to an upstream commit is ported or allowlisted, update `upstream.json`. Move `syncedCommit`, `syncedVersion`, and `syncedOn` to that commit.
+5. If every commit up to an upstream commit is ported or allowlisted, update `upstream.json`. Move `syncedCommit`, `syncedVersion`, and `syncedOn` to that commit. The next pi-rust release takes the major and minor version of the new `syncedVersion` ([Releases](../../README.md#releases)).
 
 ## Verification
 

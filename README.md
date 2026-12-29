@@ -161,7 +161,7 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
 - In RPC mode, extension dialogs wait until the client sends a command other than a `get_*` query. `get_commands` answers while a `session_start` handler waits for a dialog. Upstream pi sends dialogs at once and reads no input until its `session_start` handlers finish. See [RPC mode](crates/pi-coding-agent/docs/rpc.md#extension-dialogs).
 - `grep` and `find` use the Rust `ignore` crate, so pi-rust does not download `rg` or `fd`.
 - The version check and `pi update --self` use the releases of this repository.
-- `pi --version`, `pi -v`, and ACP report the pi-rust version by default. Set `PI_REPORT_UPSTREAM_VERSION=1` to report the upstream pi version this build targets instead. See [Version reporting](crates/pi-coding-agent/docs/acp.md#version-reporting) for Paseo and other clients.
+- `pi --version`, `pi -v`, and ACP report the pi-rust version. Its major and minor version match the upstream release that pi-rust has parity with (see [Releases](#releases)), so a client that requires that upstream release or an older one accepts pi-rust. Set `PI_REPORT_UPSTREAM_VERSION=1` to report the upstream version itself. See [Version reporting](crates/pi-coding-agent/docs/acp.md#version-reporting) for Paseo and other clients.
 - Newer models come from the catalog at `pi-rust.com` (`PI_CATALOG_URL` overrides it), which this repository generates from upstream's catalog generator at the upstream commit of the latest release. Upstream pi reads its catalog from `pi.dev`. See [Model catalog](docs/model-catalog.md).
 - `/bug` offers Upload Report, Open GitHub Issue, and Export as Zip. Upload Report sends the report privately to `pi-rust.com` (`PI_BUG_REPORT_URL` overrides it). Open GitHub Issue writes the zip archive and opens a public prefilled issue form on `yannelli/pi-rust`; you submit it and attach the zip yourself. Upstream pi uploads the report to its Radius gateway (`radius.pi.dev`).
 - Install telemetry is off unless you turn it on with the `enableInstallTelemetry` setting or `PI_TELEMETRY=1`. When it is on, pi-rust sends the anonymous install and update ping (version and `User-Agent` only) to `pi-rust.com` (`PI_TELEMETRY_URL` overrides it). Upstream pi turns install telemetry on by default and pings `pi.dev`. For the same reason, the extension SDK's `SettingsManager.getEnableInstallTelemetry()` returns `false` when the setting is not set. Upstream returns `true`.
@@ -310,13 +310,14 @@ The tests use the `faux` provider and local mock HTTP servers. They do not need 
 
 ## Releases
 
-Versions obey [Semantic Versioning](https://semver.org/). The commit messages set the next version, as in [Conventional Commits](https://www.conventionalcommits.org/):
+pi-rust versions follow upstream pi. The major and minor version are those of the upstream release that pi-rust has full parity with, `syncedVersion` in [`docs/parity/upstream.json`](docs/parity/upstream.json). The patch version counts pi-rust releases and is never lower than upstream's. While `syncedVersion` is 1.4.0, releases are 1.4.0, 1.4.1, 1.4.2, and so on. When it moves to 1.5.0, the next release is 1.5.0. Releases before 1.4.0 used pi-rust's own 0.x versions.
+
+The commit messages decide whether to release, as in [Conventional Commits](https://www.conventionalcommits.org/):
 
 | Commit | Release |
 | --- | --- |
-| `fix:`, `perf:`, `revert:` | patch |
-| `feat:` | minor (patch before 1.0) |
-| `feat!:`, `fix!:`, or a `BREAKING CHANGE:` footer | major (minor before 1.0) |
+| `feat:`, `fix:`, `perf:`, `revert:` | next patch |
+| `feat!:`, `fix!:`, or a `BREAKING CHANGE:` footer | next patch, listed under Breaking Changes |
 | `docs:`, `chore:`, `ci:`, `test:`, `refactor:`, `style:`, `build:` | none |
 
 After continuous integration (CI) passes on `main`, the Release workflow runs `cargo xtask plan`. If a release is necessary, the workflow does these steps:
@@ -329,15 +330,15 @@ After continuous integration (CI) passes on `main`, the Release workflow runs `c
 
 Other ways to start the workflow:
 
-- Push a `vX.Y.Z` tag that matches `Cargo.toml`. The workflow releases that version.
+- Push a `vX.Y.Z` tag that matches `Cargo.toml` and the major and minor version of `syncedVersion`. The workflow releases that version.
 - Push a `vX.Y.Z-rc.1` tag. The workflow publishes a pre-release.
 - Run the workflow manually with `dry_run`. The workflow builds all targets and does not release.
-- Run the workflow manually with `bump` set to `patch`, `minor`, or `major`, and with `dry_run` off. The workflow releases when the commits do not need a release.
+- Run the workflow manually with `bump` set to `patch` and with `dry_run` off. The workflow releases the next version when the commits do not need a release.
 
 ```sh
 cargo xtask plan                 # next version and release decision
-cargo xtask prepare 0.2.0        # set the version and update CHANGELOG.md
-cargo xtask notes 0.2.0          # print release notes
+cargo xtask prepare 1.4.0        # set the version and update CHANGELOG.md
+cargo xtask notes 1.4.0          # print release notes
 ```
 
 ## License

@@ -19,7 +19,9 @@ Add this to the Zed `settings.json`:
 
 ## Version reporting
 
-Some clients check `pi --version` before launching the agent. Set `PI_REPORT_UPSTREAM_VERSION=1` in the client's launch environment to report the upstream pi version from [`syncedVersion`](../../../docs/parity/upstream.json) in both the probe and the ACP process. This affects `--version`, `-v`, the `initialize` response's `agentInfo.version`, and the session startup message.
+Some clients check `pi --version` before launching the agent. pi-rust versions have the major and minor version of the upstream pi release in [`syncedVersion`](../../../docs/parity/upstream.json) and a patch version at least as high, so a check for that release or an older one passes without setup.
+
+To report `syncedVersion` itself, set `PI_REPORT_UPSTREAM_VERSION=1` in the client's launch environment. It applies to the probe and the ACP process: `--version`, `-v`, the `initialize` response's `agentInfo.version`, and the session startup message.
 
 For Paseo's Pi provider, add this entry to `agents.providers.pi.env` in `~/.paseo/config.json`. For a custom ACP provider or Zed, add it to that provider's `env` instead:
 
