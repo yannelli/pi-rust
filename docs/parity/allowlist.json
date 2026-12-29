@@ -512,7 +512,7 @@
     },
     {
       "item": "--output-schema",
-      "reason": "pi-rust extension: structured output"
+      "reason": "pi-rust extension: structured output. Both text and schema output use the final reply even when an extension appends a custom message. Upstream print mode checks only the last message."
     },
     {
       "item": "--output-retries",
