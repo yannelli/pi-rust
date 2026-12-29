@@ -145,6 +145,12 @@ export const theme = new Proxy(
 	},
 );
 
+// Upstream `setGlobalTheme` publishes the theme under these keys, and extensions read them directly.
+// The host owns the theme, so assignments (such as from a bundled copy of upstream's theme module) are ignored.
+for (const key of ["@earendil-works/pi-coding-agent:theme", "@mariozechner/pi-coding-agent:theme"]) {
+	Object.defineProperty(globalThis, Symbol.for(key), { configurable: true, get: currentTheme, set() {} });
+}
+
 export function highlightCode(code, lang) {
 	return call("theme.highlight", code, lang ?? null);
 }
