@@ -120,10 +120,20 @@ async fn json_mode_ends_with_an_output_event() {
     let (url, _) = mock_server(vec![text_body("oops"), text_body("{\"name\": \"pi\", \"tags\": []}")]).await;
     setup(root.path(), &url);
     write_schema(root.path());
-    let output = run(root.path(), &["--mode", "json", "-p", "Describe pi"]).await;
+    let extension = root.path().join("note.ts");
+    let source = r#"export default function (pi) {
+        pi.on("turn_end", () => {
+            pi.sendMessage({ customType: "note", content: "saved", display: false }, { triggerTurn: false });
+        });
+    }"#;
+    std::fs::write(&extension, source).unwrap();
+    let output = run(root.path(), &["-e", extension.to_str().unwrap(), "--mode", "json", "-p", "Describe pi"]).await;
     assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
     let events = events(&output);
     assert_eq!(events.last().unwrap(), &json!({"type": "output", "value": {"name": "pi", "tags": []}}));
+    let notes =
+        events.iter().filter(|event| event["type"] == "message_end" && event["message"]["customType"] == "note");
+    assert_eq!(notes.count(), 2, "both turns keep their extension messages");
     let ends = events.iter().filter(|event| event["type"] == "agent_end").count();
     assert_eq!(ends, 2, "the corrective prompt runs like any other");
 }

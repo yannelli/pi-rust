@@ -10,6 +10,7 @@ use crate::agent_session::{AgentSession, AgentSessionRuntime, PromptOptions, RUN
 use crate::cli::OutputMode;
 use crate::extension_ui::ExtensionMode;
 use crate::extensions::ExtensionBindings;
+use crate::messages::{CustomMessage, CustomRole};
 use crate::output_schema::{OUTPUT_SCHEMA_EXIT_CODE, OutputSchema, correction_prompt};
 
 /// One JSON line on the real stdout, which the stdout guard keeps for protocol output.
@@ -42,7 +43,9 @@ fn bind_json_output(runtime: &AgentSessionRuntime) {
 /// What `--output-schema` made of the final response.
 enum Outcome {
     /// No schema, or a run limit stopped the run.
-    Plain,
+    Plain {
+        started_run: bool,
+    },
     Valid(Value),
     Invalid(Vec<String>),
     /// The last response is an error or aborted.
@@ -77,16 +80,22 @@ pub async fn run_print_mode(
     // Binding runs inside the signal guard below: upstream installs its listeners first, so a
     // signal during `session_start` handlers still disposes the runtime.
     let result = async {
+        let mut runs_before = runtime.session().runs_started();
         runtime.session().bind_extensions(bindings).await;
         if let Some(text) = initial_message {
             let options = PromptOptions { images: initial_images, ..PromptOptions::default() };
             runtime.session().prompt_with(&text, options).await?;
         }
         for message in &messages {
-            if runtime.session().run_limit_stop().is_some() {
+            let session = runtime.session();
+            if session.run_limit_stop().is_some() {
                 break;
             }
-            runtime.session().prompt(message, Vec::new()).await?;
+            runs_before = session.runs_started();
+            session.prompt(message, Vec::new()).await?;
+            if !Arc::ptr_eq(&session, &runtime.session()) {
+                runs_before = 0;
+            }
         }
         // A command can start a turn with `pi.sendUserMessage`, which runs in the background.
         runtime.session().wait_for_idle().await;
@@ -94,8 +103,8 @@ pub async fn run_print_mode(
         let registered =
             |name: &str| session.extension_runner().is_some_and(|runner| runner.registry().flag(name).is_some());
         match output_schema.and_then(|schema| schema.unclaimed(registered)) {
-            Some(schema) => structured_output(&session, &schema).await,
-            None => anyhow::Ok(Outcome::Plain),
+            Some(schema) => structured_output(&session, &schema, runs_before).await,
+            None => anyhow::Ok(Outcome::Plain { started_run: session.runs_started() > runs_before }),
         }
     };
     // SIGTERM and SIGHUP (Ctrl+Break and console close on Windows) and Ctrl+C stop the run. The
@@ -151,8 +160,8 @@ pub async fn run_print_mode(
             eprintln!("{message}");
             1
         }
-        (Ok(Outcome::Plain), None) if json => 0,
-        (Ok(Outcome::Plain), None) => print_final_response(&runtime.session()),
+        (Ok(Outcome::Plain { .. }), None) if json => 0,
+        (Ok(Outcome::Plain { started_run }), None) => print_final_response(&runtime.session(), started_run),
     };
     runtime.set_rebind_session(None);
     runtime.dispose().await;
@@ -160,22 +169,36 @@ pub async fn run_print_mode(
     code
 }
 
-fn final_response(session: &AgentSession) -> Option<AssistantMessage> {
-    session.with_state(|state| match state.messages.last() {
-        Some(Message::Assistant(last)) => Some(last.clone()),
-        _ => None,
+fn final_response(session: &AgentSession, started_run: bool) -> Option<AssistantMessage> {
+    session.with_state(|state| {
+        // A turn_end handler can append notes after the reply. A command that only sends a
+        // note must not uncover an earlier turn's reply.
+        let last = if started_run {
+            state.messages.iter().rfind(|message| message.role() != CustomMessage::ROLE)
+        } else {
+            state.messages.last()
+        };
+        match last {
+            Some(Message::Assistant(last)) => Some(last.clone()),
+            _ => None,
+        }
     })
 }
 
 /// `--output-schema`: check the last response, sending corrective prompts with the errors while
 /// retries remain.
-async fn structured_output(session: &AgentSession, schema: &OutputSchema) -> anyhow::Result<Outcome> {
+async fn structured_output(
+    session: &AgentSession,
+    schema: &OutputSchema,
+    mut runs_before: u64,
+) -> anyhow::Result<Outcome> {
     let mut retries = schema.retries();
     loop {
+        let started_run = session.runs_started() > runs_before;
         if session.run_limit_stop().is_some() {
-            return Ok(Outcome::Plain);
+            return Ok(Outcome::Plain { started_run });
         }
-        let Some(last) = final_response(session) else {
+        let Some(last) = final_response(session, started_run) else {
             return Ok(Outcome::Invalid(vec!["there is no response to check".into()]));
         };
         if let Some(message) = failure(&last) {
@@ -194,6 +217,7 @@ async fn structured_output(session: &AgentSession, schema: &OutputSchema) -> any
             Err(errors) if retries == 0 => return Ok(Outcome::Invalid(errors)),
             Err(errors) => {
                 retries -= 1;
+                runs_before = session.runs_started();
                 session.prompt(&correction_prompt(&errors), Vec::new()).await?;
             }
         }
@@ -211,8 +235,8 @@ fn failure(last: &AssistantMessage) -> Option<String> {
     Some(message.unwrap_or_else(|| format!("Request {reason}")))
 }
 
-fn print_final_response(session: &AgentSession) -> i32 {
-    let Some(last) = final_response(session) else { return 0 };
+fn print_final_response(session: &AgentSession, started_run: bool) -> i32 {
+    let Some(last) = final_response(session, started_run) else { return 0 };
     if let Some(message) = failure(&last) {
         eprintln!("{message}");
         return 1;

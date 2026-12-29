@@ -69,6 +69,34 @@ async fn session_id_creates_then_reopens_and_names_sessions() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn print_mode_keeps_the_answer_before_a_turn_end_message() {
+    let root = tempfile::tempdir().unwrap();
+    let (url, requests) = mock_server(vec![text_body("Done"), text_body("Later")]).await;
+    setup(root.path(), &url);
+    let source = r#"export default function (pi) {
+        const note = () => pi.sendMessage({ customType: "note", content: "", display: false }, { triggerTurn: false });
+        pi.on("turn_end", note);
+        pi.registerCommand("note", { handler: note });
+    }"#;
+    let extension = root.path().join("note.ts");
+    std::fs::write(&extension, source).unwrap();
+    let path = extension.to_str().unwrap();
+    let output = pi_async(root.path(), &["--model", "mock-model", "-e", path, "-p", "hello"]).await;
+    assert!(output.status.success(), "{}", stderr(&output));
+    let entries = lines(&session_files(root.path())[0]);
+    assert_eq!(entries.last().unwrap()["customType"], "note");
+    assert_eq!(output.stdout, b"Done\n");
+
+    // A command without a turn must not replay an earlier answer from the same or a resumed session.
+    for args in [["--continue", "/note"], ["again", "/note"]] {
+        let output = pi_async(root.path(), &["--model", "mock-model", "-e", path, "-p", args[0], args[1]]).await;
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        assert!(output.stdout.is_empty(), "{args:?}: {}", String::from_utf8_lossy(&output.stdout));
+    }
+    assert_eq!(requests.lock().unwrap().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn fork_copies_a_session_and_rejects_conflicts() {
     let root = tempfile::tempdir().unwrap();
     let (url, requests) = mock_server(vec![text_body("original"), text_body("forked")]).await;
