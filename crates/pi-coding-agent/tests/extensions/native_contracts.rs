@@ -333,6 +333,8 @@ async fn tool_renderers_draw_tools_without_renderers_and_animate_spinner_tokens(
         "toolRenderers",
         "render.spinner",
         "render.refresh",
+        "transcriptView",
+        "render.actions",
         "ui.getTheme",
         "theme_changed",
         "ui.working",

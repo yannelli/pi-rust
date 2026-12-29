@@ -112,7 +112,8 @@ fn fg_style(color: ThemeColor) -> pi_tui::components::StyleFn {
 /// A user message: Markdown on the user message background.
 pub struct UserMessageComponent {
     markdown: Markdown,
-    meta: Option<MessageMeta>,
+    pub(in crate::interactive) timestamp: Option<i64>,
+    pub(in crate::interactive) meta: Option<MessageMeta>,
     patch: Option<PatchedMessage>,
     pad: usize,
     style: ChatStyle,
@@ -152,6 +153,7 @@ impl UserMessageComponent {
         }
         Self {
             markdown,
+            timestamp: None,
             meta,
             patch: None,
             pad: options.output_pad,
@@ -244,12 +246,12 @@ pub struct AssistantMessageComponent {
     hidden_thinking_label: String,
     last_message: Option<AssistantMessage>,
     has_tool_calls: bool,
-    is_streaming: bool,
-    meta: Option<MessageMeta>,
+    pub(in crate::interactive) is_streaming: bool,
+    pub(in crate::interactive) meta: Option<MessageMeta>,
     /// What `message_display` handlers show in place of the text blocks.
     display_text: Option<String>,
     overrides: HashMap<usize, bool>,
-    thinking_runs: usize,
+    pub(in crate::interactive) thinking_runs: usize,
     /// A thinking run clicked during mouse dispatch, applied once dispatch returns.
     pending_toggle: Rc<Cell<Option<(usize, bool)>>>,
     pub(super) row_cache: RowCache,

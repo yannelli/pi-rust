@@ -120,6 +120,82 @@ export default function (pi) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fullscreen_forwards_local_mouse_events_to_custom_rows() {
+    local(async {
+        let extension = r#"export default function(pi) {
+            let ui;
+            const row = name => () => ({
+                render: () => [name + " ROW"],
+                handleMouse(e) {
+                    if (e.type !== "click") return;
+                    ui.notify(name + " " + e.x + ":" + e.y);
+                    return { handled: true };
+                }
+            });
+            pi.registerEntryRenderer("item", row("ENTRY"));
+            pi.registerMessageRenderer("card", row("CARD"));
+            pi.registerCommand("rows", {handler: (_, ctx) => {
+                ui = ctx.ui;
+                pi.appendEntry("item", {});
+                pi.sendMessage({customType:"card", content:"example", display:true});
+            }});
+        }"#;
+        let ui = start(Options {
+            files: vec![(".pi/extensions/rows.ts", extension)],
+            tui_mode: TuiMode::Fullscreen,
+            ..Options::default()
+        })
+        .await;
+        ui.submit("/rows").await;
+        for name in ["ENTRY", "CARD"] {
+            let label = format!("{name} ROW");
+            ui.wait_for(&label).await;
+            ui.click(&label, 2).await;
+            ui.wait_for(&format!("{name} 2:0")).await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fullscreen_routes_only_full_widget_rows() {
+    local(async {
+        let extension = r#"export default function(pi) {
+            pi.on("session_start", (_, {ui}) => {
+                let hits = 0;
+                ui.setWidget("above", ["ABOVE"]);
+                ui.setWidget("buttons", () => ({
+                    render: () => ["WIDGET HEAD", "WIDGET BUTTON"],
+                    handleMouse(e) {
+                        if (e.type !== "click") return;
+                        ui.notify("HIT " + (++hits) + " " + e.x + ":" + e.y);
+                        return { handled: true };
+                    }
+                }), {placement:"belowEditor"});
+            });
+        }"#;
+        let ui = start(Options {
+            files: vec![(".pi/extensions/buttons.ts", extension)],
+            tui_mode: TuiMode::Fullscreen,
+            ..Options::default()
+        })
+        .await;
+        ui.wait_for("WIDGET BUTTON").await;
+        ui.click("WIDGET BUTTON", 3).await;
+        ui.wait_for("HIT 1 3:1").await;
+        ui.submit("/widgets collapse").await;
+        ui.wait_for("WIDGET HEAD +1 line").await;
+        ui.click("WIDGET HEAD", 1).await;
+        ui.submit("/widgets expand").await;
+        ui.wait_for("WIDGET BUTTON").await;
+        // A second click on the same word selects it instead of dispatching a click.
+        ui.click("WIDGET BUTTON", 9).await;
+        ui.wait_for("HIT 2 9:1").await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fullscreen_overlay_receives_local_mouse_events() {
     local(async {
         let extension = r#"import { TuiAltScreen } from "@earendil-works/pi-tui";

@@ -3,9 +3,10 @@
 //! Components render in JavaScript; [`JsComponent`] makes one a `pi_tui::Component`.
 
 use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
 
 use pi_js::{HostValue, JsError, JsRef};
-use pi_tui::{Component, ComponentRef, MouseResponse, TuiMouseEvent};
+use pi_tui::{Component, ComponentRef, MouseResponse, TuiMouseEvent, TuiMouseEventResult};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -66,6 +67,17 @@ impl ComponentFactory {
         runner.call_json("invokeCallback", vec![json!(key), arg]).await.map_err(|error| error.message)
     }
 
+    pub(crate) fn overlay_visible(&self, key: u64, width: usize, height: usize) -> bool {
+        let args = vec![json!(key).into(), json!(width).into(), json!(height).into()];
+        self.host()
+            .ok()
+            .and_then(|host| {
+                host.blocking_call_method_within("invokeCallback", args, super::tui_hooks::HOOK_LIMIT).ok()
+            })
+            .and_then(|value| value.into_json().as_bool())
+            .unwrap_or(true)
+    }
+
     fn args(&self) -> Vec<HostValue> {
         vec![json!(self.id).into(), json!(self.target).into(), Value::Null.into()]
     }
@@ -87,19 +99,21 @@ impl ComponentFactory {
     /// Build the component, waiting for the JavaScript thread. Call it off that thread, such as
     /// from the TUI; async factories are awaited.
     pub fn create(&self) -> Result<JsComponent, String> {
-        let component = self.host()?.blocking_call_method_opt_ref("createComponent", self.args());
-        wrap(component, self.kind)
+        let host = self.host()?;
+        let component = host.blocking_call_method_opt_ref("createComponent", self.args());
+        wrap(component, self.kind, host)
     }
 
     pub async fn create_async(&self) -> Result<JsComponent, String> {
-        let component = self.host()?.call_method_opt_ref("createComponent", self.args()).await;
-        wrap(component, self.kind)
+        let host = self.host()?;
+        let component = host.call_method_opt_ref("createComponent", self.args()).await;
+        wrap(component, self.kind, host)
     }
 }
 
-fn wrap(component: Result<Option<JsRef>, JsError>, kind: ComponentKind) -> Result<JsComponent, String> {
+fn wrap(component: Result<Option<JsRef>, JsError>, kind: ComponentKind, host: JsRef) -> Result<JsComponent, String> {
     match component {
-        Ok(Some(component)) => Ok(JsComponent::new(component)),
+        Ok(Some(component)) => Ok(JsComponent::new(component, host)),
         Ok(None) => Err(format!("The {kind:?} factory returned no component")),
         Err(error) => Err(error.message),
     }
@@ -128,20 +142,35 @@ pub struct CustomRequest {
 /// block on the JavaScript thread; a failing call renders nothing.
 pub struct JsComponent {
     component: JsRef,
+    host: JsRef,
     handles_input: bool,
     handles_mouse: bool,
+    clicks_only: bool,
+    render_timeout: Option<(usize, Instant)>,
     wants_key_release: bool,
     focusable: bool,
 }
 
 impl JsComponent {
-    pub fn new(component: JsRef) -> Self {
-        let has = |name: &str| component.blocking_get(name).is_ok_and(|value| !value.is_undefined());
+    pub(crate) fn new(component: JsRef, host: JsRef) -> Self {
+        let features = host
+            .blocking_call_method_within(
+                "componentFeatures",
+                vec![HostValue::Ref(component.clone())],
+                super::tui_hooks::HOOK_LIMIT,
+            )
+            .ok()
+            .map(HostValue::into_json)
+            .unwrap_or_default();
+        let has = |name: &str| features[name] == true;
         Self {
             handles_input: has("handleInput"),
             handles_mouse: has("handleMouse"),
+            clicks_only: has("clicksOnly"),
+            render_timeout: None,
             wants_key_release: has("wantsKeyRelease"),
             focusable: has("focused"),
+            host,
             component,
         }
     }
@@ -153,6 +182,25 @@ impl JsComponent {
 
     fn call(&self, method: &str, args: Vec<HostValue>) -> Option<Value> {
         self.component.blocking_call_method(method, args).ok().map(HostValue::into_json)
+    }
+
+    pub(super) fn render_within(&mut self, width: usize, limit: Duration) -> Vec<String> {
+        // A timeout leaves JS running. Retrying every frame would queue more calls.
+        if self.render_timeout.is_some_and(|(w, at)| w == width && at.elapsed() < Duration::from_secs(30)) {
+            return Vec::new();
+        }
+        self.render_timeout = None;
+        let start = Instant::now();
+        let result = self.component.blocking_call_method_within("render", vec![json!(width).into()], limit);
+        if result.is_err() && start.elapsed() >= limit {
+            self.render_timeout = Some((width, Instant::now()));
+        }
+        match result.ok().map(HostValue::into_json) {
+            Some(Value::Array(lines)) => {
+                lines.iter().map(|line| line.as_str().unwrap_or_default().to_string()).collect()
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// Call `dispose()` when the component has one.
@@ -177,26 +225,36 @@ impl OptionalMethod for JsRef {
 
 impl Component for JsComponent {
     fn render(&mut self, width: usize) -> Vec<String> {
-        match self.call("render", vec![json!(width).into()]) {
-            Some(Value::Array(lines)) => {
-                lines.iter().map(|line| line.as_str().unwrap_or_default().to_string()).collect()
-            }
-            _ => Vec::new(),
-        }
+        self.render_within(width, super::tui_hooks::HOOK_LIMIT)
     }
 
     fn handle_input(&mut self, data: &str) {
-        if self.handles_input {
-            self.call("handleInput", vec![json!(data).into()]);
+        // Once JS responds to input, retry the timed-out render.
+        if self.handles_input && self.call("handleInput", vec![json!(data).into()]).is_some() {
+            self.render_timeout = None;
         }
     }
 
     fn handle_mouse(&mut self, event: &TuiMouseEvent) -> Option<MouseResponse> {
-        if !self.handles_mouse {
+        let claim = event.kind == pi_tui::TuiMouseEventType::Press
+            && matches!(event.button, pi_tui::TuiMouseButton::Middle | pi_tui::TuiMouseButton::Right);
+        if !self.handles_mouse || (self.clicks_only && !claim && event.kind != pi_tui::TuiMouseEventType::Click) {
             return None;
         }
-        let result = self.call("handleMouse", vec![json!(event).into()])?;
-        serde_json::from_value(result).ok().map(MouseResponse::Handled)
+        let result = self
+            .host
+            .blocking_call_method_within(
+                "componentMouse",
+                vec![HostValue::Ref(self.component.clone()), json!(event).into()],
+                super::tui_hooks::HOOK_LIMIT,
+            )
+            .ok()?
+            .into_json();
+        let result: TuiMouseEventResult = serde_json::from_value(result).ok()?;
+        if result.handled || result.capture || result.focus {
+            self.render_timeout = None;
+        }
+        Some(MouseResponse::Handled(result))
     }
 
     fn handles_input(&self) -> bool {
@@ -205,6 +263,14 @@ impl Component for JsComponent {
 
     fn wants_key_release(&self) -> bool {
         self.wants_key_release
+            && self
+                .host
+                .blocking_call_method_within(
+                    "componentWantsRelease",
+                    vec![HostValue::Ref(self.component.clone())],
+                    super::tui_hooks::HOOK_LIMIT,
+                )
+                .is_ok_and(|value| value.as_json() == Some(&Value::Bool(true)))
     }
 
     fn captures_viewport_input(&self) -> bool {
@@ -214,6 +280,7 @@ impl Component for JsComponent {
     }
 
     fn invalidate(&mut self) {
+        self.render_timeout = None;
         let _ = self.component.blocking_call_optional_method("invalidate");
     }
 

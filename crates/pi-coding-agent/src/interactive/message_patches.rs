@@ -49,7 +49,7 @@ impl InteractiveMode {
 
 pub(super) struct PatchedMessage {
     runner: Weak<ExtensionRunner>,
-    cached: Option<(usize, Rc<Vec<String>>)>,
+    cached: Option<(usize, Option<Rc<Vec<String>>>)>,
 }
 
 impl PatchedMessage {
@@ -71,7 +71,7 @@ impl PatchedMessage {
         if let Some((cached_width, lines)) = &self.cached
             && *cached_width == width
         {
-            return Some(lines.clone());
+            return lines.clone();
         }
         let mut input = input();
         if let Some(meta) = meta {
@@ -80,9 +80,9 @@ impl PatchedMessage {
         }
         match runner.render_patched_component(input, width) {
             Ok(lines) => {
-                let lines = Rc::new(lines);
+                let lines = lines.map(Rc::new);
                 self.cached = Some((width, lines.clone()));
-                Some(lines)
+                lines
             }
             Err(error) => {
                 // Keep the native message visible and don't retry a broken patch every frame.

@@ -5,6 +5,7 @@ Created: 2026-10-29. Last updated: 2026-12-28.
 | Document | Use it when |
 | --- | --- |
 | [../crates/pi-coding-agent/docs/settings.md](../crates/pi-coding-agent/docs/settings.md) | You configure list overflow or reduced-motion behavior in selectable TUI lists. |
+| [extensions/transcript-views.md](extensions/transcript-views.md) | You group chat rows or add click actions in a JS or native extension. |
 | [benchmarks/README.md](benchmarks/README.md) | You compare pi-rust and Node pi with and without extensions or rerun the session benchmark. |
 | [parity/README.md](parity/README.md) | You look for gaps against upstream pi or port an upstream commit. |
 | [parity/GAPS.md](parity/GAPS.md) | You need the open parity gaps and the pi-rust extensions. |

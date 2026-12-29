@@ -62,6 +62,7 @@ impl SessionToolRenderer {
         error: bool,
     ) -> ToolRenderRequest {
         ToolRenderRequest {
+            render_key: 0,
             tool_call_id: tool_call_id.to_string(),
             args: args.clone(),
             cwd: self.cwd.display().to_string(),

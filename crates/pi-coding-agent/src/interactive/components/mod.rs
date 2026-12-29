@@ -2,6 +2,7 @@
 //! dialogs live in `crate::interactive_components`.
 
 pub mod bash_execution;
+pub(super) mod block_lines;
 pub mod bordered_loader;
 pub mod custom_editor;
 pub mod diff;
@@ -42,8 +43,27 @@ pub struct RenderOptions {
     pub markdown_theme: MarkdownTheme,
     pub output_pad: usize,
     pub transformers: Vec<MarkdownTransformer>,
+    pub extension_transformers: Vec<MarkdownTransformer>,
     /// Message prefixes and collapsed thinking of an extension's `setChatStyle`.
     pub chat_style: crate::extension_ui::ChatStyle,
+}
+
+impl RenderOptions {
+    pub(super) fn surface(
+        &self,
+        kind: crate::markdown_transform::MarkdownMessageType,
+    ) -> pi_tui::components::markdown::MarkdownOptions {
+        use crate::markdown_transform::create_markdown_transform;
+        pi_tui::components::markdown::MarkdownOptions {
+            transform: (!self.extension_transformers.is_empty())
+                .then(|| create_markdown_transform(kind, false, self.extension_transformers.clone(), None)),
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn changelog(&self) -> pi_tui::components::markdown::MarkdownOptions {
+        self.surface(crate::markdown_transform::MarkdownMessageType::Changelog)
+    }
 }
 
 impl Default for RenderOptions {
@@ -52,6 +72,7 @@ impl Default for RenderOptions {
             markdown_theme: get_markdown_theme(),
             output_pad: 1,
             transformers: Vec::new(),
+            extension_transformers: Vec::new(),
             chat_style: Default::default(),
         }
     }

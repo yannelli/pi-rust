@@ -34,7 +34,20 @@ function remoteComponent(state, method) {
 	let generation = 0;
 	let inflight = false;
 	let ticking = false;
-	let shown = [];
+	let shown = { lines: [], regions: [] };
+	const handleMouse = ({ type, x, y, button, clickCount, shift, alt, ctrl }) => {
+		if (state.dead || shown.key !== key) return;
+		const hit = shown.regions.find(r => r.line === y && r.from <= x && x < r.to);
+		if (!hit) return;
+		if (type === "press" && button !== "left") return { handled: true, render: false };
+		if (type !== "click") return;
+		const { toolName, toolCallId, customType, entry } = params;
+		state.peer.notify("render.action", {
+			method, toolName, toolCallId, customType, entryId: entry?.id,
+			action: hit.action, line: y, col: x, button, clickCount, shift, alt, ctrl,
+		});
+		return { handled: true, render: false };
+	};
 	const widths = new Map();
 
 	/** `refreshMs` of an answer: ask again after that time while the inputs stay the same. */
@@ -76,7 +89,12 @@ function remoteComponent(state, method) {
 			.then(
 				(reply) => {
 					if (asked !== generation) return;
-					store(lineList(reply?.lines));
+					const lines = lineList(reply?.lines);
+					const regions = state.renderActions && Array.isArray(reply?.regions) ? reply.regions.slice(0, 32).filter(r =>
+						Number.isInteger(r?.line) && r.line >= 0 && r.line < lines.length &&
+						Number.isInteger(r.from) && Number.isInteger(r.to) && 0 <= r.from && r.from < r.to && r.to <= 1024 &&
+						typeof r.action === "string" && r.action && Buffer.byteLength(r.action) <= 64) : [];
+					store({ lines, regions, key });
 					refreshAfter(Number(reply?.refreshMs), asked);
 				},
 				(error) => {
@@ -94,6 +112,8 @@ function remoteComponent(state, method) {
 
 	return {
 		[NATIVE]: method,
+		__piClicksOnly: true,
+		handleMouse: state.renderActions ? handleMouse : undefined,
 		// Native tool replies and timed refreshes call context.invalidate for this row.
 		__piInvalidatesTool: method.startsWith("render.tool"),
 		/** New inputs: later frames fetch again; the old lines stay until the new ones arrive. */
@@ -110,7 +130,7 @@ function remoteComponent(state, method) {
 			const lines = widths.get(width);
 			if (lines) shown = lines;
 			else fetch(width);
-			return animate(shown).map((line) => truncateToWidth(line, width));
+			return animate(shown.lines).map((line) => truncateToWidth(line, width));
 		},
 		/** The host invalidates on events such as a theme change: ask the child again, keep the lines. */
 		invalidate() {

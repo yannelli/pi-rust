@@ -311,6 +311,8 @@ function providerJson(config) {
 	return json;
 }
 
+let nextTranscriptView = 1;
+
 export function createExtension(path, resolvedPath, sourceInfo) {
 	return {
 		path,
@@ -321,6 +323,7 @@ export function createExtension(path, resolvedPath, sourceInfo) {
 		messageRenderers: new Map(),
 		entryRenderers: new Map(),
 		toolRenderers: [],
+		transcriptViews: new Map(),
 		toolResultExpanders: [],
 		markdownTransformer: undefined,
 		commands: new Map(),
@@ -412,9 +415,20 @@ export function createExtensionAPI(extension, runtime, cwd, eventBus) {
 			extension.messageRenderers.set(customType, renderer);
 			changed();
 		},
-		registerMarkdownTransformer(transformer) {
+		registerTranscriptView(view) {
+			assertActive();
+			if (typeof view?.plan !== "function") throw new TypeError("Expected a transcript plan function");
+			const key = `${extension.path}#${nextTranscriptView++}`;
+			extension.transcriptViews.set(key, view);
+			changed();
+			return () => {
+				if (extension.transcriptViews.delete(key)) changed();
+			};
+		},
+		registerMarkdownTransformer(transformer, options) {
 			assertActive();
 			extension.markdownTransformer = transformer;
+			extension.markdownSurfaces = new Set(options?.messageTypes ?? ["user", "assistant", "assistant-thinking"]);
 			changed();
 		},
 		registerEntryRenderer(customType, renderer) {

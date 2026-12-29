@@ -17,6 +17,7 @@ import { sessionStream } from "./stream.js";
 import { currentTheme } from "./theme.js";
 import * as ui from "./ui.js";
 import { setTranscriptHost } from "./transcript.js";
+import { planTranscript, transcriptAction, transcriptViews } from "./transcript_view.js";
 import { keyHint, keyText } from "../pi-coding-agent/src/modes/interactive/components/keybinding-hints.ts";
 
 export function toolDescriptor(definition, sourceInfo, extensionPath) {
@@ -334,9 +335,11 @@ export function createHost(config) {
 				),
 				messageRenderers: [...firstPerName("messageRenderers").keys()],
 				entryRenderers: [...firstPerName("entryRenderers").keys()],
+				transcriptViews: [...transcriptViews(runner).keys()],
 				toolRenderers: runner.extensions.reduce((count, ext) => count + ext.toolRenderers.length, 0),
 				toolResultExpanders: runner.extensions.reduce((count, ext) => count + ext.toolResultExpanders.length, 0),
 				markdownTransformers: runner.extensions.filter((ext) => ext.markdownTransformer).length,
+				markdownSurfaces: [...new Set(runner.extensions.flatMap(ext => [...(ext.markdownSurfaces ?? [])]))],
 				extensions: runner.extensions.map((ext) => ({ path: ext.path, sourceInfo: ext.sourceInfo })),
 			});
 		},
@@ -441,7 +444,26 @@ export function createHost(config) {
 		},
 		...modelCallbacks(runtime, () => runner.createContext()),
 		groupCallback: (group, method, ...args) => modelCallbacks(...groupScope(group))[method](...args),
+		planTranscript: (request, skip) => planTranscript(runner, request, skip),
+		transcriptAction: (owner, event) => transcriptAction(runner, owner, event),
 		createComponent: ui.createComponent,
+		componentFeatures(component) {
+			return {
+				handleInput: typeof component.handleInput === "function",
+				handleMouse: typeof component.handleMouse === "function",
+				clicksOnly: component.__piClicksOnly === true,
+				focused: "focused" in component,
+				wantsKeyRelease: "wantsKeyRelease" in component,
+			};
+		},
+		componentWantsRelease: component => Boolean(component.wantsKeyRelease),
+		componentMouse(component, event) {
+			const response = component.handleMouse(event);
+			if (!response) return null;
+			// Forwarded targets can contain live components and the entire TUI.
+			const { handled, capture, focus, render } = response;
+			return { handled, capture, focus, render };
+		},
 		autocompleteChain: ui.autocompleteChain,
 		autocomplete: ui.autocomplete,
 		setEditorAutocomplete: ui.setEditorAutocomplete,
@@ -510,13 +532,14 @@ export function createHost(config) {
 			const [ctx, keep] = toolRenderContext(context, "expanded");
 			return keep(found.render(options, currentTheme(), ctx));
 		},
-		releaseToolRender(toolCallId) {
-			toolRenderState.delete(toolCallId);
+		retainedCounts: () => ({ factories: ui.factoryCount(), callbacks: bridge.callbackCount(), toolRenderStates: toolRenderState.size }),
+		releaseToolRender(keys) {
+			for (const key of keys) toolRenderState.delete(key);
 		},
 		transformMarkdown(markdown, context) {
 			let text = markdown;
 			for (const ext of runner.extensions) {
-				if (!ext.markdownTransformer) continue;
+				if (!ext.markdownTransformer || !ext.markdownSurfaces.has(context.messageType)) continue;
 				try {
 					text = ext.markdownTransformer(text, context) ?? text;
 				} catch (error) {
@@ -531,21 +554,22 @@ export function createHost(config) {
 	return host;
 }
 
-/** Renderer state and the last component of each render slot, per tool call. */
+/** Renderer state per row, keyed by tool call ID when there is no row key. */
 const toolRenderState = new Map();
 
-function toolRenderContext(context, slot) {
-	let entry = toolRenderState.get(context.toolCallId);
+function toolRenderContext({ renderKey, ...context }, slot) {
+	const key = renderKey || context.toolCallId;
+	let entry = toolRenderState.get(key);
 	if (!entry) {
 		entry = { state: {}, last: {} };
-		toolRenderState.set(context.toolCallId, entry);
+		toolRenderState.set(key, entry);
 	}
 	const ctx = {
 		...context,
 		durationMs: optional(context.durationMs),
 		state: entry.state,
 		lastComponent: entry.last[slot],
-		invalidate: () => call("ui.invalidateTool", context.toolCallId),
+		invalidate: () => renderKey && call("ui.invalidateTool", renderKey),
 		keyText,
 		keyHint,
 	};

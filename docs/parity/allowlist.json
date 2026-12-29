@@ -696,6 +696,26 @@
   ],
   "extensionApi": [
     {
+      "item": "registerTranscriptView",
+      "reason": "JS and native extensions can group chat rows without changing the session."
+    },
+    {
+      "item": "ctx.ui.setTranscriptBlock",
+      "reason": "Extension commands and shortcuts can open or close transcript groups."
+    },
+    {
+      "item": "ctx.ui.refreshTranscript",
+      "reason": "A view can refresh selected turns when its settings change."
+    },
+    {
+      "item": "renderKey",
+      "reason": "Rebuilding a tool row resets its renderer state even if the tool call ID stays the same."
+    },
+    {
+      "item": "PatchedMessage.emptyRender",
+      "reason": "An empty patched render falls back to the original row to keep its controls accessible."
+    },
+    {
       "item": "writeTerminal",
       "reason": "pi-rust extension: `ctx.ui.writeTerminal(data, { tmuxPassthrough })` writes raw escape sequences between frames, for the iTerm2 integration as an extension. Upstream has no such call."
     },

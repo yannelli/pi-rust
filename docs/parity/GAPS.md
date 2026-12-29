@@ -26,6 +26,14 @@ The new data also drops the 573 `supportsDeveloperRole: false` flags, which need
 
 ## Deferred work
 
+- **Transcript hover and embedded components.** Pointer moves lack a matching leave event. Terminal multiplexers can drop moves. Blocks support lines and click regions, not embedded JS components.
+- **Built-in renderer state through `next()`.** JS decorators need a handle to the UI thread's component to preserve edit previews and elapsed time.
+- **TUI methods in factories.** `showOverlay`, `setFocus`, `addInputListener` and `queryTerminalColors` need synchronous handles before mount.
+- **Overlay timing.** The `overlayOptions` factory and `unfocus(options)` need to match upstream's mount and focus order.
+- **Terminal handoff.** `stop()` must release the terminal before a synchronous child runs. `start()` must reclaim it after the child exits.
+- **Kitty key releases.** The bundled JS key parser does not negotiate key release events.
+- **Autocomplete factories.** `addAutocompleteProvider` keeps its factory when pi rebuilds the provider chain.
+- **Extension hooks.** #600 and #609 track `registerHooks`.
 - **Durable code-mode namespaces declared by extensions** (upstream `5e24c6b1f`, `e69eb3ce0`, `2f824e0f4`). pi-durable keeps prefix namespaces (`CodemodeNamespace::prefix`); `api()`, the `codemode` section, and `discovery_catalog()` read them. The durable park of scripts that wait only on parked nested calls (upstream #12026, `f3317eaa9`..`52d0ff095`) and the nested-call summaries (`49d1f9cc2`, `f8ef0f3d8`) are not ported.
 - **Word segmentation of Han and Thai text in tool search** (upstream `79006f061`). The ranker segments with Unicode UAX #29 (`unicode-segmentation`), not ICU's dictionary: Han and Thai text split into single characters, which still match a query.
 - **Durable pending namespaces without extension and tool namespaces** (the durable part of upstream `d3a56cf94`). Extensions declare code-mode namespaces only with `Extension::namespaces`, because pi-durable has no `Extension.namespace` or `ToolRegistration.namespace` (upstream `5e24c6b1f`, `e69eb3ce0`). Durable code mode lists the declared namespaces after the configured `CodemodeNamespace` prefixes and groups each one's tools by the `<name>__` prefix that pending namespaces require.

@@ -33,6 +33,7 @@ impl ToolRenderRequest {
     ) -> Option<Vec<String>> {
         let mut context = ToolRenderContext {
             args: &self.args,
+            render_key: self.render_key,
             tool_call_id: &self.tool_call_id,
             invalidate: Rc::new(|| {}),
             state,

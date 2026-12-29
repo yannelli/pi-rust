@@ -7,8 +7,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use pi_js::HostValue;
+use pi_js::{HostValue, JsError};
 use serde_json::{Value, json};
+use tokio::task::JoinHandle;
 
 use super::component::JsComponent;
 use super::registry::ShortcutInfo;
@@ -16,7 +17,7 @@ use super::runner::ExtensionRunner;
 use crate::markdown_transform::{MarkdownMessageType, MarkdownTransformContext, MarkdownTransformer};
 
 /// How long input and Markdown hooks may take before the TUI goes on without them.
-const HOOK_LIMIT: Duration = Duration::from_secs(2);
+pub(crate) const HOOK_LIMIT: Duration = Duration::from_secs(2);
 
 /// How long `message_display` handlers may take before pi keeps the original text.
 pub const MESSAGE_DISPLAY_LIMIT: Duration = Duration::from_secs(10);
@@ -64,6 +65,8 @@ pub struct ToolRendererInfo {
 #[derive(Clone, Debug, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ToolRenderRequest {
+    /// Interactive row key. Zero falls back to the tool call ID.
+    pub render_key: u64,
     pub tool_call_id: String,
     pub args: Value,
     pub cwd: String,
@@ -80,6 +83,7 @@ pub struct ToolRenderRequest {
 impl ToolRenderRequest {
     fn context(&self) -> Value {
         json!({
+            "renderKey": self.render_key,
             "args": self.args,
             "toolCallId": self.tool_call_id,
             "cwd": self.cwd,
@@ -107,7 +111,7 @@ impl ExtensionRunner {
 
     fn blocking_component(&self, method: &str, args: Vec<Value>) -> Option<JsComponent> {
         let component = self.host().blocking_call_method_opt_ref(method, values(args));
-        component.ok().flatten().map(JsComponent::new)
+        component.ok().flatten().map(|component| JsComponent::new(component, self.host().clone()))
     }
 
     /// Registered shortcuts the keybindings allow, last registration first, with a warning for
@@ -215,19 +219,20 @@ impl ExtensionRunner {
         self.blocking_json("hasSelectorPatch", vec![json!(kind)]) == Some(Value::Bool(true))
     }
 
-    pub(crate) fn render_patched_component(&self, input: Value, width: usize) -> Result<Vec<String>, String> {
+    pub(crate) fn render_patched_component(&self, input: Value, width: usize) -> Result<Option<Vec<String>>, String> {
         let args = values(vec![input, json!(width)]);
         let output = self
             .host()
             .blocking_call_method_within("renderPatchedComponent", args, HOOK_LIMIT)
             .map_err(|error| error.message)?;
         let lines: Vec<String> = serde_json::from_value(output.into_json()).map_err(|error| error.to_string())?;
-        if lines.is_empty()
-            || lines.iter().any(|line| line.contains(['\n', '\r']) || pi_tui::visible_width(line) > width)
-        {
+        if lines.is_empty() {
+            return Ok(None);
+        }
+        if lines.iter().any(|line| line.contains(['\n', '\r']) || pi_tui::visible_width(line) > width) {
             return Err("Expected rendered rows that fit the terminal width".into());
         }
-        Ok(lines)
+        Ok(Some(lines))
     }
 
     pub fn has_message_renderer(&self, custom_type: &str) -> bool {
@@ -262,7 +267,9 @@ impl ExtensionRunner {
         }
         let args = values(vec![json!(custom_type), entry.clone(), json!({"expanded": expanded})]);
         let component = self.host().blocking_call_method_opt_ref("renderEntry", args);
-        component.map(|component| component.map(JsComponent::new)).map_err(|error| error.message)
+        component
+            .map(|component| component.map(|component| JsComponent::new(component, self.host().clone())))
+            .map_err(|error| error.message)
     }
 
     /// The renderers of `tool_name`: its own or those of `registerToolRenderer` resolvers.
@@ -322,13 +329,19 @@ impl ExtensionRunner {
         self.blocking_component("renderToolResultExpanded", args)
     }
 
-    /// Forget the renderer state of a tool call whose row is gone.
+    /// Release renderer state for a tool call without a row key.
     pub fn release_tool_render(&self, tool_call_id: &str) {
+        drop(self.release_tool_renders(&[tool_call_id]));
+    }
+
+    pub(crate) fn release_tool_renders(
+        &self,
+        keys: &[impl serde::Serialize],
+    ) -> Option<JoinHandle<Result<HostValue, JsError>>> {
+        let handle = tokio::runtime::Handle::try_current().ok()?;
         let host = self.host().clone();
-        let id = json!(tool_call_id);
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn(async move { host.call_method("releaseToolRender", vec![id.into()]).await });
-        }
+        let keys = json!(keys);
+        Some(handle.spawn(async move { host.call_method("releaseToolRender", vec![keys.into()]).await }))
     }
 
     /// The extensions' Markdown transformers as one, or `None` when none is registered.
@@ -343,7 +356,13 @@ impl ExtensionRunner {
                 MarkdownMessageType::User => "user",
                 MarkdownMessageType::Assistant => "assistant",
                 MarkdownMessageType::AssistantThinking => "assistant-thinking",
+                MarkdownMessageType::Custom => "custom",
+                MarkdownMessageType::Summary => "summary",
+                MarkdownMessageType::Changelog => "changelog",
             };
+            if !runner.registry().markdown_surfaces.contains(kind) {
+                return None;
+            }
             let mut context = json!({
                 "messageType": kind,
                 "isStreaming": context.is_streaming,

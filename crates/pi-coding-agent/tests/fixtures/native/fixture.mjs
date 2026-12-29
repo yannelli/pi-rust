@@ -7,6 +7,7 @@ const pending = new Map();
 const cancels = new Map();
 const panelWaiters = new Map();
 let initProbe;
+let transcript = process.env.NATIVE_TRANSCRIPT;
 let settleArmed = false;
 let footerSeen = false;
 
@@ -89,6 +90,11 @@ async function initialize(params) {
 		features: params.features,
 		commands: await answer("commands.getAll", {}),
 	};
+	if (transcript && params.features?.includes("transcriptView")) {
+		registrations.transcriptView = { actions: true };
+		registrations.renderActions = params.features.includes("render.actions");
+		registrations.commands.push({name:"native-view"});
+	}
 	return registrations;
 }
 
@@ -150,6 +156,13 @@ function suggest({ lines, cursorLine, cursorCol }) {
 }
 
 async function runCommand({ name, args, ctx }) {
+	if (name === "native-view") {
+		transcript = args;
+		if (args === "crash") { setTimeout(() => process.exit(3), 50); return null; }
+		if (args === "off") return request("register.transcriptView", {enabled:false});
+		if (args === "on") return request("register.transcriptView", {actions:true});
+		return request("ui.transcript.refresh", {});
+	}
 	if (name === "native-ctx") {
 		const model = ctx.model ?? {};
 		const { scopedModels, terminalWidth, terminalHeight, isProjectTrusted } = ctx;
@@ -303,12 +316,39 @@ let readRenders = 0;
 let messageRenders = 0;
 
 const renders = {
+	"render.transcript": async ({ turns }) => {
+		const behavior = transcript;
+		if (behavior === "sleep" || behavior === "invalid") {
+			transcript = "null";
+			notify("ui.setStatus", {key:"plan", text:"ATTEMPT " + behavior});
+		}
+		if (behavior === "sleep") {
+			await new Promise(resolve => setTimeout(resolve, 3000));
+			notify("ui.setStatus", {key:"plan", text:"LATE NATIVE ANSWER"});
+		}
+		if (behavior === "null") return null;
+		const plans = {};
+		for (const turn of turns) {
+			const tool = turn.rows.find(row => row.kind === "tool" && row.toolName === "native_draw" && row.status === "done");
+			if (!tool || turn.state !== "settled") continue;
+			if ("result" in tool || "args" in tool || "content" in tool) throw new Error("Unbounded transcript fact");
+			plans[turn.id] = [{
+				id: "native-block", from: behavior === "invalid" ? "bad" : tool.id, to: tool.id,
+				lines: ["NATIVE BLOCK " + tool.toolCallId], openLines: ["NATIVE HEADER"],
+				regions: [{line:0, from:0, to:6, action:"inspect"}],
+			}];
+		}
+		return {plans};
+	},
 	"render.toolCall": ({ toolName, args, width }) => {
 		if (toolName !== "read") return { lines: [`CALL ${args.text} at ${width}`] };
 		readRenders++;
 		return { lines: [`READ ${args.path} #${readRenders} \u001b_pi:spinner\u0007`], refreshMs: 250 };
 	},
-	"render.toolResult": ({ result, options, width }) => ({ lines: [`RESULT ${textOf(result.content)} at ${width}${options.isPartial ? " partial" : ""}`] }),
+	"render.toolResult": ({ result, options, width }) => ({
+		lines: [`RESULT ${textOf(result.content)} at ${width}${options.isPartial ? " partial" : ""}${transcript && options.expanded ? " EXPANDED" : ""}`],
+		regions: [{line:0,from:0,to:6,action:"copy"}],
+	}),
 	"render.toolResultExpanded": ({ toolName, result, options, width }) => ({
 		lines: [`EXPANDED ${toolName} ${result.details.nativeStored} at ${width} max ${options.maxHeight}`],
 	}),
@@ -331,6 +371,13 @@ const methods = {
 };
 
 function onNotification({ method, params }) {
+	if (method === "transcript.action") {
+		notify("ui.notify", {message: [params.blockId, params.action, params.col, params.button].join(":")});
+		void request("ui.transcript.set", {id:params.blockId, open:true});
+	}
+	if (method === "render.action") {
+		notify("ui.notify", {message:[params.method, params.toolCallId, params.action, params.col].join(":")});
+	}
 	if (method === "$/cancelRequest") cancels.get(params.id)?.();
 	if (method === "ui.resize") notify("ui.update", { surface: params.surface, lines: [`width ${params.width} height ${params.height ?? "none"}`] });
 	if (method === "ui.key") panelWaiters.get(params.surface)?.(`${params.data}/${params.key}`);

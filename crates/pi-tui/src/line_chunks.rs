@@ -83,16 +83,22 @@ pub struct ChunkedLines {
 }
 
 impl ChunkedLines {
-    pub fn new(chunks: LineChunks) -> Self {
-        let chunks: LineChunks = chunks.into_iter().filter(|chunk| !chunk.is_empty()).collect();
+    pub fn new(mut chunks: LineChunks) -> Self {
+        let capacity = chunks.len();
+        let mut ends = Vec::new();
         let mut end = 0;
-        let ends = chunks
-            .iter()
-            .map(|chunk| {
-                end += chunk.len();
-                end
-            })
-            .collect();
+        chunks.retain(|chunk| {
+            let height = chunk.len();
+            if height == 0 {
+                return false;
+            }
+            if end == 0 {
+                ends.reserve_exact(capacity);
+            }
+            end += height;
+            ends.push(end);
+            true
+        });
         Self { chunks, ends }
     }
 
@@ -154,6 +160,32 @@ mod tests {
         assert_eq!(lines.get(5), None);
         assert_eq!(lines.to_vec(), ["a", "b", "c", "d", "e"]);
         assert!(ChunkedLines::default().get(0).is_none());
+    }
+
+    #[test]
+    fn indexing_skips_empty_chunks_in_place_and_keeps_blank_lines() {
+        let empty = chunk(&[]);
+        let first = chunk(&["a", ""]);
+        let last = chunk(&["b"]);
+        let chunks = vec![empty.clone(), first.clone(), empty.clone(), empty.clone(), last.clone(), empty.clone()];
+        let storage = chunks.as_ptr();
+        let lines = ChunkedLines::new(chunks);
+        assert_eq!(lines.chunks().as_ptr(), storage);
+        assert_eq!(Rc::strong_count(&empty), 1);
+        assert_eq!(lines.chunks().len(), 2);
+        assert!(Rc::ptr_eq(&lines.chunks()[0], &first));
+        assert!(Rc::ptr_eq(&lines.chunks()[1], &last));
+        assert_eq!(lines.ends, [2, 3]);
+        assert_eq!(lines[1], "");
+        assert_eq!(lines[2], "b");
+        assert_eq!(lines.get(3), None);
+        assert_eq!(lines.iter().rev().map(String::as_str).collect::<Vec<_>>(), ["b", "", "a"]);
+
+        let none = ChunkedLines::new(vec![empty.clone(), empty.clone()]);
+        assert!(none.is_empty() && none.chunks().is_empty());
+        assert_eq!(none.get(0), None);
+        assert_eq!(none.ends.capacity(), 0);
+        assert_eq!(Rc::strong_count(&empty), 1);
     }
 
     #[test]

@@ -338,6 +338,19 @@ impl ExtensionUi for TuiExtensionUi {
         self.mirror.tools_expanded.load(Ordering::SeqCst)
     }
 
+    fn transcript_views_changed(&self) {
+        self.run(|mode| mode.view_registry_changed.set(true));
+    }
+
+    fn set_transcript_block(&self, id: &str, open: Value) {
+        let id = id.to_owned();
+        self.run(move |mode| mode.set_transcript_block(&id, &open));
+    }
+
+    fn refresh_transcript(&self, turns: Option<Vec<String>>) {
+        self.run(move |mode| mode.refresh_transcript(turns.as_deref()));
+    }
+
     fn set_tools_expanded(&self, expanded: bool) {
         self.mirror.tools_expanded.store(expanded, Ordering::SeqCst);
         self.run(move |mode| mode.set_tools_expanded(expanded));
@@ -533,9 +546,8 @@ impl ExtensionUi for TuiExtensionUi {
         self.run(|mode| mode.refresh_tool_renderers());
     }
 
-    fn invalidate_tool(&self, tool_call_id: &str) {
-        let id = tool_call_id.to_string();
-        self.run(move |mode| mode.invalidate_extension_tool(&id));
+    fn invalidate_tool(&self, render_key: u64) {
+        self.run(move |mode| mode.invalidate_extension_tool(render_key));
     }
 }
 

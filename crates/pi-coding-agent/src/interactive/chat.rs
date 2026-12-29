@@ -71,12 +71,14 @@ impl InteractiveMode {
             theme: Some(Arc::new(ActiveThemeStyle)),
         });
         let mut transformers = vec![mermaid];
-        transformers.extend(self.extension_markdown_transformers());
+        let extension_transformers = self.extension_markdown_transformers();
+        transformers.extend(extension_transformers.iter().cloned());
         let state = self.state.borrow();
         RenderOptions {
             markdown_theme,
             output_pad: state.output_pad,
             transformers,
+            extension_transformers,
             chat_style: state.chat_style.clone(),
         }
     }
@@ -127,7 +129,7 @@ impl InteractiveMode {
         let source = shared.clone();
         let spacer: ComponentRef = component(Spacer::new(1));
         let text: ComponentRef =
-            component(ThemedText::new(move || theme().fg(ThemeColor::Dim, &source.borrow()), 1, 0));
+            component(ThemedText::new(move || theme().fg(ThemeColor::Dim, &source.borrow()), 1, 0).notice("status"));
         self.add_to_chat(spacer.clone());
         self.add_to_chat(text.clone());
         self.state.borrow_mut().last_status = Some(LastStatus { spacer, text, message: shared });
@@ -138,14 +140,18 @@ impl InteractiveMode {
         let message = format!("Error: {message}");
         let pad = self.state.borrow().output_pad;
         self.add_spacer();
-        self.add_text(move || theme().fg(ThemeColor::Error, &message), pad, 0);
+        self.add_to_chat(component(
+            ThemedText::new(move || theme().fg(ThemeColor::Error, &message), pad, 0).notice("error"),
+        ));
         self.request_render();
     }
 
     pub fn show_warning(&self, message: &str) {
         let message = format!("Warning: {message}");
         self.add_spacer();
-        self.add_text(move || theme().fg(ThemeColor::Warning, &message), 1, 0);
+        self.add_to_chat(component(
+            ThemedText::new(move || theme().fg(ThemeColor::Warning, &message), 1, 0).notice("warning"),
+        ));
         self.request_render();
     }
 
@@ -193,6 +199,7 @@ impl InteractiveMode {
         let cwd = self.session().cwd().to_path_buf();
         let mut tool =
             ToolExecutionComponent::new(name, id, args, self.tool_options(), self.tool_display(name), &self.tui(), cwd);
+        tool.releases = Some(self.state.borrow().extensions.tool_releases.clone());
         tool.set_result_expander(self.extension_result_expander());
         tool.set_expanded(self.state.borrow().tool_output_expanded);
         let tool = Rc::new(RefCell::new(tool));
@@ -223,17 +230,21 @@ impl InteractiveMode {
                     self.add_spacer();
                 }
                 let options = self.render_options();
+                let add_user = |text: &str| {
+                    let mut message = UserMessageComponent::with_meta(text, &options, meta);
+                    message.timestamp = Some(user.timestamp);
+                    self.add_message_row(component(message));
+                };
                 match parse_skill_block(&text) {
                     Some(block) => {
                         let user_message = block.user_message.clone();
                         self.add_collapsible(Collapsible::Skill(block));
                         if let Some(user_message) = user_message.filter(|text| !text.is_empty()) {
                             self.add_spacer();
-                            let message = UserMessageComponent::with_meta(&user_message, &options, meta);
-                            self.add_message_row(component(message));
+                            add_user(&user_message);
                         }
                     }
-                    None => self.add_message_row(component(UserMessageComponent::with_meta(&text, &options, meta))),
+                    None => add_user(&text),
                 }
                 if populate_history {
                     self.editor.add_to_history(&text);
@@ -354,6 +365,8 @@ impl InteractiveMode {
                             let pi_ai::ContentBlock::ToolCall(call) = block else { continue };
                             let id = &call.id;
                             let tool = self.new_tool_component(&call.name, id, Value::Object(call.arguments.clone()));
+                            tool.borrow_mut().entry_id = entry_id.clone();
+                            tool.borrow_mut().timestamp = Some(assistant.timestamp);
                             if failed {
                                 let text = match assistant.stop_reason {
                                     StopReason::Aborted => abort_message(session.retry_attempt()),
@@ -371,13 +384,7 @@ impl InteractiveMode {
                     Message::ToolResult(result) => {
                         if let Some(index) = pending.iter().position(|(id, _)| *id == result.tool_call_id) {
                             let (_, tool) = pending.remove(index);
-                            let view = ToolResultView {
-                                content: result.content.clone(),
-                                details: result.details.clone(),
-                                is_error: result.is_error,
-                                duration_ms: None,
-                            };
-                            tool.borrow_mut().update_result(view, false);
+                            tool.borrow_mut().update_result(result.into(), false);
                         }
                     }
                     message => self.add_message_to_chat_with_meta(&message, populate_history, meta),

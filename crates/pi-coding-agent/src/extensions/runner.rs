@@ -131,6 +131,7 @@ pub struct ExtensionRunner {
     watchers: Mutex<HashMap<u64, CancellationToken>>,
     load_errors: Mutex<Vec<ExtensionLoadError>>,
     pub(crate) terminal_input: AtomicBool,
+    pub(crate) transcript_generation: AtomicU64,
     stale: AtomicBool,
     /// Queue of `emit_detached` events, delivered one at a time in order.
     pub(crate) detached: OnceLock<mpsc::UnboundedSender<Value>>,
@@ -285,6 +286,7 @@ impl ExtensionRunner {
                 watchers: Mutex::default(),
                 load_errors: Mutex::default(),
                 terminal_input: AtomicBool::new(false),
+                transcript_generation: AtomicU64::new(0),
                 stale: AtomicBool::new(false),
                 detached: OnceLock::new(),
                 notifying: AtomicBool::new(false),
@@ -443,6 +445,10 @@ impl ExtensionRunner {
         self.registry.read().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    pub(crate) fn transcript_generation(&self) -> u64 {
+        self.transcript_generation.load(Ordering::Acquire)
+    }
+
     pub fn has_handlers(&self, event: &str) -> bool {
         self.registry().handlers.contains(event)
     }
@@ -467,6 +473,9 @@ impl ExtensionRunner {
 
     pub(crate) fn set_bindings(&self, bindings: ExtensionBindings) {
         *self.bindings.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = bindings;
+        if self.transcript_generation() != 0 {
+            self.bindings().ui.transcript_views_changed();
+        }
     }
 
     pub fn mode(&self) -> ExtensionMode {

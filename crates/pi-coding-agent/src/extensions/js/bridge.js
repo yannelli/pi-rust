@@ -181,6 +181,7 @@ export function errorStack(error) {
 
 // Callbacks Rust invokes by key (tool updates, `done` of custom UI, streamed provider events).
 const callbacks = new Map();
+export const callbackCount = () => callbacks.size;
 let nextCallback = 1;
 
 export function registerCallback(fn) {

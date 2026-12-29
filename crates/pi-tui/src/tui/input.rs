@@ -162,16 +162,11 @@ impl TuiInner {
         }
 
         let Some(focused) = self.state.borrow().focused.clone() else { return };
-        let (handles, wants_release) = match focused.try_borrow() {
-            Ok(component) => (component.handles_input(), component.wants_key_release()),
-            Err(_) => return,
-        };
-        if !handles {
+        let Ok(component) = focused.try_borrow() else { return };
+        if !component.handles_input() || (is_key_release(&data) && !component.wants_key_release()) {
             return;
         }
-        if is_key_release(&data) && !wants_release {
-            return;
-        }
+        drop(component);
         if let Ok(mut component) = focused.try_borrow_mut() {
             component.handle_input(&data);
         }

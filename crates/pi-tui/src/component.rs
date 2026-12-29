@@ -307,6 +307,16 @@ impl Container {
 
     pub fn clear(&mut self) {
         self.children.clear();
+        self.mouse_layout = None;
+        self.child_lines = None;
+    }
+
+    /// Appends chunks with mouse targets but no nested scroll anchors.
+    /// Use this when the host presents the container as a single leaf.
+    pub fn render_children_flat(&mut self, width: usize, out: &mut LineChunks) {
+        self.child_lines = None;
+        out.reserve(self.children.len());
+        render_children_chunks(&self.children, width, &mut self.mouse_layout, out);
     }
 
     /// Renders all children and remembers their heights for mouse hit testing.
@@ -321,8 +331,7 @@ impl Container {
         layout_children(&self.children, width, &mut self.mouse_layout, |child| {
             let start = out.len();
             child.render_chunks(width, out);
-            child_lines.push(child, &out[start..]);
-            chunks_len(&out[start..])
+            child_lines.push(child, &out[start..])
         });
         self.child_lines = Some(child_lines.finish());
     }
@@ -336,6 +345,13 @@ impl Container {
     /// Use this when a view can reuse a child's measured lines instead of rendering it again.
     pub fn render_children_with(&mut self, width: usize, render: impl FnMut(&mut dyn Component) -> usize) {
         layout_children(&self.children, width, &mut self.mouse_layout, render);
+    }
+
+    /// Lets a renderer return a cached height without borrowing the child.
+    /// The child remains the mouse target.
+    pub fn render_child_refs(&mut self, width: usize, render: impl FnMut(&ComponentRef) -> usize) {
+        self.child_lines = None;
+        layout_child_refs(&self.children, width, &mut self.mouse_layout, render);
     }
 
     /// Container mouse dispatch: finds the child under the pointer and forwards the event.
@@ -388,16 +404,28 @@ fn layout_children(
     mouse_layout: &mut MouseLayout,
     mut render: impl FnMut(&mut dyn Component) -> usize,
 ) {
-    let mut heights = match mouse_layout.take() {
-        Some((_, mut heights)) => {
-            heights.clear();
-            heights
+    layout_child_refs(children, width, mouse_layout, |child| render(&mut *child.borrow_mut()));
+}
+
+fn layout_child_refs(
+    children: &[ComponentRef],
+    width: usize,
+    mouse_layout: &mut MouseLayout,
+    mut render: impl FnMut(&ComponentRef) -> usize,
+) {
+    let mut heights = mouse_layout.take().map_or_else(|| Vec::with_capacity(children.len()), |(_, rows)| rows);
+    // Keep mouse targets alive until repaint, even if the children change.
+    heights.truncate(children.len());
+    for (index, child) in children.iter().enumerate() {
+        let height = render(child);
+        if let Some((target, rows)) = heights.get_mut(index) {
+            if !same_component(target, child) {
+                *target = child.clone();
+            }
+            *rows = height;
+        } else {
+            heights.push((child.clone(), height));
         }
-        None => Vec::with_capacity(children.len()),
-    };
-    for child in children {
-        let height = render(&mut *child.borrow_mut());
-        heights.push((child.clone(), height));
     }
     *mouse_layout = Some((width, heights));
 }
@@ -412,16 +440,20 @@ pub fn dispatch_children_mouse(
         return None;
     }
     let width = event.width.max(0) as usize;
-    let heights: Vec<(ComponentRef, usize)> = match mouse_layout {
-        Some((layout_width, heights)) if *layout_width == width => heights.clone(),
-        _ => children.iter().map(|c| (c.clone(), c.borrow_mut().render(width).len())).collect(),
+    let measured;
+    let heights = match mouse_layout {
+        Some((layout_width, heights)) if *layout_width == width => heights,
+        _ => {
+            measured = children.iter().map(|c| (c.clone(), c.borrow_mut().render(width).len())).collect();
+            &measured
+        }
     };
     let mut child_y = 0i32;
     for (child, height) in heights {
-        let height = height as i32;
+        let height = *height as i32;
         if event.y >= child_y && event.y < child_y + height {
             let local = TuiMouseEvent { y: event.y - child_y, height, ..event.clone() };
-            return dispatch_mouse_event(&child, &local);
+            return dispatch_mouse_event(child, &local);
         }
         child_y += height;
     }
@@ -449,3 +481,7 @@ impl Component for Container {
         Some(self.children.clone())
     }
 }
+
+#[cfg(test)]
+#[path = "component_layout_tests.rs"]
+mod layout_tests;

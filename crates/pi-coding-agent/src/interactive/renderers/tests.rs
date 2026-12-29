@@ -33,6 +33,7 @@ impl<'a> Call<'a> {
     fn context(&mut self, partial: bool, is_error: bool) -> ToolRenderContext<'_> {
         ToolRenderContext {
             args: &self.args,
+            render_key: 1,
             tool_call_id: "call-1",
             invalidate: Rc::new(|| {}),
             state: &mut self.state,

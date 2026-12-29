@@ -42,6 +42,17 @@ pub struct ToolResultView {
     pub duration_ms: Option<u64>,
 }
 
+impl From<pi_ai::ToolResultMessage> for ToolResultView {
+    fn from(result: pi_ai::ToolResultMessage) -> Self {
+        Self {
+            content: result.content,
+            details: result.details,
+            is_error: result.is_error,
+            duration_ms: result.duration_ms,
+        }
+    }
+}
+
 impl ToolResultView {
     pub fn detail(&self, key: &str) -> Option<&Value> {
         self.details.as_ref()?.get(key)
@@ -76,6 +87,7 @@ impl RendererState {
 /// What a renderer knows about the call (upstream `ToolRenderContext`).
 pub struct ToolRenderContext<'a> {
     pub args: &'a Value,
+    pub render_key: u64,
     pub tool_call_id: &'a str,
     /// Rebuild this tool's display on the next render, for example after a timer tick.
     pub invalidate: Rc<dyn Fn()>,

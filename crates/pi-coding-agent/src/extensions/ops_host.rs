@@ -33,14 +33,10 @@ pub(super) fn theme_snapshot(theme: &crate::theme::Theme) -> Value {
         pi_tui::colors::TerminalColorMode::Truecolor => "truecolor",
         pi_tui::colors::TerminalColorMode::Color256 => "256color",
     };
-    let appearance = match theme.appearance() {
-        crate::theme::ThemeAppearance::Light => "light",
-        crate::theme::ThemeAppearance::Dark => "dark",
-    };
     json!({
         "name": theme.name(),
         "sourcePath": theme.source_path().map(|path| path.display().to_string()),
-        "appearance": appearance,
+        "appearance": theme.appearance().as_str(),
         "fg": fg,
         "bg": bg,
         "dim": dim,
@@ -142,6 +138,18 @@ pub(crate) fn sync(runner: &ExtensionRunner, op: &str, args: &Args) -> Result<Ho
             Value::Null
         }
         "theme.current" => theme_snapshot(&crate::theme::theme()),
+        "theme.currentIfChanged" => {
+            let (theme, revision) = crate::theme::theme_with_revision();
+            // Terminal appearance can change without a new theme revision.
+            let appearance = args.json_ref(1).and_then(Value::as_str);
+            if args.u64(0) == revision && appearance == Some(theme.appearance().as_str()) {
+                Value::Null
+            } else {
+                let mut snapshot = theme_snapshot(&theme);
+                snapshot["revision"] = json!(revision);
+                snapshot
+            }
+        }
         "theme.byName" => {
             crate::theme::get_theme(&args.str(0)?).map(|theme| theme_snapshot(&theme)).unwrap_or(Value::Null)
         }

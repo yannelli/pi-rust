@@ -200,6 +200,8 @@ const CTX_METHODS = new Set([
 	"ui.confirm",
 	"ui.input",
 	"ui.editor",
+	"ui.transcript.set",
+	"ui.transcript.refresh",
 	"ui.setStatus",
 	"ui.setTitle",
 	"ui.setWorkingMessage",
@@ -254,6 +256,8 @@ export function hostMethods(state) {
 			return toJson(await ui().input(p.title, p.placeholder, options));
 		},
 		"ui.editor": async (p) => toJson(await ui().editor(p.title, p.prefill)),
+		"ui.transcript.set": (p) => (ctx().ui.setTranscriptBlock(p.id, p.open), done()),
+		"ui.transcript.refresh": (p) => (ctx().ui.refreshTranscript(p.turns), done()),
 		"ui.setStatus": (p) => (ctx().ui.setStatus(p.key, p.text ?? undefined), done()),
 		"ui.setTitle": (p) => (ctx().ui.setTitle(p.title), done()),
 		"ui.setWorkingMessage": (p) => (ctx().ui.setWorkingMessage(optionalText(p.message)), done()),

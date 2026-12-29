@@ -172,6 +172,11 @@ impl Tui {
         with_alt(&self.inner, |alt| alt.copy_on_select = enabled);
     }
 
+    /// True between an unhandled left press and its click or first drag.
+    pub fn pending_selection_click(&self) -> bool {
+        with_alt(&self.inner, |alt| alt.selection_press_active && !alt.selection_dragged).unwrap_or(false)
+    }
+
     /// Fullscreen: whether a non-empty text selection exists.
     pub fn has_active_selection(&self) -> bool {
         selection::active_selection_text(&self.inner).is_some()
@@ -189,7 +194,11 @@ impl Tui {
     /// Fullscreen: drops the selection and click history, for example before replacing the transcript.
     pub fn reset_text_selection(&self) {
         selection::clear_text_selection(&self.inner);
-        with_alt(&self.inner, |alt| alt.last_click = None);
+        with_alt(&self.inner, |alt| {
+            alt.last_click = None;
+            alt.clear_component_mouse_gesture();
+            alt.last_component_click = None;
+        });
     }
 
     /// Fullscreen: lines of the last frame, one per row, as written to the terminal.

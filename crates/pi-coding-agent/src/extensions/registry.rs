@@ -96,6 +96,8 @@ pub struct Registry {
     pub tool_renderers: usize,
     pub tool_result_expanders: usize,
     pub markdown_transformers: usize,
+    pub markdown_surfaces: HashSet<String>,
+    pub transcript_views: Vec<String>,
     pub extensions: Vec<LoadedExtension>,
 }
 

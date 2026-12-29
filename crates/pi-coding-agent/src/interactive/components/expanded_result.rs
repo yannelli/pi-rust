@@ -65,6 +65,14 @@ impl Component for ExpandedResult {
             }
             return None;
         }
+        let total = self.total.get();
+        if self.max_height > 0 && total > self.max_height {
+            if event.y < 0 || event.y as usize >= self.rows() {
+                return None;
+            }
+            let inner = TuiMouseEvent { y: event.y + self.offset.get() as i32, height: total as i32, ..event.clone() };
+            return dispatch_mouse_event(&self.child, &inner).map(MouseResponse::Forwarded);
+        }
         dispatch_mouse_event(&self.child, event).map(MouseResponse::Forwarded)
     }
 

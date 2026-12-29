@@ -22,6 +22,9 @@ impl InteractiveMode {
         if let Ok(mut footer) = self.footer.try_borrow_mut() {
             pi_tui::Component::invalidate(&mut *footer);
         }
+        if let Some(view) = self.views.borrow_mut().as_mut() {
+            view.event(&event);
+        }
         if self.program_status.borrow_mut().handle_event(&event) {
             self.report_program_status();
         }
@@ -147,6 +150,7 @@ impl InteractiveMode {
             UiEvent::Rebind(_) => self.rebind_current_session(),
             UiEvent::Error(message) => self.show_error(&message),
             UiEvent::ThemeChanged => {
+                self.refresh_transcript(None);
                 self.tui().invalidate();
                 self.update_editor_border_color();
             }
@@ -272,6 +276,7 @@ impl InteractiveMode {
                 Some(tool) => tool.borrow_mut().update_args(arguments),
                 None => {
                     let tool = self.new_tool_component(&call.name, &call.id, arguments);
+                    tool.borrow_mut().timestamp = Some(assistant.timestamp);
                     self.state.borrow_mut().pending_tools.push((call.id.clone(), tool));
                 }
             }

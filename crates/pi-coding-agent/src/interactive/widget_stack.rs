@@ -6,7 +6,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use pi_tui::utils::truncate_to_width_with;
-use pi_tui::{Component, ComponentRef, strip_terminal_sequences, truncate_to_width, visible_width};
+use pi_tui::{
+    Component, ComponentRef, MouseResponse, TuiMouseEvent, dispatch_mouse_event, strip_terminal_sequences,
+    truncate_to_width, visible_width,
+};
 
 use super::extension_ui::UiMirror;
 use crate::interactive_components::key_display_text;
@@ -56,12 +59,13 @@ fn summary(lines: &[String], width: usize, hint: Option<&str>) -> String {
 
 /// The lines each widget shows, from the rendered lines of every widget, top to bottom, and
 /// whether they collapsed. Widgets past the budget give way to one `+N more widgets` line.
-pub fn fit(
+fn fit(
     widgets: Vec<Vec<String>>,
     view: WidgetsView,
     budget: Option<usize>,
     width: usize,
     hint: &str,
+    mut full: impl FnMut(usize),
 ) -> (Vec<Vec<String>>, bool) {
     let total: usize = widgets.iter().map(Vec::len).sum();
     let collapse = match view {
@@ -70,6 +74,9 @@ pub fn fit(
         WidgetsView::Auto => budget.is_some_and(|budget| total > budget),
     };
     if !collapse {
+        for index in 0..widgets.len() {
+            full(index);
+        }
         return (widgets, false);
     }
     let visible = widgets.iter().filter(|lines| !lines.is_empty()).count();
@@ -89,7 +96,10 @@ pub fn fit(
                 let more = format!(" +{} more widgets · /widgets", visible - limit);
                 fitted.push(vec![truncate_to_width(&dim(&more), width)]);
             }
-            _ if lines.len() == 1 => fitted.push(lines),
+            _ if lines.len() == 1 => {
+                full(fitted.len());
+                fitted.push(lines);
+            }
             _ => fitted.push(vec![summary(&lines, width, hint.take())]),
         }
     }
@@ -112,6 +122,7 @@ pub(super) struct WidgetStack {
     mirror: Arc<UiMirror>,
     /// Lines of the widgets below the editor from the render above it, for the same width.
     below_lines: Option<(usize, Vec<String>)>,
+    hits: Vec<(Placement, usize, usize, ComponentRef)>,
 }
 
 pub(super) type SharedWidgetStack = Rc<RefCell<WidgetStack>>;
@@ -125,6 +136,7 @@ impl WidgetStack {
             collapsed: false,
             mirror,
             below_lines: None,
+            hits: Vec::new(),
         };
         Rc::new(RefCell::new(stack))
     }
@@ -146,9 +158,23 @@ impl WidgetStack {
     fn layout(&mut self, width: usize) -> (Vec<String>, Vec<String>) {
         let widgets: Vec<Vec<String>> = self.render_all(width).into_iter().map(|(_, lines)| lines).collect();
         let hint = if self.view == WidgetsView::Auto { key_display_text(TOGGLE_KEY) } else { String::new() };
-        let (fitted, collapsed) = fit(widgets, self.view, budget(self.rows()), width, &hint);
+        let mut full = vec![false; widgets.len()];
+        let (fitted, collapsed) = fit(widgets, self.view, budget(self.rows()), width, &hint, |i| full[i] = true);
         self.collapsed = collapsed;
         let split = self.above.len();
+        self.hits.clear();
+        let mut start = 0;
+        for (i, (_, widget)) in self.above.iter().chain(&self.below).enumerate() {
+            if i == split {
+                start = 0;
+            }
+            let height = fitted[i].len();
+            if full[i] && height > 0 {
+                let placement = if i < split { Placement::Above } else { Placement::Below };
+                self.hits.push((placement, start, height, widget.clone()));
+            }
+            start += height;
+        }
         let below = fitted[split..].concat();
         (fitted[..split].concat(), below)
     }
@@ -183,6 +209,22 @@ impl Component for WidgetStackView {
             }
             Placement::Below => below,
         }
+    }
+
+    fn handle_mouse(&mut self, event: &TuiMouseEvent) -> Option<MouseResponse> {
+        let y = usize::try_from(event.y).ok()?;
+        let (_, start, height, widget) = self
+            .stack
+            .try_borrow()
+            .ok()?
+            .hits
+            .iter()
+            .find(|(placement, start, height, _)| {
+                *placement == self.placement && (*start..*start + height).contains(&y)
+            })
+            .cloned()?;
+        let local = TuiMouseEvent { y: (y - start) as i32, height: height as i32, ..event.clone() };
+        dispatch_mouse_event(&widget, &local).map(MouseResponse::Forwarded)
     }
 
     fn invalidate(&mut self) {
