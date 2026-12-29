@@ -122,11 +122,71 @@ pub enum AgentSessionEvent<'a> {
 }
 
 /// Per-subscription state for [`AgentSessionEvent::to_sdk_json_with`]: the delta run whose
-/// full message was last sent, and the content-free fields last sent with it.
+/// full message was last sent, the content-free fields last sent with it, and the last
+/// message sent (shared, so diffing tool arguments against it copies nothing).
 #[derive(Default)]
 pub struct SdkEventMirror {
     run: u64,
     meta: Option<AssistantMessage>,
+    message: Option<std::sync::Arc<Message>>,
+}
+
+/// The changes that turn one streamed tool-call arguments object into the next, as
+/// `{op, path, ...}` records the JavaScript mirror applies in order. Strings that grew
+/// by extension become `append`s of just the new text; anything else is a `set` of the
+/// new value (or a `delete` for a member that disappeared), so a record never carries
+/// more than the delta it describes.
+fn arguments_changes(previous: &Map<String, Value>, current: &Map<String, Value>) -> Vec<Value> {
+    let mut changes = Vec::new();
+    let mut path: Vec<Value> = Vec::new();
+    diff_objects(previous, current, &mut path, &mut changes);
+    changes
+}
+
+fn diff_objects(
+    previous: &Map<String, Value>,
+    current: &Map<String, Value>,
+    path: &mut Vec<Value>,
+    changes: &mut Vec<Value>,
+) {
+    for (key, value) in current {
+        path.push(json!(key));
+        match previous.get(key) {
+            Some(before) => diff_value(before, value, path, changes),
+            None => changes.push(json!({"op": "set", "path": path, "value": value})),
+        }
+        path.pop();
+    }
+    for key in previous.keys() {
+        if !current.contains_key(key) {
+            path.push(json!(key));
+            changes.push(json!({"op": "delete", "path": path}));
+            path.pop();
+        }
+    }
+}
+
+fn diff_value(previous: &Value, current: &Value, path: &mut Vec<Value>, changes: &mut Vec<Value>) {
+    if previous == current {
+        return;
+    }
+    match (previous, current) {
+        (Value::String(before), Value::String(after)) if after.starts_with(before.as_str()) => {
+            changes.push(json!({"op": "append", "path": path, "text": &after[before.len()..]}));
+        }
+        (Value::Object(before), Value::Object(after)) => diff_objects(before, after, path, changes),
+        (Value::Array(before), Value::Array(after)) if after.len() >= before.len() => {
+            for (index, value) in after.iter().enumerate() {
+                path.push(json!(index));
+                match before.get(index) {
+                    Some(before) => diff_value(before, value, path, changes),
+                    None => changes.push(json!({"op": "set", "path": path, "value": value})),
+                }
+                path.pop();
+            }
+        }
+        _ => changes.push(json!({"op": "set", "path": path, "value": current})),
+    }
 }
 
 /// The fields of `message` around its content, as JSON.
@@ -298,7 +358,8 @@ impl AgentSessionEvent<'_> {
     ///
     /// Within a run of deltas the full message is sent only on the first record; later
     /// deltas carry just the delta, the content-free fields when they changed (`meta`,
-    /// otherwise null), and for tool calls the parsed `arguments`. The listener side
+    /// otherwise null), and for tool calls the changes to the parsed `arguments` since
+    /// the previous record. The listener side
     /// (`sdk_session.js`) mirrors the message from those pieces, as `runner.js` does for
     /// extension handlers, so a long stream stays linear instead of resending a growing
     /// snapshot twice per delta.
@@ -339,15 +400,31 @@ impl AgentSessionEvent<'_> {
                         "meta": meta,
                     });
                     if kind == "toolcall_delta" {
-                        record["arguments"] = match assistant.content.get(index) {
-                            Some(ContentBlock::ToolCall(call)) => json!(call.arguments),
-                            _ => Value::Null,
+                        // Diff against the shared snapshot the listener already has: the
+                        // changes are O(delta), never the growing arguments whole.
+                        let empty = Map::new();
+                        let previous = match mirror.message.as_ref() {
+                            Some(message) => match message.as_ref() {
+                                Message::Assistant(previous) => match previous.content.get(index) {
+                                    Some(ContentBlock::ToolCall(call)) => &call.arguments,
+                                    _ => &empty,
+                                },
+                                _ => &empty,
+                            },
+                            _ => &empty,
                         };
+                        let current = match assistant.content.get(index) {
+                            Some(ContentBlock::ToolCall(call)) => &call.arguments,
+                            _ => &empty,
+                        };
+                        record["argumentsChanges"] = json!(arguments_changes(previous, current));
                     }
+                    mirror.message = Some(message.clone());
                     return record;
                 }
                 mirror.run = run;
                 mirror.meta = assistant.map(AssistantMessage::without_content);
+                mirror.message = Some(message.clone());
                 // The mirrored copy on the listener side stands in for these snapshots.
                 let mut event = serde_json::to_value(assistant_message_event).unwrap_or(Value::Null);
                 if let Some(fields) = event.as_object_mut() {
@@ -563,9 +640,10 @@ mod tests {
         builder.text_delta("Hel");
         builder.text_delta("lo");
         let call = builder.tool_call_start("c1", "bash");
-        builder.tool_call_delta(call, "{\"a\":");
-        builder.tool_call_delta(call, "1");
-        builder.tool_call_delta(call, "}");
+        builder.tool_call_delta(call, "{\"a\":\"h");
+        builder.tool_call_delta(call, "el");
+        builder.tool_call_delta(call, "lo");
+        builder.tool_call_delta(call, "\"}");
         builder.finish(pi_ai::StopReason::Stop);
 
         let mut mirror = SdkEventMirror::default();
@@ -592,27 +670,29 @@ mod tests {
                 "toolcall_delta",
                 "toolcall_delta",
                 "toolcall_delta",
+                "toolcall_delta",
                 "toolcall_end",
                 "done"
             ]
         );
         // Non-delta updates carry the full message, as does the first delta of each run:
-        // the second text delta (record 3) and the third toolcall delta (record 8, after
-        // the first piece went out whole and opened a run) are the compact ones.
+        // the second text delta (record 3) and the toolcall deltas after the run opens
+        // (record 8, once the first piece went out whole) are the compact ones.
         for (index, kind) in kinds.iter().enumerate() {
             let record = &records[index].1;
-            let full = !matches!(index, 3 | 8);
+            let full = !matches!(index, 3 | 8 | 9);
             assert_eq!(record.get("message").is_some(), full, "{kind} record: {record}");
             assert!(record["assistantMessageEvent"].get("partial").is_none(), "{kind} record: {record}");
         }
         // Later deltas in the run are compact: delta only, content-free `meta` when fields
-        // changed, and the parsed arguments for tool calls.
+        // changed, and for tool calls just the changes to the parsed arguments.
         let second_text = &records[3].1;
         assert_eq!(second_text["assistantMessageEvent"]["delta"], "lo");
         assert!(second_text["meta"].get("content").is_none());
-        let second_call = &records[8].1;
-        assert_eq!(second_call["arguments"], json!({"a": 1}));
-        let done = &records[10].1;
+        let third_call = &records[8].1;
+        assert!(third_call.get("arguments").is_none());
+        assert_eq!(third_call["argumentsChanges"], json!([{"op": "append", "path": ["a"], "text": "lo"}]));
+        let done = &records[11].1;
         assert!(done["assistantMessageEvent"].get("message").is_none());
         assert_eq!(done["message"]["role"], "assistant");
     }

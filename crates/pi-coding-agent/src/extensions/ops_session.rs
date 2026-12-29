@@ -15,7 +15,16 @@ use crate::agent_session::{AgentSession, ModelRuntime, lock};
 use crate::session::SessionManager;
 
 fn entry_json(entry: &crate::session::Entry) -> Value {
-    Value::Object(entry.raw().clone())
+    let mut raw = entry.raw().clone();
+    // Older files store a compaction checkpoint's `systemMessage` without a role (the
+    // bare `SystemMessage`); hand extensions the form upstream writes so re-appending
+    // what `getEntries()` returned cannot fail on the missing field.
+    if raw.get("type").and_then(Value::as_str) == Some("compaction")
+        && let Some(system) = raw.get_mut("systemMessage").and_then(Value::as_object_mut)
+    {
+        system.entry("role").or_insert_with(|| Value::String("system".to_string()));
+    }
+    Value::Object(raw)
 }
 
 /// pi-rust: the tree as flat nodes with child indexes, which `context.js` links into upstream's

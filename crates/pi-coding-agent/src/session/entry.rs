@@ -179,11 +179,17 @@ pub fn parse_message_lenient(value: &Value) -> Option<Message> {
         return Some(message);
     }
     let mut object = value.as_object()?.clone();
-    // Compaction checkpoints written without a role are still system messages: only they
-    // carry `sections` or tool changes.
+    // Compaction checkpoints written without a role are still system messages. Older
+    // files store the bare `SystemMessage`, whose `sections`/tool fields are skipped
+    // when absent, so a checkpoint with none of them is just `{content, timestamp}` —
+    // message entries always carried a role, so nothing else is written role-less.
     let role = match object.get("role").and_then(Value::as_str) {
         Some(role) => role.to_string(),
-        None if ["sections", "toolsAdded", "toolsRemoved"].iter().any(|key| object.contains_key(*key)) => {
+        None if object.contains_key("content")
+            && object.keys().all(|key| {
+                ["content", "timestamp", "sections", "toolsAdded", "toolsRemoved"].contains(&key.as_str())
+            }) =>
+        {
             "system".to_string()
         }
         None => return None,
@@ -434,7 +440,10 @@ mod tests {
         let checkpoint =
             parse_message_lenient(&json!({"content": "", "sections": {"preamble": "hi"}, "timestamp": 3})).unwrap();
         assert!(matches!(checkpoint, Message::System(system) if system.timestamp == 3));
-        assert!(parse_message_lenient(&json!({"content": "hi", "timestamp": 3})).is_none());
+        // A checkpoint with no sections or tool changes serializes as content + timestamp only.
+        let bare = parse_message_lenient(&json!({"content": "hi", "timestamp": 3})).unwrap();
+        assert!(matches!(bare, Message::System(system) if system.timestamp == 3));
+        assert!(parse_message_lenient(&json!({"content": "hi", "toolCallId": "c1"})).is_none());
     }
 }
 
