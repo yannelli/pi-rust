@@ -1,6 +1,12 @@
 # Changelog
 
-All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
+All notable changes to pi-rust are documented here. The major and minor version match the upstream pi release that pi-rust has parity with. The patch version counts pi-rust releases.
+
+## [1.4.0] - 2026-12-29
+
+### Added
+
+- **release:** align versions with upstream pi ([097fcde](https://github.com/yannelli/pi-rust/commit/097fcde3b0a85129fba52e440c47dc3c3eca3541))
 
 ## [0.13.48] - 2026-12-29
 
