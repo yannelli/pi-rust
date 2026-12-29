@@ -2,6 +2,13 @@
 
 All notable changes to pi-rust are documented here. The major and minor version match the upstream pi release that pi-rust has parity with. The patch version counts pi-rust releases.
 
+## [1.4.1] - 2026-12-29
+
+### Fixed
+
+- **release:** enforce upstream patch floor ([93e125e](https://github.com/yannelli/pi-rust/commit/93e125e4aa7a95a799342486e08bb727b0c81d97))
+- **extensions:** recheck trusted extension runtime ([bbcb378](https://github.com/yannelli/pi-rust/commit/bbcb3782484b16d92fe3d457f5bcdceae67b557c))
+
 ## [1.4.0] - 2026-12-29
 
 ### Added
