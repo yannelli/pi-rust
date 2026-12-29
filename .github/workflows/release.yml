@@ -1,7 +1,8 @@
 name: Release
 
-# Releases run after CI passes on main: conventional commits since the last tag decide
-# the next semantic version. Pushing a `v*` tag releases that exact version.
+# Releases run after CI passes on main: conventional commits since the last tag decide whether
+# to release, and `syncedVersion` in docs/parity/upstream.json sets the major and minor version.
+# Pushing a `v*` tag releases that exact version.
 on:
   workflow_run:
     workflows: [CI]
@@ -14,9 +15,9 @@ on:
   workflow_dispatch:
     inputs:
       bump:
-        description: Version bump (auto reads conventional commits)
+        description: Version bump (auto reads conventional commits; patch releases without them)
         type: choice
-        options: [auto, patch, minor, major]
+        options: [auto, patch]
         default: auto
       dry_run:
         description: Build every target without tagging or publishing

@@ -4,7 +4,7 @@ Releases are automatic. Do not edit versions or `CHANGELOG.md` by hand.
 
 ## Flow
 
-1. Work on a branch. Open a PR to `main`. Use Conventional Commits, because they set the version bump. Refer to the table in the [README](../../README.md#releases).
+1. Work on a branch. Open a PR to `main`. Use Conventional Commits, because they decide whether to release. `syncedVersion` in [`docs/parity/upstream.json`](../parity/upstream.json) sets the major and minor version, and each release bumps the patch version. Refer to the [README](../../README.md#releases).
 2. CI must pass on Linux, macOS, and Windows before you merge.
 3. After the merge, CI runs on `main`. When it passes, the Release workflow runs `cargo xtask plan`. If a release is due, the workflow commits `chore(release): vX.Y.Z` and tags the commit. Then it builds every target and publishes the release.
 4. Check the result:

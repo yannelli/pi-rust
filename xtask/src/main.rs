@@ -1,5 +1,6 @@
-//! Release tooling: `cargo xtask plan | prepare | notes | check-tag`. Versions come from
-//! conventional commits since the last `v*` tag; see `usage()` for arguments.
+//! Release tooling: `cargo xtask plan | prepare | notes | check-tag`. Conventional commits since
+//! the last `v*` tag decide whether to release. The major and minor version follow `syncedVersion`
+//! in `docs/parity/upstream.json`; see `usage()` for arguments.
 
 mod models;
 mod parity;
@@ -13,14 +14,14 @@ mod version;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use version::{Bump, Change, Commit, Section, Version, classify, required_bump};
+use version::{Change, Commit, Section, Version, classify};
 
-const CHANGELOG_HEADER: &str = "# Changelog\n\nAll notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.\n";
+const CHANGELOG_HEADER: &str = "# Changelog\n\nAll notable changes to pi-rust are documented here. The major and minor version match the upstream pi release that pi-rust has parity with. The patch version counts pi-rust releases.\n";
 const REPOSITORY: &str = "https://github.com/yannelli/pi-rust";
 
 fn usage() -> String {
     "usage: cargo xtask <command>
-  plan [--bump auto|patch|minor|major] [--github-output]   next version from conventional commits
+  plan [--bump auto|patch] [--github-output]               next version; patch releases without new commits
   prepare <version>                                        set the version, refresh Cargo.lock, update CHANGELOG.md
   notes <version>                                          print the CHANGELOG.md section for a version
   check-tag <tag>                                          fail unless the tag matches the workspace version
@@ -59,6 +60,22 @@ fn workspace_version() -> Result<Version, String> {
         }
     }
     Err("no version in [workspace.package]".into())
+}
+
+/// The upstream pi release this port has parity with: `syncedVersion` of `docs/parity/upstream.json`.
+fn upstream_version() -> Result<Version, String> {
+    parity::Synced::load(&root())?.version.parse()
+}
+
+fn ensure_upstream_line(version: &Version) -> Result<(), String> {
+    let upstream = upstream_version()?;
+    if !version.shares_line_with(&upstream) {
+        return Err(format!(
+            "version {version} must start with {}.{}, the major and minor version of syncedVersion {upstream} in docs/parity/upstream.json",
+            upstream.major, upstream.minor
+        ));
+    }
+    Ok(())
 }
 
 fn set_workspace_version(version: &Version) -> Result<(), String> {
@@ -114,14 +131,14 @@ struct Plan {
     changes: Vec<Change>,
 }
 
-fn plan(bump: Option<Bump>) -> Result<Plan, String> {
+fn plan(force: bool) -> Result<Plan, String> {
     let current = workspace_version()?;
     let changes: Vec<Change> = commits_since(last_tag().as_deref())?.iter().filter_map(classify).collect();
     // A version that was never tagged is released as-is, for example the first release.
     if !tag_exists(&format!("v{current}")) {
         return Ok(Plan { version: Some(current), changes });
     }
-    let version = bump.or_else(|| required_bump(&changes)).map(|bump| current.bump(bump));
+    let version = if force || !changes.is_empty() { Some(current.next_release(&upstream_version()?)) } else { None };
     Ok(Plan { version, changes })
 }
 
@@ -147,11 +164,12 @@ fn render_section(version: &Version, date: &str, changes: &[Change]) -> String {
     text
 }
 
+/// Put `section` above the earlier releases, under the current `CHANGELOG_HEADER`.
 fn insert_section(changelog: &str, section: &str) -> String {
-    let changelog = if changelog.trim().is_empty() { CHANGELOG_HEADER.to_string() } else { changelog.to_string() };
+    let section = section.trim_end();
     match changelog.find("\n## ") {
-        Some(index) => format!("{}\n{}\n{}", &changelog[..index], section.trim_end(), &changelog[index..]),
-        None => format!("{}\n{}", changelog.trim_end_matches('\n').to_string() + "\n", section),
+        Some(index) => format!("{CHANGELOG_HEADER}\n{section}\n\n{}", &changelog[index + 1..]),
+        None => format!("{CHANGELOG_HEADER}\n{section}\n"),
     }
 }
 
@@ -180,11 +198,16 @@ fn run(args: &[String]) -> Result<(), String> {
         |name: &str| args.iter().position(|arg| arg == name).and_then(|index| args.get(index + 1)).cloned();
     match args.first().map(String::as_str) {
         Some("plan") => {
-            let bump = match flag_value("--bump").as_deref() {
-                None | Some("auto") => None,
-                Some(bump) => Some(bump.parse()?),
+            let force = match flag_value("--bump").as_deref() {
+                None | Some("auto") => false,
+                Some("patch") => true,
+                Some(other) => {
+                    return Err(format!(
+                        "unknown bump {other}; use auto or patch. The major and minor version follow syncedVersion in docs/parity/upstream.json"
+                    ));
+                }
             };
-            let plan = plan(bump)?;
+            let plan = plan(force)?;
             let version = plan.version.map(|version| version.to_string()).unwrap_or_default();
             let pairs = [
                 ("release", (!version.is_empty()).to_string()),
@@ -203,6 +226,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         Some("prepare") => {
             let version: Version = args.get(1).ok_or("prepare needs a version")?.parse()?;
+            ensure_upstream_line(&version)?;
             let changes: Vec<Change> = commits_since(last_tag().as_deref())?.iter().filter_map(classify).collect();
             if version != workspace_version()? {
                 set_workspace_version(&version)?;
@@ -240,6 +264,7 @@ fn run(args: &[String]) -> Result<(), String> {
             if !tag.starts_with('v') || tagged != current {
                 return Err(format!("tag {tag} does not match workspace version {current}"));
             }
+            ensure_upstream_line(&tagged)?;
             println!("Tag {tag} matches the workspace version");
             Ok(())
         }
@@ -286,5 +311,18 @@ mod tests {
         assert!(notes.contains("### Fixed\n\n- crash"));
         assert!(!notes.contains("0.1.0"));
         assert!(section_notes(&changelog, &first).unwrap().contains("picker"));
+    }
+
+    #[test]
+    fn insert_section_replaces_an_old_header() {
+        let old = "# Changelog\n\nBefore 1.0, breaking changes bump the minor version.\n\n## [0.13.47] - 2026-12-29\n\nMaintenance release.\n";
+        let next: Version = "1.4.0".parse().unwrap();
+        let changelog = insert_section(old, &render_section(&next, "2026-12-30", &[]));
+        assert_eq!(
+            changelog,
+            format!(
+                "{CHANGELOG_HEADER}\n## [1.4.0] - 2026-12-30\n\nMaintenance release.\n\n## [0.13.47] - 2026-12-29\n\nMaintenance release.\n"
+            )
+        );
     }
 }

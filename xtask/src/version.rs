@@ -51,38 +51,23 @@ impl fmt::Display for Version {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Bump {
-    Patch,
-    Minor,
-    Major,
-}
-
-impl FromStr for Bump {
-    type Err = String;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        match text {
-            "patch" => Ok(Self::Patch),
-            "minor" => Ok(Self::Minor),
-            "major" => Ok(Self::Major),
-            other => Err(format!("unknown bump {other}; use patch, minor, or major")),
-        }
-    }
-}
-
 impl Version {
-    /// Apply `bump` with Cargo's rules: before 1.0 a breaking change bumps the minor
-    /// version and every other change bumps the patch version.
-    pub fn bump(&self, bump: Bump) -> Self {
-        let (major, minor, patch) = match (self.major, bump) {
-            (0, Bump::Major) => (0, self.minor + 1, 0),
-            (0, _) => (0, self.minor, self.patch + 1),
-            (_, Bump::Major) => (self.major + 1, 0, 0),
-            (_, Bump::Minor) => (self.major, self.minor + 1, 0),
-            (_, Bump::Patch) => (self.major, self.minor, self.patch + 1),
-        };
-        Self { major, minor, patch, pre: None }
+    /// Whether both versions have the same major and minor version.
+    pub fn shares_line_with(&self, other: &Version) -> bool {
+        (self.major, self.minor) == (other.major, other.minor)
+    }
+
+    /// The release after `self`. The major and minor version follow `upstream`, the upstream pi
+    /// release this port has parity with. The patch version counts pi-rust releases and never
+    /// falls below upstream's, so a version check that `upstream` passes also passes for pi-rust.
+    pub fn next_release(&self, upstream: &Version) -> Self {
+        if (self.major, self.minor) < (upstream.major, upstream.minor) {
+            return Self { pre: None, ..upstream.clone() };
+        }
+        // A pre-release such as 1.4.2-rc.1 is followed by 1.4.2 itself.
+        let patch = if self.pre.is_some() { self.patch } else { self.patch + 1 };
+        let patch = if self.shares_line_with(upstream) { patch.max(upstream.patch) } else { patch };
+        Self { major: self.major, minor: self.minor, patch, pre: None }
     }
 }
 
@@ -149,18 +134,6 @@ pub fn classify(commit: &Commit) -> Option<Change> {
     Some(Change { section, scope, description: description.to_string(), hash: commit.hash.clone() })
 }
 
-/// The bump the changes require, if any.
-pub fn required_bump(changes: &[Change]) -> Option<Bump> {
-    changes
-        .iter()
-        .map(|change| match change.section {
-            Section::Breaking => Bump::Major,
-            Section::Added => Bump::Minor,
-            Section::Changed | Section::Fixed => Bump::Patch,
-        })
-        .max()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,15 +152,20 @@ mod tests {
     }
 
     #[test]
-    fn bumps_follow_cargo_semver() {
-        let early: Version = "0.4.2".parse().unwrap();
-        assert_eq!(early.bump(Bump::Major).to_string(), "0.5.0");
-        assert_eq!(early.bump(Bump::Minor).to_string(), "0.4.3");
-        assert_eq!(early.bump(Bump::Patch).to_string(), "0.4.3");
-        let stable: Version = "1.4.2".parse().unwrap();
-        assert_eq!(stable.bump(Bump::Major).to_string(), "2.0.0");
-        assert_eq!(stable.bump(Bump::Minor).to_string(), "1.5.0");
-        assert_eq!(stable.bump(Bump::Patch).to_string(), "1.4.3");
+    fn next_release_follows_the_upstream_line() {
+        let next = |current: &str, upstream: &str| {
+            current.parse::<Version>().unwrap().next_release(&upstream.parse().unwrap()).to_string()
+        };
+        assert_eq!(next("0.13.47", "1.4.0"), "1.4.0");
+        assert_eq!(next("1.4.0", "1.4.0"), "1.4.1");
+        assert_eq!(next("1.4.3", "1.4.7"), "1.4.7");
+        assert_eq!(next("1.4.9", "1.4.2"), "1.4.10");
+        assert_eq!(next("1.4.9", "1.5.2"), "1.5.2");
+        assert_eq!(next("1.4.9", "2.0.0-rc.1"), "2.0.0");
+        assert_eq!(next("1.4.2-rc.1", "1.4.0"), "1.4.2");
+        assert_eq!(next("1.5.0", "1.4.0"), "1.5.1");
+        assert!("1.4.9".parse::<Version>().unwrap().shares_line_with(&"1.4.0".parse().unwrap()));
+        assert!(!"1.5.0".parse::<Version>().unwrap().shares_line_with(&"1.4.0".parse().unwrap()));
     }
 
     #[test]
@@ -202,7 +180,6 @@ mod tests {
         assert_eq!(classify(&commit("Merge branch main", "")), None);
         let changes: Vec<Change> =
             ["fix: a", "feat: b", "docs: c"].iter().filter_map(|subject| classify(&commit(subject, ""))).collect();
-        assert_eq!(required_bump(&changes), Some(Bump::Minor));
-        assert_eq!(required_bump(&[]), None);
+        assert_eq!(changes.len(), 2);
     }
 }
