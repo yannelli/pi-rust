@@ -146,9 +146,10 @@ export const theme = new Proxy(
 );
 
 // Upstream `setGlobalTheme` publishes the theme under these keys, and extensions read them directly.
+// The proxy binds methods: upstream's own proxy forwards calls with itself as `this`, which private fields reject.
 // The host owns the theme, so assignments (such as from a bundled copy of upstream's theme module) are ignored.
 for (const key of ["@earendil-works/pi-coding-agent:theme", "@mariozechner/pi-coding-agent:theme"]) {
-	Object.defineProperty(globalThis, Symbol.for(key), { configurable: true, get: currentTheme, set() {} });
+	Object.defineProperty(globalThis, Symbol.for(key), { configurable: true, get: () => theme, set() {} });
 }
 
 export function highlightCode(code, lang) {
