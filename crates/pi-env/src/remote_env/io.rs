@@ -42,6 +42,8 @@ impl RemoteExecutionEnv {
         .await
     }
 
+    /// Stage multi-chunk overwrites when supported and check for cancellation again before commit.
+    /// Appends and older daemons write each chunk directly to the open file.
     pub(super) async fn write(&self, path: &str, content: &[u8], append: bool, context: &Context) -> FileResult<()> {
         self.file_op(path, context, append, |resolved| async move {
             let first = content[..content.len().min(WRITE_CHUNK)].to_vec();

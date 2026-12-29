@@ -147,6 +147,24 @@ async fn incomplete_commit_and_close_both_discard_the_handle() {
 }
 
 #[tokio::test]
+async fn legacy_overwrites_write_each_chunk_without_a_commit() {
+    let (_env, guard) = environment();
+    let conn = &guard.connection;
+    let path = guard.dir.path().join("big.txt");
+    std::fs::write(&path, b"before").unwrap();
+    let mut content = vec![b'x'; CHUNK];
+    let write = json!({"path": path, "append": false, "keep": true});
+    let opened = request(conn, "write", write, &content).await.unwrap();
+    let handle = json!({"handle": opened.json["handle"]});
+    assert_eq!(std::fs::read(&path).unwrap(), content);
+
+    request(conn, "writeChunk", handle.clone(), b"tail").await.unwrap();
+    request(conn, "close", handle, &[]).await.unwrap();
+    content.extend_from_slice(b"tail");
+    assert_eq!(std::fs::read(path).unwrap(), content);
+}
+
+#[tokio::test]
 async fn one_chunk_overwrites_and_large_appends_use_direct_writes() {
     let (env, guard) = environment();
     let path = guard.dir.path().join("big.txt");
