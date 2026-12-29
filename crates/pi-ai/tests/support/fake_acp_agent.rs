@@ -239,15 +239,14 @@ impl Agent {
             "drop-commands" => update(json!({"sessionUpdate": "available_commands_update", "availableCommands": []})),
             "ignore-cancel" => {
                 std::fs::write("agent.pid", std::process::id().to_string()).unwrap();
-                self.call(
-                    "terminal/create",
-                    json!({"sessionId":"s1", "command":"sh",
-                    "args":["-c", "sleep 30 & echo $! > terminal.pid; wait"]}),
-                );
-                for line in self.lines.by_ref().map_while(Result::ok) {
-                    if line.contains("session/cancel") {
-                        std::fs::write("received-cancel", "").unwrap();
-                    }
+                // The test cancels as soon as terminal.pid appears.
+                let script = "sleep 30 & echo $! > terminal.pid.tmp && mv terminal.pid.tmp terminal.pid; wait";
+                self.call("terminal/create", json!({"sessionId":"s1", "command":"sh", "args":["-c", script]}));
+                self.wait_for_cancel();
+                if self.cancelled {
+                    std::fs::write("received-cancel", "").unwrap();
+                    // Leave the prompt unanswered until the client disconnects.
+                    self.lines.by_ref().map_while(Result::ok).for_each(drop);
                 }
             }
             "wait-child" => {
