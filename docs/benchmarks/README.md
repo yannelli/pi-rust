@@ -76,7 +76,7 @@ Without extensions, peak memory grew roughly in proportion to the session count 
 
 ## Larger batches without extensions
 
-All 2,200 pi-rust sessions reached their first request before the provider sent a reply. The batch peaked at 41.96 GiB, about 41 MiB below the 42 GiB limit. We stopped increasing the load there.
+In the synchronized batch, all 2,200 pi-rust sessions sent their first request before the provider replied. The batch peaked at 41.96 GiB, about 41 MiB below the 42 GiB limit. We stopped increasing the load there.
 
 Each configuration ran once on the same host with the same four tasks and normal CPU priority (weight 100). All 14,450 sessions in the 20 completed batches passed. "In replay" is the peak number of sessions between their first request and final reply. First request is the median time from launch.
 
@@ -116,7 +116,7 @@ At 250 sessions, pi-rust peaked at 4.32 GiB and Node pi at 21.23 GiB. The median
 | 2,000 | pi-rust | 38.80 | 2,000 | 6.28 | 51.8 |
 | 2,200 | pi-rust | 41.96 | 2,200 | 9.13 | 79.1 |
 
-At 2,000 synchronized sessions, the largest delay beyond the recorded reply timing was 0.61 s. At 2,200 it reached 13.92 s. The 600-session Node pi run also had a 5.33 s delay. Those batch times include time waiting on the replay server.
+Replay delay measures how late the provider sent the last event of a reply. In synchronized runs, the recorded schedule for each first reply starts when the provider resumes that reply. The longest delay was 0.61 s at 2,000 synchronized sessions and 13.92 s at 2,200. The 600-session Node pi run had a 5.33 s delay. Elapsed times include the wait.
 
 ## Single-session startup
 
@@ -224,7 +224,7 @@ while read -r spec; do
 done
 ```
 
-Run both suites and generate the tables. Rerunning skips completed batches:
+Run both suites and generate the tables. Reruns skip passing batches with matching settings. Use a new suite name after a failed batch or a change to the run settings.
 
 ```sh
 cd scripts/session-bench
@@ -241,6 +241,8 @@ python3 bench.py suite scale --harnesses pi-rust --sessions 2000 --rounds 1 \
   --tiers none --cpu-weight 100 --memory-max 42G --sync-start
 ```
 
+Normal and synchronized runs can share a suite name. `suite.json` records the first invocation. Each batch’s `result.json` records its own settings.
+
 Other commands in `scripts/session-bench/`:
 
 - `python3 -m unittest -q` runs the tests.
@@ -250,5 +252,5 @@ Other commands in `scripts/session-bench/`:
 ## Data
 
 - [Results](data/results.json): batches keyed by `<suite>/<harness>/<tier>/<sessions>`. Each `sessions_detail` row lists the task, cgroup peak and harness RSS in KiB, then CPU time, time to first request and duration in seconds.
-- [Larger batches](data/scale.json): one record per run. `scale` uses normal replay and `sync` waits for all first requests. Memory is in MiB and times are in seconds.
+- [Larger batches](data/scale.json): one record per run. `scale` uses normal replay and `sync` waits for all first requests. Memory is in MiB and times are in seconds. These results predate the interrupted-stream check. `report.py` does not export this file.
 - [Extension checks](data/screen.json): pass counts, failures, timing, peak memory and stderr for each package. These checks ran without a warm-up, so peaks include the first read of package files.
