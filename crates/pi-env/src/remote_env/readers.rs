@@ -88,9 +88,9 @@ impl Handle {
     pub fn send_now(
         &self,
         op: &str,
+        mut json: Json,
         payload: Vec<u8>,
     ) -> impl Future<Output = Result<Json, RemoteError>> + Send + use<> {
-        let mut json = Json::new();
         json.insert("handle".into(), self.id.into());
         let options = RequestOptions { payload, ..Default::default() };
         let reply = self.connection.request_now(op, json, self.session, options);
