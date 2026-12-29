@@ -46,17 +46,8 @@ async fn extensions_read_the_current_theme_from_the_global_symbols() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_global_theme_keeps_its_identity_until_the_theme_changes() {
-    // Interactive tests reset the process-wide theme during startup.
-    const CHILD: &str = "PI_RUST_TEST_THEME_IDENTITY_CHILD";
-    if std::env::var_os(CHILD).is_none() {
-        let test = "extensions::theme::the_global_theme_keeps_its_identity_until_the_theme_changes";
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", test])
-            .env(CHILD, "1")
-            .output()
-            .unwrap();
-        let (stdout, stderr) = (String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-        assert!(output.status.success() && stdout.contains(" 1 passed"), "{stdout}\n{stderr}");
+    let test = "extensions::theme::the_global_theme_keeps_its_identity_until_the_theme_changes";
+    if crate::theme_tui::run_in_child(test) {
         return;
     }
 
