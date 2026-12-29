@@ -1,6 +1,7 @@
 //! Upstream `forkDriver`: spawns the child host process with a control channel, mirrors its output and kills its
 //! process tree when it exits.
 
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -81,8 +82,7 @@ impl Driver for ForkDriver {
             ChordError::code_only(ChordErrorCode::Unavailable, message)
         };
         let channel = os::parent_channel(&mut command, exit_rx.clone()).map_err(failed)?;
-        // Every listener before the child runs: none of its messages may reach nobody.
-        let listeners: Arc<Mutex<Vec<ControlListener>>> = Arc::default();
+        let listeners = Arc::new(ControlListeners::default());
         let dispatch = listeners.clone();
         let tap = options.on_message.clone();
         channel.on_message(Arc::new(move |message| {
@@ -90,10 +90,7 @@ impl Driver for ForkDriver {
                 tap(message);
             }
             if let Some(control) = ControlMessage::unwrap(message) {
-                let listeners = lock(&dispatch).clone();
-                for listener in listeners {
-                    listener(&control);
-                }
+                dispatch.deliver(control);
             }
         }));
         let link = ipc_link(channel.clone());
@@ -170,13 +167,81 @@ where
     });
 }
 
+#[derive(Default)]
+struct ControlListeners(Mutex<Controls>);
+
+#[derive(Default)]
+struct Controls {
+    listeners: Vec<ControlListener>,
+    // Listener count at receipt. Only the first listener gets messages from before registration.
+    pending: VecDeque<(ControlMessage, usize)>,
+    replaying: bool,
+}
+
+impl Controls {
+    /// The child can run before spawn returns. Keep its first startup outcome and latest status in wire order.
+    fn remember(&mut self, control: ControlMessage) {
+        match control {
+            ControlMessage::Ready | ControlMessage::Fatal { .. } => {
+                if self.pending.iter().any(|(message, _)| !matches!(message, ControlMessage::Status(_))) {
+                    return;
+                }
+            }
+            ControlMessage::Status(_) => {
+                self.pending.retain(|(message, _)| !matches!(message, ControlMessage::Status(_)))
+            }
+            ControlMessage::Init { .. } | ControlMessage::Shutdown => return,
+        }
+        self.pending.push_back((control, 1));
+    }
+}
+
+impl ControlListeners {
+    fn deliver(&self, control: ControlMessage) {
+        let mut state = lock(&self.0);
+        let count = state.listeners.len();
+        if count == 0 {
+            state.remember(control);
+            return;
+        }
+        if state.replaying {
+            state.pending.push_back((control, count));
+            return;
+        }
+        let listeners = state.listeners.clone();
+        drop(state);
+        for listener in listeners {
+            listener(&control);
+        }
+    }
+
+    fn listen(&self, listener: ControlListener) {
+        let mut state = lock(&self.0);
+        state.listeners.push(listener);
+        if state.listeners.len() != 1 {
+            return;
+        }
+        // Live controls must not overtake the replay while callbacks run outside the lock.
+        state.replaying = true;
+        while let Some((control, count)) = state.pending.pop_front() {
+            let listeners = state.listeners[..count].to_vec();
+            drop(state);
+            for listener in listeners {
+                listener(&control);
+            }
+            state = lock(&self.0);
+        }
+        state.replaying = false;
+    }
+}
+
 struct ForkInstance {
     pid: u32,
     link: Arc<IpcLink>,
     channel: Arc<StreamChannel>,
     exit: watch::Receiver<Option<Exit>>,
     kill: mpsc::UnboundedSender<()>,
-    listeners: Arc<Mutex<Vec<ControlListener>>>,
+    listeners: Arc<ControlListeners>,
 }
 
 impl Instance for ForkInstance {
@@ -206,6 +271,9 @@ impl Instance for ForkInstance {
     }
 
     fn on_control(&self, listener: ControlListener) {
-        lock(&self.listeners).push(listener);
+        self.listeners.listen(listener);
     }
 }
+
+#[cfg(test)]
+mod tests;

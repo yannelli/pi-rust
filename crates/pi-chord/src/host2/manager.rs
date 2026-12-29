@@ -341,9 +341,11 @@ async fn start(shared: &Arc<Shared>) -> ChordResult<(Arc<dyn Instance>, bool)> {
             return Err(error);
         }
     };
+    // Subscribe before publishing the instance: only the first listener receives early controls.
+    let settled = listen(shared, &current);
     lock(&shared.state).instance = Some(current.clone());
     watch_exit(shared, &current);
-    if let Err(error) = ready(shared, &current).await {
+    if let Err(error) = ready(shared, &current, settled).await {
         current.kill_tree();
         current.exited().await;
         shared.forget(&current);
@@ -352,10 +354,13 @@ async fn start(shared: &Arc<Shared>) -> ChordResult<(Arc<dyn Instance>, bool)> {
     }
     let mut state = lock(&shared.state);
     state.booting = false;
-    if !state.report.busy() {
-        state.idle_since.get_or_insert_with(Instant::now);
+    // An early ready can win the select even if watch_exit already forgot the child.
+    if state.instance.is_some() {
+        if !state.report.busy() {
+            state.idle_since.get_or_insert_with(Instant::now);
+        }
+        state.status = Status::Running;
     }
-    state.status = Status::Running;
     Ok((current, true))
 }
 
@@ -375,8 +380,8 @@ fn watch_exit(shared: &Arc<Shared>, current: &Arc<dyn Instance>) {
     });
 }
 
-/// Waits for `ready`; a `fatal`, an exit or the timeout fails the start. Status reports update the liveness.
-async fn ready(shared: &Arc<Shared>, current: &Arc<dyn Instance>) -> ChordResult<()> {
+/// The first `ready` or `fatal` settles startup. Status reports continue to update liveness.
+fn listen(shared: &Arc<Shared>, current: &Arc<dyn Instance>) -> oneshot::Receiver<ChordResult<()>> {
     let (settle, settled) = oneshot::channel::<ChordResult<()>>();
     let settle = Mutex::new(Some(settle));
     let weak = Arc::downgrade(shared);
@@ -398,6 +403,14 @@ async fn ready(shared: &Arc<Shared>, current: &Arc<dyn Instance>) -> ChordResult
             let _ = settle.send(outcome);
         }
     }));
+    settled
+}
+
+async fn ready(
+    shared: &Arc<Shared>,
+    current: &Arc<dyn Instance>,
+    settled: oneshot::Receiver<ChordResult<()>>,
+) -> ChordResult<()> {
     let settled = async move {
         match settled.await {
             Ok(outcome) => outcome,
