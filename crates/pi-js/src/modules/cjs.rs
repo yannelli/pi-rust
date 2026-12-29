@@ -50,6 +50,13 @@ pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
         state.stack_types.replace(Some(rquickjs::Persistent::save(&ctx, stack_types)));
         state.module_hooks.set(true);
     })?;
+    crate::node::set_fn(&object, "disableHooks", || state().module_hooks.set(false))?;
+    crate::node::set_fn(&object, "packageType", |file: String| {
+        Path::new(&file)
+            .parent()
+            .and_then(|dir| state().shared.resolver.nearest_package(dir))
+            .and_then(|p| p.kind.clone())
+    })?;
     crate::node::set_fn(&object, "sourceMapTokens", |file: String| {
         crate::transpile::registered_tokens(&file).map(|tokens| tokens.into_iter().map(Vec::from).collect::<Vec<_>>())
     })?;

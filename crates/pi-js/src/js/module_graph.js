@@ -4,9 +4,12 @@ const { fileURLToPath, pathToFileURL } = require("url");
 const path = require("path");
 const modules = native.modules;
 const jobs = new Map();
-let dispatch;
+let sendAsync;
+let sendSync;
 let preparedModule;
 let active;
+let enabled = false;
+let pending = 0;
 
 function toUrl(key) {
   return key && path.isAbsolute(key) ? pathToFileURL(key).href : key;
@@ -30,9 +33,15 @@ function cacheAttributes({ type }) {
   return type == null || type === "javascript" ? undefined : { type };
 }
 
-// Node caches loads (including failures) by URL and import type.
+// Node caches loads by URL and import type.
 function id(key, type) {
   return JSON.stringify([key, type ?? "javascript"]);
+}
+
+function dispatch(name, args) {
+  const sync = internal.syncHooks;
+  if (sendAsync && !sync?.chains[name].length) return sendAsync(name, args);
+  return sync.dispatch(name, args, sendSync);
 }
 
 function resolve(specifier, parentURL, importAttributes) {
@@ -42,10 +51,17 @@ function resolve(specifier, parentURL, importAttributes) {
 async function prepare(job, resolution) {
   const { key, attributes } = job;
   if (preparedModule(key, attributes, true)) return [];
-  const result = job.result = await dispatch("load", resolution);
-  if (result?.format === "commonjs" && key.startsWith("file:")) result.filename = fileURLToPath(key);
-  if (result?.source == null || result.format === "commonjs" || result.format === "json") return [];
-  return resolveEdges(job, resolution.url, result);
+  const synchronous = !sendAsync || internal.syncHooks?.chains.load.length;
+  try {
+    const result = job.result = await dispatch("load", resolution);
+    if (result?.format === "commonjs" && key.startsWith("file:")) result.filename = fileURLToPath(key);
+    if (result?.source == null || result.format === "commonjs" || result.format === "json") return [];
+    return resolveEdges(job, resolution.url, result);
+  } catch (error) {
+    // Synchronous hooks can retry both loading and parsing. Worker rejections stay cached.
+    if (synchronous) jobs.delete(id(key, attributes?.type));
+    throw error;
+  }
 }
 
 function resolveEdges(job, parentURL, result) {
@@ -58,8 +74,8 @@ function resolveEdges(job, parentURL, result) {
   });
 }
 
-async function importWithHooks(specifier, parent, attributes = {}) {
-  return evaluateGraph(await resolve(specifier, toUrl(parent), attributes));
+function importWithHooks(specifier, parent, attributes = {}) {
+  return evaluateGraph({ specifier, parentURL: toUrl(parent), importAttributes: attributes });
 }
 
 // String entry points already have source. Hooks only see their dependencies.
@@ -67,8 +83,9 @@ function evaluateWithHooks(key, source = modules.registeredSource(key), evaluate
   return evaluateGraph({ url: toUrl(key), importAttributes: {} }, { source, evaluate });
 }
 
-async function evaluateGraph(root, entry) {
+async function evaluateGraph(request, entry) {
   const graph = new Map();
+  let root;
   async function visit(resolution) {
     const key = toKey(resolution.url);
     const attributes = resolution.importAttributes;
@@ -92,14 +109,23 @@ async function evaluateGraph(root, entry) {
     await Promise.all(edges.map(edge => edge.then(visit)));
     return job;
   }
-  const rootJob = await visit(root);
-  if (rootJob.evaluation) return rootJob.evaluation;
-  const previous = active;
+  // Keep the linker callbacks through graph preparation, not through top-level await.
+  pending++;
+  let rootJob;
   try {
-    active = graph;
-    rootJob.evaluation = entry?.evaluate ? entry.evaluate() : preparedModule(rootJob.key, rootJob.attributes, false);
+    root = entry ? request : await dispatch("resolve", request);
+    rootJob = await visit(root);
+    if (rootJob.evaluation) return rootJob.evaluation;
+    const previous = active;
+    try {
+      active = graph;
+      rootJob.evaluation = entry?.evaluate ? entry.evaluate() : preparedModule(rootJob.key, rootJob.attributes, false);
+    } finally {
+      active = previous;
+    }
   } finally {
-    active = previous;
+    pending--;
+    deactivate();
   }
   const namespace = await rootJob.evaluation;
   // QuickJS owns the evaluated graph. Don't retain its source or dependency edges.
@@ -111,15 +137,72 @@ async function evaluateGraph(root, entry) {
   return namespace;
 }
 
-function install(send) {
-  if (dispatch) return;
-  preparedModule = modules.installImportHook((fulfill, reject, base, specifier, attributes) => {
-    importWithHooks(specifier, base, attributes).then(fulfill, reject);
+// require(esm) cannot yield to a promise job. Prepare its static edges in this realm.
+function requireModule(key, result, sync, evaluate) {
+  const graph = new Map();
+  function visit(key, resolution, supplied) {
+    const attributes = cacheAttributes(resolution.importAttributes);
+    const identity = id(key, attributes?.type);
+    if (graph.has(identity)) return;
+    const job = { children: new Map() };
+    graph.set(identity, job);
+    if (preparedModule(key, attributes, true)) return;
+    const result = job.result = supplied ?? sync("load", resolution);
+    if (result?.source == null || result.format === "commonjs" || result.format === "json") return;
+    for (const request of modules.moduleRequests(key, result.format, result.source)) {
+      const specifier = typeof request === "string" ? request : request.specifier;
+      const child = sync("resolve", { specifier, parentURL: resolution.url, importAttributes: request.attributes ?? {} });
+      const childKey = toKey(child.url);
+      const attrs = cacheAttributes(child.importAttributes);
+      job.children.set(requestId(specifier, request.attributes), [childKey, attrs]);
+      visit(childKey, child);
+    }
+  }
+  const previous = active;
+  pending++;
+  try {
+    if (!enabled) install();
+    visit(key, { url: toUrl(key), importAttributes: {} }, result);
+    active = graph;
+    return evaluate();
+  } finally {
+    active = previous;
+    pending--;
+    deactivate();
+  }
+}
+
+function deactivate() {
+  if (!enabled || sendAsync || internal.syncRequire || pending) return;
+  enabled = false;
+  jobs.clear();
+  internal.hookResolveSync = internal.importWithHooks = internal.evaluateWithHooks = undefined;
+  modules.disableHooks();
+}
+
+function install(send, synchronous) {
+  if (send) sendAsync = send;
+  if (synchronous) sendSync = synchronous;
+  if (synchronous || !send) {
+    internal.hookResolveSync = (specifier, parent) => {
+      const args = { specifier, parentURL: toUrl(parent), importAttributes: {}, meta: true };
+      const sync = internal.syncHooks;
+      return (sync ? sync.dispatch("resolve", args, sendSync) : sendSync("resolve", args)).url;
+    };
+  }
+  if (enabled) return;
+  enabled = true;
+  // QuickJS retains the callback. Once deregistered, skip graph preparation and let
+  // its native loader handle the same module cache as before registration.
+  preparedModule ??= modules.installImportHook((fulfill, reject, base, specifier, attributes) => {
+    const load = enabled
+      ? importWithHooks(specifier, base, attributes)
+      : preparedModule(modules.resolve(specifier, base, "import").key, attributes, false);
+    load.then(fulfill, reject);
   }, (base, parentAttributes, name, attributes) => {
     const parent = active?.get(id(base, parentAttributes?.type));
     return parent?.children.get(requestId(name, attributes));
   });
-  dispatch = send;
   internal.importWithHooks = importWithHooks;
   internal.evaluateWithHooks = evaluateWithHooks;
   internal.hookResolve = (name, base, type) => {
@@ -131,4 +214,4 @@ function install(send) {
   modules.enableHooks(preparedModule.stackTypes);
 }
 
-module.exports = { install, importWithHooks, toUrl, filename };
+module.exports = { install, deactivate, importWithHooks, requireModule, toUrl, filename };
