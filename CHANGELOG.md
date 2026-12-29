@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.48] - 2026-12-29
+
+### Fixed
+
+- **extensions:** stay on QuickJS when Node misses every engine range ([737aa02](https://github.com/yannelli/pi-rust/commit/737aa0234e8a2f6a60ccc9acb436d5d2522843f5))
+
 ## [0.13.47] - 2026-12-29
 
 ### Fixed
