@@ -330,8 +330,7 @@ After continuous integration (CI) passes on `main`, the Release workflow runs `c
 
 Other ways to start the workflow:
 
-- Push a `vX.Y.Z` tag that matches `Cargo.toml` and the major and minor version of `syncedVersion`. The workflow releases that version.
-- Push a `vX.Y.Z-rc.1` tag. The workflow publishes a pre-release.
+- Push a `vX.Y.Z` tag for a release or `vX.Y.Z-rc.1` for a pre-release. The version must match `Cargo.toml`. Its major and minor must match `syncedVersion`, and its patch must be at least as high.
 - Run the workflow manually with `dry_run`. The workflow builds all targets and does not release.
 - Run the workflow manually with `bump` set to `patch` and with `dry_run` off. The workflow releases the next version when the commits do not need a release.
 
