@@ -29,6 +29,7 @@ mod provider_hooks;
 mod reaches_tools;
 mod runtime;
 mod theme;
+mod transcript_views;
 mod tree_overlap;
 
 use crate::agent_session::{http_mock, mcp_fake};

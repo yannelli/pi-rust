@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use pi_ai::ContentBlock;
 use pi_tui::components::StyleFn;
@@ -14,8 +14,8 @@ use pi_tui::components::image::{ImageOptions, ImageTheme};
 use pi_tui::line_chunks::{LineChunks, blank_line_chunk, chunks_len, flatten_chunks};
 use pi_tui::terminal_image::get_capabilities;
 use pi_tui::{
-    BoxComponent, Component, ComponentRef, Container, Image, MouseRegion, MouseResponse, Spacer, Text, Tui,
-    TuiMouseButton, TuiMouseEvent, TuiMouseEventResult, TuiMouseEventType, component,
+    BoxComponent, Component, ComponentRef, Container, Image, MouseRegion, MouseResponse, Text, Tui, TuiMouseButton,
+    TuiMouseEvent, TuiMouseEventResult, TuiMouseEventType, component,
 };
 use serde_json::Value;
 
@@ -62,21 +62,36 @@ struct ImageEntry {
     component: ComponentRef,
 }
 
+// Keep the fields read on every offscreen cache hit together.
+#[derive(Default)]
+struct ToolCache {
+    /// Set by the render context's `invalidate`, consumed on the next render.
+    dirty: Arc<AtomicBool>,
+    row: RowCache,
+    cacheable: bool,
+    /// `update_args` ran since the last display update; the next render applies it.
+    args_pending: bool,
+}
+
+static NEXT_RENDER_KEY: AtomicU64 = AtomicU64::new(1);
+
 pub struct ToolExecutionComponent {
-    tool_name: String,
+    pub(in crate::interactive) entry_id: Option<String>,
+    pub(in crate::interactive) timestamp: Option<i64>,
+    render_key: u64,
+    pub(in crate::interactive) releases: Option<Rc<RefCell<Vec<u64>>>>,
+    pub(in crate::interactive) tool_name: String,
     tool_call_id: String,
-    args: Value,
+    pub(in crate::interactive) args: Value,
     options: ToolExecutionOptions,
     display: ToolDisplay,
     cwd: PathBuf,
     tui: Tui,
-    execution_started: bool,
-    args_complete: bool,
-    /// `update_args` ran since the last display update; the next render applies it.
-    args_pending: bool,
-    is_partial: bool,
+    pub(in crate::interactive) execution_started: bool,
+    pub(in crate::interactive) args_complete: bool,
+    pub(in crate::interactive) is_partial: bool,
     expanded: bool,
-    result: Option<ToolResultView>,
+    pub(in crate::interactive) result: Option<ToolResultView>,
     state: RendererState,
     content_box: Rc<RefCell<BoxComponent>>,
     content_text: Rc<RefCell<Text>>,
@@ -84,10 +99,7 @@ pub struct ToolExecutionComponent {
     self_container: Rc<RefCell<Container>>,
     self_height: Cell<usize>,
     images: Vec<ImageEntry>,
-    /// Set by the render context's `invalidate`, consumed on the next render.
-    dirty: Arc<AtomicBool>,
-    row_cache: RowCache,
-    cacheable: bool,
+    cache: ToolCache,
     clicked: Rc<Cell<bool>>,
     has_result: Rc<Cell<bool>>,
     /// Draws the expanded body of a final result when an extension claims it.
@@ -109,6 +121,14 @@ fn bg(token: ThemeBg) -> StyleFn {
     Rc::new(move |text: &str| theme().bg(token, text))
 }
 
+impl Drop for ToolExecutionComponent {
+    fn drop(&mut self) {
+        if let Some(releases) = &self.releases {
+            releases.borrow_mut().push(self.render_key);
+        }
+    }
+}
+
 impl ToolExecutionComponent {
     pub fn new(
         tool_name: &str,
@@ -119,8 +139,8 @@ impl ToolExecutionComponent {
         tui: &Tui,
         cwd: PathBuf,
     ) -> Self {
-        let dirty = Arc::new(AtomicBool::new(false));
-        let redraw_dirty = Arc::downgrade(&dirty);
+        let cache = ToolCache::default();
+        let redraw_dirty = Arc::downgrade(&cache.dirty);
         let waker = pi_tui::ui_loop::waker();
         let state = RendererState::live(move || {
             if let Some(dirty) = redraw_dirty.upgrade() {
@@ -131,6 +151,10 @@ impl ToolExecutionComponent {
         let mut component = Self {
             tool_name: tool_name.to_string(),
             tool_call_id: tool_call_id.to_string(),
+            render_key: NEXT_RENDER_KEY.fetch_add(1, Ordering::Relaxed),
+            releases: None,
+            timestamp: None,
+            entry_id: None,
             args,
             options,
             display,
@@ -138,7 +162,6 @@ impl ToolExecutionComponent {
             tui: tui.clone(),
             execution_started: false,
             args_complete: false,
-            args_pending: false,
             is_partial: true,
             expanded: false,
             result: None,
@@ -148,9 +171,7 @@ impl ToolExecutionComponent {
             self_container: component(Container::new()),
             self_height: Cell::new(0),
             images: Vec::new(),
-            dirty,
-            row_cache: RowCache::default(),
-            cacheable: false,
+            cache,
             clicked: Rc::default(),
             has_result: Rc::default(),
             expander: None,
@@ -162,7 +183,7 @@ impl ToolExecutionComponent {
 
     pub(in crate::interactive) fn extension_row(&self) -> Value {
         serde_json::json!({
-            "kind": "tool", "toolName": self.tool_name, "toolCallId": self.tool_call_id,
+            "kind": "tool", "renderKey": self.render_key, "toolName": self.tool_name, "toolCallId": self.tool_call_id,
             "args": self.args, "argsComplete": self.args_complete, "cwd": self.cwd,
             "executionStarted": self.execution_started, "isPartial": self.is_partial, "expanded": self.expanded,
             "result": self.result.as_ref().map(|r| serde_json::json!({
@@ -179,7 +200,7 @@ impl ToolExecutionComponent {
     /// deltas between two frames runs its renderer once per frame, not once per delta (upstream #9265).
     pub fn update_args(&mut self, args: Value) {
         self.args = args;
-        self.args_pending = true;
+        self.cache.args_pending = true;
         self.tui.request_render(false);
     }
 
@@ -299,11 +320,12 @@ impl ToolExecutionComponent {
         args: &'a Value,
         cwd: &'a std::path::Path,
     ) -> ToolRenderContext<'a> {
-        let dirty = Arc::downgrade(&self.dirty);
+        let dirty = Arc::downgrade(&self.cache.dirty);
         let tui = self.tui.downgrade();
         ToolRenderContext {
             args,
             tool_call_id: &self.tool_call_id,
+            render_key: self.render_key,
             invalidate: Rc::new(move || {
                 if let Some(dirty) = dirty.upgrade() {
                     dirty.store(true, Ordering::Relaxed);
@@ -326,16 +348,17 @@ impl ToolExecutionComponent {
     }
 
     pub(super) fn row_cache(&mut self) -> Option<&mut RowCache> {
-        if !self.cacheable || self.args_pending || self.dirty.load(Ordering::Relaxed) {
+        let cache = &mut self.cache;
+        if !cache.cacheable || cache.args_pending || cache.dirty.load(Ordering::Relaxed) {
             return None;
         }
-        Some(&mut self.row_cache)
+        Some(&mut cache.row)
     }
 
     fn update_display(&mut self) {
-        self.row_cache.clear();
-        self.cacheable = !(self.is_partial || self.expanded && self.expander.is_some());
-        self.args_pending = false;
+        self.cache.row.clear();
+        self.cache.cacheable = !(self.is_partial || self.expanded && self.expander.is_some());
+        self.cache.args_pending = false;
         let background = match &self.result {
             _ if self.is_partial => bg(ThemeBg::ToolPendingBg),
             Some(result) if result.is_error => bg(ThemeBg::ToolErrorBg),
@@ -366,7 +389,8 @@ impl ToolExecutionComponent {
                     call = renderer.render_call(&mut self.context(&mut state, &args, &cwd));
                 }
                 self.state = state;
-                self.cacheable = self.cacheable && can_cache(&call) && result.as_ref().is_none_or(can_cache);
+                self.cache.cacheable =
+                    self.cache.cacheable && can_cache(&call) && result.as_ref().is_none_or(can_cache);
                 let call = self.region(call);
                 let result = result.map(|result| self.region(result));
                 if renderer.self_shell() {
@@ -459,7 +483,7 @@ impl Component for ToolExecutionComponent {
     }
 
     fn render_chunks(&mut self, width: usize, out: &mut LineChunks) {
-        if self.dirty.swap(false, Ordering::Relaxed) || self.args_pending {
+        if self.cache.dirty.swap(false, Ordering::Relaxed) || self.cache.args_pending {
             self.update_display();
         }
         if self.is_self_shell() {
@@ -470,31 +494,28 @@ impl Component for ToolExecutionComponent {
             _ => self.content_box.clone(),
         };
         out.push(blank_line_chunk());
+        let start = out.len();
         content.borrow_mut().render_chunks(width, out);
+        self.self_height.set(chunks_len(&out[start..]));
         self.push_image_chunks(width, out);
     }
 
     fn handle_mouse(&mut self, event: &TuiMouseEvent) -> Option<MouseResponse> {
-        self.row_cache.clear();
-        if self.is_self_shell() {
-            let height = self.self_height.get() as i32;
-            if event.y <= 0 || event.y > height {
-                return None;
-            }
-            let inner = TuiMouseEvent { y: event.y - 1, height, ..event.clone() };
-            let response = self.self_container.borrow_mut().handle_mouse(&inner);
-            if self.clicked.take() {
-                self.set_expanded(!self.expanded);
-            }
-            return response;
+        self.cache.row.clear();
+        let height = self.self_height.get() as i32;
+        if event.y <= 0 || event.y > height {
+            return None;
         }
-        let mut container = Container::new();
-        container.add_child(pi_tui::component(Spacer::new(1)));
-        match self.display {
-            ToolDisplay::Unknown => container.add_child(self.content_text.clone()),
-            _ => container.add_child(self.content_box.clone()),
-        }
-        let response = container.handle_mouse(event);
+        let inner = TuiMouseEvent { y: event.y - 1, height, ..event.clone() };
+        let target: ComponentRef = if self.is_self_shell() {
+            self.self_container.clone()
+        } else {
+            match self.display {
+                ToolDisplay::Unknown => self.content_text.clone(),
+                _ => self.content_box.clone(),
+            }
+        };
+        let response = pi_tui::dispatch_mouse_event(&target, &inner).map(MouseResponse::Forwarded);
         if self.clicked.take() {
             self.set_expanded(!self.expanded);
         }

@@ -31,13 +31,13 @@ fn mirror_of(handle: &OverlayHandle) -> OverlayMirror {
 }
 
 /// The overlay options, else the component's `width` property (upstream fallback).
-fn custom_overlay_options(options: Option<&Value>, js: &JsComponent) -> OverlayOptions {
+fn custom_overlay_options(options: Option<&Value>, js: &JsComponent, factory: &ComponentFactory) -> OverlayOptions {
     if options.is_some() {
-        return overlay_options(options);
+        return overlay_options(options, factory);
     }
     let width = js.js().blocking_get("width").ok().and_then(|value| value.as_json().and_then(Value::as_f64));
     match width {
-        Some(width) if width > 0.0 => overlay_options(Some(&json!({"width": width}))),
+        Some(width) if width > 0.0 => overlay_options(Some(&json!({"width": width})), factory),
         _ => OverlayOptions::default(),
     }
 }
@@ -79,7 +79,7 @@ impl InteractiveMode {
             let view: ComponentRef = js.clone();
             let overlay_id = factory.id();
             let close: Rc<dyn Fn()> = if overlay {
-                let options = custom_overlay_options(options.as_ref(), &js.borrow());
+                let options = custom_overlay_options(options.as_ref(), &js.borrow(), &factory);
                 let handle = mode.tui().show_overlay(view, options);
                 let remove = mode.track_extension_overlay(overlay_id, handle.clone(), js.clone(), blocked);
                 if let Some(key) = handle_key {

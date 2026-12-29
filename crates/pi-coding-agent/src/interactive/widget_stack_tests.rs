@@ -1,6 +1,16 @@
 use pi_tui::{strip_terminal_sequences, visible_width};
 
-use super::{WidgetsView, budget, fit};
+use super::{WidgetsView, budget};
+
+fn fit(
+    widgets: Vec<Vec<String>>,
+    view: WidgetsView,
+    budget: Option<usize>,
+    width: usize,
+    hint: &str,
+) -> (Vec<Vec<String>>, bool) {
+    super::fit(widgets, view, budget, width, hint, |_| {})
+}
 
 fn widget(lines: &[&str]) -> Vec<String> {
     lines.iter().map(|line| line.to_string()).collect()

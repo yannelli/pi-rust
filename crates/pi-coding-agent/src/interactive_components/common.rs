@@ -30,7 +30,7 @@ impl SelectorPatch {
         let Some(runner) = self.runner.upgrade().filter(|runner| !runner.is_stale()) else { return lines };
         let input = serde_json::json!({"selector": self.kind, "lines": lines});
         let error = match runner.render_patched_component(input, width) {
-            Ok(patched) if patched.len() == lines.len() => return patched,
+            Ok(Some(patched)) if patched.len() == lines.len() => return patched,
             Ok(_) => "A selector patch changed the number of rows".into(),
             Err(error) => error,
         };

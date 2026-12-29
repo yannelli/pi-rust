@@ -15,7 +15,7 @@ const KILL_MS = 2000;
 const CTX_WAIT_MS = 30000;
 const POLL_MS = 250;
 /** Optional protocol parts this host speaks, sent in `initialize` as `features`. */
-const FEATURES = ["toolRenderers", "render.spinner", "render.refresh", "ui.getTheme", "theme_changed", "ui.working", "ui.chatStyle", "ui.promptRail", "contextEntries", "toolResultExpander", "providerAuth", "contextEvents", "compactionInstructions", "cli", "shutdown.then", "shortcut.when", CUSTOM_MESSAGE_IDS];
+const FEATURES = ["toolRenderers", "transcriptView", "render.actions", "render.spinner", "render.refresh", "ui.getTheme", "theme_changed", "ui.working", "ui.chatStyle", "ui.promptRail", "contextEntries", "toolResultExpander", "providerAuth", "contextEvents", "compactionInstructions", "cli", "shutdown.then", "shortcut.when", CUSTOM_MESSAGE_IDS];
 /** What `footer_changed` and `theme_changed` subscribers watch: the reader and the notification. */
 const WATCHED = {
 	footer: { read: () => footerJson(), notify: (value) => ["footer.changed", { footer: value }] },
@@ -155,6 +155,10 @@ function initializeParams(state) {
 function onExit(state, code, signal) {
 	if (state.dead) return;
 	state.dead = true;
+	if (state.removeTranscriptView) {
+		safe(() => state.removeTranscriptView());
+		safe(() => state.ctx?.ui.refreshTranscript());
+	}
 	state.stopPoll();
 	const reason = signal ? `signal ${signal}` : `code ${code}`;
 	const message = `Native extension ${state.path} exited with ${reason}`;

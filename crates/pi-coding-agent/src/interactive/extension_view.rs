@@ -86,7 +86,8 @@ pub(super) struct ExtensionUiState {
     pub terminal_listener: Option<pi_tui::TuiListenerId>,
     pub working_message: Option<String>,
     pub working_indicator: Option<LoaderIndicatorOptions>,
-    pub tool_invalidators: HashMap<String, Rc<dyn Fn()>>,
+    pub tool_invalidators: HashMap<u64, Rc<dyn Fn()>>,
+    pub tool_releases: Rc<RefCell<Vec<u64>>>,
     pub shutdown_requested: bool,
     /// The program `ctx.shutdown({ then })` starts in place of pi.
     pub shutdown_next: Option<crate::platform::process::NextProgram>,
@@ -131,7 +132,7 @@ fn size(value: &Value) -> Option<SizeValue> {
 }
 
 /// Upstream `OverlayOptions` from their JSON form.
-pub(super) fn overlay_options(value: Option<&Value>) -> OverlayOptions {
+pub(super) fn overlay_options(value: Option<&Value>, factory: &ComponentFactory) -> OverlayOptions {
     let Some(value) = value else { return OverlayOptions::default() };
     let anchor = match value["anchor"].as_str() {
         Some("top-left") => Some(OverlayAnchor::TopLeft),
@@ -162,7 +163,20 @@ pub(super) fn overlay_options(value: Option<&Value>) -> OverlayOptions {
         row: size(&value["row"]),
         col: size(&value["col"]),
         margin,
-        visible: None,
+        visible: value["visibleKey"].as_u64().map(|key| {
+            let factory = factory.clone();
+            let last = std::cell::Cell::new(None);
+            Rc::new(move |width, height| {
+                if let Some((size, result)) = last.get()
+                    && size == (width, height)
+                {
+                    return result;
+                }
+                let visible = factory.overlay_visible(key, width, height);
+                last.set(Some(((width, height), visible)));
+                visible
+            }) as Rc<dyn Fn(usize, usize) -> bool>
+        }),
         non_capturing: value["nonCapturing"].as_bool().unwrap_or(false),
     }
 }
@@ -394,8 +408,24 @@ impl InteractiveMode {
         self.request_render();
     }
 
-    pub(super) fn invalidate_extension_tool(&self, tool_call_id: &str) {
-        let invalidate = self.state.borrow().extensions.tool_invalidators.get(tool_call_id).cloned();
+    pub(super) fn release_tool_renders(&self) {
+        let mut keys = self.state.borrow().extensions.tool_releases.take();
+        if keys.is_empty() {
+            return;
+        }
+        {
+            let mut state = self.extensions_state();
+            keys.retain(|key| state.tool_invalidators.remove(key).is_some());
+        }
+        if !keys.is_empty()
+            && let Some(runner) = self.session().extension_runner()
+        {
+            drop(runner.release_tool_renders(&keys));
+        }
+    }
+
+    pub(super) fn invalidate_extension_tool(&self, render_key: u64) {
+        let invalidate = self.state.borrow().extensions.tool_invalidators.get(&render_key).cloned();
         if let Some(invalidate) = invalidate {
             invalidate();
         }
@@ -405,6 +435,11 @@ impl InteractiveMode {
     /// Drop what extensions put in the UI before their runtime goes away (upstream
     /// `resetExtensionUI`).
     pub(super) fn reset_extension_ui(&self) {
+        self.view_registry_changed.set(false);
+        if self.views.take().is_some() {
+            self.tui().reset_text_selection();
+            self.ui.rows.clear();
+        }
         self.reset_dialogs();
         self.reset_extension_overlays_and_autocomplete();
         self.set_extension_terminal_input(false);

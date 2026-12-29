@@ -32,3 +32,14 @@ fn replayed_messages_carry_their_entry_id_and_timestamp() {
     let meta = |id: &str, timestamp: &str| Some(MessageMeta { id: id.into(), timestamp: timestamp.into() });
     assert_eq!(metas, [meta("current", "2025-01-02T00:00:00Z"), None, meta("kept", "2025-01-01T00:00:00Z")]);
 }
+
+#[test]
+fn replay_keeps_the_stored_tool_duration() {
+    let result: pi_ai::ToolResultMessage = serde_json::from_value(json!({
+        "toolCallId": "read-1", "toolName":"bash", "content":[], "isError":false,
+        "timestamp":1, "durationMs":1200
+    }))
+    .unwrap();
+    let view = super::ToolResultView::from(result);
+    assert_eq!(view.duration_ms, Some(1200));
+}

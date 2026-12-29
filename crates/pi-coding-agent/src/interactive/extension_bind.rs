@@ -40,10 +40,11 @@ fn render_request(mode: &Weak<InteractiveMode>, context: &ToolRenderContext<'_>)
         && let Ok(mut state) = mode.state.try_borrow_mut()
     {
         let invalidators = &mut state.extensions.tool_invalidators;
-        invalidators.insert(context.tool_call_id.to_string(), context.invalidate.clone());
+        invalidators.insert(context.render_key, context.invalidate.clone());
     }
     ToolRenderRequest {
         tool_call_id: context.tool_call_id.to_string(),
+        render_key: context.render_key,
         args: context.args.clone(),
         cwd: context.cwd.display().to_string(),
         execution_started: context.execution_started,

@@ -10,6 +10,7 @@ import { transcriptFor } from "./transcript.js";
 export const NOTIFY_SOURCE = Symbol("notifySource");
 
 const factories = new Map();
+export const factoryCount = () => factories.size;
 let nextFactory = 1;
 
 /** Keep a component factory; Rust refers to it by the returned id. */
@@ -20,6 +21,8 @@ export function registerFactory(kind, factory) {
 }
 
 export function releaseFactory(id) {
+	const entry = factories.get(id);
+	entry?.slots?.delete(entry.slot);
 	factories.delete(id);
 }
 
@@ -95,7 +98,8 @@ export function appKeybindings() {
 /** Called by Rust: build the component of factory `id`. `doneKey` resolves a `custom()` call. */
 export async function createComponent(id, target, extra) {
 	const entry = factories.get(id);
-	if (!entry) throw new Error(`Unknown component factory ${id}`);
+	if (!entry) return null;
+	if (entry.slots) releaseFactory(id);
 	const tui = tuiHandle(target);
 	const theme = currentTheme();
 	switch (entry.kind) {
@@ -211,10 +215,16 @@ export function terminalInput(data) {
 }
 
 export function createUiContext(target, prompt) {
-	const factoryCall = (op, kind, factory, ...rest) => {
-		if (factory === undefined) return call(op, target, null, ...rest);
-		return call(op, target, registerFactory(kind, factory), ...rest);
+	const slots = new Map();
+	const replace = (kind, factory, slot = kind) => {
+		releaseFactory(slots.get(slot));
+		if (typeof factory !== "function") return null;
+		const id = registerFactory(kind, factory);
+		Object.assign(factories.get(id), { slots, slot });
+		slots.set(slot, id);
+		return id;
 	};
+	const factoryCall = (op, kind, factory, ...rest) => call(op, target, replace(kind, factory), ...rest);
 	return {
 		select: (title, options, opts) =>
 			prompt("select", title, () => callAsync("ui.select", target, title, options, dialogOptions(opts))).then(optional),
@@ -229,20 +239,23 @@ export function createUiContext(target, prompt) {
 		custom: (factory, options) =>
 			prompt("custom", undefined, async () => {
 				const id = registerFactory("custom", factory);
+				let handleKey, visibleKey;
 				try {
 					const onHandle = options?.onHandle;
-					const handleKey = onHandle ? registerCallback((overlay) => onHandle(overlayHandle(target, overlay))) : undefined;
+					handleKey = onHandle ? registerCallback((overlay) => onHandle(overlayHandle(target, overlay))) : undefined;
 					const overlay = typeof options?.overlayOptions === "function" ? options.overlayOptions() : options?.overlayOptions;
+					if (typeof overlay?.visible === "function") visibleKey = registerCallback(overlay.visible);
 					const result = await callAsync("ui.custom", target, id, {
 						overlay: Boolean(options?.overlay),
-						overlayOptions: overlay,
+						overlayOptions: overlay && { ...overlay, visible: undefined, visibleKey },
 						handleKey,
 						blocked: options?.blocked ?? null,
 						signal: signalId(options?.signal),
 					});
-					if (handleKey !== undefined) releaseCallback(handleKey);
 					return optional(result);
 				} finally {
+					if (handleKey !== undefined) releaseCallback(handleKey);
+					if (visibleKey !== undefined) releaseCallback(visibleKey);
 					releaseFactory(id);
 				}
 			}),
@@ -269,8 +282,9 @@ export function createUiContext(target, prompt) {
 		setChatStyle: (options) => call("ui.setChatStyle", target, options ?? null),
 		setWidget: (key, content, options) => {
 			const placement = options?.placement ?? null;
-			if (typeof content === "function") {
-				return call("ui.setWidgetComponent", target, key, registerFactory("widget", content), placement);
+			const id = replace("widget", content, `widget:${key}`);
+			if (id !== null) {
+				return call("ui.setWidgetComponent", target, key, id, placement);
 			}
 			return call("ui.setWidget", target, key, content ?? null, placement);
 		},
@@ -284,7 +298,7 @@ export function createUiContext(target, prompt) {
 		pasteToEditor: (text) => call("ui.pasteToEditor", target, String(text)),
 		setEditorText: (text) => call("ui.setEditorText", target, String(text)),
 		getEditorText: () => call("ui.getEditorText", target) ?? "",
-		addAutocompleteProvider: (factory) => factoryCall("ui.addAutocompleteProvider", "autocomplete", factory),
+		addAutocompleteProvider: (factory) => call("ui.addAutocompleteProvider", target, registerFactory("autocomplete", factory)),
 		setEditorComponent: (factory) => {
 			editorFactory = factory;
 			if (factory === undefined) transcriptFor(target).unmount();
@@ -302,6 +316,8 @@ export function createUiContext(target, prompt) {
 			const error = optional(call("ui.setTheme", target, name));
 			return error === undefined ? { success: true } : { success: false, error };
 		},
+		setTranscriptBlock: (id, open) => call("ui.setTranscriptBlock", target, id, open),
+		refreshTranscript: turns => call("ui.refreshTranscript", target, turns ?? null),
 		getToolsExpanded: () => Boolean(call("ui.getToolsExpanded", target)),
 		setToolsExpanded: (expanded) => call("ui.setToolsExpanded", target, Boolean(expanded)),
 	};

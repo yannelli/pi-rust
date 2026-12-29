@@ -51,7 +51,7 @@ class NativeRow {
 class ToolRow extends NativeRow {
 	updateDisplay() {
 		this.toolDefinition = host.toolRenderers(this.toolName);
-		this.rendererState = toolStates.get(this.toolCallId)?.state;
+		this.rendererState = toolStates.get(this.renderKey)?.state;
 	}
 	setExpanded(expanded) {
 		this.expanded = expanded;

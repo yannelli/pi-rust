@@ -33,6 +33,8 @@ pub mod registry;
 #[cfg(test)]
 mod registry_flush_tests;
 mod replace;
+#[cfg(test)]
+mod retained_tests;
 pub mod rpc;
 pub mod runner;
 #[cfg(test)]
@@ -58,4 +60,5 @@ pub use runner::{
 pub(crate) use session::load_with_flags;
 pub use session::{LoadOptions, LoadedExtensions, load_extensions, load_extensions_after, load_extensions_unfinished};
 pub use tool::ExtensionTool;
+pub(crate) use tui_hooks::HOOK_LIMIT;
 pub use tui_hooks::{MESSAGE_DISPLAY_LIMIT, TerminalInputVerdict, ToolRenderRequest, ToolRendererInfo};

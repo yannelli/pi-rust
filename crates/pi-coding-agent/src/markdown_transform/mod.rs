@@ -20,6 +20,12 @@ pub enum MarkdownMessageType {
     Assistant,
     #[serde(rename = "assistant-thinking")]
     AssistantThinking,
+    #[serde(rename = "custom")]
+    Custom,
+    #[serde(rename = "summary")]
+    Summary,
+    #[serde(rename = "changelog")]
+    Changelog,
 }
 
 /// Where and how the Markdown is shown (upstream `MarkdownTransformContext`).

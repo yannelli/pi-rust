@@ -83,7 +83,7 @@ pub(crate) fn sync(runner: &ExtensionRunner, name: &str, args: &Args) -> Result<
         return Ok(HostValue::Undefined);
     }
     if name == "invalidateTool" {
-        runner.bindings().ui.invalidate_tool(&args.str(0)?);
+        runner.bindings().ui.invalidate_tool(args.u64(0));
         return Ok(HostValue::Undefined);
     }
     let target = args.u64(0);
@@ -97,6 +97,17 @@ pub(crate) fn sync(runner: &ExtensionRunner, name: &str, args: &Args) -> Result<
         "editorShortcut" => {
             let empty = || ui.get_editor_text().is_empty();
             json!(runner.target_runner(target).dispatch_shortcut(&args.str(1)?, empty))
+        }
+        "setTranscriptBlock" => {
+            ui.set_transcript_block(&args.str(1)?, args.json(2));
+            Value::Null
+        }
+        "refreshTranscript" => {
+            let ids = args.json(1);
+            if let Ok(turns) = serde_json::from_value(ids) {
+                ui.refresh_transcript(turns);
+            }
+            Value::Null
         }
         "editorActions" => json!(ui.editor_actions()),
         "flash" => {

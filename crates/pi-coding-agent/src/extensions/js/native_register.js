@@ -3,6 +3,7 @@
 import { isObject, mergePatch, snapshot, toJson } from "./native_host.js";
 import { createContentRenderers, createToolOverrides, createToolResultExpander, keyTexts, toolRenderers } from "./native_render.js";
 import { rpcError } from "./native_rpc.js";
+import { createTranscriptView } from "./transcript_view.js";
 
 const TOOL_ABORT_MS = 5000;
 const PREPARE_MS = 1500;
@@ -165,6 +166,7 @@ export function createRegistrar(state) {
 	const content = createContentRenderers(state);
 	const toolRenderer = createToolOverrides(state);
 	const expander = createToolResultExpander(state);
+	const transcript = createTranscriptView(state);
 
 	const provider = (name, config) => {
 		pi.registerProvider(name, config);
@@ -173,6 +175,8 @@ export function createRegistrar(state) {
 	};
 
 	const apply = (init) => {
+		state.renderActions = init.renderActions === true;
+		if (isObject(init.transcriptView)) transcript(init.transcriptView);
 		for (const definition of init.tools ?? []) tool(definition);
 		for (const definition of init.commands ?? []) command(definition);
 		for (const definition of init.shortcuts ?? []) shortcut(definition);
@@ -191,6 +195,7 @@ export function createRegistrar(state) {
 	};
 
 	const methods = {
+		"register.transcriptView": (p) => (transcript(p), null),
 		"register.tool": (p) => (tool(p), null),
 		"register.command": (p) => (command(p), null),
 		"register.shortcut": (p) => (shortcut(p), null),

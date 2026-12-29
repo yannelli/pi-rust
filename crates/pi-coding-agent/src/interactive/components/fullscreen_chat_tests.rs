@@ -1,9 +1,9 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use pi_ai::{AssistantMessage, ContentBlock};
 use pi_tui::layout::{get_scroll_view_box, render_layout_frame};
 use pi_tui::line_chunks::ChunkedLines;
-use pi_tui::{Spacer, component};
+use pi_tui::{Container, Spacer, component};
 use serde_json::json;
 
 use super::*;
@@ -53,6 +53,88 @@ impl ToolRenderer for Probe {
 }
 
 #[test]
+fn cached_chunks_keep_identity_and_reuse_the_fallback_buffer() {
+    let chunks: LineChunks = vec![
+        Rc::new(vec![String::new()]),
+        Rc::new(vec!["a".into(), "b".into()]),
+        Rc::new(Vec::new()),
+        Rc::new(vec!["c".into()]),
+    ];
+    let mut row = RowCache::default();
+    assert!(std::mem::size_of_val(&row.chunks) <= size_of::<LineChunks>() + size_of::<usize>());
+    let mut storage = None;
+    for len in [0, 1, 2, 4, 3, 0, 4, 2, 1, 0] {
+        if len == 0 {
+            row.clear();
+        } else {
+            row.chunks.replace(&chunks[..len]);
+        }
+        match (&row.chunks, len) {
+            (CachedChunks::One(_), 1) | (CachedChunks::Pair(_), 2) => storage = None,
+            (CachedChunks::Other(buffer), 0) => assert_eq!(buffer.capacity() > 0, storage.is_some()),
+            (CachedChunks::Other(buffer), 3..) => {
+                assert_eq!(buffer.as_ptr(), *storage.get_or_insert(buffer.as_ptr()));
+            }
+            _ => panic!("unexpected cache storage for {len} chunks"),
+        }
+        let mut painted = LineChunks::new();
+        row.chunks.append_to(&mut painted);
+        assert_eq!(painted.len(), len);
+        assert!(painted.iter().zip(&chunks).all(|(actual, expected)| Rc::ptr_eq(actual, expected)));
+        drop(painted);
+        for (index, chunk) in chunks.iter().enumerate() {
+            assert_eq!(Rc::strong_count(chunk), if index < len { 2 } else { 1 });
+        }
+    }
+}
+
+#[test]
+fn offscreen_tool_chunks_survive_projection_and_refresh_after_rebinding() {
+    let harness = Harness::new(80, 10, |_| Spacer::new(0));
+    let layout = layout();
+    let tool = component(ToolExecutionComponent::new(
+        "read",
+        "id",
+        json!({"path": "notes.txt"}),
+        ToolExecutionOptions::default(),
+        ToolDisplay::Generic,
+        &harness.tui,
+        ".".into(),
+    ));
+    tool.borrow_mut().update_result(ToolResultView::default(), false);
+    for rows in [layout.chat.as_ref(), &layout.rows.projected] {
+        let mut rows = rows.borrow_mut();
+        rows.add_child(tool.clone());
+        rows.add_child(component(Spacer::new(100)));
+    }
+    let ordinary = frame(&layout, 80);
+    {
+        let mut tool = tool.borrow_mut();
+        let row = tool.row_cache().unwrap();
+        assert!(matches!(&row.chunks, CachedChunks::Pair(_)));
+        assert_eq!(row.height, chunks_len(&ordinary.chunks()[..2]));
+    }
+    layout.rows.active.set(true);
+    let projected = frame(&layout, 80);
+    assert_eq!(ordinary, projected);
+    assert!(ordinary.chunks()[..2].iter().zip(projected.chunks()).all(|(a, b)| Rc::ptr_eq(a, b)));
+
+    let probe = Rc::new(Probe::default());
+    tool.borrow_mut().refresh_display(|_| ToolDisplay::Renderer(probe.clone()));
+    let rebound = frame(&layout, 80);
+    assert!(rebound[1].contains("render 1"));
+    layout.rows.active.set(false);
+    assert!(Rc::ptr_eq(&rebound.chunks()[1], &frame(&layout, 80).chunks()[1]));
+    assert_eq!(probe.renders.get(), 1);
+    probe.invalidate.borrow().as_ref().unwrap()();
+    let updated = frame(&layout, 80);
+    assert!(updated[1].contains("render 2"));
+    layout.rows.active.set(true);
+    assert!(Rc::ptr_eq(&updated.chunks()[1], &frame(&layout, 80).chunks()[1]));
+    assert_eq!(probe.renders.get(), 2);
+}
+
+#[test]
 fn offscreen_tools_keep_their_lines_until_visible_or_invalidated() {
     let harness = Harness::new(80, 10, |_| Spacer::new(0));
     let layout = layout();
@@ -82,8 +164,51 @@ fn offscreen_tools_keep_their_lines_until_visible_or_invalidated() {
     assert!(frame(&layout, 60)[1].contains("render 6"));
     layout.transcript.scroll_to_end();
     assert!(frame(&layout, 60)[1].contains("render 6"));
+    tool.borrow_mut().update_args(json!({"path": "changed"}));
+    assert!(tool.borrow_mut().row_cache().is_none());
+    let updated = frame(&layout, 60);
+    assert!(updated[1].contains("render 7"));
+    assert_eq!(frame(&layout, 60), updated, "the refreshed offscreen row is cached again");
     layout.chat.borrow_mut().clear();
     assert!(frame(&layout, 60).is_empty());
+}
+
+#[test]
+fn projected_viewport_keeps_line_offsets_and_offscreen_anchors() {
+    let layout = layout();
+    let rows = &layout.rows;
+    rows.active.set(true);
+    for height in [0, 3, 0, 2, 0, 5, 0, 2, 0, 5] {
+        rows.projected.borrow_mut().add_child(component(Spacer::new(height)));
+    }
+    let mut chat = FullscreenChat::new(rows.clone(), layout.transcript.clone());
+    let mut paint = || {
+        let mut chunks = vec![Rc::new(vec!["header".into()]), Rc::new(vec!["resources".into()])];
+        chat.render_chunks(80, &mut chunks);
+        assert_eq!(chunks_len(&chunks), 19);
+    };
+
+    // Before the first layout, the prefix extends beyond the zero-height viewport.
+    paint();
+    assert_eq!(rows.first_visible.get(), Some((1, 0)));
+    assert_eq!(rows.near.get(), None);
+
+    layout.transcript.update_layout(19, 3, Rc::new(|| {}));
+    layout.transcript.scroll_to(8, ScrollViewScrollToOptions { disable_follow: true });
+    rows.anchor.set(Some((1, 9)));
+    paint();
+    assert_eq!(rows.first_visible.get(), Some((5, 1)));
+    assert_eq!(rows.near.get(), Some((3, 7)), "only rows overlapping [5, 14)");
+    assert_eq!(layout.transcript.scroll_top(), 4, "clamp the offset in a row above the range");
+
+    rows.anchor.set(Some((8, 3)));
+    paint();
+    assert_eq!(layout.transcript.scroll_top(), 14, "a zero-height anchor still has a position");
+    layout.transcript.scroll_to_end();
+    rows.anchor.set(Some((1, 0)));
+    paint();
+    assert_eq!(layout.transcript.scroll_top(), 16);
+    assert!(layout.transcript.is_following_end());
 }
 
 #[test]

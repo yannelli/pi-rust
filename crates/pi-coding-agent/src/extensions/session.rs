@@ -183,12 +183,27 @@ impl ExtensionRunner {
     /// Store the registry JavaScript published; tool changes reach the bound session.
     pub(crate) fn apply_registry(&self, value: Value) {
         let Ok(registry) = serde_json::from_value::<Registry>(value) else { return };
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+        let mut views_changed = false;
         let tools_changed = {
             let mut current = self.registry.write().unwrap_or_else(|poisoned| poisoned.into_inner());
             let changed = current.tools != registry.tools;
+            if current.transcript_views != registry.transcript_views {
+                let generation = if registry.transcript_views.is_empty() {
+                    0
+                } else {
+                    NEXT_GENERATION.fetch_add(1, Ordering::Relaxed)
+                };
+                self.transcript_generation.store(generation, Ordering::Release);
+                views_changed = true;
+            }
             *current = registry;
             changed
         };
+        if views_changed {
+            self.bindings().ui.transcript_views_changed();
+        }
         if tools_changed {
             self.sync_tools();
         }

@@ -12,27 +12,28 @@ function wrap(text, open, close) {
 		.join("\n");
 }
 
-export class Theme {
-	#snapshot;
+// Proxies can forward symbol reads but cannot access private fields.
+const SNAPSHOT = Symbol("theme.snapshot");
 
+function tokenAnsi(table, token) {
+	const value = table[token];
+	if (value === undefined) throw new Error(`Unknown theme color: ${token}`);
+	return value;
+}
+
+export class Theme {
 	constructor(snapshot) {
-		this.#snapshot = snapshot;
+		Object.defineProperty(this, SNAPSHOT, { value: snapshot });
 		this.name = optional(snapshot.name);
 		this.sourcePath = optional(snapshot.sourcePath);
 	}
 
 	get appearance() {
-		return this.#snapshot.appearance;
+		return this[SNAPSHOT].appearance;
 	}
 
 	get colors() {
-		return this.#snapshot.colors;
-	}
-
-	#ansi(table, token) {
-		const value = table[token];
-		if (value === undefined) throw new Error(`Unknown theme color: ${token}`);
-		return value;
+		return this[SNAPSHOT].colors;
 	}
 
 	style(text, options = {}) {
@@ -48,13 +49,14 @@ export class Theme {
 	}
 
 	fg(color, text) {
-		const ansi = this.#ansi(this.#snapshot.fg, color);
-		if (this.#snapshot.dim.includes(color)) return `${ansi}\x1b[2m${text}\x1b[22;39m`;
+		const snapshot = this[SNAPSHOT];
+		const ansi = tokenAnsi(snapshot.fg, color);
+		if (snapshot.dim.includes(color)) return `${ansi}\x1b[2m${text}\x1b[22;39m`;
 		return `${ansi}${text}\x1b[39m`;
 	}
 
 	bg(color, text) {
-		return `${this.#ansi(this.#snapshot.bg, color)}${text}\x1b[49m`;
+		return `${tokenAnsi(this[SNAPSHOT].bg, color)}${text}\x1b[49m`;
 	}
 
 	bold(text) {
@@ -78,16 +80,17 @@ export class Theme {
 	}
 
 	getFgAnsi(color) {
-		const ansi = this.#ansi(this.#snapshot.fg, color);
-		return this.#snapshot.dim.includes(color) ? `${ansi}\x1b[2m` : ansi;
+		const snapshot = this[SNAPSHOT];
+		const ansi = tokenAnsi(snapshot.fg, color);
+		return snapshot.dim.includes(color) ? `${ansi}\x1b[2m` : ansi;
 	}
 
 	getBgAnsi(color) {
-		return this.#ansi(this.#snapshot.bg, color);
+		return tokenAnsi(this[SNAPSHOT].bg, color);
 	}
 
 	getColorMode() {
-		return this.#snapshot.mode;
+		return this[SNAPSHOT].mode;
 	}
 
 	getThinkingBorderColor(level) {
@@ -113,20 +116,28 @@ export class Theme {
 }
 
 let current;
-let currentSnapshot;
 let fresh = false;
 
-/** The theme the UI shows now. */
+/** Extensions cache rendered lines by the current theme's identity. */
 export function currentTheme() {
-	if (!fresh || !current) {
-		currentSnapshot = call("theme.current");
-		current = new Theme(currentSnapshot);
+	if (!fresh) {
+		const previous = current?.[SNAPSHOT];
+		const snapshot = call("theme.currentIfChanged", previous?.revision ?? 0, previous?.appearance ?? null);
+		if (snapshot) current = new Theme(snapshot);
 		fresh = true;
 		queueMicrotask(() => {
 			fresh = false;
 		});
 	}
 	return current;
+}
+
+for (const scope of ["@earendil-works", "@mariozechner"]) {
+	Object.defineProperty(globalThis, Symbol.for(`${scope}/pi-coding-agent:theme`), {
+		configurable: true,
+		get: currentTheme,
+		set() {},
+	});
 }
 
 /** A theme by name, or `undefined` when it does not exist. */
@@ -146,34 +157,6 @@ export const theme = new Proxy(
 		},
 	},
 );
-
-let published;
-let publishedFrom;
-let publishedKey;
-
-/** Upstream's global theme instance: the same object until the theme or its palette changes. */
-function publishedTheme() {
-	const target = currentTheme();
-	if (target === publishedFrom) return published;
-	publishedFrom = target;
-	const key = JSON.stringify(currentSnapshot);
-	if (key !== publishedKey) {
-		publishedKey = key;
-		published = new Theme(currentSnapshot);
-		// Upstream's own proxy forwards calls with itself as `this`, which private fields reject.
-		for (const [name, { value }] of Object.entries(Object.getOwnPropertyDescriptors(Theme.prototype))) {
-			if (name !== "constructor" && typeof value === "function") published[name] = value.bind(published);
-		}
-	}
-	return published;
-}
-
-// Upstream `setGlobalTheme` publishes the theme under these keys, and extensions read them directly.
-// Extensions cache rendered lines by its identity. The host owns the theme, so assignments (such as
-// from a bundled copy of upstream's theme module) are ignored.
-for (const key of ["@earendil-works/pi-coding-agent:theme", "@mariozechner/pi-coding-agent:theme"]) {
-	Object.defineProperty(globalThis, Symbol.for(key), { configurable: true, get: publishedTheme, set() {} });
-}
 
 export function highlightCode(code, lang) {
 	return call("theme.highlight", code, lang ?? null);

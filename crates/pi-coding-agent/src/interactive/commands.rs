@@ -303,7 +303,8 @@ impl InteractiveMode {
         self.add_text(move || theme().bold(&theme().fg(ThemeColor::Accent, title)), 1, 0);
         self.add_spacer();
         let options = self.render_options();
-        let markdown = Markdown::new(markdown, 1, 1, options.markdown_theme, None, Default::default());
+        let transform = options.changelog();
+        let markdown = Markdown::new(markdown, 1, 1, options.markdown_theme, None, transform);
         self.add_to_chat(component(markdown));
         self.add_to_chat(component(DynamicBorder::new()));
         self.request_render();

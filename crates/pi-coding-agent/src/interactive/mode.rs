@@ -173,6 +173,10 @@ pub struct InteractiveMode {
     theme: RefCell<Option<InteractiveThemeController>>,
     pub(super) program_status: RefCell<ProgramStatusReporter>,
     pub(super) state: RefCell<ModeState>,
+    pub(super) views: RefCell<Option<Box<super::transcript_view::TranscriptView>>>,
+    pub(super) view_registry_changed: Cell<bool>,
+    pub(super) disabled_views: Cell<u64>,
+    pub(super) planning: Cell<bool>,
     prompts: UnboundedSender<PromptRequest>,
     prompt_receiver: RefCell<Option<UnboundedReceiver<PromptRequest>>>,
 }
@@ -239,6 +243,10 @@ impl InteractiveMode {
                 theme: RefCell::new(None),
                 program_status: RefCell::new(ProgramStatusReporter::default()),
                 state: RefCell::new(state),
+                views: RefCell::default(),
+                view_registry_changed: Cell::default(),
+                disabled_views: Cell::default(),
+                planning: Cell::default(),
                 prompts,
                 prompt_receiver: RefCell::new(Some(prompt_receiver)),
             }
@@ -408,6 +416,10 @@ impl InteractiveMode {
         if previous.has_overlay() {
             return false;
         }
+        let terminal_listener = self.extensions_state().terminal_listener.take();
+        if let Some(id) = terminal_listener {
+            previous.remove_input_listener(id);
+        }
         let children = previous.children();
         let focus = previous.get_focused_component();
         let clear_on_shrink = previous.get_clear_on_shrink();
@@ -432,8 +444,12 @@ impl InteractiveMode {
         previous.hand_over_to(&next);
         self.retired_tuis.borrow_mut().push(previous);
         *self.tui.borrow_mut() = next.clone();
+        if terminal_listener.is_some() {
+            self.set_extension_terminal_input(true);
+        }
         self.selector.set_tui(next.clone());
         self.options.borrow_mut().tui_mode = Some(mode);
+        self.ui.rows.reset_viewport();
         self.mount(&next, &children);
         next.invalidate();
         next.set_focus(focus);
@@ -485,6 +501,8 @@ impl InteractiveMode {
     pub async fn run_once(&self) -> anyhow::Result<()> {
         ui_loop::run_once_async().await.map_err(|error| anyhow::anyhow!("{error}"))?;
         self.drain_events();
+        self.sync_transcript_view();
+        self.release_tool_renders();
         self.sync_extension_mirror();
         Ok(())
     }

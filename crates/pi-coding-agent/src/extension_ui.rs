@@ -270,6 +270,13 @@ pub trait ExtensionUi: Send + Sync {
 
     fn set_tools_expanded(&self, _expanded: bool) {}
 
+    /// Wake the TUI when transcript view registrations change.
+    fn transcript_views_changed(&self) {}
+
+    fn set_transcript_block(&self, _id: &str, _open: Value) {}
+
+    fn refresh_transcript(&self, _turns: Option<Vec<String>>) {}
+
     /// Show an extension component until it calls `done` (`ctx.ui.custom()`); `None` when this UI
     /// cannot show components, an error when the factory fails.
     async fn custom(&self, _request: CustomRequest) -> Result<Option<Value>, String> {
@@ -394,8 +401,8 @@ pub trait ExtensionUi: Send + Sync {
         Vec::new()
     }
 
-    /// A tool renderer asked to draw the row of `tool_call_id` again (`context.invalidate()`).
-    fn invalidate_tool(&self, _tool_call_id: &str) {}
+    /// Redraw the row identified by `render_key` after `context.invalidate()`.
+    fn invalidate_tool(&self, _render_key: u64) {}
 
     /// Resolve tool renderers again for the visible transcript.
     fn refresh_tool_renderers(&self) {}

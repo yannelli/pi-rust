@@ -146,6 +146,16 @@ impl BashExecutionComponent {
         self.output_lines.join("\n")
     }
 
+    pub(in crate::interactive) fn transcript_status(&self) -> (&'static str, bool) {
+        let status = match self.status {
+            Status::Running => "running",
+            Status::Complete => "done",
+            Status::Cancelled => "cancelled",
+            Status::Error => "error",
+        };
+        (status, matches!(self.color, ThemeColor::Dim))
+    }
+
     pub fn command(&self) -> &str {
         &self.command
     }

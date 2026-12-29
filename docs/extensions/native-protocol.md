@@ -130,6 +130,8 @@ Params:
 `features` lists the optional parts of this document that the host speaks:
 
 - `toolRenderers`
+- `transcriptView`: plan [groups of chat rows](transcript-views.md).
+- `render.actions`: add click regions to individual rows.
 - `render.spinner`
 - `render.refresh`
 - `ui.getTheme`
@@ -168,6 +170,8 @@ Result:
 | `messageRenderers` | custom message types the extension draws, see [Renderers](#renderers) |
 | `entryRenderers` | custom session entry types the extension draws |
 | `toolRenderers` | `[{ toolName, renderCall?: boolean, renderResult?: boolean, renderShell?: "default" \| "self" }]`: rows of tools that this extension does not register, see [Renderers](#renderers) |
+| `transcriptView` | `{ actions?: boolean }`: register a transcript view. Set `actions: true` to receive `transcript.action`. |
+| `renderActions` | `boolean`: set to `true` to enable `regions` and `render.action` for row renderers. |
 | `toolResultExpander` | `{ detailsKey, maxHeight?, enabled? }`: draws the expanded body of results of any tool whose `details` hold `detailsKey`, see [Renderers](#renderers) |
 
 All fields except `protocolVersion` are optional.
@@ -191,6 +195,7 @@ All fields except `protocolVersion` are optional.
 | `autocomplete.suggest` | `{ lines, cursorLine, cursorCol, force }` | `{ items, prefix, merge? }` or `null` (pi's own suggestions) |
 | `virtualModel.route` | `{ provider, id, request }` | the route result of the JavaScript API |
 | `tool.prepare` | `{ name, args }` | the prepared arguments |
+| `render.transcript` | `{ width, thinkingHidden, turns }` | `{ plans }` or `null` within 2 seconds. See [Transcript views](transcript-views.md). |
 | `render.toolCall` | `{ toolName, toolCallId, args, context, width }` | `{ lines }` or `null` |
 | `render.toolResult` | `{ toolName, toolCallId, result, options, context, width }` | `{ lines }` or `null` |
 | `render.toolResultExpanded` | `{ toolName, toolCallId, result, options, context, width }` | `{ lines }` or `null` |
@@ -204,6 +209,8 @@ Notifications:
 
 - `initialized`
 - `exit`
+- `transcript.action` `{ turnId, blockId, action, on, line, col, button, clickCount, shift, alt, ctrl }`: a click on a block region. pi handles `toggle`, `open` and `close` itself.
+- `render.action` `{ method, toolName?, toolCallId?, customType?, entryId?, action, line, col, button, clickCount, shift, alt, ctrl }`: a click inside a row region. `method` identifies the request that drew the row.
 - `events.message` `{ channel, data }`
 - `ui.resize` `{ surface, width, height? }`
 - `ui.key` `{ surface, data, key }`
@@ -377,7 +384,9 @@ A tool with `prepareArguments: true` gets `tool.prepare` for each call before pi
 
 A tool with `renderCall: true` or `renderResult: true` draws its own call or result row in `tui` mode (upstream `renderCall` and `renderResult`). `messageRenderers` and `entryRenderers` draw custom messages (`session.sendMessage`) and custom session entries (`session.appendEntry`) of the listed types (upstream `registerMessageRenderer` and `registerEntryRenderer`). pi-rust 0.8.5 and older ignore these fields.
 
-- pi sends a `render.*` request when a row needs lines for a width it has not drawn. The answer is `{ lines: string[] }`. Lines can have ANSI styles, and pi cuts each one to `width` columns. `null` draws no lines.
+- In the interactive TUI, pi sends `render.transcript` for changed turns. The request contains row facts, not message bodies. Reply within 2 seconds with `{ plans: { "<turn id>": [blocks] } }` or `null` to decline. Three consecutive failures disable the view. See [Transcript views](transcript-views.md) for limits and examples.
+- If the host lists `render.actions`, return `renderActions: true` in `initialize` to add up to 32 `regions` per row reply. Example: `{"lines":["[copy] result"],"regions":[{"line":0,"from":0,"to":6,"action":"copy"}]}`. `line` indexes the returned lines from zero. Columns count terminal cells (`0 ≤ from < to ≤ 1024`, `to` excluded). `action` is 1–64 bytes with no reserved names. Clicks inside a region send `render.action`; other clicks use the normal row controls.
+- pi asks a row renderer for lines at each new width. Return `{ lines: string[] }` or `null` for no lines. pi clips each line to `width` columns and preserves ANSI styles.
 - pi never waits for the answer. It draws the last lines of the row, or nothing for a new row, and draws again when the answer arrives. Each row has at most one request open. pi keeps the lines of the last 4 widths for each input, so a redraw at a known width sends no request.
 - pi sends a new request when the inputs change (for example, when a result arrives) or when pi redraws the whole screen (for example, after a theme change). It shows the old lines until the answer arrives, and drops older answers.
 - Request params:
@@ -407,6 +416,8 @@ A tool with `renderCall: true` or `renderResult: true` draws its own call or res
 | `ui.confirm` | `{ title, message, timeout?, blockedKind? }` | boolean |
 | `ui.input` | `{ title, placeholder?, prefill?, secret?, timeout?, blockedKind? }` | string or `null` |
 | `ui.editor` | `{ title, prefill? }` | string or `null` |
+| `ui.transcript.set` | `{ id, open: true \| false \| "toggle" \| null }`; `id` is a block id, `"last"` or `"all"` | `null` |
+| `ui.transcript.refresh` | `{ turns?: string[] }`; omit `turns` to refresh all planned turns | `null` |
 | `ui.setStatus` | `{ key, text \| null }` | `null` |
 | `ui.setWidget` | `{ key, lines: string[] \| null, placement?: "aboveEditor" \| "belowEditor" }` | `null` |
 | `ui.setFooter` | `{ lines: string[] \| null }` | `null` |
@@ -680,6 +691,7 @@ These methods take other shapes:
 
 - `register.messageRenderer` and `register.entryRenderer` take `{ customType }`.
 - `register.toolRenderer` takes one `toolRenderers` entry.
+- `register.transcriptView` takes `{ actions?: boolean, enabled?: boolean }` and replaces the child's view. Set `enabled: false` to remove it.
 - `register.toolResultExpander` takes a `toolResultExpander` object.
 
 All of these methods answer `null`.

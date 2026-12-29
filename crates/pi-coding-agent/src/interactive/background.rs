@@ -2,7 +2,7 @@
 //! `showNewVersionNotification`, and `showPackageUpdateNotification`).
 
 use pi_tui::component;
-use pi_tui::components::markdown::{DefaultTextStyle, MarkdownOptions};
+use pi_tui::components::markdown::DefaultTextStyle;
 use pi_tui::components::{Markdown, Spacer};
 use pi_tui::terminal_image::get_capabilities;
 use pi_tui::terminal_image::hyperlink;
@@ -77,9 +77,10 @@ impl InteractiveMode {
                 color: Some(std::rc::Rc::new(|text: &str| theme().fg(ThemeColor::Muted, text))),
                 ..Default::default()
             };
-            let markdown = self.render_options().markdown_theme;
+            let options = self.render_options();
+            let transform = options.changelog();
             self.add_to_chat(component(Spacer::new(1)));
-            self.add_to_chat(component(Markdown::new(note, 1, 0, markdown, Some(style), MarkdownOptions::default())));
+            self.add_to_chat(component(Markdown::new(note, 1, 0, options.markdown_theme, Some(style), transform)));
             self.add_to_chat(component(Spacer::new(1)));
         }
         let releases = move || {

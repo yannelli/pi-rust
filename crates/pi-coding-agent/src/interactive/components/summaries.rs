@@ -5,8 +5,9 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use crate::markdown_transform::MarkdownMessageType;
 use pi_ai::{ContentBlock, UserContent};
-use pi_tui::components::markdown::{DefaultTextStyle, MarkdownOptions};
+use pi_tui::components::markdown::DefaultTextStyle;
 use pi_tui::{
     BoxComponent, Component, ComponentRef, Container, Markdown, MouseRegion, MouseResponse, Spacer, Text,
     TuiMouseButton, TuiMouseEvent, TuiMouseEventResult, TuiMouseEventType, component,
@@ -39,10 +40,17 @@ fn label(name: &str) -> String {
     theme().fg(ThemeColor::CustomMessageLabel, &format!("\x1b[1m[{name}]\x1b[22m"))
 }
 
-fn message_markdown(text: &str, options: &RenderOptions) -> ComponentRef {
+fn message_markdown(text: &str, options: &RenderOptions, kind: Option<MarkdownMessageType>) -> ComponentRef {
     let color: pi_tui::components::StyleFn = Rc::new(|text: &str| theme().fg(ThemeColor::CustomMessageText, text));
     let style = DefaultTextStyle { color: Some(color), ..DefaultTextStyle::default() };
-    component(Markdown::new(text, 0, 0, options.markdown_theme.clone(), Some(style), MarkdownOptions::default()))
+    component(Markdown::new(
+        text,
+        0,
+        0,
+        options.markdown_theme.clone(),
+        Some(style),
+        kind.map(|surface| options.surface(surface)).unwrap_or_default(),
+    ))
 }
 
 /// What a collapsible box shows.
@@ -100,7 +108,7 @@ impl CollapsibleMessage {
                 content.add_child(component(Spacer::new(1)));
                 if self.expanded {
                     let text = format!("**Compacted from {tokens} tokens**\n\n{summary}");
-                    content.add_child(message_markdown(&text, &self.options));
+                    content.add_child(message_markdown(&text, &self.options, Some(MarkdownMessageType::Summary)));
                 } else {
                     let hint = Self::collapsed_hint(&format!("Compacted from {tokens} tokens"));
                     content.add_child(component(Text::new(&hint, 0, 0)));
@@ -110,7 +118,11 @@ impl CollapsibleMessage {
                 content.add_child(component(Text::new(&label("branch"), 0, 0)));
                 content.add_child(component(Spacer::new(1)));
                 if self.expanded {
-                    content.add_child(message_markdown(&format!("**Branch Summary**\n\n{summary}"), &self.options));
+                    content.add_child(message_markdown(
+                        &format!("**Branch Summary**\n\n{summary}"),
+                        &self.options,
+                        Some(MarkdownMessageType::Summary),
+                    ));
                 } else {
                     content.add_child(component(Text::new(&Self::collapsed_hint("Branch summary"), 0, 0)));
                 }
@@ -120,7 +132,7 @@ impl CollapsibleMessage {
                 if self.expanded {
                     content.add_child(component(Text::new(&label("skill"), 0, 0)));
                     let text = format!("**{}**\n\n{}", block.name, block.content);
-                    content.add_child(message_markdown(&text, &self.options));
+                    content.add_child(message_markdown(&text, &self.options, None));
                 } else {
                     let line = theme.fg(ThemeColor::CustomMessageLabel, "\x1b[1m[skill]\x1b[22m ")
                         + &theme.fg(ThemeColor::CustomMessageText, &block.name)
@@ -174,7 +186,7 @@ pub type CustomMessageRenderer = Rc<dyn Fn(bool, usize) -> Option<ComponentRef>>
 
 /// An extension message with `display: true`, drawn as a labeled box or by its renderer.
 pub struct CustomMessageComponent {
-    message: CustomMessage,
+    pub(in crate::interactive) message: CustomMessage,
     options: RenderOptions,
     container: Container,
     expanded: bool,
@@ -214,12 +226,20 @@ impl CustomMessageComponent {
         let mut body = BoxComponent::new(self.options.output_pad, 1, Some(custom_bg()));
         body.add_child(component(Text::new(&label(&self.message.custom_type), 0, 0)));
         body.add_child(component(Spacer::new(1)));
-        body.add_child(message_markdown(&user_content_text(&self.message.content), &self.options));
+        body.add_child(message_markdown(
+            &user_content_text(&self.message.content),
+            &self.options,
+            Some(MarkdownMessageType::Custom),
+        ));
         self.container.add_child(component(body));
     }
 }
 
 impl Component for CustomMessageComponent {
+    fn handle_mouse(&mut self, event: &TuiMouseEvent) -> Option<MouseResponse> {
+        self.container.handle_mouse(event)
+    }
+
     fn render(&mut self, width: usize) -> Vec<String> {
         self.container.render(width)
     }
@@ -235,7 +255,7 @@ pub type CustomEntryRenderer = Rc<dyn Fn(bool) -> Result<Option<ComponentRef>, S
 
 /// A `custom` entry drawn by an extension renderer (upstream `custom-entry.ts`).
 pub struct CustomEntryComponent {
-    custom_type: String,
+    pub(in crate::interactive) custom_type: String,
     renderer: CustomEntryRenderer,
     container: Container,
     expanded: bool,
@@ -289,6 +309,10 @@ impl CustomEntryComponent {
 }
 
 impl Component for CustomEntryComponent {
+    fn handle_mouse(&mut self, event: &TuiMouseEvent) -> Option<MouseResponse> {
+        self.container.handle_mouse(event)
+    }
+
     fn render(&mut self, width: usize) -> Vec<String> {
         self.container.render(width)
     }

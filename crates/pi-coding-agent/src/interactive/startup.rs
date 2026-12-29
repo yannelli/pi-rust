@@ -295,7 +295,8 @@ impl InteractiveMode {
 
     fn add_startup_markdown(&self, markdown: &str) {
         let options = self.render_options();
-        let view = pi_tui::Markdown::new(markdown, 1, 0, options.markdown_theme, None, Default::default());
+        let transform = options.changelog();
+        let view = pi_tui::Markdown::new(markdown, 1, 0, options.markdown_theme, None, transform);
         self.add_to_chat(component(view));
     }
 

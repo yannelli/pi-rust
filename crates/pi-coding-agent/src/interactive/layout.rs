@@ -20,6 +20,7 @@ use super::components::fullscreen_chat::FullscreenChat;
 use super::components::slot_panel::SlotPanel;
 use super::extension_transcript::{ChatView, Transcript};
 use super::mode::InteractiveMode;
+use super::transcript_view::projection::TranscriptRows;
 use crate::interactive_components::key_display_text;
 use crate::settings::SettingsManager;
 use crate::settings::schema::{FullscreenScrollbar, TuiMode};
@@ -31,6 +32,7 @@ pub(super) struct Layout {
     pub loaded_resources: Rc<RefCell<Container>>,
     pub chat: Rc<RefCell<Container>>,
     pub extension_transcript: Transcript,
+    pub rows: Rc<TranscriptRows>,
     pub document: Rc<RefCell<Container>>,
     pub pending: Rc<RefCell<Container>>,
     pub status: Rc<RefCell<Container>>,
@@ -68,8 +70,9 @@ impl Layout {
             container.borrow_mut().add_child(loaded_resources.clone());
         }
         let extension_transcript = Transcript::default();
-        let view = |native| component(ChatView::new(native, chat.clone(), extension_transcript.clone()));
-        document.borrow_mut().add_child(view(chat.clone()));
+        let rows = TranscriptRows::new(chat.clone());
+        let view = |native| component(ChatView::new(native, rows.clone(), extension_transcript.clone()));
+        document.borrow_mut().add_child(view(None));
         let (pending, status, footer) = (shared_container(), shared_container(), shared_container());
         let (widgets_above, widgets_below) = (shared_container(), shared_container());
         let side_panel = shared_container();
@@ -90,7 +93,7 @@ impl Layout {
         let transcript_handle = transcript.handle();
         fullscreen
             .borrow_mut()
-            .add_child(view(component(FullscreenChat::new(chat.clone(), transcript_handle.clone()))));
+            .add_child(view(Some(component(FullscreenChat::new(rows.clone(), transcript_handle.clone())))));
         let dock_options =
             |min_size| StackEntryOptions { shrink: Some(1), min_size: Some(min_size), ..Default::default() };
         let dock = VStack::new(
@@ -157,6 +160,7 @@ impl Layout {
             header,
             loaded_resources,
             chat,
+            rows,
             extension_transcript,
             document,
             pending,

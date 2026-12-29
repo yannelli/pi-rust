@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use crate::component::{Component, ComponentRef, Container};
+use crate::line_chunks::chunks_len;
 use crate::utils::extract_ansi_code;
 
 type WeakComponent = Weak<RefCell<dyn Component>>;
@@ -204,8 +205,8 @@ impl<'a> ChildLinesBuilder<'a> {
         Self { width, children, same_children: previous.is_some(), previous, entries, index: 0 }
     }
 
-    /// Records the next child, which appended `chunks` to the output.
-    pub(crate) fn push(&mut self, child: &dyn Component, chunks: &[Rc<Vec<String>>]) {
+    /// Records the next child's output and returns its height for mouse hit testing.
+    pub(crate) fn push(&mut self, child: &dyn Component, chunks: &[Rc<Vec<String>>]) -> usize {
         let index = self.index;
         self.index += 1;
         let previous_entry = self.previous.as_ref().and_then(|previous| {
@@ -220,18 +221,18 @@ impl<'a> ChildLinesBuilder<'a> {
             }
             _ => false,
         };
-        if unchanged && self.entries.is_none() {
-            return;
-        }
         let entry = match (unchanged, previous_entry, nested) {
+            (true, Some(previous), _) if self.entries.is_none() => return previous.height(),
             (true, Some(previous), _) => previous.clone(),
             (_, _, Some(nested)) => ChildEntry::Nested(nested),
-            _ => ChildEntry::Lines { chunks: Rc::from(chunks), height: chunks.iter().map(|chunk| chunk.len()).sum() },
+            _ => ChildEntry::Lines { chunks: Rc::from(chunks), height: chunks_len(chunks) },
         };
+        let height = entry.height();
         let previous = self.previous.as_ref();
         let entries =
             self.entries.get_or_insert_with(|| previous.map_or_else(Vec::new, |p| p.entries[..index].to_vec()));
         entries.push(entry);
+        height
     }
 
     pub(crate) fn finish(self) -> Rc<ChildLines> {

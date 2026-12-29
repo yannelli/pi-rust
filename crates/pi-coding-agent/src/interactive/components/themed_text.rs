@@ -16,16 +16,22 @@ pub type TextBuilder = Box<dyn Fn() -> String>;
 pub struct ThemedText {
     text: Text,
     build: TextBuilder,
+    pub(in crate::interactive) level: Option<&'static str>,
     stale: bool,
 }
 
 impl ThemedText {
     pub fn new(build: impl Fn() -> String + 'static, padding_x: usize, padding_y: usize) -> Self {
-        Self { text: Text::new("", padding_x, padding_y), build: Box::new(build), stale: true }
+        Self { text: Text::new("", padding_x, padding_y), build: Box::new(build), level: None, stale: true }
     }
 }
 
 impl ThemedText {
+    pub(in crate::interactive) fn notice(mut self, level: &'static str) -> Self {
+        self.level = Some(level);
+        self
+    }
+
     fn refresh(&mut self) {
         if self.stale {
             self.stale = false;

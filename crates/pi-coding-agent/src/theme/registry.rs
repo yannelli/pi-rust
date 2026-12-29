@@ -54,7 +54,7 @@ pub struct ThemeInfo {
 pub(crate) type ChangeCallback = Arc<dyn Fn() + Send + Sync>;
 
 pub(crate) struct Registry {
-    pub current: Option<Arc<Theme>>,
+    current: Option<(Arc<Theme>, u64)>,
     pub current_name: Option<String>,
     pub registered: Vec<Arc<Theme>>,
     pub custom_dir: Option<PathBuf>,
@@ -304,11 +304,15 @@ pub(crate) fn upsert_registered(theme: Arc<Theme>) {
 
 /// The active theme. Before [`init_theme`] runs, this is the `system` theme.
 pub fn theme() -> Arc<Theme> {
-    if let Some(theme) = read_registry(|registry| registry.current.clone()) {
-        return theme;
+    theme_with_revision().0
+}
+
+pub(crate) fn theme_with_revision() -> (Arc<Theme>, u64) {
+    if let Some(current) = read_registry(|registry| registry.current.clone()) {
+        return current;
     }
     let theme = Arc::new(create_system_theme(None));
-    with_registry(|registry| registry.current.get_or_insert(theme).clone())
+    with_registry(|registry| registry.current.get_or_insert((theme, 1)).clone())
 }
 
 /// The name the active theme was selected by (`<in-memory>` for [`set_theme_instance`]).
@@ -317,7 +321,14 @@ pub fn current_theme_name() -> Option<String> {
 }
 
 pub(crate) fn set_global(theme: Arc<Theme>) {
-    with_registry(|registry| registry.current = Some(theme));
+    with_registry(|registry| {
+        let revision = match &registry.current {
+            Some((current, _)) if Arc::ptr_eq(current, &theme) => return,
+            Some((_, revision)) => revision + 1,
+            None => 1,
+        };
+        registry.current = Some((theme, revision));
+    });
 }
 
 fn notify_changed() {

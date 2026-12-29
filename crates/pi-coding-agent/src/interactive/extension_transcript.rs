@@ -6,12 +6,14 @@ use std::rc::{Rc, Weak};
 
 use pi_js::JsRef;
 use pi_tui::line_chunks::{LineChunks, flatten_chunks};
-use pi_tui::{Component, ComponentRef, Container, MouseResponse, TuiMouseEvent, dispatch_mouse_event};
+use pi_tui::{Component, ComponentRef, MouseResponse, TuiMouseEvent, dispatch_mouse_event};
 use serde_json::{Value, json};
 
 use super::components::fullscreen_chat::row_revision;
 use super::components::{AssistantMessageComponent, ToolExecutionComponent, UserMessageComponent};
 use super::extension_view::SharedJs;
+use super::transcript_view::projection::TranscriptRows;
+use crate::extensions::HOOK_LIMIT;
 
 #[derive(Clone, Default)]
 pub(super) struct Transcript(Rc<RefCell<Option<Bridge>>>);
@@ -79,12 +81,16 @@ impl Bridge {
         }
         self.width = width;
         let args = vec![json!(width).into(), json!(children.len()).into(), Value::Array(changes).into()];
-        let lines = self.view.blocking_call_method("render", args).map_err(|e| e.message)?;
+        let lines = self.view.blocking_call_method_within("render", args, HOOK_LIMIT).map_err(|e| e.message)?;
         serde_json::from_value(lines.into_json()).map_err(|e| e.to_string())
     }
 
     fn mouse(&self, event: &TuiMouseEvent) -> Option<MouseResponse> {
-        let result = self.view.blocking_call_method("handleMouse", vec![json!(event).into()]).ok()?.into_json();
+        let result = self
+            .view
+            .blocking_call_method_within("handleMouse", vec![json!(event).into()], HOOK_LIMIT)
+            .ok()?
+            .into_json();
         if let Some(index) = result["native"].as_u64() {
             let child = self.rows.get(index as usize)?.component.upgrade()?;
             let local = TuiMouseEvent {
@@ -99,14 +105,14 @@ impl Bridge {
 }
 
 pub(super) struct ChatView {
-    native: ComponentRef,
-    chat: Rc<RefCell<Container>>,
+    fullscreen: Option<ComponentRef>,
+    rows: Rc<TranscriptRows>,
     transcript: Transcript,
 }
 
 impl ChatView {
-    pub fn new(native: ComponentRef, chat: Rc<RefCell<Container>>, transcript: Transcript) -> Self {
-        Self { native, chat, transcript }
+    pub fn new(fullscreen: Option<ComponentRef>, rows: Rc<TranscriptRows>, transcript: Transcript) -> Self {
+        Self { fullscreen, rows, transcript }
     }
 }
 
@@ -118,9 +124,11 @@ impl Component for ChatView {
     }
 
     fn render_chunks(&mut self, width: usize, out: &mut LineChunks) {
+        self.rows.width.set(width);
+        self.rows.painted.set(true);
         let mut bridge = self.transcript.0.borrow_mut();
         if let Some(view) = bridge.as_mut() {
-            match view.render(&self.chat.borrow().children, width) {
+            match view.render(&self.rows.current().borrow().children, width) {
                 Ok(lines) => {
                     out.push(Rc::new(lines));
                     return;
@@ -131,24 +139,35 @@ impl Component for ChatView {
                 }
             }
         }
-        self.native.borrow_mut().render_chunks(width, out);
+        if let Some(fullscreen) = &self.fullscreen {
+            fullscreen.borrow_mut().render_chunks(width, out);
+        } else {
+            // The document records ChatView as a single leaf, not a nested Container.
+            self.rows.render_regular(width, out);
+        }
     }
 
     fn handle_mouse(&mut self, event: &TuiMouseEvent) -> Option<MouseResponse> {
+        if !self.rows.painted.get() || event.width.max(0) as usize != self.rows.width.get() {
+            return None;
+        }
         if let Some(view) = self.transcript.0.borrow().as_ref() {
             return view.mouse(event);
         }
-        self.native.borrow_mut().handle_mouse(event)
+        self.rows.current().borrow_mut().handle_mouse(event)
     }
 
     fn invalidate(&mut self) {
         if let Some(view) = self.transcript.0.borrow().as_ref() {
-            let _ = view.view.blocking_call_method("invalidate", Vec::new());
+            let _ = view.view.blocking_call_method_within("invalidate", Vec::new(), HOOK_LIMIT);
         }
-        self.native.borrow_mut().invalidate();
+        self.rows.chat.borrow_mut().invalidate();
+        if self.rows.active.get() {
+            self.rows.projected.borrow_mut().invalidate();
+        }
     }
 
     fn container_children(&self) -> Option<Vec<ComponentRef>> {
-        self.native.borrow().container_children()
+        self.rows.current().borrow().container_children()
     }
 }

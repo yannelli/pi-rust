@@ -56,6 +56,7 @@ mod startup_editor;
 pub mod startup_ui;
 mod status;
 mod tmux;
+mod transcript_view;
 mod undo;
 mod usage;
 pub mod util;
