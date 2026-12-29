@@ -225,8 +225,8 @@ pi-rust runs extensions on QuickJS by default. It can also run them on Node 22 o
 # Run extensions on Node.
 pi --extension-runtime node
 
-# Use Node only for packages that need it.
-pi --extension-runtime auto
+# Use Node when an extension package requires Node 24.15 or later.
+PI_NODE_PATH=/opt/node24/bin/node pi --extension-runtime auto
 
 # The same as --extension-runtime node, from the environment.
 PI_EXTENSION_RUNTIME=node pi
@@ -239,10 +239,11 @@ PI_NODE_PATH=/opt/node22/bin/node pi --extension-runtime node
 | --- | --- |
 | `quickjs` | The embedded QuickJS engine. This is the default. |
 | `node` | A `node` process. |
-| `auto` | Node for an extension package that requests `pi.runtime: "node"`, declares a newer Node requirement in `engines.node` alongside `pi.extensions`, or ships a `.node` addon in its tree or installed runtime dependencies. Otherwise QuickJS. |
+| `auto` | Node for an extension package that requests `pi.runtime: "node"`, declares `pi.extensions` and an `engines.node` range requiring a higher Node major than QuickJS, or ships a `.node` addon in its tree or installed runtime dependencies. Otherwise QuickJS. |
 
 - pi reads the choice from `--extension-runtime`, then `PI_EXTENSION_RUNTIME`, then `extensionRuntime` in the project settings, then in the global settings.
-- pi finds `node` in `PI_NODE_PATH`, then on `PATH`.
+- pi uses `PI_NODE_PATH` if set, otherwise the first `node` on `PATH`. It does not search for a version that matches each package. The selected engine runs all extensions in the session.
+- For example, `>=24.15.0` selects Node in `auto`; `>=22.19.0` alone does not. Default and explicit QuickJS do not check package engines.
 - If Node is missing, older than version 22, or does not start, pi shows one warning and uses QuickJS.
 
 On QuickJS, pi caches the JavaScript it generates for larger extension files in `~/.pi/agent/cache/pi-js` (or `cache/pi-js` under your agent directory). Pi checks the file contents on each launch, so edits and package updates take effect without clearing the cache. You can delete this directory to reclaim disk space.

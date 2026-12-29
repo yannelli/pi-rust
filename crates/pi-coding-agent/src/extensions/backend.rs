@@ -3,7 +3,7 @@
 
 mod engines;
 
-pub(crate) use engines::engine_warning;
+pub(crate) use engines::report_engine;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -24,7 +24,7 @@ pub const RUNTIME_ENV: &str = "PI_EXTENSION_RUNTIME";
 /// Directory levels under a package root searched for `.node` addons.
 const ADDON_SCAN_DEPTH: usize = 4;
 /// Directory levels above an entry file searched for its `package.json`.
-const MANIFEST_SEARCH_DEPTH: usize = 3;
+const MANIFEST_SEARCH_DEPTH: usize = 8;
 /// Directory entries and dependency lookups inspected per loaded package.
 const ADDON_SCAN_BUDGET: usize = 20_000;
 
@@ -67,12 +67,31 @@ fn package_roots(entries: &[LoadEntry]) -> BTreeMap<PathBuf, bool> {
 fn package_root(entry: &LoadEntry) -> Option<PathBuf> {
     let start =
         if entry.resolved_path.is_dir() { entry.resolved_path.as_path() } else { entry.resolved_path.parent()? };
-    start
-        .ancestors()
-        .take(MANIFEST_SEARCH_DEPTH)
-        .take_while(|dir| dir.file_name().is_none_or(|name| name != "node_modules"))
-        .find(|dir| dir.join("package.json").is_file())
-        .map(Path::to_path_buf)
+    for (depth, dir) in start.ancestors().take(MANIFEST_SEARCH_DEPTH).enumerate() {
+        let name = dir.file_name();
+        if name.is_some_and(|name| name == "node_modules") {
+            break;
+        }
+        if dir.join("package.json").is_file() {
+            // Beyond the original three levels, never scan an unrelated project's addons.
+            return (depth < 3 || owns_entry(dir, entry)).then(|| dir.to_path_buf());
+        }
+        if name.is_some_and(|name| name == ".pi") {
+            break;
+        }
+    }
+    None
+}
+
+fn owns_entry(root: &Path, entry: &LoadEntry) -> bool {
+    if entry.source_info.as_ref().is_some_and(|info| {
+        info.origin == crate::resources::SourceOrigin::Package && info.base_dir.as_deref().map(Path::new) == Some(root)
+    }) {
+        return true;
+    }
+    package_manifest(root)["pi"]["extensions"]
+        .as_array()
+        .is_some_and(|paths| paths.iter().filter_map(Value::as_str).any(|path| root.join(path) == entry.resolved_path))
 }
 
 fn package_manifest(package: &Path) -> Value {
@@ -305,6 +324,30 @@ mod tests {
         let mut budget = 1;
         assert!(installed_dependency(&extension, "missing", &mut budget).is_none());
         assert_eq!(budget, 0);
+    }
+
+    #[test]
+    fn package_lookup_includes_pi_but_stops_at_unrelated_projects() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path();
+        let pi = project.join(".pi");
+        let local = [LoadEntry::file(pi.join("extensions/plugin.ts"))];
+        let deep = [LoadEntry::file(project.join("nested/dist/extensions/x/index.js"))];
+        write(&local[0].resolved_path, "");
+        write(&deep[0].resolved_path, "");
+        let wants = r#"{"pi":{"runtime":"node","extensions":["./other.js"]}}"#;
+        write(&project.join("package.json"), wants);
+        assert!(!wants_node(&local), "stop above .pi");
+        assert!(!wants_node(&deep), "a distant unrelated manifest cannot select Node");
+
+        write(&pi.join("package.json"), wants);
+        assert!(wants_node(&local), "the .pi package can request Node");
+        write(&pi.join("package.json"), "{}");
+        write(&pi.join("binding.node"), "");
+        assert!(wants_node(&local), "the .pi package can ship addons");
+        write(&project.join("package.json"), "{}");
+        write(&project.join("binding.node"), "");
+        assert!(!wants_node(&deep), "the distant addon must not be scanned");
     }
 
     #[test]

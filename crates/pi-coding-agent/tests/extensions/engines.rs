@@ -3,7 +3,7 @@
 use pi_ai::providers::faux::FauxResponse;
 use pi_coding_agent::agent_session::{CreateServicesOptions, create_agent_session_services};
 use pi_coding_agent::extensions::backend::{ExtensionRuntime, RUNTIME_ENV};
-use pi_coding_agent::extensions::{LoadEntry, LoadOptions, load_extensions};
+use pi_coding_agent::extensions::{LoadEntry, LoadOptions, load_extensions_after, load_extensions_unfinished};
 use pi_js::JsBackend;
 use pi_js::node_backend::{NodeVersion, find_executable, probe};
 use serde_json::json;
@@ -70,13 +70,15 @@ async fn a_newer_engine_uses_node_only_when_enabled() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn engine_advice_is_specific_and_not_repeated_for_each_entry() {
+async fn auto_rechecks_the_trusted_extension_set_and_warns_once() {
     let root = tempfile::tempdir().unwrap();
     let cwd = root.path().join("work");
     let agent = root.path().join("agent");
-    let package = agent.join("node_modules/example");
+    let package = cwd.join(".pi/extensions/example");
     std::fs::create_dir_all(package.join("pi")).unwrap();
-    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir_all(agent.join("extensions")).unwrap();
+    let user = agent.join("extensions/user.js");
+    std::fs::write(&user, "export default () => {};").unwrap();
     std::fs::write(package.join("package.json"), MANIFEST).unwrap();
     let entries: Vec<_> = ["pi/index.js", "pi/extra.js"]
         .iter()
@@ -89,21 +91,29 @@ async fn engine_advice_is_specific_and_not_repeated_for_each_entry() {
     let mut options = CreateServicesOptions::new(&cwd, &agent);
     options.credential_env = Some(crate::offline_guard::credential_free_env());
     let services = create_agent_session_services(options).await;
+    let installed = find_executable().and_then(|path| probe(&path).ok());
     for runtime in [ExtensionRuntime::QuickJs, ExtensionRuntime::Auto] {
-        let load = LoadOptions { runtime: Some(runtime), entries: Some(entries.clone()), ..Default::default() };
-        let loaded = load_extensions(&services, &load).await;
+        let mut load = LoadOptions {
+            runtime: Some(runtime),
+            entries: Some(vec![LoadEntry::file(user.clone())]),
+            ..Default::default()
+        };
+        let first = load_extensions_unfinished(&services, &load).await;
+        assert!(first.diagnostics.is_empty());
+        assert_eq!(first.runner.as_ref().unwrap().backend(), &JsBackend::QuickJs);
+        load.entries.as_mut().unwrap().extend(entries.clone());
+        let loaded = load_extensions_after(&services, &load, first).await;
         let runner = loaded.runner.expect("extension host");
-        let node = matches!(runner.backend(), JsBackend::Node { .. });
-        let compatible = node
-            && find_executable()
-                .and_then(|path| probe(&path).ok())
-                .is_some_and(|v| v >= NodeVersion::parse("24.15.0").unwrap());
-        assert_eq!(loaded.diagnostics.len(), usize::from(!compatible), "{runtime:?}: {:?}", loaded.diagnostics);
-        if !compatible && (node || runtime != ExtensionRuntime::Auto) {
+        let auto = runtime == ExtensionRuntime::Auto;
+        assert_eq!(matches!(runner.backend(), JsBackend::Node { .. }), auto && installed.is_some());
+        let compatible = installed.is_some_and(|version| version >= NodeVersion::parse("24.15.0").unwrap());
+        let warn = auto && !compatible;
+        assert_eq!(loaded.diagnostics.len(), usize::from(warn), "{runtime:?}: {:?}", loaded.diagnostics);
+        if warn {
             let message = &loaded.diagnostics[0].message;
-            assert_eq!(message.matches("example").count(), 1, "{message}");
-            assert!(message.contains("24.15.0") && message.contains("PI_NODE_PATH"), "{message}");
-            assert_eq!(message.contains("--extension-runtime auto"), !node);
+            assert_eq!(message.matches("example (>=24.15.0)").count(), 1, "{message}");
+            assert!(message.contains("PI_NODE_PATH"), "{message}");
+            assert_eq!(message.contains("Using QuickJS."), installed.is_none());
         }
         runner.shutdown();
     }
