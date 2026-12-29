@@ -7,4 +7,5 @@ mod differential;
 mod remote;
 mod ssh;
 mod ssh_external;
+mod staged_writes;
 mod terminal;

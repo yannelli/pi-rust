@@ -343,6 +343,12 @@ impl Connection {
         Ok(self.connect().await?.info)
     }
 
+    /// Pin a feature-dependent request to the daemon that advertised the feature.
+    pub(crate) async fn session_info(&self) -> Result<(u64, Arc<RemoteInfo>), RemoteError> {
+        let ready = self.connect().await?;
+        Ok((ready.session.id, ready.info))
+    }
+
     /// Connect if needed and return the live session's id.
     pub async fn session(&self) -> Result<u64, RemoteError> {
         Ok(self.connect().await?.session.id)
