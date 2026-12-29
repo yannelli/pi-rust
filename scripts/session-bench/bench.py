@@ -4,6 +4,7 @@ import atexit
 import json
 import os
 import random
+import resource
 import shutil
 import subprocess
 import sys
@@ -24,7 +25,7 @@ PROVIDER_CPU, SUPERVISOR_CPU = '0', 1
 SESSION_CPUS = f'2-{os.cpu_count() - 1}'
 
 
-def isolate():
+def isolate(cpu_weight: int = 10000):
     """Re-runs this command in a loopback-only network namespace and a delegated cgroup scope, as the
     current user. Returns only inside the isolated process."""
     if os.environ.get('SESSION_BENCH_ISOLATED') == '1':
@@ -35,8 +36,7 @@ def isolate():
     subprocess.run(['sudo', '-n', 'ip', 'netns', 'exec', NETNS, 'ip', 'link', 'set', 'lo', 'up'], check=True)
     env = {'SESSION_BENCH_ISOLATED': '1', 'HOME': str(Path.home()), 'PATH': os.environ['PATH'],
            'SESSION_BENCH_ROOT': str(S.ROOT), 'LANG': 'C.UTF-8'}
-    # CPUWeight makes other work of this user yield to the sessions when CPUs are contended.
-    command = ['systemd-run', '--user', '--scope', '--quiet', '-p', 'Delegate=yes', '-p', 'CPUWeight=10000', '--',
+    command = ['systemd-run', '--user', '--scope', '--quiet', '-p', 'Delegate=yes', '-p', f'CPUWeight={cpu_weight}', '--',
                'sudo', '-n', 'nsenter', f'--net={netns}', '-S', str(os.getuid()), '-G', str(os.getgid()),
                '/usr/bin/env', '-i', *[f'{k}={v}' for k, v in env.items()],
                '/usr/bin/python3', str(Path(__file__).resolve()), *sys.argv[1:]]
@@ -49,11 +49,11 @@ def load_tiers() -> dict[str, list[str]]:
     return {name: [paths[package] for package in packages] for name, packages in tiers['tiers'].items()}
 
 
-def start_provider(cgroups: S.Cgroups, out: Path, speed: float) -> tuple[int, Path]:
+def start_provider(cgroups: S.Cgroups, out: Path, speed: float, sync_size: int = 0) -> tuple[int, Path]:
     log, ready = out / 'provider.jsonl', out / 'provider.port'
     group = cgroups.group('provider')
     argv = S.launch_prefix(group, PROVIDER_CPU) + ['/usr/bin/python3', str(S.BENCH_DIR / 'provider.py'), 'serve', '0',
-                                                   str(S.BENCH_DIR / 'traces'), str(speed), str(log), str(ready)]
+                                                   str(S.BENCH_DIR / 'traces'), str(speed), str(log), str(ready), str(sync_size)]
     ready.unlink(missing_ok=True)
     process = subprocess.Popen(argv, stdout=open(out / 'provider.out', 'w'), stderr=subprocess.STDOUT)
     atexit.register(process.terminate)
@@ -126,46 +126,84 @@ def parse_plan(text: str) -> dict[str, list[int]]:
     return {tier: list(map(int, counts.split(','))) for tier, counts in (part.split(':') for part in text.split(';'))}
 
 
-def cmd_suite(args):
-    """Runs every harness, tier and session count for some rounds, in a shuffled order each round."""
-    isolate()
-    out = S.ROOT / 'results' / args.name
-    out.mkdir(parents=True, exist_ok=True)
-    cgroups = S.Cgroups()
-    cgroups.setup()
-    os.sched_setaffinity(0, {SUPERVISOR_CPU})
-    port, log = start_provider(cgroups, out, args.speed)
-    trace_set = provider.load_traces(S.BENCH_DIR / 'traces')
-    tiers = load_tiers()
-    plan = parse_plan(args.plan) if args.plan else {t: list(map(int, args.sessions.split(','))) for t in args.tiers.split(',')}
-    configs = [(h, t, n) for h in args.harnesses.split(',') for t, counts in plan.items() for n in counts]
+def pending_batches(args, out: Path, configs: list[tuple[str, str, int]], tiers: dict[str, list[str]]) -> list[dict]:
+    manifest = out / 'suite.json'
+    if manifest.exists():
+        previous = json.loads(manifest.read_text())
+        settings = ('cpu_weight', 'memory_max', 'speed', 'seed', 'cooldown')
+        if previous.get('session_cpus') != SESSION_CPUS or any(
+                previous.get('args', {}).get(k) != getattr(args, k) for k in settings):
+            raise SystemExit('suite settings changed; choose a new suite name')
+
     order = random.Random(args.seed)
-    (out / 'suite.json').write_text(json.dumps({'args': vars(args) | {'run': None}, 'session_cpus': SESSION_CPUS,
-                                                'started': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}))
-    warmed = set()
+    pending = {}
+    prefix = 'sync-' if args.sync_start else ''
     for round_number in range(1, args.rounds + 1):
         order.shuffle(configs)
         for harness, tier, sessions in configs:
-            batch_id = f'r{round_number}-{harness}-{tier}-{sessions}'
-            if (out / batch_id / 'result.json').exists():
+            batch_id = f'{prefix}r{round_number}-{harness}-{tier}-{sessions}'
+            spec = {'id': batch_id, 'harness': harness, 'tier': tier, 'sessions': sessions, 'extensions': tiers[tier],
+                    'tasks': TASKS, 'cpus': SESSION_CPUS, 'speed': args.speed, 'memory_max': args.memory_max,
+                    'cpu_weight': args.cpu_weight, 'sync_start': args.sync_start}
+            result = out / batch_id / 'result.json'
+            if not result.exists():
+                pending[batch_id] = spec
                 continue
-            # A batch that was cut off starts over.
-            shutil.rmtree(out / batch_id, ignore_errors=True)
-            spec = {'harness': harness, 'tier': tier, 'extensions': tiers[tier], 'tasks': TASKS, 'cpus': SESSION_CPUS,
-                    'speed': args.speed, 'memory_max': args.memory_max}
-            if (harness, tier) not in warmed:
-                shutil.rmtree(out / f'warm-{harness}-{tier}', ignore_errors=True)
-                warm = batch.run(spec | {'id': f'warm-{harness}-{tier}', 'sessions': len(TASKS)}, cgroups,
-                                 out / f'warm-{harness}-{tier}', log, port, trace_set, check_task)
-                print(f"warm {harness} {tier}: {warm['valid']}/{warm['sessions']} valid", flush=True)
-                warmed.add((harness, tier))
-            summary = batch.run(spec | {'id': batch_id, 'sessions': sessions}, cgroups, out / batch_id, log, port,
-                                trace_set, check_task)
-            mib = lambda kib: round((kib or 0) / 1024)
-            print(f"{batch_id}: {summary['valid']}/{sessions} valid, {summary['elapsed_seconds']} s, "
-                  f"peak {mib(summary['batch_peak_kib'])} MiB, PSS {mib(summary['peak_pss_kib'])} MiB, "
-                  f"RSS {mib(summary['peak_rss_kib'])} MiB, CPU {summary['batch_cpu_seconds']} s", flush=True)
-            time.sleep(args.cooldown)
+            cached = json.loads(result.read_text())
+            if cached.get('spec') != spec:
+                raise SystemExit(f'{batch_id}: incompatible batch settings; choose a new suite name')
+            if cached.get('summary', {}).get('valid') != sessions:
+                raise SystemExit(f'{batch_id}: cached batch failed; choose a new suite name')
+    return list(pending.values())
+
+
+def cmd_suite(args):
+    """Runs every harness, tier and session count for some rounds, in a shuffled order each round."""
+    isolate(args.cpu_weight)
+    out = S.ROOT / 'results' / args.name
+    out.mkdir(parents=True, exist_ok=True)
+    plan = parse_plan(args.plan) if args.plan else {t: list(map(int, args.sessions.split(','))) for t in args.tiers.split(',')}
+    configs = [(h, t, n) for h in args.harnesses.split(',') for t, counts in plan.items() for n in counts]
+    counts = {n for _, _, n in configs}
+    if args.sync_start and (len(counts) != 1 or min(counts) < 1):
+        raise SystemExit('--sync-start requires a single positive session count')
+    batches = pending_batches(args, out, configs, load_tiers())
+    if not batches:
+        return
+    cgroups = S.Cgroups()
+    cgroups.setup()
+    os.sched_setaffinity(0, {SUPERVISOR_CPU})
+    trace_set = provider.load_traces(S.BENCH_DIR / 'traces')
+    # The replay provider may hold a connection for every session at once.
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    needed = max(counts) + 64
+    if soft < needed:
+        if hard < needed:
+            raise SystemExit(f'suite requires a file descriptor limit of at least {needed}')
+        resource.setrlimit(resource.RLIMIT_NOFILE, (needed, hard))
+    port, log = start_provider(cgroups, out, args.speed, counts.pop() if args.sync_start else 0)
+    manifest = out / 'suite.json'
+    if not manifest.exists():
+        manifest.write_text(json.dumps({'args': vars(args) | {'run': None}, 'session_cpus': SESSION_CPUS,
+                                        'started': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}))
+    warmed = set()
+    for spec in batches:
+        harness, tier, batch_id = spec['harness'], spec['tier'], spec['id']
+        # A batch that was cut off starts over.
+        shutil.rmtree(out / batch_id, ignore_errors=True)
+        if (harness, tier) not in warmed:
+            warm_id = f'warm-{harness}-{tier}'
+            shutil.rmtree(out / warm_id, ignore_errors=True)
+            warm = batch.run(spec | {'id': warm_id, 'sessions': len(TASKS), 'sync_start': False}, cgroups,
+                             out / warm_id, log, port, trace_set, check_task)
+            print(f"warm {harness} {tier}: {warm['valid']}/{warm['sessions']} valid", flush=True)
+            warmed.add((harness, tier))
+        summary = batch.run(spec, cgroups, out / batch_id, log, port, trace_set, check_task)
+        mib = lambda kib: round((kib or 0) / 1024)
+        print(f"{batch_id}: {summary['valid']}/{spec['sessions']} valid, {summary['elapsed_seconds']} s, "
+              f"peak {mib(summary['batch_peak_kib'])} MiB, PSS {mib(summary['peak_pss_kib'])} MiB, "
+              f"RSS {mib(summary['peak_rss_kib'])} MiB, CPU {summary['batch_cpu_seconds']} s", flush=True)
+        time.sleep(args.cooldown)
 
 
 def load_task(name: str) -> tuple[Path, dict, str]:
@@ -236,9 +274,11 @@ def main():
     suite.add_argument('--plan', help="session counts per tier, such as 'none:20,100;couple:20'")
     suite.add_argument('--rounds', type=int, default=3)
     suite.add_argument('--speed', type=float, default=1.0, help='replay speed; 0 replays without delays')
+    suite.add_argument('--sync-start', action='store_true', help='wait for every first request before replaying replies')
     suite.add_argument('--seed', type=int, default=20261228)
     suite.add_argument('--cooldown', type=float, default=10.0)
     suite.add_argument('--memory-max', default='48G', help='memory.max of each batch cgroup')
+    suite.add_argument('--cpu-weight', type=int, default=10000, help='systemd scope CPU weight; 100 is normal priority')
     suite.set_defaults(run=cmd_suite)
     args = parser.parse_args()
     args.run(args)
