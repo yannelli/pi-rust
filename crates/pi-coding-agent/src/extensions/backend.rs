@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use pi_js::JsBackend;
-use pi_js::node_backend::{MIN_NODE_MAJOR, NODE_PATH_ENV, find_executable, probe};
+use pi_js::node_backend::{MIN_NODE_MAJOR, NODE_PATH_ENV, find_executable, probe, probe_tracked};
+use pi_js::{JsBackend, NodeChildTracker};
 use serde_json::Value;
 
 use super::loader::LoadEntry;
@@ -48,9 +48,30 @@ pub fn resolve_runtime(
     }
 }
 
+/// Why the loaded packages want Node, weakest first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum NodeNeed {
+    None,
+    /// Only `engines.node` ranges above the Node version QuickJS reports.
+    Engine,
+    /// `pi.runtime: "node"` or a native addon.
+    Required,
+}
+
 /// Whether a loaded package needs newer Node, requests Node, or ships a native addon.
 pub fn wants_node(entries: &[LoadEntry]) -> bool {
-    package_roots(entries).into_iter().any(|(root, javascript)| package_wants_node(&root, javascript))
+    node_need(entries) != NodeNeed::None
+}
+
+fn node_need(entries: &[LoadEntry]) -> NodeNeed {
+    let mut need = NodeNeed::None;
+    for (root, javascript) in package_roots(entries) {
+        need = need.max(package_node_need(&root, javascript));
+        if need == NodeNeed::Required {
+            break;
+        }
+    }
+    need
 }
 
 /// Deduplicate manifests and distinguish native-only packages from JavaScript entries.
@@ -98,28 +119,31 @@ fn package_manifest(package: &Path) -> Value {
     crate::packages::manifest::read_package_json(&package.join("package.json")).unwrap_or_default()
 }
 
-fn package_wants_node(root: &Path, javascript: bool) -> bool {
+fn package_node_need(root: &Path, javascript: bool) -> NodeNeed {
     let root = pi_js::resolve::canonical(root);
     let mut pending = VecDeque::from([root.clone()]);
     let mut seen = BTreeSet::from([root.clone()]);
     let mut budget = ADDON_SCAN_BUDGET;
+    let mut need = NodeNeed::None;
     while let Some(package) = pending.pop_front() {
         let manifest = package_manifest(&package);
         let extension = package == root;
-        if extension
-            && (manifest["pi"]["runtime"].as_str().is_some_and(|runtime| runtime.eq_ignore_ascii_case("node"))
-                || (javascript && engines::newer_engine(&manifest).is_some()))
-        {
-            return true;
+        if extension {
+            if manifest["pi"]["runtime"].as_str().is_some_and(|runtime| runtime.eq_ignore_ascii_case("node")) {
+                return NodeNeed::Required;
+            }
+            if javascript && engines::newer_engine(&manifest).is_some() {
+                need = NodeNeed::Engine;
+            }
         }
         if scan_for_addon(&package, ADDON_SCAN_DEPTH, &mut budget, extension) {
-            return true;
+            return NodeNeed::Required;
         }
         for field in ["dependencies", "optionalDependencies"] {
             let Some(deps) = manifest[field].as_object() else { continue };
             for name in deps.keys() {
                 if budget == 0 {
-                    return false;
+                    return need;
                 }
                 budget -= 1;
                 if let Some(dir) = installed_dependency(&package, name, &mut budget)
@@ -133,7 +157,7 @@ fn package_wants_node(root: &Path, javascript: bool) -> bool {
             break;
         }
     }
-    false
+    need
 }
 
 /// Resolve only a bare npm name, using the nearest installed package as Node does.
@@ -189,20 +213,40 @@ fn skip_dir(parent: &Path, name: &std::ffi::OsStr, include_node_modules: bool) -
 
 /// Whether `runtime` runs `entries` on Node, before Node is looked for.
 pub fn wants_node_backend(runtime: ExtensionRuntime, entries: &[LoadEntry]) -> bool {
+    runtime_need(runtime, entries) != NodeNeed::None
+}
+
+fn runtime_need(runtime: ExtensionRuntime, entries: &[LoadEntry]) -> NodeNeed {
     match runtime {
-        ExtensionRuntime::QuickJs => false,
-        ExtensionRuntime::Auto => wants_node(entries),
-        ExtensionRuntime::Node => true,
+        ExtensionRuntime::QuickJs => NodeNeed::None,
+        ExtensionRuntime::Auto => node_need(entries),
+        ExtensionRuntime::Node => NodeNeed::Required,
     }
 }
 
-/// The backend for `runtime`, or why Node cannot run when it was asked for.
+/// The backend for `runtime`, or why Node cannot or should not run when it was asked for.
 pub fn select_backend(runtime: ExtensionRuntime, entries: &[LoadEntry]) -> Result<JsBackend, String> {
-    if !wants_node_backend(runtime, entries) {
+    let need = runtime_need(runtime, entries);
+    if need == NodeNeed::None {
         return Ok(JsBackend::QuickJs);
     }
+    let backend = node_backend(need, entries, None)?;
+    if let (NodeNeed::Required, JsBackend::Node { executable }) = (need, &backend) {
+        probe(executable).map_err(|error| error.to_string())?;
+    }
+    Ok(backend)
+}
+
+/// Node, unless it is missing. When packages only ask for a newer Node, a Node that meets none of
+/// their ranges would not help them, so the session stays on QuickJS.
+fn node_backend(need: NodeNeed, entries: &[LoadEntry], track: Option<&NodeChildTracker>) -> Result<JsBackend, String> {
     let executable = node_executable()?;
-    probe(&executable).map_err(|error| error.to_string())?;
+    if need == NodeNeed::Engine {
+        let version = probe_tracked(&executable, track).map_err(|error| error.to_string())?;
+        if !engines::meets_an_engine(version, entries) {
+            return Err(format!("Node {version} at {} is outside their engines.node ranges", executable.display()));
+        }
+    }
     Ok(JsBackend::Node { executable })
 }
 
@@ -233,10 +277,11 @@ pub(crate) async fn start_runner(
 ) -> (anyhow::Result<Arc<ExtensionRunner>>, Vec<RuntimeDiagnostic>) {
     let (runtime, env_warning) = requested_runtime(services, requested);
     let mut diagnostics: Vec<RuntimeDiagnostic> = env_warning.into_iter().map(RuntimeDiagnostic::warning).collect();
-    let node = wants_node_backend(runtime, entries);
-    // JsRuntime probes the executable once with the startup child tracker installed.
-    let backend =
-        if node { node_executable().map(|executable| JsBackend::Node { executable }) } else { Ok(JsBackend::QuickJs) };
+    let need = runtime_need(runtime, entries);
+    let node = need != NodeNeed::None;
+    // JsRuntime probes the executable again with the startup child tracker installed.
+    let track = super::runner::startup_node_tracker();
+    let backend = if node { node_backend(need, entries, track.as_ref()) } else { Ok(JsBackend::QuickJs) };
     let backend = backend.unwrap_or_else(|reason| {
         diagnostics.push(fallback_warning(&reason));
         JsBackend::QuickJs
@@ -324,6 +369,22 @@ mod tests {
         let mut budget = 1;
         assert!(installed_dependency(&extension, "missing", &mut budget).is_none());
         assert_eq!(budget, 0);
+    }
+
+    #[test]
+    fn engine_ranges_alone_are_a_weaker_need_than_addons() {
+        let root = tempfile::tempdir().unwrap();
+        let package = root.path().join("package");
+        write(&package.join("package.json"), r#"{"pi":{"extensions":["index.js"]},"engines":{"node":">=24.15.0"}}"#);
+        write(&package.join("index.js"), "");
+        let plain = root.path().join("plain/index.js");
+        write(&plain, "");
+        let entries = [LoadEntry::file(package.join("index.js")), LoadEntry::file(plain.clone())];
+        assert_eq!(node_need(&entries), NodeNeed::Engine);
+        assert_eq!(runtime_need(QuickJs, &entries), NodeNeed::None);
+        assert_eq!(runtime_need(Node, &[LoadEntry::file(plain)]), NodeNeed::Required);
+        write(&package.join("build/binding.node"), "");
+        assert_eq!(node_need(&entries), NodeNeed::Required);
     }
 
     #[test]

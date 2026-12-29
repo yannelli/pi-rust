@@ -58,7 +58,8 @@ pub fn probe(executable: &Path) -> Result<NodeVersion, JsError> {
     probe_tracked(executable, None)
 }
 
-pub(super) fn probe_tracked(
+/// [`probe`], with the `node --version` child registered through `track` while it runs.
+pub fn probe_tracked(
     executable: &Path,
     track: Option<&crate::runtime::NodeChildTracker>,
 ) -> Result<NodeVersion, JsError> {

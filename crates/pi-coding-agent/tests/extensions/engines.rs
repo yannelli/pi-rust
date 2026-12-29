@@ -44,6 +44,7 @@ async fn a_newer_engine_uses_node_only_when_enabled() {
     if installed.is_some() {
         runtimes.push(Some(ExtensionRuntime::Node));
     }
+    let compatible = installed.is_some_and(|version| version >= NodeVersion::parse("24.15.0").unwrap());
     for runtime in runtimes {
         let h = harness(Setup {
             runtime,
@@ -53,7 +54,12 @@ async fn a_newer_engine_uses_node_only_when_enabled() {
             ..Setup::default()
         })
         .await;
-        let node = matches!(runtime, Some(ExtensionRuntime::Auto | ExtensionRuntime::Node)) && installed.is_some();
+        // Auto stays on QuickJS when the installed Node is outside the package's range.
+        let node = match runtime {
+            Some(ExtensionRuntime::Node) => installed.is_some(),
+            Some(ExtensionRuntime::Auto) => compatible,
+            _ => false,
+        };
         assert_eq!(matches!(h.runner.backend(), JsBackend::Node { .. }), node, "{runtime:?}");
         h.session.prompt("run probe", Vec::new()).await.unwrap();
         assert!(h.errors().is_empty(), "{:?}", h.errors());
@@ -105,15 +111,16 @@ async fn auto_rechecks_the_trusted_extension_set_and_warns_once() {
         let loaded = load_extensions_after(&services, &load, first).await;
         let runner = loaded.runner.expect("extension host");
         let auto = runtime == ExtensionRuntime::Auto;
-        assert_eq!(matches!(runner.backend(), JsBackend::Node { .. }), auto && installed.is_some());
         let compatible = installed.is_some_and(|version| version >= NodeVersion::parse("24.15.0").unwrap());
+        assert_eq!(matches!(runner.backend(), JsBackend::Node { .. }), auto && compatible);
         let warn = auto && !compatible;
         assert_eq!(loaded.diagnostics.len(), usize::from(warn), "{runtime:?}: {:?}", loaded.diagnostics);
         if warn {
             let message = &loaded.diagnostics[0].message;
             assert_eq!(message.matches("example (>=24.15.0)").count(), 1, "{message}");
             assert!(message.contains("PI_NODE_PATH"), "{message}");
-            assert_eq!(message.contains("Using QuickJS."), installed.is_none());
+            assert!(message.contains("Using QuickJS."), "{message}");
+            assert_eq!(message.contains("outside their engines.node ranges"), installed.is_some(), "{message}");
         }
         runner.shutdown();
     }

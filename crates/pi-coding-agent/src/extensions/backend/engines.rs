@@ -24,6 +24,15 @@ pub(super) fn newer_engine(manifest: &Value) -> Option<(Range, &str)> {
     (range.min_version()?.major() > QUICKJS.major()).then_some((range, raw))
 }
 
+/// Whether `version` meets the range of a loaded JavaScript package that asks for a newer Node.
+pub(super) fn meets_an_engine(version: NodeVersion, entries: &[LoadEntry]) -> bool {
+    let version = Version::from((version.major, version.minor, version.patch));
+    package_roots(entries)
+        .into_iter()
+        .filter(|&(_, javascript)| javascript)
+        .any(|(root, _)| newer_engine(&package_manifest(&root)).is_some_and(|(range, _)| range.satisfies(&version)))
+}
+
 fn label(text: &str) -> String {
     let mut escaped = text.escape_debug();
     let mut label: String = escaped.by_ref().take(64).collect();
@@ -115,6 +124,21 @@ mod tests {
             assert_eq!(newer_engine(&manifest).is_some(), expected, "{raw}");
         }
         assert!(newer_engine(&json!({"engines":{"node":">=24.15.0"}})).is_none());
+    }
+
+    #[test]
+    fn only_a_node_inside_a_javascript_package_range_meets_an_engine() {
+        let tmp = tempfile::tempdir().unwrap();
+        let manifest = r#"{"pi":{"extensions":["index.js"]},"engines":{"node":">=24.15.0 <26"}}"#;
+        std::fs::write(tmp.path().join("package.json"), manifest).unwrap();
+        let entry = LoadEntry::file(tmp.path().join("index.js"));
+        let meets =
+            |version: &str, entries: &[LoadEntry]| meets_an_engine(NodeVersion::parse(version).unwrap(), entries);
+        assert!(!meets("22.22.2", std::slice::from_ref(&entry)));
+        assert!(meets("24.15.0", std::slice::from_ref(&entry)));
+        assert!(!meets("26.1.0", std::slice::from_ref(&entry)));
+        let native = LoadEntry { native: Some(json!({})), ..entry };
+        assert!(!meets("24.15.0", &[native]));
     }
 
     #[test]
