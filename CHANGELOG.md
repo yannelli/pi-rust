@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.46] - 2026-12-29
+
+### Fixed
+
+- **chord:** preserve early startup controls ([0e1a92c](https://github.com/yannelli/pi-rust/commit/0e1a92c4d8388cc612bbd597602d34080f1a0d19))
+
 ## [0.13.45] - 2026-12-29
 
 ### Changed
