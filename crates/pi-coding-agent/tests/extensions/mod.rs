@@ -5,6 +5,7 @@ mod api;
 mod boundary;
 mod branch_cache;
 mod component_capture;
+mod engines;
 mod events;
 mod examples;
 mod examples_more;

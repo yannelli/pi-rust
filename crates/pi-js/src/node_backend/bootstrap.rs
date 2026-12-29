@@ -76,7 +76,7 @@ pub(crate) fn start(
     shared: Arc<Shared>,
 ) -> Result<(JsHandle, JoinHandle<()>), JsError> {
     let tracker = options.track_node_start.as_ref();
-    super::executable::probe_tracked(executable, tracker)?;
+    let version = super::executable::probe_tracked(executable, tracker)?;
     let (dir, temp) = bootstrap_dir(options.cache_dir.as_deref())?;
     write_bootstrap(&dir)?;
     let listener = Listener::bind()?;
@@ -110,7 +110,7 @@ pub(crate) fn start(
         }
     };
     let reader = socket.try_clone().map_err(|error| io_error(error, "share the connection"))?;
-    let client = Arc::new(NodeClient::new(child, socket, dir.join("virtual"), temp));
+    let client = Arc::new(NodeClient::new(child, socket, dir.join("virtual"), temp, version));
     let handle = JsHandle::node(client.clone(), shared.clone());
     let (ready, started) = mpsc::channel();
     let bridge = Bridge { handle: handle.clone(), client: client.clone(), shared: shared.clone(), ready: Some(ready) };

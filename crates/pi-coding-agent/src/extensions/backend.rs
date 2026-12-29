@@ -1,7 +1,11 @@
 //! The engine that runs extensions: `--extension-runtime`, then `PI_EXTENSION_RUNTIME`, then the
 //! `extensionRuntime` setting. Node falls back to QuickJS with one warning per load.
 
-use std::collections::{BTreeSet, VecDeque};
+mod engines;
+
+pub(crate) use engines::report_engine;
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -20,7 +24,7 @@ pub const RUNTIME_ENV: &str = "PI_EXTENSION_RUNTIME";
 /// Directory levels under a package root searched for `.node` addons.
 const ADDON_SCAN_DEPTH: usize = 4;
 /// Directory levels above an entry file searched for its `package.json`.
-const MANIFEST_SEARCH_DEPTH: usize = 3;
+const MANIFEST_SEARCH_DEPTH: usize = 8;
 /// Directory entries and dependency lookups inspected per loaded package.
 const ADDON_SCAN_BUDGET: usize = 20_000;
 
@@ -44,35 +48,68 @@ pub fn resolve_runtime(
     }
 }
 
-/// Whether a loaded package requests Node or ships a native addon in its tree or its dependencies.
+/// Whether a loaded package needs newer Node, requests Node, or ships a native addon.
 pub fn wants_node(entries: &[LoadEntry]) -> bool {
-    let roots: BTreeSet<PathBuf> = entries.iter().filter_map(package_root).collect();
-    roots.iter().any(|root| package_wants_node(root))
+    package_roots(entries).into_iter().any(|(root, javascript)| package_wants_node(&root, javascript))
+}
+
+/// Deduplicate manifests and distinguish native-only packages from JavaScript entries.
+fn package_roots(entries: &[LoadEntry]) -> BTreeMap<PathBuf, bool> {
+    let mut roots = BTreeMap::new();
+    for entry in entries {
+        if let Some(root) = package_root(entry) {
+            *roots.entry(root).or_default() |= entry.native.is_none();
+        }
+    }
+    roots
 }
 
 fn package_root(entry: &LoadEntry) -> Option<PathBuf> {
     let start =
         if entry.resolved_path.is_dir() { entry.resolved_path.as_path() } else { entry.resolved_path.parent()? };
-    start
-        .ancestors()
-        .take(MANIFEST_SEARCH_DEPTH)
-        .take_while(|dir| dir.file_name().is_none_or(|name| name != "node_modules"))
-        .find(|dir| dir.join("package.json").is_file())
-        .map(Path::to_path_buf)
+    for (depth, dir) in start.ancestors().take(MANIFEST_SEARCH_DEPTH).enumerate() {
+        let name = dir.file_name();
+        if name.is_some_and(|name| name == "node_modules") {
+            break;
+        }
+        if dir.join("package.json").is_file() {
+            // Beyond the original three levels, never scan an unrelated project's addons.
+            return (depth < 3 || owns_entry(dir, entry)).then(|| dir.to_path_buf());
+        }
+        if name.is_some_and(|name| name == ".pi") {
+            break;
+        }
+    }
+    None
 }
 
-fn package_wants_node(root: &Path) -> bool {
+fn owns_entry(root: &Path, entry: &LoadEntry) -> bool {
+    if entry.source_info.as_ref().is_some_and(|info| {
+        info.origin == crate::resources::SourceOrigin::Package && info.base_dir.as_deref().map(Path::new) == Some(root)
+    }) {
+        return true;
+    }
+    package_manifest(root)["pi"]["extensions"]
+        .as_array()
+        .is_some_and(|paths| paths.iter().filter_map(Value::as_str).any(|path| root.join(path) == entry.resolved_path))
+}
+
+fn package_manifest(package: &Path) -> Value {
+    crate::packages::manifest::read_package_json(&package.join("package.json")).unwrap_or_default()
+}
+
+fn package_wants_node(root: &Path, javascript: bool) -> bool {
     let root = pi_js::resolve::canonical(root);
     let mut pending = VecDeque::from([root.clone()]);
     let mut seen = BTreeSet::from([root.clone()]);
     let mut budget = ADDON_SCAN_BUDGET;
     while let Some(package) = pending.pop_front() {
-        let manifest: Value = std::fs::read_to_string(package.join("package.json"))
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
+        let manifest = package_manifest(&package);
         let extension = package == root;
-        if extension && manifest["pi"]["runtime"].as_str().is_some_and(|runtime| runtime.eq_ignore_ascii_case("node")) {
+        if extension
+            && (manifest["pi"]["runtime"].as_str().is_some_and(|runtime| runtime.eq_ignore_ascii_case("node"))
+                || (javascript && engines::newer_engine(&manifest).is_some()))
+        {
             return true;
         }
         if scan_for_addon(&package, ADDON_SCAN_DEPTH, &mut budget, extension) {
@@ -287,6 +324,30 @@ mod tests {
         let mut budget = 1;
         assert!(installed_dependency(&extension, "missing", &mut budget).is_none());
         assert_eq!(budget, 0);
+    }
+
+    #[test]
+    fn package_lookup_includes_pi_but_stops_at_unrelated_projects() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path();
+        let pi = project.join(".pi");
+        let local = [LoadEntry::file(pi.join("extensions/plugin.ts"))];
+        let deep = [LoadEntry::file(project.join("nested/dist/extensions/x/index.js"))];
+        write(&local[0].resolved_path, "");
+        write(&deep[0].resolved_path, "");
+        let wants = r#"{"pi":{"runtime":"node","extensions":["./other.js"]}}"#;
+        write(&project.join("package.json"), wants);
+        assert!(!wants_node(&local), "stop above .pi");
+        assert!(!wants_node(&deep), "a distant unrelated manifest cannot select Node");
+
+        write(&pi.join("package.json"), wants);
+        assert!(wants_node(&local), "the .pi package can request Node");
+        write(&pi.join("package.json"), "{}");
+        write(&pi.join("binding.node"), "");
+        assert!(wants_node(&local), "the .pi package can ship addons");
+        write(&project.join("package.json"), "{}");
+        write(&project.join("binding.node"), "");
+        assert!(!wants_node(&deep), "the distant addon must not be scanned");
     }
 
     #[test]

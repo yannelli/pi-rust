@@ -15,6 +15,9 @@ pub mod transpile;
 pub mod unsupported;
 pub mod virtual_modules;
 
+/// Node version exposed by QuickJS in `process.versions.node`.
+pub const QUICKJS_NODE_VERSION: &str = "22.12.0";
+
 pub use error::{JsError, UNSUPPORTED_CODE};
 pub use host::{HostFunction, HostFunctions, HostValue};
 pub use rquickjs;
