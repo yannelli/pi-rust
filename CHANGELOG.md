@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.42] - 2026-12-29
+
+### Fixed
+
+- **extensions:** report tools and flags two extensions register ([06d7d19](https://github.com/yannelli/pi-rust/commit/06d7d190a2046feaa8988bcaacd899fad62120ef))
+
 ## [0.13.41] - 2026-12-28
 
 ### Fixed
