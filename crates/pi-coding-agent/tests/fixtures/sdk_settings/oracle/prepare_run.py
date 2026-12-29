@@ -1,5 +1,4 @@
-"""`prepare <run dir>` checks sources and packages and builds a run copy; `verify <run dir>` checks a
-finished run (loaded files, unchanged copy, at least 2 cases per member, identical runs). Neither starts Node."""
+"""Prepare or verify an isolated SettingsManager run against a pinned upstream checkout."""
 
 import hashlib
 import json
@@ -10,10 +9,7 @@ import sys
 from pathlib import Path
 
 PREP = Path(__file__).resolve().parent.parent
-UPSTREAM = Path("/tmp/t17-upstream-git-35dfa")
-PACKAGE_CACHE = Path("/tmp/t17-upstream")
 COMMIT = "35dfa757378bd7a8570670e99c2687bdd1039a06"
-NODE = Path("/Users/ryanyannelli/.nvm/versions/node/v22.23.3/bin/node")
 TIMEOUT_SECONDS = 120
 
 
@@ -26,18 +22,18 @@ def blob(path):
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
-def git(*args):
-    return subprocess.run(["git", "-C", str(UPSTREAM), *args], capture_output=True, text=True, check=True, timeout=30).stdout
+def git(upstream: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(upstream), *args], capture_output=True, text=True, check=True, timeout=30).stdout
 
 
-def upstream_state():
-    """HEAD, status, and the node_modules link of the protected checkout; none of them may change."""
-    return {"head": git("rev-parse", "HEAD").strip(), "status": git("status", "--porcelain"),
-            "nodeModulesLink": os.readlink(UPSTREAM / "node_modules")}
+def upstream_state(upstream: Path) -> dict[str, str]:
+    return {"head": git(upstream, "rev-parse", "HEAD").strip(),
+            "status": git(upstream, "status", "--porcelain"),
+            "nodeModules": str((upstream / "node_modules").resolve(strict=True))}
 
 
 def check_packages(packages, root):
-    """Every package file under `root` matches the manifest sha256 (copied from the read-only cache)."""
+    """Check the installed files against the upstream package manifest."""
     for relative, digest in packages["files"].items():
         if sha256(root / relative) != digest:
             raise SystemExit(f"package mismatch: {root / relative}")
@@ -48,11 +44,10 @@ def run_copy_files(run_dir):
             for path in sorted((run_dir / "copy").rglob("*")) if path.is_file()}
 
 
-def check_sources(manifest):
-    """Every prep upstream file matches the manifest and the 35dfa tree entry of that path."""
+def check_sources(upstream: Path, manifest: dict) -> None:
     for relative, entry in manifest["files"].items():
-        path = PREP / "upstream" / relative
-        tree = git("rev-parse", f"{COMMIT}:{relative}").strip()
+        path = upstream / relative
+        tree = git(upstream, "rev-parse", f"{COMMIT}:{relative}").strip()
         if blob(path) != entry["blob"] or entry["blob"] != tree or sha256(path) != entry["sha256"]:
             raise SystemExit(f"source mismatch: {relative}")
 
@@ -61,23 +56,26 @@ def prep_files():
     return {str(path.relative_to(PREP)): sha256(path) for path in sorted(PREP.rglob("*")) if path.is_file()}
 
 
-def prepare(run_dir):
-    run_dir = Path(run_dir)
+def prepare(run_dir: Path, upstream: Path) -> None:
+    node = shutil.which(os.environ.get("PI_NODE_PATH") or "node")
+    if not node:
+        raise SystemExit("Set PI_NODE_PATH or add Node to PATH")
+    node_path = Path(node).resolve()
     if run_dir.exists():
         raise SystemExit(f"{run_dir} exists; use a new run directory")
     manifest_path = PREP / "data" / "upstream-manifest.json"
     manifest = json.loads(manifest_path.read_text())
     packages = json.loads((PREP / "data" / "packages-manifest.json").read_text())
-    before = upstream_state()
+    before = upstream_state(upstream)
     if before["head"] != COMMIT or before["status"]:
-        raise SystemExit("protected checkout is not a clean 35dfa757 tree")
-    check_sources(manifest)
-    check_packages(packages, PREP)
-    check_packages(packages, PACKAGE_CACHE)
+        raise SystemExit("upstream checkout is not a clean 35dfa757 tree")
+    check_sources(upstream, manifest)
+    check_packages(packages, upstream)
     run_dir.mkdir(parents=True)
-    run_dir = run_dir.resolve()
-    shutil.copytree(PREP / "upstream", run_dir / "copy")
-    shutil.copytree(PREP / "node_modules", run_dir / "copy" / "node_modules")
+    for relative in [*manifest["files"], *packages["files"]]:
+        target = run_dir / "copy" / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(upstream / relative, target)
     check_packages(packages, run_dir / "copy")
     for name in ["out-1", "out-2"]:
         (run_dir / name).mkdir()
@@ -85,7 +83,7 @@ def prepare(run_dir):
     if any(copied[rel] != entry["sha256"] for rel, entry in manifest["files"].items()):
         raise SystemExit("run copy differs from the manifest")
     env = {
-        "PATH": f"{NODE.parent}:/usr/bin:/bin",
+        "PATH": f"{node_path.parent}:/usr/bin:/bin",
         "TZ": "UTC",
         "LANG": "C",
         "ORACLE_COPY": str(run_dir / "copy"),
@@ -98,11 +96,11 @@ def prepare(run_dir):
             (out / name).mkdir()
         run_env = {**env, "HOME": str(out / "home"), "USERPROFILE": str(out / "home"),
                    "PI_CODING_AGENT_DIR": str(out / "agent"), "ORACLE_LOADED_LOG": str(out / "loaded.jsonl")}
-        argv = [str(NODE), "--import", str(PREP.resolve() / "oracle" / "register.mjs"),
+        argv = [str(node_path), "--import", str(PREP.resolve() / "oracle" / "register.mjs"),
                 str(PREP.resolve() / "oracle" / "run.mjs"), str(out / "work"), str(out / "golden.json")]
         commands.append({"env": run_env, "argv": argv, "cwd": str(out), "timeoutSeconds": TIMEOUT_SECONDS})
         (out / "work").mkdir()
-    after = upstream_state()
+    after = upstream_state(upstream)
     if before != after:
         raise SystemExit("upstream checkout changed during prepare")
     record = {"commit": COMMIT, "upstreamBefore": before, "upstreamAfter": after, "prepFiles": prep_files(),
@@ -111,12 +109,11 @@ def prepare(run_dir):
     print(json.dumps(commands, indent=1))
 
 
-def verify(run_dir):
-    run_dir = Path(run_dir).resolve()
+def verify(run_dir: Path, upstream: Path) -> None:
     record = json.loads((run_dir / "run-inputs.json").read_text())
     if prep_files() != record["prepFiles"]:
         raise SystemExit("prep files changed after prepare")
-    if upstream_state() != record["upstreamBefore"]:
+    if upstream_state(upstream) != record["upstreamBefore"]:
         raise SystemExit("upstream checkout changed")
     if run_copy_files(run_dir) != record["runCopy"]:
         raise SystemExit("run copy changed during the run")
@@ -151,6 +148,6 @@ def verify(run_dir):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] not in {"prepare", "verify"}:
-        raise SystemExit("usage: prepare_run.py prepare|verify <run dir>")
-    {"prepare": prepare, "verify": verify}[sys.argv[1]](sys.argv[2])
+    if len(sys.argv) != 4 or sys.argv[1] not in {"prepare", "verify"}:
+        raise SystemExit("usage: prepare_run.py prepare|verify <run dir> <upstream checkout>")
+    {"prepare": prepare, "verify": verify}[sys.argv[1]](Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve())
