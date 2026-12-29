@@ -1,7 +1,11 @@
 //! The engine that runs extensions: `--extension-runtime`, then `PI_EXTENSION_RUNTIME`, then the
 //! `extensionRuntime` setting. Node falls back to QuickJS with one warning per load.
 
-use std::collections::{BTreeSet, VecDeque};
+mod engines;
+
+pub(crate) use engines::engine_warning;
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -44,10 +48,20 @@ pub fn resolve_runtime(
     }
 }
 
-/// Whether a loaded package requests Node or ships a native addon in its tree or its dependencies.
+/// Whether a loaded package needs newer Node, requests Node, or ships a native addon.
 pub fn wants_node(entries: &[LoadEntry]) -> bool {
-    let roots: BTreeSet<PathBuf> = entries.iter().filter_map(package_root).collect();
-    roots.iter().any(|root| package_wants_node(root))
+    package_roots(entries).into_iter().any(|(root, javascript)| package_wants_node(&root, javascript))
+}
+
+/// Deduplicate manifests and distinguish native-only packages from JavaScript entries.
+fn package_roots(entries: &[LoadEntry]) -> BTreeMap<PathBuf, bool> {
+    let mut roots = BTreeMap::new();
+    for entry in entries {
+        if let Some(root) = package_root(entry) {
+            *roots.entry(root).or_default() |= entry.native.is_none();
+        }
+    }
+    roots
 }
 
 fn package_root(entry: &LoadEntry) -> Option<PathBuf> {
@@ -61,18 +75,22 @@ fn package_root(entry: &LoadEntry) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-fn package_wants_node(root: &Path) -> bool {
+fn package_manifest(package: &Path) -> Value {
+    crate::packages::manifest::read_package_json(&package.join("package.json")).unwrap_or_default()
+}
+
+fn package_wants_node(root: &Path, javascript: bool) -> bool {
     let root = pi_js::resolve::canonical(root);
     let mut pending = VecDeque::from([root.clone()]);
     let mut seen = BTreeSet::from([root.clone()]);
     let mut budget = ADDON_SCAN_BUDGET;
     while let Some(package) = pending.pop_front() {
-        let manifest: Value = std::fs::read_to_string(package.join("package.json"))
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
+        let manifest = package_manifest(&package);
         let extension = package == root;
-        if extension && manifest["pi"]["runtime"].as_str().is_some_and(|runtime| runtime.eq_ignore_ascii_case("node")) {
+        if extension
+            && (manifest["pi"]["runtime"].as_str().is_some_and(|runtime| runtime.eq_ignore_ascii_case("node"))
+                || (javascript && engines::newer_engine(&manifest).is_some()))
+        {
             return true;
         }
         if scan_for_addon(&package, ADDON_SCAN_DEPTH, &mut budget, extension) {
