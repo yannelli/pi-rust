@@ -1,5 +1,5 @@
 // Synchronous hooks run in the importing realm, outside any module.register worker.
-const { codeError, describe, validate } = require("internal/errors");
+const { codeError, describe, invalidArgValue, validate } = require("internal/errors");
 const graph = require("internal/module_graph");
 const defaults = require("internal/module_default");
 const chains = { resolve: [], load: [] };
@@ -20,7 +20,10 @@ class ModuleHooks {
       const index = chain.indexOf(this);
       if (index !== -1) chain.splice(index, 1);
     }
-    if (!chains.resolve.length && !chains.load.length) internal.syncRequire = undefined;
+    if (!chains.resolve.length && !chains.load.length) {
+      internal.syncRequire = undefined;
+      graph.deactivate();
+    }
   }
 }
 
@@ -80,13 +83,23 @@ function run(name, value, context, fallback, worker = false) {
   return invoke(hooks.length - 1, value);
 }
 
-function decode(url, result) {
-  if (result.format === "virtual" && url.startsWith("pi:virtual/")) return undefined;
-  const { format, source } = result;
-  if (!["module", "commonjs", "json", "builtin", "module-typescript", "commonjs-typescript"].includes(format)) {
-    throw codeError(RangeError, "ERR_UNKNOWN_MODULE_FORMAT", `Unknown module format: ${format} for URL ${url}`);
+function decode(url, result, requireKey) {
+  let { format, source } = result;
+  if (format === "virtual" && url.startsWith("pi:virtual/")) return undefined;
+  if (source != null && typeof source !== "string") source = new TextDecoder().decode(source);
+  // Node exposes the package format to hooks before inspecting the final source.
+  if (requireKey && (format === undefined || format === "typescript")) {
+    format = native.modules.detectFormat(requireKey, source);
   }
-  return { format, source: source == null || typeof source === "string" ? source : new TextDecoder().decode(source) };
+  if (format === "module-typescript") format = "module";
+  if (format === "commonjs-typescript") format = "commonjs";
+  if (!["module", "commonjs", "json", "builtin"].includes(format)) {
+    if (!requireKey) {
+      throw codeError(RangeError, "ERR_UNKNOWN_MODULE_FORMAT", `Unknown module format: ${format} for URL ${url}`);
+    }
+    format = "commonjs";
+  }
+  return { format, source };
 }
 
 function dispatch(name, args, worker) {
@@ -96,7 +109,7 @@ function dispatch(name, args, worker) {
     const { parentURL, specifier, meta } = args;
     const result = run(name, specifier, { parentURL, importAttributes, conditions }, (specifier, ctx) =>
       worker ? worker(name, { specifier, parentURL: ctx.parentURL, importAttributes: ctx.importAttributes, meta })
-        : defaults.resolve(specifier, ctx, meta));
+        : defaults.resolve(specifier, ctx, meta, true));
     result.importAttributes ??= importAttributes;
     return result;
   }
@@ -110,23 +123,26 @@ function dispatch(name, args, worker) {
 function requireWithHooks(id, parent, loader) {
   const context = { parentURL: graph.toUrl(parent?.filename), importAttributes: undefined, conditions: requireConditions.slice() };
   const resolution = run("resolve", id, context, name => {
+    if (!Array.isArray(context.conditions)) {
+      throw invalidArgValue("context.conditions", context.conditions, "expected an array");
+    }
     const { key, kind } = loader.resolve(name, parent?.filename);
     return { url: kind === "virtual" ? "pi:virtual/" + encodeURIComponent(key) : graph.toUrl(key) };
   });
   const { url } = resolution;
   const key = graph.filename(url);
   if (url.startsWith("pi:virtual/")) return loader.virtual(key);
-  if (loader.cache[key]) return loader.file(key, parent);
+  if (loader.cache[key] || (url.startsWith("file:") && loader.customHandler(key))) return loader.file(key, parent);
   const format = resolution.format ?? defaults.requireFormat(url);
   const loadContext = { format, importAttributes: undefined, conditions: requireConditions.slice() };
   const result = run("load", url, loadContext, defaults.requireSource);
   if (result.format === "addon") return loader.file(key, parent);
-  const loaded = decode(url, result);
+  const loaded = decode(url, result, key);
   if (loaded.format === "builtin") return loader.builtin(key);
-  if (loaded.format === "module" || loaded.format === "module-typescript") {
+  if (loaded.format === "module") {
     return graph.requireModule(key, loaded, dispatch, () => loader.esm(key, parent?.filename));
   }
-  return loader.supplied(key, loaded.source, parent, loaded.format);
+  return loader.supplied(key, loaded.source, parent, loaded.format, true);
 }
 
 module.exports = { registerHooks };

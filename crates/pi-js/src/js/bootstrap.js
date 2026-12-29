@@ -174,7 +174,7 @@
 
   const requireLoader = {
     resolve: resolveRequest, file: requireFile, cache: moduleCache, supplied: requireSupplied,
-    builtin: loadBuiltin, virtual: virtualValue, esm: requireEsm,
+    builtin: loadBuiltin, virtual: virtualValue, esm: requireEsm, customHandler,
   };
   function requireFrom(id, parent) {
     if (internal.syncRequire) return internal.syncRequire(id, parent, requireLoader);
@@ -208,6 +208,11 @@
     return ".js";
   }
 
+  function customHandler(filename) {
+    const handler = Module._extensions[findExtension(filename)];
+    return typeof handler === "function" && !handler[kBuiltinHandler] ? handler : undefined;
+  }
+
   // An ES module entry point of the `node` command line goes to `loadEsm`, for the loader.
   function requireFile(filename, parent, loadEsm) {
     const cached = moduleCache[filename];
@@ -215,8 +220,8 @@
       if (parent && !parent.children.includes(cached)) parent.children.push(cached);
       return cached.exports;
     }
-    const handler = Module._extensions[findExtension(filename)];
-    if (typeof handler === "function" && !handler[kBuiltinHandler]) return requireWith(handler, filename, parent);
+    const handler = customHandler(filename);
+    if (handler) return requireWith(handler, filename, parent);
     const compiled = native.modules.compile(filename);
     if (compiled.format === "esm") return loadEsm ? loadEsm(filename) : requireEsm(filename, parent?.filename);
     const module = new Module(filename, parent);
@@ -372,10 +377,11 @@
   internal.resolveUrl = function resolveUrl(specifier, parentPath) {
     const name = String(specifier);
     try {
-      if (internal.hookResolveSync) return internal.hookResolveSync(name, parentPath);
       const parentURL = path.isAbsolute(parentPath) ? loadBuiltin("url").pathToFileURL(parentPath).href : parentPath;
-      const result = loadBuiltin("internal/module_default").resolve(name, { parentURL }, true);
-      return result.url.startsWith("pi:virtual/") ? decodeURIComponent(result.url.slice(11)) : result.url;
+      const url = internal.hookResolveSync
+        ? internal.hookResolveSync(name, parentURL)
+        : loadBuiltin("internal/module_default").resolve(name, { parentURL }, true).url;
+      return url.startsWith("pi:virtual/") ? decodeURIComponent(url.slice(11)) : url;
     } catch (error) {
       // import.meta.resolve returns the URL even when a file can't be imported.
       if ((error?.code === "ERR_MODULE_NOT_FOUND" || error?.code === "ERR_UNSUPPORTED_DIR_IMPORT") && error.url) {
@@ -451,14 +457,14 @@
   }
   // A nullish CommonJS load result uses the regular require path. Supplied
   // source gets the ESM loader's require, including for nested CommonJS files.
-  function requireSupplied(filename, source, parent, format) {
+  function requireSupplied(filename, source, parent, format, synchronous = false) {
     if (source === undefined || moduleCache[filename]) return requireFile(filename, parent);
     return requireWith((module, file) => {
       if (format === "json") {
         module.exports = JSON.parse(source.charCodeAt(0) === 0xfeff ? source.slice(1) : source);
         return;
       }
-      if (!internal.hookRequire) return module._compile(source, file);
+      if (synchronous || !internal.hookRequire) return module._compile(source, file);
       const require = internal.hookRequire(module, makeRequire(module), requireSupplied);
       compileCommonJs(module, source, file, require);
     }, filename, parent);
