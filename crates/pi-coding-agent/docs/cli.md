@@ -243,7 +243,7 @@ PI_NODE_PATH=/opt/node22/bin/node pi --extension-runtime node
 
 - pi reads the choice from `--extension-runtime`, then `PI_EXTENSION_RUNTIME`, then `extensionRuntime` in the project settings, then in the global settings.
 - pi uses `PI_NODE_PATH` if set, otherwise the first `node` on `PATH`. It does not search for a version that matches each package. The selected engine runs all extensions in the session.
-- For example, `>=24.15.0` selects Node in `auto`; `>=22.19.0` alone does not. Default and explicit QuickJS do not check package engines.
+- In `auto`, `>=24.15.0` alone selects Node only if the installed version is 24.15.0 or later. With several higher-major ranges, matching any one is enough. `>=22.19.0` alone does not select Node. Default and explicit QuickJS do not check package engines.
 - If Node is missing, older than version 22, or does not start, pi shows one warning and uses QuickJS.
 
 On QuickJS, pi caches the JavaScript it generates for larger extension files in `~/.pi/agent/cache/pi-js` (or `cache/pi-js` under your agent directory). Pi checks the file contents on each launch, so edits and package updates take effect without clearing the cache. You can delete this directory to reclaim disk space.

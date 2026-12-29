@@ -557,6 +557,34 @@ async fn project_extensions_come_first_and_each_factory_runs_once() {
     assert_eq!(read_log(&log), ["project", "user"]);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn trusted_node_fallback_keeps_the_user_factory() {
+    for required in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let (cwd, mut options) = trust_fixture(root.path(), "{ trusted: \"yes\" }", true);
+        options.extension_runtime = Some(pi_coding_agent::settings::schema::ExtensionRuntime::Auto);
+        let mut manifest = json!({
+            "name":"project", "pi":{"extensions":["extensions/project.ts"]}, "engines":{"node":">=999"}
+        });
+        if required {
+            manifest["pi"]["runtime"] = json!("node");
+            // Fail the handshake setup even when Node is available.
+            let cache = options.agent_dir.join("cache");
+            std::fs::create_dir_all(&cache).unwrap();
+            std::fs::write(cache.join("pi-js-node"), []).unwrap();
+        }
+        std::fs::write(cwd.join(".pi/package.json"), manifest.to_string()).unwrap();
+        let runtime = crate::offline_guard::app_runtime(options, SessionManager::in_memory(&cwd)).await;
+        let diagnostics = runtime.diagnostics();
+        let warnings: Vec<_> = diagnostics.iter().filter(|d| d.message.contains("Using QuickJS.")).collect();
+        assert_eq!(warnings.len(), 1, "{diagnostics:?}");
+        assert_eq!(warnings[0].message.matches("project (>=999)").count(), 1);
+        assert_eq!(runtime.session().extension_runner().unwrap().backend(), &pi_js::JsBackend::QuickJs);
+        runtime.dispose().await;
+        assert_eq!(read_log(&root.path().join("log")), ["user", "trust", "project"]);
+    }
+}
+
 #[test]
 fn a_fallback_from_node_to_quickjs_loads_extensions_once() {
     let root = tempfile::tempdir().unwrap();

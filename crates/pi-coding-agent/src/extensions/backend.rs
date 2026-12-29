@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use pi_js::node_backend::{MIN_NODE_MAJOR, NODE_PATH_ENV, find_executable, probe, probe_tracked};
+use pi_js::node_backend::{MIN_NODE_MAJOR, NODE_PATH_ENV, NodeVersion, find_executable, probe, probe_tracked};
 use pi_js::{JsBackend, NodeChildTracker};
 use serde_json::Value;
 
@@ -230,29 +230,50 @@ pub fn select_backend(runtime: ExtensionRuntime, entries: &[LoadEntry]) -> Resul
     if need == NodeNeed::None {
         return Ok(JsBackend::QuickJs);
     }
-    let backend = node_backend(need, entries, None)?;
+    let backend = RunnerSelection::default().node_backend(need, entries, None)?;
     if let (NodeNeed::Required, JsBackend::Node { executable }) = (need, &backend) {
         probe(executable).map_err(|error| error.to_string())?;
     }
     Ok(backend)
 }
 
-/// Node, unless it is missing. When packages only ask for a newer Node, a Node that meets none of
-/// their ranges would not help them, so the session stays on QuickJS.
-fn node_backend(need: NodeNeed, entries: &[LoadEntry], track: Option<&NodeChildTracker>) -> Result<JsBackend, String> {
-    let executable = node_executable()?;
-    if need == NodeNeed::Engine {
-        let version = probe_tracked(&executable, track).map_err(|error| error.to_string())?;
-        if !engines::meets_an_engine(version, entries) {
+/// Keep the executable check across the trust prompt, not the decision made for the first set.
+#[derive(Default)]
+pub(super) struct RunnerSelection {
+    pub(super) wants_node: bool,
+    checked: Option<(PathBuf, Result<NodeVersion, String>)>,
+}
+
+impl RunnerSelection {
+    fn node_backend(
+        &mut self,
+        need: NodeNeed,
+        entries: &[LoadEntry],
+        track: Option<&NodeChildTracker>,
+    ) -> Result<JsBackend, String> {
+        let executable = node_executable()?;
+        let version = match &self.checked {
+            Some((path, result)) if *path == executable => Some(result.clone()?),
+            _ if need == NodeNeed::Engine => {
+                let result = probe_tracked(&executable, track).map_err(|error| error.to_string());
+                self.checked = Some((executable.clone(), result.clone()));
+                Some(result?)
+            }
+            // A required Node gets its version check during startup.
+            _ => None,
+        };
+        if let (NodeNeed::Engine, Some(version)) = (need, version)
+            && !engines::meets_an_engine(version, entries)
+        {
             return Err(format!("Node {version} at {} is outside their engines.node ranges", executable.display()));
         }
+        Ok(JsBackend::Node { executable })
     }
-    Ok(JsBackend::Node { executable })
 }
 
 /// The runtime `requested`, `PI_EXTENSION_RUNTIME`, and the settings of `services` select, with
 /// the warning for an invalid environment value.
-pub(crate) fn requested_runtime(
+fn requested_runtime(
     services: &AgentSessionServices,
     requested: Option<ExtensionRuntime>,
 ) -> (ExtensionRuntime, Option<String>) {
@@ -275,34 +296,57 @@ pub(crate) async fn start_runner(
     requested: Option<ExtensionRuntime>,
     entries: &[LoadEntry],
 ) -> (anyhow::Result<Arc<ExtensionRunner>>, Vec<RuntimeDiagnostic>) {
-    let (runtime, env_warning) = requested_runtime(services, requested);
-    let mut diagnostics: Vec<RuntimeDiagnostic> = env_warning.into_iter().map(RuntimeDiagnostic::warning).collect();
-    let need = runtime_need(runtime, entries);
-    let node = need != NodeNeed::None;
-    // JsRuntime probes the executable again with the startup child tracker installed.
-    let track = super::runner::startup_node_tracker();
-    let backend = if node { node_backend(need, entries, track.as_ref()) } else { Ok(JsBackend::QuickJs) };
-    let backend = backend.unwrap_or_else(|reason| {
-        diagnostics.push(fallback_warning(&reason));
-        JsBackend::QuickJs
-    });
-    let start = |backend| {
-        ExtensionRunner::start(&services.cwd, &services.agent_dir, services.model_runtime.clone(), backend, entries)
-    };
-    let started = match start(backend.clone()).await {
-        Err(error) if backend != JsBackend::QuickJs => {
-            diagnostics.push(fallback_warning(&format!("{error:#}")));
-            start(JsBackend::QuickJs).await
-        }
-        started => started,
-    };
-    if let Ok(runner) = &started {
-        runner.set_wants_node(node);
-        if let Some(requested) = requested {
+    RunnerSelection::default().start(services, requested, entries, None).await
+}
+
+impl RunnerSelection {
+    /// Keep a usable QuickJS host until a replacement has actually started.
+    pub(super) async fn start(
+        &mut self,
+        services: &AgentSessionServices,
+        requested: Option<ExtensionRuntime>,
+        entries: &[LoadEntry],
+        current: Option<&Arc<ExtensionRunner>>,
+    ) -> (anyhow::Result<Arc<ExtensionRunner>>, Vec<RuntimeDiagnostic>) {
+        let (runtime, env_warning) = requested_runtime(services, requested);
+        let mut diagnostics: Vec<_> = env_warning.into_iter().map(RuntimeDiagnostic::warning).collect();
+        let need = runtime_need(runtime, entries);
+        self.wants_node = need != NodeNeed::None;
+        let backend = if self.wants_node {
+            self.node_backend(need, entries, super::runner::startup_node_tracker().as_ref()).unwrap_or_else(|reason| {
+                diagnostics.push(fallback_warning(&reason));
+                JsBackend::QuickJs
+            })
+        } else {
+            JsBackend::QuickJs
+        };
+        let start = |backend| async move {
+            if let Some(runner) = current
+                && runner.backend() == &backend
+            {
+                return Ok(runner.clone());
+            }
+            ExtensionRunner::start(&services.cwd, &services.agent_dir, services.model_runtime.clone(), backend, entries)
+                .await
+        };
+        let started = match (backend.clone(), start(backend).await) {
+            (JsBackend::Node { executable }, Err(error)) => {
+                let reason = format!("{error:#}");
+                diagnostics.push(fallback_warning(&reason));
+                self.checked = Some((executable, Err(reason)));
+                start(JsBackend::QuickJs).await
+            }
+            (JsBackend::Node { executable }, Ok(runner)) => {
+                self.checked = runner.js().node_version().map(|version| (executable, Ok(version)));
+                Ok(runner)
+            }
+            (_, started) => started,
+        };
+        if let (Ok(runner), Some(requested)) = (&started, requested) {
             runner.set_requested_runtime(requested);
         }
+        (started, diagnostics)
     }
-    (started, diagnostics)
 }
 
 #[cfg(test)]
