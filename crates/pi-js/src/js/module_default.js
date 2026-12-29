@@ -4,7 +4,17 @@ const { fileURLToPath, pathToFileURL } = require("url");
 const path = require("path");
 const formats = { ".mjs": "module", ".mts": "module", ".cjs": "commonjs", ".cts": "commonjs", ".json": "json" };
 
-function resolve(specifier, { parentURL }, meta = false) {
+function fileFormat(key) {
+  const ext = path.extname(key);
+  if (ext === ".mts") return "module-typescript";
+  if (ext === ".cts") return "commonjs-typescript";
+  if (ext !== ".js" && ext !== ".ts") return formats[ext];
+  const type = path.isAbsolute(key) ? native.modules.packageType(key) : undefined;
+  const kind = type === "commonjs" || type === "module" ? type : undefined;
+  return ext === ".js" ? kind : kind && kind + "-typescript";
+}
+
+function resolve(specifier, { parentURL }, meta = false, sync = false) {
   const parent = parentURL?.startsWith("file:") ? fileURLToPath(parentURL) : undefined;
   const relative = /^\.{1,2}(?:\/|$)/.test(specifier);
   let target;
@@ -63,7 +73,8 @@ function resolve(specifier, { parentURL }, meta = false) {
     url.search = target.search;
     url.hash = target.hash;
   }
-  return { url: url.href, format: formats[path.extname(resolved.key)] };
+  const format = sync ? fileFormat(resolved.key) ?? null : formats[path.extname(resolved.key)];
+  return { url: url.href, format };
 }
 
 function validateAttributes(url, format, attributes) {
@@ -85,7 +96,7 @@ function validateAttributes(url, format, attributes) {
     `Module "${url}" is not of type "json"`);
 }
 
-async function load(url, { format, importAttributes = {} }) {
+function load(url, { format, importAttributes = {} }, sync = false) {
   let source = null;
   if (url.startsWith("node:") || url === "pi:host") {
     format = "builtin";
@@ -100,9 +111,19 @@ async function load(url, { format, importAttributes = {} }) {
   } else if (url.startsWith("file:")) {
     const key = fileURLToPath(url);
     const registered = native.modules.registeredSource(key);
-    source = registered == null ? await require("fs/promises").readFile(key) : Buffer.from(registered);
-    format ??= formats[path.extname(key)] ?? native.modules.detectFormat(key, source.toString());
-    if (format === "commonjs") source = null;
+    const finish = source => {
+      if (format == null) {
+        format = formats[path.extname(key)] ?? native.modules.detectFormat(key, source.toString());
+        if (sync && key.endsWith(".ts")) format += "-typescript";
+      }
+      // pi also accepts local JSON imports without attributes on its native loader.
+      const implicitJson = sync && format === "json" && key.endsWith(".json") && !Object.keys(importAttributes).length;
+      if (!implicitJson) validateAttributes(url, format, importAttributes);
+      return { format, source: !sync && format === "commonjs" ? null : source, responseURL: url };
+    };
+    if (registered != null) return finish(Buffer.from(registered));
+    if (sync) return finish(require("fs").readFileSync(key));
+    return require("fs/promises").readFile(key).then(finish);
   } else {
     throw codeError(Error, "ERR_UNSUPPORTED_ESM_URL_SCHEME",
       `Only URLs with a scheme in: file, data, and node are supported by the default ESM loader. Received protocol '${new URL(url).protocol}'`);
@@ -111,4 +132,17 @@ async function load(url, { format, importAttributes = {} }) {
   return { format, source, responseURL: url };
 }
 
-module.exports = { resolve, load };
+function requireFormat(url) {
+  if (url.startsWith("node:") || url === "pi:host") return "builtin";
+  const key = url.startsWith("file:") ? fileURLToPath(url) : url;
+  return fileFormat(key) ?? (key.endsWith(".ts") ? "typescript" : undefined);
+}
+
+function requireSource(url, { format }) {
+  if (format === "builtin" || format === "addon") return { format, source: null };
+  const key = url.startsWith("file:") ? fileURLToPath(url) : url;
+  const source = native.modules.registeredSource(key) ?? require("fs").readFileSync(key, "utf8");
+  return { format, source };
+}
+
+module.exports = { resolve, load, requireFormat, requireSource };

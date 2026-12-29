@@ -165,7 +165,7 @@ async fn disabling_a_js_extension_unloads_it_after_reload() {
         let ui = start(&[("extensions/hello.ts", HELLO)]).await;
         ui.wait_until("hello loaded", hello_loaded).await;
         ui.mode.show_extensions_browser(ui.package_manager(), mock.marketplace(&ui.agent_dir, true));
-        ui.wait_until("rows loaded", |ui| !ui.screen().contains("Loading installed extensions")).await;
+        ui.wait_for("hello.ts [auto (User)]").await;
 
         ui.send("hello").await;
         ui.send("\r").await;

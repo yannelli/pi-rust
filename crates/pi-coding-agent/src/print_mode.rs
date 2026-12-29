@@ -10,7 +10,9 @@ use crate::agent_session::{AgentSession, AgentSessionRuntime, PromptOptions, RUN
 use crate::cli::OutputMode;
 use crate::extension_ui::ExtensionMode;
 use crate::extensions::ExtensionBindings;
+use crate::messages::{CustomMessage, CustomRole};
 use crate::output_schema::{OUTPUT_SCHEMA_EXIT_CODE, OutputSchema, correction_prompt};
+use crate::session::EntryData;
 
 /// One JSON line on the real stdout, which the stdout guard keeps for protocol output.
 fn write_line(line: &str) {
@@ -39,10 +41,45 @@ fn bind_json_output(runtime: &AgentSessionRuntime) {
     runtime.set_rebind_session(Some(Arc::new(bind)));
 }
 
+/// The append-only session log before the last prompt, not the projected transcript that
+/// recovery and compaction can shorten.
+struct PromptStart {
+    generation: u64,
+    entries: usize,
+}
+
+impl PromptStart {
+    fn capture(session: &AgentSession) -> Self {
+        let manager = session.session_manager();
+        Self { generation: manager.generation(), entries: manager.entry_count() }
+    }
+
+    fn has_reply(&self, session: &AgentSession) -> bool {
+        // A command can switch sessions. A replacement that only loaded history has no new reply.
+        if session.runs_started() == 0 {
+            return false;
+        }
+        let manager = session.session_manager();
+        let start = if manager.generation() == self.generation { self.entries } else { 0 };
+        let entries = &manager.entries()[start..];
+        let Some(index) = entries.iter().rposition(|entry| entry.is_message_role("assistant")) else {
+            return false;
+        };
+        // The trigger itself can be a custom message. If recovery omitted its reply, skipping
+        // custom messages in the projection would reveal the previous turn's answer.
+        let id = entries[index].id();
+        let edit = entries[index + 1..].iter().rev().find_map(|entry| match entry.data() {
+            EntryData::ContextEdit { target_id, replacement } if target_id == id => Some(replacement),
+            _ => None,
+        });
+        edit.is_none_or(Option::is_some)
+    }
+}
+
 /// What `--output-schema` made of the final response.
 enum Outcome {
     /// No schema, or a run limit stopped the run.
-    Plain,
+    Plain(PromptStart),
     Valid(Value),
     Invalid(Vec<String>),
     /// The last response is an error or aborted.
@@ -77,25 +114,29 @@ pub async fn run_print_mode(
     // Binding runs inside the signal guard below: upstream installs its listeners first, so a
     // signal during `session_start` handlers still disposes the runtime.
     let result = async {
+        let mut start = PromptStart::capture(&runtime.session());
         runtime.session().bind_extensions(bindings).await;
         if let Some(text) = initial_message {
             let options = PromptOptions { images: initial_images, ..PromptOptions::default() };
             runtime.session().prompt_with(&text, options).await?;
         }
+        // Commands can start a turn in the background. Settle it before taking the next boundary.
+        runtime.session().wait_for_idle().await;
         for message in &messages {
-            if runtime.session().run_limit_stop().is_some() {
+            let session = runtime.session();
+            if session.run_limit_stop().is_some() {
                 break;
             }
-            runtime.session().prompt(message, Vec::new()).await?;
+            start = PromptStart::capture(&session);
+            session.prompt(message, Vec::new()).await?;
+            runtime.session().wait_for_idle().await;
         }
-        // A command can start a turn with `pi.sendUserMessage`, which runs in the background.
-        runtime.session().wait_for_idle().await;
         let session = runtime.session();
         let registered =
             |name: &str| session.extension_runner().is_some_and(|runner| runner.registry().flag(name).is_some());
         match output_schema.and_then(|schema| schema.unclaimed(registered)) {
-            Some(schema) => structured_output(&session, &schema).await,
-            None => anyhow::Ok(Outcome::Plain),
+            Some(schema) => structured_output(&session, &schema, start).await,
+            None => anyhow::Ok(Outcome::Plain(start)),
         }
     };
     // SIGTERM and SIGHUP (Ctrl+Break and console close on Windows) and Ctrl+C stop the run. The
@@ -151,8 +192,8 @@ pub async fn run_print_mode(
             eprintln!("{message}");
             1
         }
-        (Ok(Outcome::Plain), None) if json => 0,
-        (Ok(Outcome::Plain), None) => print_final_response(&runtime.session()),
+        (Ok(Outcome::Plain(_)), None) if json => 0,
+        (Ok(Outcome::Plain(start)), None) => print_final_response(&runtime.session(), &start),
     };
     runtime.set_rebind_session(None);
     runtime.dispose().await;
@@ -160,22 +201,34 @@ pub async fn run_print_mode(
     code
 }
 
-fn final_response(session: &AgentSession) -> Option<AssistantMessage> {
-    session.with_state(|state| match state.messages.last() {
-        Some(Message::Assistant(last)) => Some(last.clone()),
-        _ => None,
+fn final_response(session: &AgentSession, start: &PromptStart) -> Option<AssistantMessage> {
+    let has_reply = start.has_reply(session);
+    session.with_state(|state| {
+        let last = if has_reply {
+            state.messages.iter().rfind(|message| message.role() != CustomMessage::ROLE)
+        } else {
+            state.messages.last()
+        };
+        match last {
+            Some(Message::Assistant(last)) => Some(last.clone()),
+            _ => None,
+        }
     })
 }
 
 /// `--output-schema`: check the last response, sending corrective prompts with the errors while
 /// retries remain.
-async fn structured_output(session: &AgentSession, schema: &OutputSchema) -> anyhow::Result<Outcome> {
+async fn structured_output(
+    session: &AgentSession,
+    schema: &OutputSchema,
+    mut start: PromptStart,
+) -> anyhow::Result<Outcome> {
     let mut retries = schema.retries();
     loop {
         if session.run_limit_stop().is_some() {
-            return Ok(Outcome::Plain);
+            return Ok(Outcome::Plain(start));
         }
-        let Some(last) = final_response(session) else {
+        let Some(last) = final_response(session, &start) else {
             return Ok(Outcome::Invalid(vec!["there is no response to check".into()]));
         };
         if let Some(message) = failure(&last) {
@@ -194,7 +247,9 @@ async fn structured_output(session: &AgentSession, schema: &OutputSchema) -> any
             Err(errors) if retries == 0 => return Ok(Outcome::Invalid(errors)),
             Err(errors) => {
                 retries -= 1;
+                start = PromptStart::capture(session);
                 session.prompt(&correction_prompt(&errors), Vec::new()).await?;
+                session.wait_for_idle().await;
             }
         }
     }
@@ -211,8 +266,8 @@ fn failure(last: &AssistantMessage) -> Option<String> {
     Some(message.unwrap_or_else(|| format!("Request {reason}")))
 }
 
-fn print_final_response(session: &AgentSession) -> i32 {
-    let Some(last) = final_response(session) else { return 0 };
+fn print_final_response(session: &AgentSession, start: &PromptStart) -> i32 {
+    let Some(last) = final_response(session, start) else { return 0 };
     if let Some(message) = failure(&last) {
         eprintln!("{message}");
         return 1;

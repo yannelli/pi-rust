@@ -85,6 +85,11 @@ impl JsHandle {
         Arc::ptr_eq(&self.shared, &other.shared)
     }
 
+    /// Version reported by the Node backend's startup probe, or `None` on QuickJS.
+    pub fn node_version(&self) -> Option<crate::node_backend::NodeVersion> {
+        self.node_client().map(|client| client.version)
+    }
+
     /// Whether the runtime is a `node` child process.
     pub fn is_node(&self) -> bool {
         self.node_client().is_some()

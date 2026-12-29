@@ -9,6 +9,8 @@ mod loader;
 mod loader_host;
 mod loader_interop;
 mod loader_results;
+mod register_hooks;
+mod register_hooks_lifecycle;
 
 #[tokio::test]
 async fn require_sees_only_an_already_started_import() {

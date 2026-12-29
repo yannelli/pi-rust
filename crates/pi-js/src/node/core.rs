@@ -13,9 +13,6 @@ use crate::runtime::convert::{latin1_to_bytes, throw};
 use crate::runtime::scope::call_host;
 use crate::runtime::state::state;
 
-/// The Node version extensions see in `process.version`.
-pub(crate) const NODE_VERSION: &str = "22.12.0";
-
 fn started() -> Instant {
     crate::runtime::state::clock_start()
 }
@@ -231,7 +228,7 @@ pub(crate) fn config<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     object.set("ppid", std::os::unix::process::parent_id())?;
     #[cfg(not(unix))]
     object.set("ppid", 0)?;
-    object.set("nodeVersion", NODE_VERSION)?;
+    object.set("nodeVersion", crate::QUICKJS_NODE_VERSION)?;
     object.set("piJsVersion", env!("CARGO_PKG_VERSION"))?;
     Ok(object)
 }

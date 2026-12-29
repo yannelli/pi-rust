@@ -2,6 +2,15 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.43] - 2026-12-29
+
+### Fixed
+
+- **coding-agent:** send tool argument changes per delta and normalize legacy checkpoints ([1ee3867](https://github.com/yannelli/pi-rust/commit/1ee38674e4db57af8f5d8a25d0408e1eb36dfb58))
+- **coding-agent:** mirror SDK streaming message from deltas instead of full snapshots ([b5627fc](https://github.com/yannelli/pi-rust/commit/b5627fc18f23af17ef513ca5b35f42e5387739ea))
+- **coding-agent:** carry the cumulative message on SDK message_update events ([afce8aa](https://github.com/yannelli/pi-rust/commit/afce8aa8df5c48257715c70a50b90f5464653270))
+- **coding-agent:** store compaction checkpoints with their system role ([67adb22](https://github.com/yannelli/pi-rust/commit/67adb22bb42195a742bf9c34c52ddf8ae66d72ce))
+
 ## [0.13.42] - 2026-12-29
 
 ### Fixed

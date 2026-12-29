@@ -6,8 +6,8 @@ use pi_chord::Context;
 use pi_durable::env::{FileError, FileErrorCode, FileInfo, FileResult};
 use serde_json::Value;
 
-use super::readers::{Handle, InFlight, joined, read_range, to_info};
-use super::{RemoteExecutionEnv, object, remote_path};
+use super::readers::{Handle, joined, read_range, to_info};
+use super::{RemoteExecutionEnv, object};
 use crate::connection::{Json, RemoteError, RequestOptions};
 use crate::errors::{Failure, aborted, to_file_error};
 use crate::paths::PathStyle;
@@ -42,24 +42,43 @@ impl RemoteExecutionEnv {
         .await
     }
 
-    /// Node's `writeFile` (abort checked before each 512 KiB write) or `appendFile` (no checks, one after): the first
-    /// request creates parents, opens, and writes the first chunk; later chunks go to the same open file.
+    /// Stage multi-chunk overwrites when supported and check for cancellation again before commit.
+    /// Appends and older daemons write each chunk directly to the open file.
     pub(super) async fn write(&self, path: &str, content: &[u8], append: bool, context: &Context) -> FileResult<()> {
         self.file_op(path, context, append, |resolved| async move {
-            let keep = content.len() > WRITE_CHUNK;
-            let json = object(&[("path", resolved.clone().into()), ("append", append.into()), ("keep", keep.into())]);
             let first = content[..content.len().min(WRITE_CHUNK)].to_vec();
             let options = RequestOptions { payload: first, ..Default::default() };
-            let reply = self.connection.request("write", json, options).await?;
-            if !keep {
+            if content.len() <= WRITE_CHUNK {
+                let json = object(&[("path", resolved.into()), ("append", append.into())]);
+                self.connection.request("write", json, options).await?;
                 return Ok(());
             }
-            let id = reply.json.get("handle").and_then(Value::as_u64).unwrap_or(0);
-            let style = remote_path(&self.connection).await?;
+
+            let (session, info) = self.connection.session_info().await?;
+            let mode = WriteMode::select(append, info.features.as_deref());
+            let json = mode.open(&resolved, content.len());
+            let reply = self.connection.request_now("write", json, session, options);
             let connection = self.connection.clone();
-            let handle = Handle { connection, id, session: reply.session, path: resolved.clone(), style };
-            let result = write_chunks(&handle, &content[WRITE_CHUNK..], !append, context).await;
-            handle.close().await;
+            let style = PathStyle::of_info(&info);
+            // If this future is dropped before the opening reply, still collect and close its handle.
+            let opening = tokio::spawn(async move {
+                let reply = reply.await?;
+                let id = reply
+                    .json
+                    .get("handle")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| RemoteError::lost("Missing write handle from pi-env"))?;
+                let handle = Handle { connection, id, session, path: resolved, style };
+                Ok(OpenWrite { handle, finished: false })
+            });
+            let mut write = joined(opening.await)?;
+            let result = write.chunks(content, mode, context).await;
+            write.finished = true;
+            if result.is_ok() && mode == WriteMode::Staged {
+                write.handle.request("commit", Json::new(), Vec::new(), None).await?;
+            } else {
+                write.handle.close().await;
+            }
             result
         })
         .await
@@ -144,28 +163,97 @@ async fn read_opened(handle: &Handle, json: &Json, resolved: &str, context: &Con
     }
 }
 
-/// Write `rest` as chunks to a kept write handle, several in flight; with `check`, abort between chunks.
-async fn write_chunks(handle: &Handle, rest: &[u8], check: bool, context: &Context) -> Result<(), Failure> {
-    let mut in_flight = InFlight(VecDeque::new());
-    for chunk in rest.chunks(WRITE_CHUNK) {
-        if check && context.is_cancelled() {
-            // A chunk that failed before this check fails the write, as it would have in sequence.
-            for (_, task) in std::mem::take(&mut in_flight.0) {
-                joined(task.await)?;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WriteMode {
+    Append,
+    Overwrite,
+    Staged,
+}
+
+impl WriteMode {
+    fn select(append: bool, features: Option<&[String]>) -> Self {
+        if append {
+            Self::Append
+        } else if features.is_some_and(|features| features.iter().any(|feature| feature == "stagedWrite")) {
+            Self::Staged
+        } else {
+            Self::Overwrite
+        }
+    }
+
+    fn open(self, path: &str, size: usize) -> Json {
+        match self {
+            Self::Staged => object(&[("path", path.into()), ("stage", true.into()), ("size", size.into())]),
+            _ => object(&[("path", path.into()), ("append", (self == Self::Append).into()), ("keep", true.into())]),
+        }
+    }
+}
+
+struct OpenWrite {
+    handle: Handle,
+    finished: bool,
+}
+
+impl Drop for OpenWrite {
+    fn drop(&mut self) {
+        if !self.finished {
+            let close = self.handle.send_now("close", Json::new(), Vec::new());
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                runtime.spawn(close);
             }
-            return Err(aborted(Some(&handle.path)).into());
-        }
-        let task = tokio::spawn(handle.send_now("writeChunk", chunk.to_vec()));
-        in_flight.0.push_back((0, task));
-        if in_flight.0.len() >= WRITE_DEPTH
-            && let Some((_, task)) = in_flight.0.pop_front()
-        {
-            joined(task.await)?;
         }
     }
-    // The first failure; later chunks are refused by the daemon, so the file has no gaps.
-    for (_, task) in std::mem::take(&mut in_flight.0) {
-        joined(task.await)?;
+}
+
+impl OpenWrite {
+    async fn chunks(&self, content: &[u8], mode: WriteMode, context: &Context) -> Result<(), Failure> {
+        let mut pending = VecDeque::with_capacity(WRITE_DEPTH);
+        let mut cancelled = false;
+        for (index, chunk) in content[WRITE_CHUNK..].chunks(WRITE_CHUNK).enumerate() {
+            if mode != WriteMode::Append && context.is_cancelled() {
+                cancelled = true;
+                break;
+            }
+            let (op, json) = match mode {
+                WriteMode::Staged => ("stageChunk", object(&[("offset", ((index + 1) * WRITE_CHUNK).into())])),
+                _ => ("writeChunk", Json::new()),
+            };
+            pending.push_back(self.handle.send_now(op, json, chunk.to_vec()));
+            if pending.len() >= WRITE_DEPTH {
+                pending.pop_front().unwrap().await?;
+            }
+        }
+        // A failed chunk takes precedence over a later cancellation.
+        for reply in pending {
+            reply.await?;
+        }
+        if cancelled || (mode == WriteMode::Staged && context.is_cancelled()) {
+            return Err(aborted(Some(&self.handle.path)).into());
+        }
+        Ok(())
     }
-    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_daemons_and_appends_keep_the_file_open_for_chunks() {
+        for features in [None, Some(&["listFiles".to_string()][..])] {
+            let mode = WriteMode::select(false, features);
+            assert_eq!(mode, WriteMode::Overwrite);
+            assert_eq!(
+                mode.open("p", 600_000),
+                object(&[("path", "p".into()), ("append", false.into()), ("keep", true.into())])
+            );
+        }
+        let features = ["stagedWrite".to_string()];
+        let append = WriteMode::select(true, Some(&features));
+        assert_eq!(append, WriteMode::Append);
+        assert_eq!(
+            append.open("p", 600_000),
+            object(&[("path", "p".into()), ("append", true.into()), ("keep", true.into())])
+        );
+    }
 }

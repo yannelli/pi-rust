@@ -28,7 +28,7 @@ class Session:
     key: str
     home: Path
     cgroup: Path
-    pid: int = 0
+    process: subprocess.Popen | None = None
     launched: float = 0.0
     ended: float | None = None
     status: int | None = None
@@ -126,17 +126,23 @@ def reap(sessions: dict[int, Session], done: threading.Event):
             continue
         session.ended = time.monotonic()
         session.status = os.waitstatus_to_exitcode(status)
+        session.process.returncode = session.status
         remaining.discard(pid)
     done.set()
 
 
-def validate(session: Session, trace: dict, task_dir: Path, stdout: str, check) -> list[str]:
+def validate(session: Session, trace: dict, task_dir: Path, stdout: str, check, *, sync_start: bool = False) -> list[str]:
     problems = []
     if session.status != 0:
         problems.append(f'exit {session.status}')
     turns = [e for e in session.log if e.get('status') == 200]
     if len(turns) != len(trace['turns']) or len(session.log) != len(turns):
         problems.append(f'{len(session.log)} requests ({len(turns)} served), trace has {len(trace["turns"])}')
+    elif sorted(e['turn'] for e in turns) != list(range(len(turns))):
+        problems.append('served turns do not match the trace')
+    elif sync_start and not any(e['turn'] == 0 and 'gate_seconds' in e for e in turns):
+        problems.append('first reply did not pass the start gate')
+    problems += [f"provider {e['status']}: {e['error']}" for e in session.log if 'error' in e]
     problems += [p for e in session.log for p in e.get('problems', [])]
     if trace['final_text'].strip()[:200] not in stdout:
         problems.append('final answer missing from stdout')
@@ -168,18 +174,16 @@ def run(spec: dict, cgroups: S.Cgroups, out: Path, provider_log: Path, port: int
     sampler = Sampler(batch_cgroup, sessions, start)
     sampler.start()
     time.sleep(SAMPLE_SECONDS * 2)
-    files = []
     for session in sessions:
         prompt = (S.BENCH_DIR / 'tasks' / session.task / 'prompt.txt').read_text().strip()
         argv = S.launch_prefix(session.cgroup, spec['cpus']) + S.bwrap(
             session.home, S.agent_argv(harness, 'bench', prompt, spec['extensions']))
-        stdout = open(out / 'logs' / f'{session.number:03d}.out', 'w')
-        stderr = open(out / 'logs' / f'{session.number:03d}.err', 'w')
-        files += [stdout, stderr]
-        session.launched = time.monotonic()
-        process = subprocess.Popen(argv, stdout=stdout, stderr=stderr, stdin=subprocess.DEVNULL)
-        session.pid = process.pid
-        by_pid[process.pid] = session
+        log = out / 'logs' / f'{session.number:03d}'
+        with log.with_suffix('.out').open('w') as stdout, log.with_suffix('.err').open('w') as stderr:
+            session.launched = time.monotonic()
+            # Keep Popen alive so its cleanup cannot reap early exits during later launches.
+            session.process = subprocess.Popen(argv, stdout=stdout, stderr=stderr, stdin=subprocess.DEVNULL)
+        by_pid[session.process.pid] = session
     launch_seconds = time.monotonic() - sessions[0].launched
     reaped = threading.Event()
     threading.Thread(target=reap, args=(by_pid, reaped), daemon=True).start()
@@ -191,8 +195,6 @@ def run(spec: dict, cgroups: S.Cgroups, out: Path, provider_log: Path, port: int
     time.sleep(SAMPLE_SECONDS * 2)
     sampler.stopping.set()
     sampler.join()
-    for handle in files:
-        handle.close()
 
     window = time.monotonic() - start
     busy_seconds = (busy_jiffies(session_cpus) - busy_before) / os.sysconf('SC_CLK_TCK')
@@ -213,7 +215,8 @@ def run(spec: dict, cgroups: S.Cgroups, out: Path, provider_log: Path, port: int
 
     def judge(session: Session):
         stdout = (out / 'logs' / f'{session.number:03d}.out').read_text()
-        return validate(session, traces[session.task], S.BENCH_DIR / 'tasks' / session.task, stdout, check)
+        return validate(session, traces[session.task], S.BENCH_DIR / 'tasks' / session.task, stdout, check,
+                        sync_start=spec.get('sync_start', False))
 
     with ThreadPoolExecutor(8) as pool:
         verdicts = list(pool.map(judge, sessions))
@@ -223,7 +226,8 @@ def run(spec: dict, cgroups: S.Cgroups, out: Path, provider_log: Path, port: int
         """How late the provider sent the last event of a reply, against the recorded time."""
         if entry.get('status') != 200 or not spec['speed']:
             return None
-        return entry['done'] - trace['turns'][entry['turn']]['events'][-1][0] / 1000 / spec['speed']
+        scheduled = trace['turns'][entry['turn']]['events'][-1][0] / 1000 / spec['speed']
+        return entry['done'] - entry.get('gate_seconds', 0) - scheduled
 
     records = []
     for session, problems in zip(sessions, verdicts):

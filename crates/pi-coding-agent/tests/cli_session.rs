@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use cli_support::{events, mock_server, pi, pi_async, setup, text_body, write_settings};
+use cli_support::{events, mock_server, pi, pi_async, setup, sse, text_body, write_settings};
 
 fn session_files(root: &Path) -> Vec<PathBuf> {
     let sessions = root.join("agent/sessions");
@@ -66,6 +66,98 @@ async fn session_id_creates_then_reopens_and_names_sessions() {
     let output = pi_async(root.path(), &["--session-id", "bad id!", "-p", "x"]).await;
     assert_eq!(output.status.code(), Some(1));
     assert!(stderr(&output).contains("Session id must be non-empty"));
+}
+
+async fn print_with_notes(root: &Path, prompts: &[&str]) -> std::process::Output {
+    let source = r#"export default function (pi) {
+        const note = () => pi.sendMessage({ customType: "note", content: "", display: false }, { triggerTurn: false });
+        pi.on("turn_end", note);
+        pi.registerCommand("note", { handler: note });
+        pi.registerCommand("ask", { handler: () => pi.sendUserMessage("from command") });
+        pi.registerCommand("go", { handler: () => {
+            pi.sendMessage({ customType: "go", content: "continue", display: true }, { triggerTurn: true });
+        } });
+        pi.registerCommand("replace", { handler: async (_, ctx) => { await ctx.newSession({}); } });
+        pi.on("session_start", event => { if (event.reason === "new") pi.sendUserMessage("new session"); });
+        pi.on("before_agent_start", (event, ctx) => { if (event.prompt === "abort") ctx.abort(); });
+    }"#;
+    let extension = root.join("note.ts");
+    std::fs::write(&extension, source).unwrap();
+    let mut args = vec!["--model", "mock-model", "-e", extension.to_str().unwrap(), "-p"];
+    args.extend_from_slice(prompts);
+    pi_async(root, &args).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn print_mode_keeps_the_answer_before_a_turn_end_message() {
+    let root = tempfile::tempdir().unwrap();
+    let (url, requests) = mock_server(vec![text_body("Done"), text_body("Later"), text_body("From command")]).await;
+    setup(root.path(), &url);
+    let output = print_with_notes(root.path(), &["hello"]).await;
+    assert!(output.status.success(), "{}", stderr(&output));
+    let entries = lines(&session_files(root.path())[0]);
+    assert_eq!(entries.last().unwrap()["customType"], "note");
+    assert_eq!(output.stdout, b"Done\n");
+
+    // A command without a turn must not replay an earlier answer from the same or a resumed session.
+    for args in [["--continue", "/note"], ["again", "/note"], ["/ask", "/note"]] {
+        let output = print_with_notes(root.path(), &args).await;
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        assert!(output.stdout.is_empty(), "{args:?}: {}", String::from_utf8_lossy(&output.stdout));
+    }
+    assert_eq!(requests.lock().unwrap().len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn print_mode_does_not_replay_an_answer_when_recovery_omits_a_custom_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let overflow = r#"ERROR{"error":{"message":"prompt is too long: 213462 tokens > 200000 maximum"}}"#;
+    let (url, requests) = mock_server(vec![text_body("Earlier"), overflow.into(), overflow.into()]).await;
+    setup(root.path(), &url);
+    write_settings(root.path(), json!({"retry": {"enabled": false}}));
+    for args in [["hello", "/go"], ["--continue", "/go"]] {
+        let output = print_with_notes(root.path(), &args).await;
+        assert!(output.stdout.is_empty(), "{args:?}: {}", String::from_utf8_lossy(&output.stdout));
+        let entries = lines(&session_files(root.path())[0]);
+        let reply = entries.iter().rev().find(|entry| entry["message"]["role"] == "assistant").unwrap();
+        let edit = entries.last().unwrap();
+        assert_eq!(edit["type"], "context_edit");
+        assert_eq!(edit["targetId"], reply["id"]);
+        assert!(edit["replacement"].is_null());
+    }
+    assert_eq!(requests.lock().unwrap().len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn print_mode_uses_the_replacement_sessions_reply() {
+    let root = tempfile::tempdir().unwrap();
+    let (url, requests) = mock_server(vec![text_body("Earlier"), text_body("New")]).await;
+    setup(root.path(), &url);
+    let output = print_with_notes(root.path(), &["hello", "/replace"]).await;
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(output.stdout, b"New\n");
+    assert_eq!(requests.lock().unwrap().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn print_mode_preserves_failures_before_turn_end_notes() {
+    let root = tempfile::tempdir().unwrap();
+    let length = sse(&[
+        json!({"choices": [{"index": 0, "delta": {"content": "partial"}, "finish_reason": "length"}]}),
+        json!({"choices": [], "usage": {"prompt_tokens": 30, "completion_tokens": 4000, "total_tokens": 4030}}),
+    ]);
+    let (url, requests) = mock_server(vec![r#"ERROR{"error":{"message":"mock failure"}}"#.into(), length]).await;
+    setup(root.path(), &url);
+    write_settings(root.path(), json!({"retry": {"enabled": false}}));
+    for (prompt, text, warning) in
+        [("error", "", "mock failure"), ("length", "partial\n", "truncated"), ("abort", "", "abort")]
+    {
+        let output = print_with_notes(root.path(), &[prompt]).await;
+        assert_eq!(output.status.code(), Some(1), "{prompt}: {}", stderr(&output));
+        assert_eq!(output.stdout, text.as_bytes());
+        assert!(stderr(&output).contains(warning), "{prompt}: {}", stderr(&output));
+    }
+    assert_eq!(requests.lock().unwrap().len(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]

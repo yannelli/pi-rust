@@ -41,6 +41,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 pub(crate) struct NodeClient {
+    pub version: super::NodeVersion,
     socket: Mutex<Option<TcpStream>>,
     child: Mutex<Option<Child>>,
     pending: Mutex<HashMap<u64, Waiter>>,
@@ -58,8 +59,15 @@ pub(crate) struct NodeClient {
 }
 
 impl NodeClient {
-    pub fn new(child: Child, socket: TcpStream, virtual_dir: PathBuf, bootstrap: Option<tempfile::TempDir>) -> Self {
+    pub fn new(
+        child: Child,
+        socket: TcpStream,
+        virtual_dir: PathBuf,
+        bootstrap: Option<tempfile::TempDir>,
+        version: super::NodeVersion,
+    ) -> Self {
         Self {
+            version,
             socket: Mutex::new(Some(socket)),
             child: Mutex::new(Some(child)),
             pending: Mutex::default(),

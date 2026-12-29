@@ -98,8 +98,7 @@ class RecordHandler(BaseHTTPRequestHandler):
                 block = []
         if block:
             events.append([round((time.monotonic() - received) * 1000, 1), ''.join(block)])
-        record = {'number': number, 'path': self.path, 'status': response.status,
-                  'request': json.loads(body), 'events': events}
+        record = {'number': number, 'status': response.status, 'request': json.loads(body), 'events': events}
         (self.out_dir / f'{number:03d}.json').write_text(json.dumps(record))
         self.close_connection = True
 
@@ -115,11 +114,37 @@ def record(port: int, out_dir: Path):
 # ---------------------------------------------------------------- replay
 
 
+class StartGate:
+    """Release the first replies only when every distinct session has reached the provider."""
+
+    def __init__(self, size: int):
+        self.size = size
+        self.arrivals: set[str] = set()
+        self.ready = asyncio.Event()
+        self.failed = False
+
+    async def arrive(self, session: str):
+        self.arrivals.add(session)
+        if len(self.arrivals) == self.size:
+            self.ready.set()
+        try:
+            await asyncio.wait_for(self.ready.wait(), timeout=90)
+        except (TimeoutError, asyncio.CancelledError):
+            # A late arrival cannot complete a batch after a waiter has left.
+            self.failed = True
+            self.ready.set()
+            raise
+        if self.failed:
+            raise TimeoutError
+
+
 class Replay:
-    def __init__(self, traces: dict[str, dict], speed: float, log_path: Path):
+    def __init__(self, traces: dict[str, dict], speed: float, log_path: Path, sync_size: int = 0):
         self.traces = traces
         self.speed = speed
         self.log = open(log_path, 'a', buffering=1)
+        self.sync_size = sync_size
+        self.gates: dict[str, StartGate] = {}
 
     def check(self, trace: dict, messages: list[dict], turn: int) -> list[str]:
         """Differences between the conversation a harness sent and the recorded one."""
@@ -168,8 +193,8 @@ class Replay:
 
     async def respond(self, writer, method, path, headers, body, received):
         key = headers.get('x-api-key') or headers.get('authorization', '').removeprefix('Bearer ')
-        # The log names the session that a benchmark key encodes and never stores the key a client sent.
-        entry = {'t': round(received, 4), 'path': path, 'bytes': len(body)}
+        # Headers and request URLs can contain credentials.
+        entry = {'t': round(received, 4), 'bytes': len(body)}
 
         def fail(status: int, message: str):
             entry.update(status=status, error=message)
@@ -179,13 +204,13 @@ class Replay:
                          f'Connection: close\r\n\r\n{payload}'.encode())
 
         if method != 'POST' or not path.split('?', 1)[0].endswith('/messages'):
-            return fail(404, f'no route {method} {path}')
-        if not key.startswith(KEY_PREFIX):
+            return fail(404, 'unknown route')
+        task, _, session = key.removeprefix(KEY_PREFIX).partition('.')
+        if not key.startswith(KEY_PREFIX) or not session:
             return fail(401, 'unknown key')
-        task, session = key[len(KEY_PREFIX):].split('.', 1)
         trace = self.traces.get(task)
         if trace is None:
-            return fail(404, f'no trace for {task}')
+            return fail(404, 'unknown task')
         messages = json.loads(body).get('messages', [])
         turn = sum(1 for m in messages if m.get('role') == 'assistant')
         entry.update(task=task, session=session, turn=turn)
@@ -194,19 +219,36 @@ class Replay:
         problems = self.check(trace, messages, turn)
         # Warm-up sessions only load files into the page cache, so they get their replies at once.
         speed = math.inf if session.startswith('warm') else self.speed
+        start = received
         if turn:
             entry['tool_results'] = last_tool_results(messages)
-        writer.write(b'HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n'
-                     b'Connection: close\r\n\r\n')
-        first = None
-        for offset_ms, block in trace['turns'][turn]['events']:
-            due = received + offset_ms / 1000 / speed
-            delay = due - time.monotonic()
-            if delay > 0:
-                await asyncio.sleep(delay)
-            writer.write(block.encode() + b'\n')
-            await writer.drain()
-            first = first or time.monotonic()
+        elif self.sync_size and not session.startswith('warm'):
+            batch = session.rsplit('-', 1)[0]
+            if batch not in self.gates:
+                self.gates[batch] = StartGate(self.sync_size)
+            try:
+                await self.gates[batch].arrive(session)
+            except TimeoutError:
+                return fail(503, 'not all sessions reached the start gate')
+            start = time.monotonic()
+            entry['gate_seconds'] = round(start - received, 4)
+        try:
+            writer.write(b'HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n'
+                         b'Connection: close\r\n\r\n')
+            first = None
+            for offset_ms, block in trace['turns'][turn]['events']:
+                due = start + offset_ms / 1000 / speed
+                delay = due - time.monotonic()
+                if delay > 0:
+                    await asyncio.sleep(delay)
+                writer.write(block.encode() + b'\n')
+                await writer.drain()
+                first = first or time.monotonic()
+        except (OSError, asyncio.IncompleteReadError, asyncio.CancelledError):
+            # A successful retry must not hide an interrupted delivery.
+            entry.update(status=499, error='replay stream interrupted')
+            self.log.write(json.dumps(entry) + '\n')
+            raise
         entry.update(status=200, problems=problems, first=round(first - received, 4),
                      done=round(time.monotonic() - received, 4))
         self.log.write(json.dumps(entry) + '\n')
@@ -216,8 +258,9 @@ def load_traces(trace_dir: Path) -> dict[str, dict]:
     return {path.stem: json.loads(path.read_text()) for path in sorted(trace_dir.glob('*.json'))}
 
 
-async def serve(port: int, trace_dir: Path, speed: float, log_path: Path, ready_path: Path | None = None):
-    replay = Replay(load_traces(trace_dir), speed, log_path)
+async def serve(port: int, trace_dir: Path, speed: float, log_path: Path, ready_path: Path | None = None,
+                sync_size: int = 0):
+    replay = Replay(load_traces(trace_dir), speed, log_path, sync_size)
     server = await asyncio.start_server(replay.handle, '127.0.0.1', port, backlog=1024)
     if ready_path:
         ready_path.write_text(str(server.sockets[0].getsockname()[1]))
@@ -232,7 +275,8 @@ def main():
     elif command == 'serve':
         port, trace_dir, speed, log_path = int(sys.argv[2]), Path(sys.argv[3]), float(sys.argv[4]), Path(sys.argv[5])
         ready = Path(sys.argv[6]) if len(sys.argv) > 6 else None
-        asyncio.run(serve(port, trace_dir, math.inf if speed <= 0 else speed, log_path, ready))
+        sync_size = int(sys.argv[7]) if len(sys.argv) > 7 else 0
+        asyncio.run(serve(port, trace_dir, math.inf if speed <= 0 else speed, log_path, ready, sync_size))
     else:
         raise SystemExit(f'unknown command {command}')
 

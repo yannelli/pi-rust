@@ -10,6 +10,7 @@ mod list;
 mod output;
 mod pty;
 mod scan;
+mod staged;
 mod sys;
 mod watch;
 mod window;
@@ -19,6 +20,7 @@ use exec::Control;
 use frame::{CANCEL, ERROR, Frame, PING, REQUEST, RESULT};
 use output::Output;
 use serde_json::{Value, json};
+use staged::StagedWrite;
 use std::collections::{HashMap, VecDeque};
 use std::env;
 use std::fs::{File, ReadDir};
@@ -31,7 +33,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const PROTOCOL: u64 = 1;
 /// Operations added after protocol 1's first release; clients check `hello.features` before using them.
-const FEATURES: &[&str] = &["listFiles"];
+const FEATURES: &[&str] = &["listFiles", "stagedWrite"];
 /// The version this daemon ships with: the workspace version.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const PING_INTERVAL: Duration = Duration::from_secs(5);
@@ -67,6 +69,7 @@ struct DirHandle {
 enum Handle {
     File(Arc<FileHandle>),
     Dir(Arc<Mutex<DirHandle>>),
+    Staged(Arc<Mutex<StagedWrite>>),
 }
 
 type Job = Box<dyn FnOnce() + Send>;
@@ -101,7 +104,7 @@ impl Server {
     fn file(&self, json: &Value) -> Result<Arc<FileHandle>, Failure> {
         match self.handles.lock().unwrap().get(&number(json, "handle")?) {
             Some(Handle::File(file)) => Ok(file.clone()),
-            Some(Handle::Dir(_)) => Err(Failure::new("EBADF", "not a file handle")),
+            Some(_) => Err(Failure::new("EBADF", "not a file handle")),
             None => Err(Failure::new("EBADF", "unknown handle")),
         }
     }
@@ -156,6 +159,11 @@ impl Server {
             "write" => {
                 let path = field(json, "path")?;
                 let parents = json["parents"].as_bool().unwrap_or(true);
+                if flag(json, "stage") {
+                    let staged = StagedWrite::new(path, parents, number(json, "size")?, payload)?;
+                    let handle = self.insert(Handle::Staged(Arc::new(Mutex::new(staged))))?;
+                    return plain(Ok(json!({ "handle": handle })));
+                }
                 let file = fs::write(path, flag(json, "append"), parents, &payload)?;
                 if !flag(json, "keep") {
                     return plain(Ok(json!({})));
@@ -171,6 +179,16 @@ impl Server {
                     handle.failed.store(true, Ordering::SeqCst);
                     Failure::io(&error, "write", &handle.path)
                 })?;
+                plain(Ok(json!({})))
+            }
+            "stageChunk" => {
+                let staged = self.staged(number(json, "handle")?, false)?;
+                staged.lock().unwrap().put(number(json, "offset")?, payload)?;
+                plain(Ok(json!({})))
+            }
+            "commit" => {
+                let staged = self.staged(number(json, "handle")?, true)?;
+                staged.lock().unwrap().commit()?;
                 plain(Ok(json!({})))
             }
             "truncate" => plain(fs::truncate(field(json, "path")?, number(json, "size")?)),

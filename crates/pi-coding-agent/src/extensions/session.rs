@@ -175,6 +175,9 @@ async fn finish_load(
     }
     let _ = services.model_runtime.bind_extension_models(runner.call_json("bindModels", Vec::new())).await;
     runner.add_conflicts().await;
+    if runner.wants_node() == Some(true) {
+        super::backend::report_engine(runner.js().node_version(), &entries, &mut diagnostics);
+    }
     diagnostics.extend(runner.load_errors().into_iter().map(|error| {
         RuntimeDiagnostic::error(format!("Failed to load extension \"{}\": {}", error.path, error.error))
     }));
