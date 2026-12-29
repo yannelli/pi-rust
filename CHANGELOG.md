@@ -2,6 +2,13 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.45] - 2026-12-29
+
+### Changed
+
+- **coding-agent:** apply SDK argument edits ([f74aaf7](https://github.com/yannelli/pi-rust/commit/f74aaf7f633caf7d18695518bc98441dbbfbe4f6))
+- **ai:** share streamed argument edits ([6d0d10e](https://github.com/yannelli/pi-rust/commit/6d0d10e81667568dce6cbed98e7f3d427125071f))
+
 ## [0.13.44] - 2026-12-29
 
 ### Added
