@@ -172,7 +172,12 @@
     return require;
   }
 
+  const requireLoader = {
+    resolve: resolveRequest, file: requireFile, cache: moduleCache, supplied: requireSupplied,
+    builtin: loadBuiltin, virtual: virtualValue, esm: requireEsm,
+  };
   function requireFrom(id, parent) {
+    if (internal.syncRequire) return internal.syncRequire(id, parent, requireLoader);
     const resolved = resolveRequest(id, parent ? parent.filename : null);
     if (resolved.kind === "builtin") return loadBuiltin(resolved.key);
     if (resolved.kind === "virtual") return virtualValue(resolved.key);

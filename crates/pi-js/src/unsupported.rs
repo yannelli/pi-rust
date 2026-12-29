@@ -94,6 +94,8 @@ pub const DIFFERENCES: &[&str] = &[
     "os.freemem and os.totalmem come from /proc, sysctl, or vm_stat; os.cpus reports zero times on \
      platforms other than Linux, macOS, and Windows",
     "readline: Ctrl+Z emits SIGTSTP on Unix but does not suspend the host or emit SIGCONT",
+    "module.registerHooks: package exports use the built-in import or require conditions even when a \
+     hook changes context.conditions; CommonJS resolves a request again on a cache hit",
     "module.register: CommonJS source returned by a load hook can require an ES module here; \
      Node 22.22.2 throws a TypeError reading exports",
     "import of a CommonJS file, as with jiti: a name Node's export scan misses still imports when the file \

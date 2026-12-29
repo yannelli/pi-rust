@@ -4,7 +4,8 @@ const { fileURLToPath, pathToFileURL } = require("url");
 const path = require("path");
 const modules = native.modules;
 const jobs = new Map();
-let dispatch;
+let sendAsync;
+let sendSync;
 let preparedModule;
 let active;
 
@@ -33,6 +34,12 @@ function cacheAttributes({ type }) {
 // Node caches loads (including failures) by URL and import type.
 function id(key, type) {
   return JSON.stringify([key, type ?? "javascript"]);
+}
+
+function dispatch(name, args) {
+  const sync = internal.syncHooks;
+  if (sendAsync && !sync?.chains[name].length) return sendAsync(name, args);
+  return sync.dispatch(name, args, sendSync);
 }
 
 function resolve(specifier, parentURL, importAttributes) {
@@ -111,15 +118,54 @@ async function evaluateGraph(root, entry) {
   return namespace;
 }
 
-function install(send) {
-  if (dispatch) return;
+// require(esm) cannot yield to a promise job. Prepare its static edges in this realm.
+function requireModule(key, result, sync, evaluate) {
+  const graph = new Map();
+  function visit(key, resolution, supplied) {
+    const attributes = cacheAttributes(resolution.importAttributes);
+    const identity = id(key, attributes?.type);
+    if (graph.has(identity)) return;
+    const job = { children: new Map() };
+    graph.set(identity, job);
+    if (preparedModule(key, attributes, true)) return;
+    const result = job.result = supplied ?? sync("load", resolution);
+    if (result?.source == null || result.format === "commonjs" || result.format === "json") return;
+    for (const request of modules.moduleRequests(key, result.format, result.source)) {
+      const specifier = typeof request === "string" ? request : request.specifier;
+      const child = sync("resolve", { specifier, parentURL: resolution.url, importAttributes: request.attributes ?? {} });
+      const childKey = toKey(child.url);
+      const attrs = cacheAttributes(child.importAttributes);
+      job.children.set(requestId(specifier, request.attributes), [childKey, attrs]);
+      visit(childKey, child);
+    }
+  }
+  visit(key, { url: toUrl(key), importAttributes: {} }, result);
+  const previous = active;
+  try {
+    active = graph;
+    return evaluate();
+  } finally {
+    active = previous;
+  }
+}
+
+function install(send, synchronous) {
+  if (send) sendAsync = send;
+  if (synchronous) sendSync = synchronous;
+  if (synchronous || !send) {
+    internal.hookResolveSync = (specifier, parent) => {
+      const args = { specifier, parentURL: toUrl(parent), importAttributes: {}, meta: true };
+      const sync = internal.syncHooks;
+      return (sync ? sync.dispatch("resolve", args, sendSync) : sendSync("resolve", args)).url;
+    };
+  }
+  if (preparedModule) return;
   preparedModule = modules.installImportHook((fulfill, reject, base, specifier, attributes) => {
     importWithHooks(specifier, base, attributes).then(fulfill, reject);
   }, (base, parentAttributes, name, attributes) => {
     const parent = active?.get(id(base, parentAttributes?.type));
     return parent?.children.get(requestId(name, attributes));
   });
-  dispatch = send;
   internal.importWithHooks = importWithHooks;
   internal.evaluateWithHooks = evaluateWithHooks;
   internal.hookResolve = (name, base, type) => {
@@ -131,4 +177,4 @@ function install(send) {
   modules.enableHooks(preparedModule.stackTypes);
 }
 
-module.exports = { install, importWithHooks, toUrl, filename };
+module.exports = { install, importWithHooks, requireModule, toUrl, filename };

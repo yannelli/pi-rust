@@ -106,10 +106,8 @@ function hookRequire(module, ordinary, requireSupplied) {
 function register(specifier, parentURL, options) {
   const transfers = require("internal/worker_clone").transferItems(options.transferList);
   sendSync("register", { specifier, parentURL, data: options.data }, transfers);
-  graph.install(dispatch);
+  graph.install(dispatch, sendSync);
   internal.hookRequire = hookRequire;
-  internal.hookResolveSync = (specifier, parent) =>
-    sendSync("resolve", { specifier, parentURL: graph.toUrl(parent), importAttributes: {}, meta: true }).url;
 }
 
 module.exports = { register };

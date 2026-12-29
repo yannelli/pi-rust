@@ -85,7 +85,7 @@ function validateAttributes(url, format, attributes) {
     `Module "${url}" is not of type "json"`);
 }
 
-async function load(url, { format, importAttributes = {} }) {
+function load(url, { format, importAttributes = {} }, sync = false) {
   let source = null;
   if (url.startsWith("node:") || url === "pi:host") {
     format = "builtin";
@@ -100,9 +100,14 @@ async function load(url, { format, importAttributes = {} }) {
   } else if (url.startsWith("file:")) {
     const key = fileURLToPath(url);
     const registered = native.modules.registeredSource(key);
-    source = registered == null ? await require("fs/promises").readFile(key) : Buffer.from(registered);
-    format ??= formats[path.extname(key)] ?? native.modules.detectFormat(key, source.toString());
-    if (format === "commonjs") source = null;
+    const finish = source => {
+      format ??= formats[path.extname(key)] ?? native.modules.detectFormat(key, source.toString());
+      validateAttributes(url, format, importAttributes);
+      return { format, source: !sync && format === "commonjs" ? null : source, responseURL: url };
+    };
+    if (registered != null) return finish(Buffer.from(registered));
+    if (sync) return finish(require("fs").readFileSync(key));
+    return require("fs/promises").readFile(key).then(finish);
   } else {
     throw codeError(Error, "ERR_UNSUPPORTED_ESM_URL_SCHEME",
       `Only URLs with a scheme in: file, data, and node are supported by the default ESM loader. Received protocol '${new URL(url).protocol}'`);
@@ -111,4 +116,17 @@ async function load(url, { format, importAttributes = {} }) {
   return { format, source, responseURL: url };
 }
 
-module.exports = { resolve, load };
+function requireFormat(url) {
+  if (url.startsWith("node:") || url === "pi:host") return "builtin";
+  const ext = path.extname(url);
+  return ext === ".node" ? "addon" : formats[ext];
+}
+
+function requireSource(url, { format }) {
+  if (format === "builtin" || format === "addon") return { format, source: null };
+  const key = url.startsWith("file:") ? fileURLToPath(url) : url;
+  const source = native.modules.registeredSource(key) ?? require("fs").readFileSync(key, "utf8");
+  return { format: format ?? native.modules.detectFormat(key, source), source };
+}
+
+module.exports = { resolve, load, requireFormat, requireSource };
