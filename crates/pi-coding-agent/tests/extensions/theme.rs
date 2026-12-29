@@ -46,6 +46,20 @@ async fn extensions_read_the_current_theme_from_the_global_symbols() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_global_theme_keeps_its_identity_until_the_theme_changes() {
+    // Interactive tests reset the process-wide theme during startup.
+    const CHILD: &str = "PI_RUST_TEST_THEME_IDENTITY_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let test = "extensions::theme::the_global_theme_keeps_its_identity_until_the_theme_changes";
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let (stdout, stderr) = (String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        assert!(output.status.success() && stdout.contains(" 1 passed"), "{stdout}\n{stderr}");
+        return;
+    }
+
     let extension = r#"export default function (pi) {
 	const key = Symbol.for("@earendil-works/pi-coding-agent:theme");
 	const old = Symbol.for("@mariozechner/pi-coding-agent:theme");
@@ -71,20 +85,22 @@ async fn the_global_theme_keeps_its_identity_until_the_theme_changes() {
         ..Setup::default()
     })
     .await;
-    let before = pi_coding_agent::theme::theme().name().unwrap_or_default().to_owned();
+    pi_coding_agent::theme::set_theme("dark", false).unwrap();
     h.session.prompt("/cache", Vec::new()).await.unwrap();
     h.session.prompt("/compare hit", Vec::new()).await.unwrap();
-    let other = if before == "light" { "dark" } else { "light" };
-    pi_coding_agent::theme::set_theme(other, false).unwrap();
+    pi_coding_agent::theme::set_theme("light", false).unwrap();
     h.session.prompt("/compare miss", Vec::new()).await.unwrap();
-    if !before.is_empty() {
-        let _ = pi_coding_agent::theme::set_theme(&before, false);
-    }
     let entries = h.entries();
     let compared: Vec<_> =
         entries.iter().filter(|entry| entry["customType"] == "theme-identity").map(|entry| &entry["data"]).collect();
     assert_eq!(compared.len(), 2, "{compared:?}");
     let (hit, miss) = (compared[0], compared[1]);
+    assert_eq!(hit["name"], "dark", "{hit}");
     assert_eq!((&hit["same"], &hit["shared"], &hit["line"]), (&json!(true), &json!(true), &json!(true)), "{hit}");
-    assert_eq!((&miss["name"], &miss["same"], &miss["shared"]), (&json!(other), &json!(false), &json!(true)), "{miss}");
+    assert_eq!(
+        (&miss["name"], &miss["same"], &miss["shared"]),
+        (&json!("light"), &json!(false), &json!(true)),
+        "{miss}"
+    );
+    assert_eq!(miss["line"], json!(false), "{miss}");
 }
