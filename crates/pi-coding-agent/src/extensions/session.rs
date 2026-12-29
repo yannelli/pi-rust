@@ -7,6 +7,7 @@ use std::sync::Arc;
 use pi_agent::SharedTool;
 use serde_json::{Value, json};
 
+use super::backend::RunnerSelection;
 use super::inline::InlineExtension;
 use super::loader::{self, LoadEntry};
 use super::registry::Registry;
@@ -34,6 +35,7 @@ pub struct LoadedExtensions {
     /// `None` when there is nothing to load.
     pub runner: Option<Arc<ExtensionRunner>>,
     pub diagnostics: Vec<RuntimeDiagnostic>,
+    selection: RunnerSelection,
     /// What the runner loaded, in order.
     inline: Vec<Arc<dyn InlineExtension>>,
     entries: Vec<LoadEntry>,
@@ -52,12 +54,11 @@ pub async fn load_extensions(services: &AgentSessionServices, options: &LoadOpti
 /// extensions that need no project trust (upstream `loadProjectTrustExtensions`). Its load
 /// errors are reported there too.
 pub async fn load_extensions_unfinished(services: &AgentSessionServices, options: &LoadOptions) -> LoadedExtensions {
-    let entries = load_entries_of(services, options);
-    start_and_load(services, options, entries).await
+    start_and_load(services, options, LoadedExtensions::default()).await
 }
 
 /// [`load_extensions`] that keeps the runner of `first`, an unfinished load (upstream
-/// `preTrustExtensions`), when the file list still has every file that `first` loaded. Then only
+/// `preTrustExtensions`), when the backend stays the same and every loaded file remains. Then only
 /// the other files load, and the extensions take the order of the list. Flag defaults, providers,
 /// and MCP servers keep the order the files loaded in, as in upstream `loadFinalExtensionSet`.
 /// Otherwise `first` shuts down and everything loads again. `services` must share the model
@@ -77,24 +78,21 @@ pub(crate) async fn load_with_flags(
     first: LoadedExtensions,
     flags: &BTreeMap<String, Value>,
 ) -> LoadedExtensions {
-    let entries = load_entries_of(services, options);
-    if let Some(runner) = &first.runner {
-        if continues(&first, runner, services, options, &entries) {
-            // The time since the first pass went to other work, such as the trust prompt.
-            crate::diagnostics::resume_timings(crate::diagnostics::timings::EXTENSIONS);
-            let rest: Vec<LoadEntry> = entries.iter().filter(|entry| !first.entries.contains(entry)).cloned().collect();
-            runner.load_batch(&rest, options).await;
-            runner.order_extensions(&entries).await;
-            return finish_load(runner.clone(), services, flags, first.inline, first.diagnostics, entries).await;
-        }
-        runner.unregister_models();
-        runner.shutdown();
+    let mut loaded = start_and_load(services, options, first).await;
+    let Some(runner) = &loaded.runner else { return loaded };
+    for (name, value) in flags {
+        let _ = runner.call_json("setFlag", vec![json!(name), value.clone()]).await;
     }
-    let loaded = start_and_load(services, options, entries).await;
-    match loaded.runner {
-        Some(runner) => finish_load(runner, services, flags, loaded.inline, loaded.diagnostics, loaded.entries).await,
-        None => loaded,
+    let _ = services.model_runtime.bind_extension_models(runner.call_json("bindModels", Vec::new())).await;
+    runner.add_conflicts().await;
+    if loaded.selection.wants_node {
+        super::backend::report_engine(runner.js().node_version(), &loaded.entries, &mut loaded.diagnostics);
     }
+    loaded.diagnostics.extend(runner.load_errors().into_iter().map(|error| {
+        RuntimeDiagnostic::error(format!("Failed to load extension \"{}\": {}", error.path, error.error))
+    }));
+    loaded.finished = true;
+    loaded
 }
 
 fn load_entries_of(services: &AgentSessionServices, options: &LoadOptions) -> Vec<LoadEntry> {
@@ -104,17 +102,40 @@ fn load_entries_of(services: &AgentSessionServices, options: &LoadOptions) -> Ve
     }
 }
 
-/// Start a runner and load the inline extensions and `entries` into it.
+/// Recheck the backend with the entries this pass is allowed to load.
 async fn start_and_load(
     services: &AgentSessionServices,
     options: &LoadOptions,
-    entries: Vec<LoadEntry>,
+    mut first: LoadedExtensions,
 ) -> LoadedExtensions {
+    let entries = load_entries_of(services, options);
+    if let Some(runner) = &first.runner
+        && !can_continue(&first, runner, services, options, &entries)
+    {
+        runner.unregister_models();
+        runner.shutdown();
+        first = LoadedExtensions::default();
+    }
     if entries.is_empty() && options.inline.is_empty() {
         return LoadedExtensions::default();
     }
-    crate::diagnostics::reset_timings(crate::diagnostics::timings::EXTENSIONS);
-    let (started, mut diagnostics) = super::backend::start_runner(services, options.runtime, &entries).await;
+    if first.runner.is_some() {
+        crate::diagnostics::resume_timings(crate::diagnostics::timings::EXTENSIONS);
+    } else {
+        crate::diagnostics::reset_timings(crate::diagnostics::timings::EXTENSIONS);
+    }
+    let (started, mut diagnostics) =
+        first.selection.start(services, options.runtime, &entries, first.runner.as_ref()).await;
+    if let Some(runner) = &first.runner {
+        if started.as_ref().is_ok_and(|next| Arc::ptr_eq(runner, next)) {
+            let rest: Vec<_> = entries.iter().filter(|entry| !first.entries.contains(entry)).cloned().collect();
+            runner.load_batch(&rest, options).await;
+            runner.order_extensions(&entries).await;
+            return LoadedExtensions { entries, diagnostics, ..first };
+        }
+        runner.unregister_models();
+        runner.shutdown();
+    }
     let runner = match started {
         Ok(runner) => runner,
         Err(error) => {
@@ -128,15 +149,14 @@ async fn start_and_load(
     runner.load_inline(&options.inline).await;
     runner.load_prefetched(&entries, Some(options)).await;
     runner.end_prefetch();
-    LoadedExtensions { runner: Some(runner), diagnostics, inline: options.inline.clone(), entries, finished: false }
+    LoadedExtensions { runner: Some(runner), diagnostics, inline: options.inline.clone(), entries, ..first }
 }
 
 /// Whether `runner` of `first` can take the rest of `entries`: `first` is unfinished, loaded the
 /// same inline extensions and only files that `entries` has unchanged, in the same mode and with
-/// the same requested runtime, on the engine a new load would pick, in the same cwd and model
-/// runtime, and no load call failed. Two entries with one path, such as native programs of the
-/// same name, cannot be told apart once they are loaded.
-fn continues(
+/// the same requested runtime, cwd and model runtime, and no load call failed. Two entries with
+/// one path, such as native programs of the same name, cannot be told apart once they are loaded.
+fn can_continue(
     first: &LoadedExtensions,
     runner: &ExtensionRunner,
     services: &AgentSessionServices,
@@ -147,7 +167,6 @@ fn continues(
         && first.inline.iter().zip(&options.inline).all(|(loaded, wanted)| Arc::ptr_eq(loaded, wanted));
     let distinct =
         |list: &[LoadEntry]| list.iter().map(|entry| &entry.path).collect::<BTreeSet<_>>().len() == list.len();
-    let (runtime, _) = super::backend::requested_runtime(services, options.runtime);
     !first.finished
         && same_inline
         && first.entries.iter().all(|entry| entries.contains(entry))
@@ -157,31 +176,7 @@ fn continues(
         && runner.requested_runtime() == options.runtime
         && runner.cwd() == services.cwd
         && Arc::ptr_eq(runner.model_runtime(), &services.model_runtime)
-        && runner.wants_node() == Some(super::backend::wants_node_backend(runtime, entries))
         && !runner.load_errors().iter().any(|error| error.path == RUNTIME_LOAD_ERROR_PATH)
-}
-
-/// Set the flags, register providers, and report the load errors.
-async fn finish_load(
-    runner: Arc<ExtensionRunner>,
-    services: &AgentSessionServices,
-    flags: &BTreeMap<String, Value>,
-    inline: Vec<Arc<dyn InlineExtension>>,
-    mut diagnostics: Vec<RuntimeDiagnostic>,
-    entries: Vec<LoadEntry>,
-) -> LoadedExtensions {
-    for (name, value) in flags {
-        let _ = runner.call_json("setFlag", vec![json!(name), value.clone()]).await;
-    }
-    let _ = services.model_runtime.bind_extension_models(runner.call_json("bindModels", Vec::new())).await;
-    runner.add_conflicts().await;
-    if runner.wants_node() == Some(true) {
-        super::backend::report_engine(runner.js().node_version(), &entries, &mut diagnostics);
-    }
-    diagnostics.extend(runner.load_errors().into_iter().map(|error| {
-        RuntimeDiagnostic::error(format!("Failed to load extension \"{}\": {}", error.path, error.error))
-    }));
-    LoadedExtensions { runner: Some(runner), diagnostics, inline, entries, finished: true }
 }
 
 impl ExtensionRunner {
