@@ -67,8 +67,30 @@ fn reply(terminal: &Rc<RefCell<TestTerminal>>, foreground: &str, background: &st
     send(terminal, "\x1b[?62;22c");
 }
 
+/// The theme and terminal colors are process-wide. Return true in the parent after the child passes.
+pub(crate) fn run_in_child(test: &str) -> bool {
+    const CHILD: &str = "PI_RUST_TEST_THEME_CHILD";
+    if let Some(child) = std::env::var_os(CHILD) {
+        assert_eq!(child.to_str(), Some(test));
+        return false;
+    }
+
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test])
+        .env(CHILD, test)
+        .output()
+        .unwrap();
+    let (stdout, stderr) = (String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    assert!(output.status.success() && stdout.contains(" 1 passed"), "{test}\n{stdout}\n{stderr}");
+    true
+}
+
 #[test]
 fn controller_queries_the_terminal_and_follows_its_appearance() {
+    if run_in_child("theme_tui::controller_queries_the_terminal_and_follows_its_appearance") {
+        return;
+    }
+
     set_theme_environment(Some(Arc::new(pi_tui::env::MapEnv::default())));
     let terminal = Rc::new(RefCell::new(TestTerminal::default()));
     let tui = Tui::new_main_screen(terminal.clone(), TuiOptions::default());
