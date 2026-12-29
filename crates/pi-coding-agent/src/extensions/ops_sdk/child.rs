@@ -14,7 +14,9 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use super::SdkState;
-use crate::agent_session::{AgentSession, PromptOptions, StreamingBehavior, compaction_result_json, lock};
+use crate::agent_session::{
+    AgentSession, PromptOptions, SdkEventMirror, StreamingBehavior, compaction_result_json, lock,
+};
 use crate::extension_ui::ExtensionMode;
 use crate::extensions::ops::{Args, error};
 use crate::extensions::ops_sdk_create::scoped_models;
@@ -47,8 +49,11 @@ impl Subscription {
 fn subscribe(host: JsRef, sdk: &SdkState, id: u64, session: &Arc<AgentSession>, key: u64) {
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let events = sender.clone();
+    // One mirror per subscription: deltas after the first in a run go out compact and the
+    // JavaScript side reassembles the cumulative message.
+    let mirror = Arc::new(std::sync::Mutex::new(SdkEventMirror::default()));
     let listener = session.subscribe(move |event| {
-        let _ = events.send(Delivery::Event(event.to_sdk_json()));
+        let _ = events.send(Delivery::Event(event.to_sdk_json_with(&mut lock(&mirror))));
     });
     let weak = Arc::downgrade(session);
     let task = tokio::spawn(async move {

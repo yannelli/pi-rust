@@ -92,11 +92,44 @@ export async function createAgentSession(options = {}) {
 		return callAsync(`sdk.${name}`, result.id, ...args).then(optional);
 	};
 	const persist = (options) => options?.persist === true;
+	// The streaming assistant message, mirrored from SDK records: the host sends it whole
+	// on non-delta updates and, within a run of deltas, only the delta, the content-free
+	// fields when they changed (`meta`), and for tool calls the parsed `arguments` — the
+	// same split `runner.js` applies to extension handlers. Mirroring here keeps a long
+	// stream linear instead of resending a growing snapshot twice per delta.
+	let streamingMessage;
+	const mirrorMessageUpdate = (event) => {
+		if (event.type !== "message_update") return event;
+		const update = event.assistantMessageEvent;
+		if (event.message) {
+			streamingMessage = event.message;
+		} else if (streamingMessage) {
+			if (event.meta) {
+				for (const key of Object.keys(streamingMessage)) {
+					if (key !== "role" && key !== "content" && !(key in event.meta)) delete streamingMessage[key];
+				}
+				Object.assign(streamingMessage, event.meta);
+			}
+			const block = streamingMessage.content?.[update.contentIndex];
+			if (block) {
+				if (update.type === "text_delta") block.text += update.delta;
+				else if (update.type === "thinking_delta") block.thinking += update.delta;
+				else if (update.type === "toolcall_delta" && event.arguments != null) block.arguments = event.arguments;
+			}
+		}
+		if (!streamingMessage) return event;
+		const message = streamingMessage;
+		const assistantMessageEvent = update.type === "done" ? { ...update, message }
+			: update.type === "error" ? { ...update, error: message }
+			: { ...update, partial: message };
+		return { type: "message_update", message: { ...message }, assistantMessageEvent };
+	};
 	const stopEvents = () => {
 		if (events === undefined) return;
 		if (!disposed) call("sdk.control", result.id, "unsubscribe");
 		releaseCallback(events);
 		events = undefined;
+		streamingMessage = undefined;
 	};
 	// Upstream `Agent` members a session owner sets or reads; `streamFunction` stays unset.
 	const agent = {
@@ -173,7 +206,8 @@ export async function createAgentSession(options = {}) {
 			listeners.push(listener);
 			if (events === undefined) {
 				events = registerCallback((event) => {
-					for (const each of [...listeners]) each(event);
+					const mirrored = mirrorMessageUpdate(event);
+					for (const each of [...listeners]) each(mirrored);
 				});
 				control("subscribe", events);
 			}
