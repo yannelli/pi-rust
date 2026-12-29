@@ -131,13 +131,18 @@ def reap(sessions: dict[int, Session], done: threading.Event):
     done.set()
 
 
-def validate(session: Session, trace: dict, task_dir: Path, stdout: str, check) -> list[str]:
+def validate(session: Session, trace: dict, task_dir: Path, stdout: str, check, *, sync_start: bool = False) -> list[str]:
     problems = []
     if session.status != 0:
         problems.append(f'exit {session.status}')
     turns = [e for e in session.log if e.get('status') == 200]
     if len(turns) != len(trace['turns']) or len(session.log) != len(turns):
         problems.append(f'{len(session.log)} requests ({len(turns)} served), trace has {len(trace["turns"])}')
+    elif sorted(e['turn'] for e in turns) != list(range(len(turns))):
+        problems.append('served turns do not match the trace')
+    elif sync_start and not any(e['turn'] == 0 and 'gate_seconds' in e for e in turns):
+        problems.append('first reply did not pass the start gate')
+    problems += [f"provider {e['status']}: {e['error']}" for e in session.log if 'error' in e]
     problems += [p for e in session.log for p in e.get('problems', [])]
     if trace['final_text'].strip()[:200] not in stdout:
         problems.append('final answer missing from stdout')
@@ -210,7 +215,8 @@ def run(spec: dict, cgroups: S.Cgroups, out: Path, provider_log: Path, port: int
 
     def judge(session: Session):
         stdout = (out / 'logs' / f'{session.number:03d}.out').read_text()
-        return validate(session, traces[session.task], S.BENCH_DIR / 'tasks' / session.task, stdout, check)
+        return validate(session, traces[session.task], S.BENCH_DIR / 'tasks' / session.task, stdout, check,
+                        sync_start=spec.get('sync_start', False))
 
     with ThreadPoolExecutor(8) as pool:
         verdicts = list(pool.map(judge, sessions))

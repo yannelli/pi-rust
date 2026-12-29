@@ -122,12 +122,21 @@ class StartGate:
         self.size = size
         self.arrivals: set[str] = set()
         self.ready = asyncio.Event()
+        self.failed = False
 
     async def arrive(self, session: str):
         self.arrivals.add(session)
         if len(self.arrivals) == self.size:
             self.ready.set()
-        await asyncio.wait_for(self.ready.wait(), timeout=90)
+        try:
+            await asyncio.wait_for(self.ready.wait(), timeout=90)
+        except (TimeoutError, asyncio.CancelledError):
+            # A late arrival cannot complete a batch after a waiter has left.
+            self.failed = True
+            self.ready.set()
+            raise
+        if self.failed:
+            raise TimeoutError
 
 
 class Replay:
@@ -224,17 +233,23 @@ class Replay:
                 return fail(503, 'not all sessions reached the start gate')
             start = time.monotonic()
             entry['gate_seconds'] = round(start - received, 4)
-        writer.write(b'HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n'
-                     b'Connection: close\r\n\r\n')
-        first = None
-        for offset_ms, block in trace['turns'][turn]['events']:
-            due = start + offset_ms / 1000 / speed
-            delay = due - time.monotonic()
-            if delay > 0:
-                await asyncio.sleep(delay)
-            writer.write(block.encode() + b'\n')
-            await writer.drain()
-            first = first or time.monotonic()
+        try:
+            writer.write(b'HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n'
+                         b'Connection: close\r\n\r\n')
+            first = None
+            for offset_ms, block in trace['turns'][turn]['events']:
+                due = start + offset_ms / 1000 / speed
+                delay = due - time.monotonic()
+                if delay > 0:
+                    await asyncio.sleep(delay)
+                writer.write(block.encode() + b'\n')
+                await writer.drain()
+                first = first or time.monotonic()
+        except (OSError, asyncio.IncompleteReadError, asyncio.CancelledError):
+            # A successful retry must not hide an interrupted delivery.
+            entry.update(status=499, error='replay stream interrupted')
+            self.log.write(json.dumps(entry) + '\n')
+            raise
         entry.update(status=200, problems=problems, first=round(first - received, 4),
                      done=round(time.monotonic() - received, 4))
         self.log.write(json.dumps(entry) + '\n')

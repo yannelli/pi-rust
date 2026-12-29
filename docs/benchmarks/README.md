@@ -186,7 +186,7 @@ On December 28, 2026, `scripts/compare-npm-extensions.mjs --top 70` ranked npm p
 
 - AWS m9g.4xlarge with 16 Arm Neoverse-V3 cores and 64 GB RAM. Ubuntu 24.04.5, Linux 7.0, cgroup v2 and ext4 on NVMe.
 - pi-rust 0.13.38 (`aarch64-unknown-linux-musl`) with QuickJS and Node pi 1.12.0 (`@earendil-works/pi-coding-agent`) with Node.js 24.19.0.
-- CPU 0 ran the provider, CPU 1 ran the supervisor and CPUs 2 to 15 ran sessions. Other work used a median of 1.7 of those 14 cores. The benchmark's CPU weight was 10,000.
+- CPU 0 ran the provider, CPU 1 ran the supervisor and CPUs 2 to 15 ran sessions. Other work used a median of 1.7 of those 14 cores. The main and startup suites used CPU weight 10,000. The larger batches used weight 100.
 - Each session ran in its own cgroup with swap disabled. Bubblewrap gave it a fresh home and project copy, read-only builds and packages, and loopback-only networking.
 - Both harnesses used `--no-extensions --no-mcp --no-skills --no-prompt-templates --no-themes` and loaded each selected package with `-e`. Extensions ran offline with default settings. Context files and session saving stayed enabled.
 - The runner shuffled configurations each round and warmed the file cache with four unmeasured sessions per harness and tier.
