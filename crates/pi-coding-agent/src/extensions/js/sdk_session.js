@@ -92,11 +92,69 @@ export async function createAgentSession(options = {}) {
 		return callAsync(`sdk.${name}`, result.id, ...args).then(optional);
 	};
 	const persist = (options) => options?.persist === true;
+	// The streaming assistant message, mirrored from SDK records: the host sends it whole
+	// on non-delta updates and, within a run of deltas, only the delta, the content-free
+	// fields when they changed (`meta`), and for tool calls the changes to the parsed
+	// `arguments` since the previous record. Mirroring here keeps a long stream linear
+	// instead of resending a growing snapshot (or growing arguments) per delta.
+	const applyArgumentsChange = (block, change) => {
+		const { op, path } = change;
+		if (path.length === 0) {
+			if (op === "set") block.arguments = change.value;
+			else if (op === "delete") block.arguments = {};
+			return;
+		}
+		let parent = block.arguments;
+		for (const segment of path.slice(0, -1)) {
+			parent = parent?.[segment];
+			if (parent == null) return;
+		}
+		const key = path[path.length - 1];
+		if (op === "set") {
+			if (Array.isArray(parent) && key === parent.length) parent.push(change.value);
+			else parent[key] = change.value;
+		} else if (op === "append") {
+			if (typeof parent[key] === "string") parent[key] += change.text;
+		} else if (op === "delete") {
+			if (Array.isArray(parent)) parent.splice(key, 1);
+			else delete parent[key];
+		}
+	};
+	let streamingMessage;
+	const mirrorMessageUpdate = (event) => {
+		if (event.type !== "message_update") return event;
+		const update = event.assistantMessageEvent;
+		if (event.message) {
+			streamingMessage = event.message;
+		} else if (streamingMessage) {
+			if (event.meta) {
+				for (const key of Object.keys(streamingMessage)) {
+					if (key !== "role" && key !== "content" && !(key in event.meta)) delete streamingMessage[key];
+				}
+				Object.assign(streamingMessage, event.meta);
+			}
+			const block = streamingMessage.content?.[update.contentIndex];
+			if (block) {
+				if (update.type === "text_delta") block.text += update.delta;
+				else if (update.type === "thinking_delta") block.thinking += update.delta;
+				else if (update.type === "toolcall_delta" && Array.isArray(event.argumentsChanges)) {
+					for (const change of event.argumentsChanges) applyArgumentsChange(block, change);
+				}
+			}
+		}
+		if (!streamingMessage) return event;
+		const message = streamingMessage;
+		const assistantMessageEvent = update.type === "done" ? { ...update, message }
+			: update.type === "error" ? { ...update, error: message }
+			: { ...update, partial: message };
+		return { type: "message_update", message: { ...message }, assistantMessageEvent };
+	};
 	const stopEvents = () => {
 		if (events === undefined) return;
 		if (!disposed) call("sdk.control", result.id, "unsubscribe");
 		releaseCallback(events);
 		events = undefined;
+		streamingMessage = undefined;
 	};
 	// Upstream `Agent` members a session owner sets or reads; `streamFunction` stays unset.
 	const agent = {
@@ -173,7 +231,8 @@ export async function createAgentSession(options = {}) {
 			listeners.push(listener);
 			if (events === undefined) {
 				events = registerCallback((event) => {
-					for (const each of [...listeners]) each(event);
+					const mirrored = mirrorMessageUpdate(event);
+					for (const each of [...listeners]) each(mirrored);
 				});
 				control("subscribe", events);
 			}

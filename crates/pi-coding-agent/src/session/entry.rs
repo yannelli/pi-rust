@@ -179,7 +179,22 @@ pub fn parse_message_lenient(value: &Value) -> Option<Message> {
         return Some(message);
     }
     let mut object = value.as_object()?.clone();
-    let role = object.get("role")?.as_str()?.to_string();
+    // Compaction checkpoints written without a role are still system messages. Older
+    // files store the bare `SystemMessage`, whose `sections`/tool fields are skipped
+    // when absent, so a checkpoint with none of them is just `{content, timestamp}` —
+    // message entries always carried a role, so nothing else is written role-less.
+    let role = match object.get("role").and_then(Value::as_str) {
+        Some(role) => role.to_string(),
+        None if object.contains_key("content")
+            && object.keys().all(|key| {
+                ["content", "timestamp", "sections", "toolsAdded", "toolsRemoved"].contains(&key.as_str())
+            }) =>
+        {
+            "system".to_string()
+        }
+        None => return None,
+    };
+    object.insert("role".into(), Value::String(role.clone()));
     let empty_content = if role == "system" { Value::String(String::new()) } else { Value::Array(Vec::new()) };
     if object.get("content").is_none_or(Value::is_null) {
         object.insert("content".into(), empty_content);
@@ -421,6 +436,14 @@ mod tests {
         assert_eq!(message.usage.input, 1);
         let user = parse_message_lenient(&json!({"role": "user", "content": null})).unwrap();
         assert!(matches!(user, Message::User(user) if user.content.text().is_empty()));
+        // Role-less compaction checkpoints from older files are system messages.
+        let checkpoint =
+            parse_message_lenient(&json!({"content": "", "sections": {"preamble": "hi"}, "timestamp": 3})).unwrap();
+        assert!(matches!(checkpoint, Message::System(system) if system.timestamp == 3));
+        // A checkpoint with no sections or tool changes serializes as content + timestamp only.
+        let bare = parse_message_lenient(&json!({"content": "hi", "timestamp": 3})).unwrap();
+        assert!(matches!(bare, Message::System(system) if system.timestamp == 3));
+        assert!(parse_message_lenient(&json!({"content": "hi", "toolCallId": "c1"})).is_none());
     }
 }
 

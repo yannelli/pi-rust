@@ -20,11 +20,23 @@ export default function (pi) {
       resourceLoader: loader, sessionManager: manager, settingsManager: settings,
     });
     const events = [];
-    const unsubscribe = session.subscribe(event => events.push(event.type));
+    const updates = [];
+    const unsubscribe = session.subscribe(event => {
+      events.push(event.type);
+      if (event.type === 'message_update') {
+        const ame = event.assistantMessageEvent;
+        const snapshot = ame.partial ?? ame.message ?? ame.error;
+        updates.push({
+          role: event.message?.role,
+          snapshotRole: snapshot?.role,
+          text: snapshot?.content?.find(block => block.type === 'text')?.text,
+        });
+      }
+    });
     await session.prompt('child question');
     unsubscribe();
     pi.appendEntry('child-result', {
-      events, messages: session.messages, model: session.model.id,
+      events, updates, messages: session.messages, model: session.model.id,
       thinkingLevel: session.thinkingLevel, sessionId: session.sessionId,
       managerId: manager.getSessionId(), branch: manager.getBranch(),
       context: manager.buildSessionContext(), streaming: session.isStreaming,
@@ -62,6 +74,16 @@ async fn child_session_streams_events_and_updates_its_manager() {
     for kind in ["agent_start", "message_start", "message_update", "message_end", "agent_end"] {
         assert!(events.contains(&json!(kind)), "{events:?}");
     }
+    // Every update arrives mirrored: a cumulative message the listener can read (the
+    // role pi-btw dereferences) and a snapshot whose text is a prefix of the final answer,
+    // so compact deltas were applied to the mirror rather than dropped.
+    let updates = result["updates"].as_array().unwrap();
+    assert!(updates.len() >= 3, "{:?}", result["updates"]);
+    assert!(updates.iter().all(|update| update["role"] == "assistant"), "{:?}", result["updates"]);
+    assert!(updates.iter().all(|update| update["snapshotRole"] == "assistant"), "{:?}", result["updates"]);
+    let texts: Vec<&str> = updates.iter().filter_map(|update| update["text"].as_str()).collect();
+    assert_eq!(texts.last(), Some(&"child answer"), "{:?}", result["updates"]);
+    assert!(texts.iter().all(|text| "child answer".starts_with(text)), "{:?}", texts);
     let messages = result["messages"].as_array().unwrap();
     assert!(
         messages.iter().any(|message| message["role"] == "user" && message["content"][0]["text"] == "child question")

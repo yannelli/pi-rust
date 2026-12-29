@@ -29,7 +29,8 @@ export default function (pi) {
         message: { role: 'assistant', content: [{ type: 'text', text: 'reply' }], provider: 'p', model: 'm',
           stopReason: 'stop', usage: { input: 5, output: 3, cacheRead: 0, cacheWrite: 0, totalTokens: 8 }, timestamp: 2 } }),
       JSON.stringify({ type: 'compaction', id: 'c', parentId: 'b', timestamp: '2026-01-01T00:00:03.000Z',
-        summary: 'sum', firstKeptEntryId: 'b', tokensBefore: 10 }),
+        summary: 'sum', firstKeptEntryId: 'b', tokensBefore: 10,
+        systemMessage: { content: '', sections: { preamble: 'hi' }, timestamp: 3 } }),
       JSON.stringify({ type: 'message', id: 'd', parentId: 'c', timestamp: '2026-01-01T00:00:04.000Z',
         message: { role: 'user', content: 'second', timestamp: 4 } }),
     ].join('\n');
@@ -307,7 +308,7 @@ async fn coding_agent_utilities_run_upstream_code_and_host_operations() {
     let (_h, data) = run("utils.ts", UTILITIES.replace("__PNG__", PNG_4X2), "utils", Vec::new()).await;
     assert_eq!(data["count"], 5);
     assert_eq!(data["migrated"], json!([3, "custom", "string"]));
-    assert_eq!(data["context"], json!(["compactionSummary", "assistant", "user"]));
+    assert_eq!(data["context"], json!(["system", "compactionSummary", "assistant", "user"]));
     assert_eq!(data["model"], json!({"provider": "p", "modelId": "m"}));
     assert_eq!(data["latest"], "c");
     assert_eq!(data["usage"], 8);
