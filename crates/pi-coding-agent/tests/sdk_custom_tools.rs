@@ -90,6 +90,54 @@ async fn a_child_session_calls_a_custom_tool_in_the_caller_host() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn child_listeners_receive_each_tool_preview_and_call_identity() {
+    let body = r#"
+  const echo = { name: 'echo', label: 'Echo', description: 'Echo', parameters: { type: 'object' },
+    execute: async () => text('ok') };
+  const { session } = await createAgentSession({
+    model: ctx.model, tools: ['echo'], customTools: [echo], sessionManager: SessionManager.inMemory(ctx.cwd),
+    settingsManager: settings(),
+  });
+  const previews = [], thoughts = [], texts = [];
+  let start, end;
+  session.subscribe(event => {
+    if (event.type !== 'message_update') return;
+    const update = event.assistantMessageEvent;
+    const block = update.partial.content[update.contentIndex];
+    if (event.message.role !== 'assistant' || event.message.content !== update.partial.content)
+      throw new Error('missing mirrored assistant message');
+    if (update.type === 'thinking_delta') thoughts.push(block.thinking);
+    if (update.type === 'text_delta') texts.push(block.text);
+    if (update.type === 'toolcall_start') start = [Object.keys(update).sort(), block.id, block.name];
+    if (update.type === 'toolcall_delta') previews.push([update.delta, JSON.stringify(block.arguments)]);
+    if (update.type === 'toolcall_end') end = update.toolCall;
+  });
+  await session.prompt('test');
+  pi.appendEntry('result', { start, end, previews, thoughts, texts });
+  session.dispose();
+"#;
+    let args = json!({"items": [123456789, true, {"name": "abc\n🙂defghijklmnopqrstuvwxyz"}],
+        "count": 123456789, "flag": false, "__proto__": {"item": "data"}});
+    let mut call = FauxResponse::tool_call("call-1", "echo", args.clone());
+    let FauxResponse::Message { content, .. } = &mut call else { unreachable!() };
+    content.insert(
+        0,
+        pi_ai::ContentBlock::Thinking { thinking: "abcdefghijk".into(), thinking_signature: None, redacted: false },
+    );
+    let (_h, data) = run(body, vec![call, FauxResponse::text("1234567890")]).await;
+    assert_eq!(data["start"], json!([["contentIndex", "partial", "type"], "call-1", "echo"]));
+    assert_eq!(data["end"], json!({"type":"toolCall","id":"call-1","name":"echo","arguments":args}));
+    assert_eq!(data["thoughts"], json!(["abcdefgh", "abcdefghijk"]));
+    assert_eq!(data["texts"], json!(["12345678", "1234567890"]));
+    let mut parser = pi_ai::ToolCallArgumentsStream::new();
+    for preview in data["previews"].as_array().unwrap() {
+        let partial: Value = serde_json::from_str(preview[1].as_str().unwrap()).unwrap();
+        assert_eq!(partial.as_object().unwrap(), parser.append(preview[0].as_str().unwrap()));
+    }
+    assert_eq!(Value::Object(parser.finish().0), args);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn custom_tools_win_over_extension_and_built_in_tools() {
     let body = r#"
   const ran = [];

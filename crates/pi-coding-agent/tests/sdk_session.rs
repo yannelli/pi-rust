@@ -104,6 +104,72 @@ async fn child_session_streams_events_and_updates_its_manager() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn child_session_mirrors_javascript_provider_replacements() {
+    let source = r#"
+import { createAgentSession, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
+export default pi => {
+  const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const replacements = [
+    { rows: [{ text: 'a' }], old: 1 },
+    { rows: [{ text: 'ab' }, true] },
+    { rows: [{ text: 'new' }], count: 3 },
+  ];
+  let first = true;
+  pi.registerProvider('preview', {
+    api: 'preview-api', apiKey: 'local', baseUrl: 'http://127.0.0.1:9',
+    models: [{ id: 'test', name: 'Test', reasoning: false, input: ['text'], cost: zero,
+      contextWindow: 100000, maxTokens: 100 }],
+    async *streamSimple(model) {
+      const partial = { role: 'assistant', content: [], api: model.api, model: model.id, provider: model.provider,
+        usage: { ...zero, totalTokens: 0, cost: { ...zero, total: 0 } }, stopReason: 'stop', timestamp: 1 };
+      yield { type: 'start', partial };
+      if (first) {
+        first = false;
+        const toolCall = { type: 'toolCall', id: 'c', name: 'echo', arguments: {} };
+        partial.content.push(toolCall);
+        yield { type: 'toolcall_start', contentIndex: 0, partial };
+        for (const args of replacements) {
+          toolCall.arguments = args;
+          yield { type: 'toolcall_delta', contentIndex: 0, delta: 'raw', partial };
+        }
+        yield { type: 'toolcall_end', contentIndex: 0, toolCall, partial };
+        partial.stopReason = 'toolUse';
+      } else {
+        partial.content.push({ type: 'text', text: 'done' });
+      }
+      yield { type: 'done', reason: partial.stopReason, message: partial };
+    },
+  });
+  pi.registerCommand('preview', { handler: async (_args, ctx) => {
+    const echo = { name: 'echo', label: 'Echo', description: 'Echo', parameters: { type: 'object' },
+      execute: async () => ({ content: [{ type: 'text', text: 'ok' }], details: {} }) };
+    const { session } = await createAgentSession({
+      model: ctx.modelRegistry.find('preview', 'test'), tools: ['echo'], customTools: [echo],
+      sessionManager: SessionManager.inMemory(ctx.cwd), settingsManager: SettingsManager.inMemory({ retry: { enabled: false } }),
+    });
+    const actual = [];
+    session.subscribe(({ assistantMessageEvent: update }) => {
+      if (update?.type === 'toolcall_delta') actual.push(JSON.parse(JSON.stringify(update.partial.content[0].arguments)));
+    });
+    await session.prompt('test');
+    pi.appendEntry('previews', { actual, replacements });
+    session.dispose();
+  }});
+};
+"#;
+    let h = harness(Setup { files: vec![("preview.ts", source.into())], load: vec!["preview.ts"], ..Setup::default() })
+        .await;
+    tokio::time::timeout(std::time::Duration::from_secs(20), h.session.prompt("/preview", Vec::new()))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(h.errors().is_empty(), "{:?}", h.errors());
+    let entries = h.entries();
+    let data = &entries.iter().find(|entry| entry["customType"] == "previews").unwrap()["data"];
+    assert_eq!(data["actual"], data["replacements"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn child_session_reports_unsupported_options() {
     let source = r#"
 import { createAgentSession, SessionManager } from '@earendil-works/pi-coding-agent';
