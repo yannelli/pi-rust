@@ -133,7 +133,7 @@ On December 28, 2026, `scripts/compare-npm-extensions.mjs --top 70` ranked npm p
 | `pi-memory`, `@czottmann/pi-automode` | Made extra model requests in both harnesses. |
 | `@onkernel/browser-loop`, `@amaster.ai/pi-video-gen` | Require the native `sharp` module, which QuickJS can't load. |
 | `context-mode` | Blocked bash calls with `NODE_TOO_OLD` because QuickJS reports Node v22.12.0. |
-| `@quintinshaw/pi-dynamic-workflows` | Produced no output in pi-rust print mode. |
+| `@quintinshaw/pi-dynamic-workflows` | Pi Rust 0.13.38 printed no final answer in any of the four sessions. |
 | `gentle-pi` | Failed to load `pi-pretty.ts` in pi-rust and changed tool results in Node pi. |
 | `@gotgenes/pi-subagents` | Duplicated tool names from `pi-subagents` and `@tintinweb/pi-subagents`. Node pi rejected the combination; pi-rust accepted it. |
 | `pi-kiro-api` | Both harnesses require `KIRO_API_KEY` to load it. |
