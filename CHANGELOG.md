@@ -2,6 +2,14 @@
 
 All notable changes to pi-rust are documented here. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, breaking changes bump the minor version.
 
+## [0.13.47] - 2026-12-29
+
+### Fixed
+
+- **extensions:** renew the global theme on change ([d342255](https://github.com/yannelli/pi-rust/commit/d3422554d332141a9d059d5a481fcb0d4c850df3))
+- **extensions:** bind global theme methods ([628ab83](https://github.com/yannelli/pi-rust/commit/628ab8363fd3743a8106076ab54dcce87ad6baca))
+- **extensions:** set the global theme symbols ([5fba056](https://github.com/yannelli/pi-rust/commit/5fba05636261d62abf07ca01a7bc63ee842b05c5))
+
 ## [0.13.46] - 2026-12-29
 
 ### Fixed
