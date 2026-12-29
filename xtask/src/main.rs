@@ -67,17 +67,6 @@ fn upstream_version() -> Result<Version, String> {
     parity::Synced::load(&root())?.version.parse()
 }
 
-fn ensure_upstream_line(version: &Version) -> Result<(), String> {
-    let upstream = upstream_version()?;
-    if !version.shares_line_with(&upstream) {
-        return Err(format!(
-            "version {version} must start with {}.{}, the major and minor version of syncedVersion {upstream} in docs/parity/upstream.json",
-            upstream.major, upstream.minor
-        ));
-    }
-    Ok(())
-}
-
 fn set_workspace_version(version: &Version) -> Result<(), String> {
     let path = root().join("Cargo.toml");
     let manifest = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
@@ -134,11 +123,8 @@ struct Plan {
 fn plan(force: bool) -> Result<Plan, String> {
     let current = workspace_version()?;
     let changes: Vec<Change> = commits_since(last_tag().as_deref())?.iter().filter_map(classify).collect();
-    // A version that was never tagged is released as-is, for example the first release.
-    if !tag_exists(&format!("v{current}")) {
-        return Ok(Plan { version: Some(current), changes });
-    }
-    let version = if force || !changes.is_empty() { Some(current.next_release(&upstream_version()?)) } else { None };
+    let tagged = tag_exists(&format!("v{current}"));
+    let version = current.plan_release(&upstream_version()?, tagged, force || !changes.is_empty())?;
     Ok(Plan { version, changes })
 }
 
@@ -226,7 +212,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         Some("prepare") => {
             let version: Version = args.get(1).ok_or("prepare needs a version")?.parse()?;
-            ensure_upstream_line(&version)?;
+            version.check_release(&upstream_version()?)?;
             let changes: Vec<Change> = commits_since(last_tag().as_deref())?.iter().filter_map(classify).collect();
             if version != workspace_version()? {
                 set_workspace_version(&version)?;
@@ -264,7 +250,7 @@ fn run(args: &[String]) -> Result<(), String> {
             if !tag.starts_with('v') || tagged != current {
                 return Err(format!("tag {tag} does not match workspace version {current}"));
             }
-            ensure_upstream_line(&tagged)?;
+            tagged.check_release(&upstream_version()?)?;
             println!("Tag {tag} matches the workspace version");
             Ok(())
         }

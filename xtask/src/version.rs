@@ -57,17 +57,32 @@ impl Version {
         (self.major, self.minor) == (other.major, other.minor)
     }
 
-    /// The release after `self`. The major and minor version follow `upstream`, the upstream pi
-    /// release this port has parity with. The patch version counts pi-rust releases and never
-    /// falls below upstream's, so a version check that `upstream` passes also passes for pi-rust.
-    pub fn next_release(&self, upstream: &Version) -> Self {
-        if (self.major, self.minor) < (upstream.major, upstream.minor) {
-            return Self { pre: None, ..upstream.clone() };
+    pub fn check_release(&self, upstream: &Version) -> Result<(), String> {
+        if !self.shares_line_with(upstream) || self.patch < upstream.patch {
+            return Err(format!(
+                "version {self} must match the major and minor of syncedVersion {upstream} in docs/parity/upstream.json and have a patch of at least {}",
+                upstream.patch
+            ));
         }
-        // A pre-release such as 1.4.2-rc.1 is followed by 1.4.2 itself.
-        let patch = if self.pre.is_some() { self.patch } else { self.patch + 1 };
-        let patch = if self.shares_line_with(upstream) { patch.max(upstream.patch) } else { patch };
-        Self { major: self.major, minor: self.minor, patch, pre: None }
+        Ok(())
+    }
+
+    pub fn plan_release(self, upstream: &Version, tagged: bool, release_due: bool) -> Result<Option<Self>, String> {
+        if tagged && !release_due {
+            return Ok(None);
+        }
+        let version = if (self.major, self.minor, self.patch) < (upstream.major, upstream.minor, upstream.patch) {
+            Self { pre: None, ..upstream.clone() }
+        } else if !tagged {
+            // Keep a valid first release as-is, including its pre-release label.
+            self
+        } else {
+            // A tagged 1.4.2-rc.1 is followed by 1.4.2.
+            let patch = if self.pre.is_some() { self.patch } else { self.patch + 1 };
+            Self { patch, pre: None, ..self }
+        };
+        version.check_release(upstream)?;
+        Ok(Some(version))
     }
 }
 
@@ -154,7 +169,8 @@ mod tests {
     #[test]
     fn next_release_follows_the_upstream_line() {
         let next = |current: &str, upstream: &str| {
-            current.parse::<Version>().unwrap().next_release(&upstream.parse().unwrap()).to_string()
+            let current: Version = current.parse().unwrap();
+            current.plan_release(&upstream.parse().unwrap(), true, true).unwrap().unwrap().to_string()
         };
         assert_eq!(next("0.13.47", "1.4.0"), "1.4.0");
         assert_eq!(next("1.4.0", "1.4.0"), "1.4.1");
@@ -163,9 +179,41 @@ mod tests {
         assert_eq!(next("1.4.9", "1.5.2"), "1.5.2");
         assert_eq!(next("1.4.9", "2.0.0-rc.1"), "2.0.0");
         assert_eq!(next("1.4.2-rc.1", "1.4.0"), "1.4.2");
-        assert_eq!(next("1.5.0", "1.4.0"), "1.5.1");
+        let newer: Version = "1.5.0".parse().unwrap();
+        assert!(newer.plan_release(&"1.4.0".parse().unwrap(), true, true).is_err());
         assert!("1.4.9".parse::<Version>().unwrap().shares_line_with(&"1.4.0".parse().unwrap()));
         assert!(!"1.5.0".parse::<Version>().unwrap().shares_line_with(&"1.4.0".parse().unwrap()));
+    }
+
+    #[test]
+    fn releases_must_match_the_upstream_line_and_patch_floor() {
+        let upstream = "1.4.7".parse().unwrap();
+        let check = |version: &str| version.parse::<Version>().unwrap().check_release(&upstream);
+        assert!(check("1.4.1").is_err());
+        assert!(check("1.4.6-rc.1").is_err());
+        assert!(check("1.4.7-rc.1").is_ok());
+        assert!(check("1.4.7").is_ok());
+        assert!(check("1.4.8").is_ok());
+        assert!(check("1.3.9").is_err());
+        assert!(check("2.4.7").is_err());
+    }
+
+    #[test]
+    fn untagged_releases_keep_valid_versions_or_start_at_the_floor() {
+        let upstream = "1.4.7".parse().unwrap();
+        let plan = |version: &str| version.parse::<Version>().unwrap().plan_release(&upstream, false, false);
+        for (current, expected) in
+            [("0.13.48", "1.4.7"), ("1.4.1", "1.4.7"), ("1.4.7-rc.1", "1.4.7-rc.1"), ("1.4.8", "1.4.8")]
+        {
+            assert_eq!(plan(current).unwrap(), Some(expected.parse().unwrap()));
+        }
+        assert!(plan("1.5.0").is_err());
+    }
+
+    #[test]
+    fn a_parity_change_alone_does_not_trigger_a_release() {
+        let current: Version = "1.4.0".parse().unwrap();
+        assert_eq!(current.plan_release(&"1.5.0".parse().unwrap(), true, false).unwrap(), None);
     }
 
     #[test]
