@@ -12,7 +12,7 @@ on:
         default: false
 
 # A new push to a PR cancels its older runs. On main, a waiting run gives way to a newer one,
-# and the running one finishes so Release still sees a completed CI run.
+# and the running one finishes so Release dev still sees a completed CI run.
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.ref_name }}${{ inputs.trust_store_oracle && github.ref != 'refs/heads/main' && '-trust-oracle' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -40,7 +40,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      # The release targets of release.yml; see "UTF-8 kernel assembly check" in docs/agents/ci-triage.md.
+      # The release targets of release-build.yml; see "UTF-8 kernel assembly check" in docs/agents/ci-triage.md.
       - name: UTF-8 kernel assembly check
         if: runner.os == 'Linux'
         run: |
@@ -158,7 +158,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - if: runner.os != 'Windows'
-        run: sh scripts/test-install.sh
+        run: |
+          sh scripts/test-install.sh
+          scripts/test-move-release-channel.sh
       - if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/test-install.ps1

@@ -1,0 +1,275 @@
+name: Release build
+
+# Builds, tests, and publishes one release. release.yml (stable) and release-dev.yml (dev) plan the
+# version and call this workflow. The caller uploads the `release-plan` artifact: Cargo.toml and
+# Cargo.lock with the release version, and notes.md.
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit or tag to build
+        type: string
+        required: true
+      version:
+        description: Version that pi prints, for example 1.4.2+dev.7
+        type: string
+        required: true
+      tag:
+        description: Release tag, for example v1.4.2-dev.7
+        type: string
+        required: true
+      channel:
+        description: stable or dev
+        type: string
+        required: true
+      publish:
+        description: Publish the release; false only builds and tests
+        type: boolean
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  notices:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      # Cargo.toml and Cargo.lock with the release version, and the release notes.
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-plan
+      - uses: dtolnay/rust-toolchain@stable
+      # The licenses of the third-party crates go into every release archive (about.toml, about.hbs).
+      - name: Install cargo-about
+        run: cargo install --locked cargo-about --version 0.9.3 --features cli
+      - name: Write THIRD-PARTY-LICENSES.md
+        run: cargo about generate --workspace --locked --fail -c about.toml about.hbs -o THIRD-PARTY-LICENSES.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: third-party-licenses
+          path: THIRD-PARTY-LICENSES.md
+
+  build:
+    needs: notices
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, zig: true }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-latest, zig: true }
+          - { target: armv7-unknown-linux-musleabihf, os: ubuntu-latest, zig: true }
+          - { target: aarch64-linux-android, os: ubuntu-latest, android: true }
+          - { target: x86_64-linux-android, os: ubuntu-latest, android: true }
+          - { target: x86_64-apple-darwin, os: macos-latest }
+          - { target: aarch64-apple-darwin, os: macos-latest }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+          - { target: aarch64-pc-windows-msvc, os: windows-latest }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: third-party-licenses
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      # Cargo.toml and Cargo.lock with the release version, and the release notes.
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-plan
+      - name: Install cargo-zigbuild
+        if: matrix.zig
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install --quiet cargo-zigbuild
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+      - name: Configure the Android NDK
+        if: matrix.android
+        env:
+          NDK_VERSION: 27.2.12479018
+          TARGET: ${{ matrix.target }}
+          API: 24
+        run: |
+          ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
+          toolchain="$ndk/toolchains/llvm/prebuilt/linux-x86_64"
+          linker="$toolchain/bin/${TARGET}${API}-clang"
+          for attempt in 1 2 3; do
+            [ -x "$linker" ] && break
+            [ "$attempt" = 1 ] || sleep 15
+            { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null || true
+          done
+          test -x "$linker"
+          triple="${TARGET//-/_}"
+          {
+            echo "CARGO_TARGET_${triple^^}_LINKER=$linker"
+            echo "CC_$triple=$linker"
+            echo "AR_$triple=$toolchain/bin/llvm-ar"
+            echo "ANDROID_PLATFORM=$API"
+            echo "BINDGEN_EXTRA_CLANG_ARGS_$triple=--sysroot=$toolchain/sysroot"
+          } >> "$GITHUB_ENV"
+      - name: Put clang on PATH for ring
+        if: matrix.target == 'aarch64-pc-windows-msvc'
+        shell: bash
+        run: echo "C:\\Program Files\\LLVM\\bin" >> "$GITHUB_PATH"
+      - name: Build
+        shell: bash
+        run: |
+          if [ "${{ matrix.zig }}" = true ]; then
+            cargo zigbuild --release --locked -p pi-coding-agent -p pi-env-daemon --target ${{ matrix.target }}
+          elif [ "${{ runner.os }}" = Windows ]; then
+            cargo build --release --locked -p pi-coding-agent --target ${{ matrix.target }}
+            # Static C runtime, so the daemon needs no Visual C++ redistributable on the remote machine (as upstream).
+            RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --locked -p pi-env-daemon \
+              --target ${{ matrix.target }} --target-dir target-daemon
+          else
+            cargo build --release --locked -p pi-coding-agent -p pi-env-daemon --target ${{ matrix.target }}
+          fi
+      - name: Smoke test
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        env:
+          VERSION: ${{ inputs.version }}
+        run: scripts/smoke-test.sh "target/${{ matrix.target }}/release/pi" "$VERSION"
+      - name: Package
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          name="pi-$TAG-$TARGET"
+          mkdir -p "dist/$name"
+          cp README.md LICENSE THIRD-PARTY-LICENSES.md crates/pi-coding-agent/src/acp/LICENSE-pi-acp \
+            crates/pi-coding-agent/src/acp/schema/LICENSE-agent-client-protocol-schema \
+            crates/pi-tui/src/process_terminal/LICENSE-crossterm \
+            crates/pi-js/src/js/LICENSE-node crates/pi-js/src/js/LICENSE-v8 crates/pi-js/src/node/dns/LICENSE-c-ares \
+            crates/pi-mcp/src/oauth/LICENSE-mcp-typescript-sdk \
+            crates/pi-coding-agent/src/extensions/js/LICENSE-chalk \
+            crates/pi-coding-agent/src/extensions/js/LICENSE-proper-lockfile \
+            crates/pi-coding-agent/src/extensions/js/LICENSE-signal-exit "dist/$name/"
+          cp crates/pi-coding-agent/src/settings/LICENSE-v8 "dist/$name/LICENSE-v8-settings"
+          [ -f CHANGELOG.md ] && cp CHANGELOG.md "dist/$name/"
+          if [ "${{ runner.os }}" = Windows ]; then
+            cp "target/$TARGET/release/pi.exe" "dist/$name/"
+            (cd dist && 7z a -tzip -bso0 "$name.zip" "$name")
+          else
+            cp "target/$TARGET/release/pi" "dist/$name/"
+            tar -C dist -czf "dist/$name.tar.gz" "$name"
+          fi
+          rm -rf "dist/$name"
+          ls -l dist
+      - name: Package the pi-env daemon
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          # Folder names follow pi-env's packaged_daemon: pi-env-<platform>-<arch>. Upstream has no 32-bit ARM remote.
+          case "$TARGET" in
+            x86_64-unknown-linux-musl) remote=linux-x64 ;;
+            aarch64-unknown-linux-musl) remote=linux-arm64 ;;
+            aarch64-linux-android) remote=android-arm64 ;;
+            x86_64-linux-android) remote=android-x64 ;;
+            x86_64-apple-darwin) remote=darwin-x64 ;;
+            aarch64-apple-darwin) remote=darwin-arm64 ;;
+            x86_64-pc-windows-msvc) remote=windows-x64 ;;
+            aarch64-pc-windows-msvc) remote=windows-arm64 ;;
+            *) exit 0 ;;
+          esac
+          mkdir -p "daemon/pi-env-$remote"
+          if [ "${{ runner.os }}" = Windows ]; then
+            cp "target-daemon/$TARGET/release/pi-env.exe" "daemon/pi-env-$remote/"
+          else
+            cp "target/$TARGET/release/pi-env" "daemon/pi-env-$remote/"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pi-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: matrix.target != 'armv7-unknown-linux-musleabihf'
+        with:
+          name: daemon-${{ matrix.target }}
+          path: daemon/*
+          if-no-files-found: error
+
+  publish:
+    needs: [notices, build]
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      # A rerun can find the release published, because the steps after it failed. It is immutable.
+      - name: Look for an earlier run
+        id: earlier
+        run: |
+          state=$(gh release view "$TAG" --json isDraft --jq 'if .isDraft then "draft" else "published" end' 2>/dev/null || echo none)
+          echo "Release $TAG: $state"
+          if [ "$state" = draft ]; then gh release delete "$TAG" --yes; fi
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pi-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: daemon-*
+          path: daemons/pi-env-daemons
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: third-party-licenses
+          path: daemons/pi-env-daemons
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-plan
+          path: plan
+      - name: Package the pi-env daemons
+        run: |
+          find daemons -type f -name pi-env -exec chmod +x {} +
+          cp LICENSE daemons/pi-env-daemons/
+          tar -C daemons -czf "dist/pi-env-daemons-$TAG.tar.gz" pi-env-daemons
+          tar -tzf "dist/pi-env-daemons-$TAG.tar.gz"
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      # Signed build provenance for every file in SHA256SUMS (checked with `gh attestation verify`).
+      - name: Attest build provenance
+        if: steps.earlier.outputs.state != 'published'
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-checksums: dist/SHA256SUMS
+      # Stable tags exist already: release.yml pushes them with the version commit.
+      - name: Tag the dev build
+        if: inputs.channel == 'dev' && steps.earlier.outputs.state != 'published'
+        run: git push origin "HEAD:refs/tags/$TAG"
+      - name: Create GitHub release
+        if: steps.earlier.outputs.state != 'published'
+        env:
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          if [ "$CHANNEL" = stable ]; then flags=(--latest); else flags=(--prerelease --latest=false); fi
+          gh release create "$TAG" dist/* --title "$TAG" --verify-tag --notes-file plan/notes.md "${flags[@]}"
+      - name: Move the release channels
+        env:
+          CHANNELS: ${{ inputs.channel == 'stable' && 'dev nightly' || 'dev' }}
+        run: scripts/move-release-channel.sh "$TAG" $CHANNELS

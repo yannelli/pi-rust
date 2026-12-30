@@ -1,26 +1,18 @@
 name: Release
 
-# Releases run after CI passes on main: conventional commits since the last tag decide whether
-# to release, and `syncedVersion` in docs/parity/upstream.json sets the major and minor version.
-# Pushing a `v*` tag releases that exact version.
+# Publishes a stable release. It runs only when a maintainer starts it, and `dry_run` is on by
+# default. `syncedVersion` in docs/parity/upstream.json sets the major and minor version.
+# release-dev.yml publishes dev builds, and release-nightly.yml moves the nightly channel.
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
-  push:
-    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
-  pull_request:
-    paths: [".github/workflows/release.yml", "xtask/**", "Cargo.toml", "Cargo.lock"]
   workflow_dispatch:
     inputs:
       bump:
-        description: Version bump (auto reads conventional commits; patch releases without them)
+        description: Version bump (auto needs a releasable commit; patch releases without one)
         type: choice
         options: [auto, patch]
         default: auto
       dry_run:
-        description: Build every target without tagging or publishing
+        description: Build and test every target without tagging or publishing
         type: boolean
         default: true
 
@@ -28,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  group: release-stable
   cancel-in-progress: false
 
 env:
@@ -36,314 +28,101 @@ env:
 
 jobs:
   plan:
-    # workflow_run filters by branch name only, and a fork can name its branch `main`. This job runs
-    # the code of that commit with a write token, so the CI run must be of this repository.
-    if: >-
-      github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event != 'pull_request' &&
-      github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
-    # Pushes the version commit and the tag.
+    # Pushes the version commit and the tag, and reads the CI runs of the commit.
     permissions:
       contents: write
+      actions: read
     outputs:
       release: ${{ steps.plan.outputs.release }}
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
-      prerelease: ${{ steps.plan.outputs.prerelease }}
-      publish: ${{ steps.mode.outputs.publish }}
-      ref: ${{ steps.commit.outputs.ref || steps.mode.outputs.ref }}
+      publish: ${{ steps.commit.outcome == 'success' }}
+      ref: ${{ steps.commit.outputs.ref || github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
+      - name: Require main and a passed CI run
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Stable releases come from main, not $GITHUB_REF."
+            exit 1
+          fi
+          # GITHUB_TOKEN pushes start no CI run, so a release commit counts when its parent passed.
+          commit=$(git rev-parse HEAD)
+          while git log -1 --format=%s "$commit" | grep -q '^chore(release): v'; do commit=$(git rev-parse "$commit^"); done
+          passed=$(gh run list --workflow CI --commit "$commit" --json conclusion,event \
+            --jq '[.[] | select(.conclusion == "success" and .event != "pull_request")] | length')
+          if [ "$passed" = 0 ]; then
+            echo "::error::CI has not passed on $commit."
+            exit 1
+          fi
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Plan version
         id: plan
         env:
-          EVENT: ${{ github.event_name }}
-          BUMP: ${{ inputs.bump || 'auto' }}
-          REF_NAME: ${{ github.ref_name }}
+          BUMP: ${{ inputs.bump }}
         run: |
-          if [ "$EVENT" = push ]; then
-            cargo xtask check-tag "$REF_NAME"
-            version="${REF_NAME#v}"
-            prerelease=false
-            case "$version" in *-*) prerelease=true ;; esac
-            printf 'release=true\nversion=%s\ntag=%s\nprerelease=%s\n' "$version" "$REF_NAME" "$prerelease" >> "$GITHUB_OUTPUT"
-          elif [ "$EVENT" = pull_request ]; then
-            version="$(cargo xtask plan | sed -n 's/^version=//p')"
-            printf 'release=true\nversion=%s\ntag=v%s\nprerelease=false\n' "${version:-0.0.0}" "${version:-0.0.0}" >> "$GITHUB_OUTPUT"
-          else
-            cargo xtask plan --bump "$BUMP" --github-output
-          fi
-      - name: Decide whether to publish
-        id: mode
+          cargo xtask plan --bump "$BUMP" --github-output
+      - name: Report that nothing changed
+        if: steps.plan.outputs.release != 'true'
+        run: echo "::notice::No releasable commit since the last stable release. Run with bump=patch to release anyway."
+      - name: Prepare the release
+        if: steps.plan.outputs.release == 'true'
         env:
-          EVENT: ${{ github.event_name }}
-          DRY_RUN: ${{ inputs.dry_run }}
-          REF: ${{ github.ref }}
-          RELEASE: ${{ steps.plan.outputs.release }}
+          VERSION: ${{ steps.plan.outputs.version }}
         run: |
-          publish=false
-          case "$EVENT" in
-            push) publish=true ;;
-            workflow_run) publish="$RELEASE" ;;
-            workflow_dispatch) [ "$DRY_RUN" = false ] && [ "$REF" = refs/heads/main ] && publish="$RELEASE" ;;
-          esac
-          if [ "$publish" = true ] && [ "$EVENT" != push ]; then
-            git fetch --quiet origin main
-            if [ "$(git rev-parse origin/main)" != "$(git rev-parse HEAD)" ]; then
-              echo "main moved past $(git rev-parse --short HEAD); the next CI run on main releases it."
-              publish=false
-            fi
-          fi
-          echo "publish=$publish" >> "$GITHUB_OUTPUT"
-          echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          cargo xtask prepare "$VERSION"
+          cargo xtask notes "$VERSION" > notes.md
+      # The tag is on main before the build starts, so every later dev build contains this release.
+      # The push fails when main moved, and then nothing is published.
       - name: Commit version and tag
         id: commit
-        if: steps.mode.outputs.publish == 'true' && github.event_name != 'push'
+        if: ${{ steps.plan.outputs.release == 'true' && !inputs.dry_run }}
         env:
           VERSION: ${{ steps.plan.outputs.version }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          cargo xtask prepare "$VERSION"
           git add Cargo.toml Cargo.lock CHANGELOG.md
           git diff --cached --quiet || git commit -m "chore(release): v$VERSION"
           git tag -a "v$VERSION" -m "v$VERSION"
-          git push origin HEAD:refs/heads/main "refs/tags/v$VERSION"
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION"
           echo "ref=v$VERSION" >> "$GITHUB_OUTPUT"
-
-  notices:
-    needs: plan
-    if: needs.plan.outputs.release == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.plan.outputs.ref }}
-      - uses: dtolnay/rust-toolchain@stable
-      # The licenses of the third-party crates go into every release archive (about.toml, about.hbs).
-      - name: Install cargo-about
-        run: cargo install --locked cargo-about --version 0.9.3 --features cli
-      - name: Write THIRD-PARTY-LICENSES.md
-        run: cargo about generate --workspace --locked --fail -c about.toml about.hbs -o THIRD-PARTY-LICENSES.md
       - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.release == 'true'
         with:
-          name: third-party-licenses
-          path: THIRD-PARTY-LICENSES.md
+          name: release-plan
+          path: |
+            Cargo.toml
+            Cargo.lock
+            notes.md
 
   build:
-    needs: [plan, notices]
+    needs: plan
     if: needs.plan.outputs.release == 'true'
-    name: build (${{ matrix.target }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, zig: true }
-          - { target: aarch64-unknown-linux-musl, os: ubuntu-latest, zig: true }
-          - { target: armv7-unknown-linux-musleabihf, os: ubuntu-latest, zig: true }
-          - { target: aarch64-linux-android, os: ubuntu-latest, android: true }
-          - { target: x86_64-linux-android, os: ubuntu-latest, android: true }
-          - { target: x86_64-apple-darwin, os: macos-latest }
-          - { target: aarch64-apple-darwin, os: macos-latest }
-          - { target: x86_64-pc-windows-msvc, os: windows-latest }
-          - { target: aarch64-pc-windows-msvc, os: windows-latest }
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.plan.outputs.ref }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: third-party-licenses
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.target }}
-      - name: Install cargo-zigbuild
-        if: matrix.zig
-        run: |
-          python3 -m venv "$RUNNER_TEMP/zig"
-          "$RUNNER_TEMP/zig/bin/pip" install --quiet cargo-zigbuild
-          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
-      - name: Configure the Android NDK
-        if: matrix.android
-        env:
-          NDK_VERSION: 27.2.12479018
-          TARGET: ${{ matrix.target }}
-          API: 24
-        run: |
-          ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
-          toolchain="$ndk/toolchains/llvm/prebuilt/linux-x86_64"
-          linker="$toolchain/bin/${TARGET}${API}-clang"
-          for attempt in 1 2 3; do
-            [ -x "$linker" ] && break
-            [ "$attempt" = 1 ] || sleep 15
-            { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null || true
-          done
-          test -x "$linker"
-          triple="${TARGET//-/_}"
-          {
-            echo "CARGO_TARGET_${triple^^}_LINKER=$linker"
-            echo "CC_$triple=$linker"
-            echo "AR_$triple=$toolchain/bin/llvm-ar"
-            echo "ANDROID_PLATFORM=$API"
-            echo "BINDGEN_EXTRA_CLANG_ARGS_$triple=--sysroot=$toolchain/sysroot"
-          } >> "$GITHUB_ENV"
-      - name: Put clang on PATH for ring
-        if: matrix.target == 'aarch64-pc-windows-msvc'
-        shell: bash
-        run: echo "C:\\Program Files\\LLVM\\bin" >> "$GITHUB_PATH"
-      - name: Build
-        shell: bash
-        run: |
-          if [ "${{ matrix.zig }}" = true ]; then
-            cargo zigbuild --release --locked -p pi-coding-agent -p pi-env-daemon --target ${{ matrix.target }}
-          elif [ "${{ runner.os }}" = Windows ]; then
-            cargo build --release --locked -p pi-coding-agent --target ${{ matrix.target }}
-            # Static C runtime, so the daemon needs no Visual C++ redistributable on the remote machine (as upstream).
-            RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --locked -p pi-env-daemon \
-              --target ${{ matrix.target }} --target-dir target-daemon
-          else
-            cargo build --release --locked -p pi-coding-agent -p pi-env-daemon --target ${{ matrix.target }}
-          fi
-      - name: Package
-        shell: bash
-        env:
-          TAG: ${{ needs.plan.outputs.tag }}
-          TARGET: ${{ matrix.target }}
-        run: |
-          name="pi-$TAG-$TARGET"
-          mkdir -p "dist/$name"
-          cp README.md LICENSE THIRD-PARTY-LICENSES.md crates/pi-coding-agent/src/acp/LICENSE-pi-acp \
-            crates/pi-coding-agent/src/acp/schema/LICENSE-agent-client-protocol-schema \
-            crates/pi-tui/src/process_terminal/LICENSE-crossterm \
-            crates/pi-js/src/js/LICENSE-node crates/pi-js/src/js/LICENSE-v8 crates/pi-js/src/node/dns/LICENSE-c-ares \
-            crates/pi-mcp/src/oauth/LICENSE-mcp-typescript-sdk \
-            crates/pi-coding-agent/src/extensions/js/LICENSE-chalk \
-            crates/pi-coding-agent/src/extensions/js/LICENSE-proper-lockfile \
-            crates/pi-coding-agent/src/extensions/js/LICENSE-signal-exit "dist/$name/"
-          cp crates/pi-coding-agent/src/settings/LICENSE-v8 "dist/$name/LICENSE-v8-settings"
-          [ -f CHANGELOG.md ] && cp CHANGELOG.md "dist/$name/"
-          if [ "${{ runner.os }}" = Windows ]; then
-            cp "target/$TARGET/release/pi.exe" "dist/$name/"
-            (cd dist && 7z a -tzip -bso0 "$name.zip" "$name")
-          else
-            cp "target/$TARGET/release/pi" "dist/$name/"
-            tar -C dist -czf "dist/$name.tar.gz" "$name"
-          fi
-          rm -rf "dist/$name"
-          ls -l dist
-      - name: Package the pi-env daemon
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          # Folder names follow pi-env's packaged_daemon: pi-env-<platform>-<arch>. Upstream has no 32-bit ARM remote.
-          case "$TARGET" in
-            x86_64-unknown-linux-musl) remote=linux-x64 ;;
-            aarch64-unknown-linux-musl) remote=linux-arm64 ;;
-            aarch64-linux-android) remote=android-arm64 ;;
-            x86_64-linux-android) remote=android-x64 ;;
-            x86_64-apple-darwin) remote=darwin-x64 ;;
-            aarch64-apple-darwin) remote=darwin-arm64 ;;
-            x86_64-pc-windows-msvc) remote=windows-x64 ;;
-            aarch64-pc-windows-msvc) remote=windows-arm64 ;;
-            *) exit 0 ;;
-          esac
-          mkdir -p "daemon/pi-env-$remote"
-          if [ "${{ runner.os }}" = Windows ]; then
-            cp "target-daemon/$TARGET/release/pi-env.exe" "daemon/pi-env-$remote/"
-          else
-            cp "target/$TARGET/release/pi-env" "daemon/pi-env-$remote/"
-          fi
-      - uses: actions/upload-artifact@v4
-        with:
-          name: pi-${{ matrix.target }}
-          path: dist/*
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: matrix.target != 'armv7-unknown-linux-musleabihf'
-        with:
-          name: daemon-${{ matrix.target }}
-          path: daemon/*
-          if-no-files-found: error
-
-  publish:
-    needs: [plan, notices, build]
-    if: needs.plan.outputs.publish == 'true'
-    runs-on: ubuntu-latest
     permissions:
       contents: write
       id-token: write
       attestations: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.plan.outputs.ref }}
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: pi-*
-          path: dist
-          merge-multiple: true
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: daemon-*
-          path: daemons/pi-env-daemons
-          merge-multiple: true
-      - uses: actions/download-artifact@v4
-        with:
-          name: third-party-licenses
-          path: daemons/pi-env-daemons
-      - name: Package the pi-env daemons
-        env:
-          TAG: ${{ needs.plan.outputs.tag }}
-        run: |
-          find daemons -type f -name pi-env -exec chmod +x {} +
-          cp LICENSE daemons/pi-env-daemons/
-          tar -C daemons -czf "dist/pi-env-daemons-$TAG.tar.gz" pi-env-daemons
-          tar -tzf "dist/pi-env-daemons-$TAG.tar.gz"
-      - name: Checksums
-        run: cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
-      - name: Create GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.plan.outputs.tag }}
-          VERSION: ${{ needs.plan.outputs.version }}
-          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
-        run: |
-          flags=()
-          [ "$PRERELEASE" = true ] && flags+=(--prerelease)
-          if cargo xtask notes "$VERSION" > notes.md; then
-            flags+=(--notes-file notes.md)
-          else
-            flags+=(--generate-notes)
-          fi
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
-          else
-            gh release create "$TAG" dist/* --title "$TAG" --verify-tag "${flags[@]}"
-          fi
-      # Signed build provenance for every file in SHA256SUMS (checked with `gh attestation verify`).
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-checksums: dist/SHA256SUMS
+    uses: ./.github/workflows/release-build.yml
+    with:
+      ref: ${{ needs.plan.outputs.ref }}
+      version: ${{ needs.plan.outputs.version }}
+      tag: ${{ needs.plan.outputs.tag }}
+      channel: stable
+      publish: ${{ needs.plan.outputs.publish == 'true' }}
 
   # Points the Homebrew tap (brew install yannelli/tap/pi) at the new release. Skipped until the
   # HOMEBREW_TAP_TOKEN secret exists: a fine-grained token with contents write on yannelli/homebrew-tap.
   homebrew:
-    needs: [plan, publish]
-    if: needs.plan.outputs.publish == 'true' && needs.plan.outputs.prerelease != 'true'
+    needs: [plan, build]
+    if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

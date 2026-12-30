@@ -314,31 +314,27 @@ The tests use the `faux` provider and local mock HTTP servers. They do not need 
 
 pi-rust versions follow upstream pi. The major and minor version are those of the upstream release that pi-rust has full parity with, `syncedVersion` in [`docs/parity/upstream.json`](docs/parity/upstream.json). The patch version counts pi-rust releases and is never lower than upstream's. While `syncedVersion` is 1.4.0, releases are 1.4.0, 1.4.1, 1.4.2, and so on. When it moves to 1.5.0, the next release is 1.5.0. Releases before 1.4.0 used pi-rust's own 0.x versions.
 
-The commit messages decide whether to release, as in [Conventional Commits](https://www.conventionalcommits.org/):
+There are three [release channels](crates/pi-coding-agent/docs/install.md#release-channels):
 
-| Commit | Release |
+| Channel | Version | Published |
+| --- | --- | --- |
+| `stable` | `1.4.3` | When a maintainer runs the Release workflow |
+| `dev` | `1.4.3+dev.7`, tag `v1.4.3-dev.7`: 7 commits after 1.4.3 | After CI passes on `main`, if a releasable commit landed |
+| `nightly` | The version of its `dev` build | Every day at 06:23 UTC, from the newest `dev` build |
+
+The commit messages decide whether a commit is releasable, as in [Conventional Commits](https://www.conventionalcommits.org/):
+
+| Commit | Releasable |
 | --- | --- |
-| `feat:`, `fix:`, `perf:`, `revert:` | next patch |
-| `feat!:`, `fix!:`, or a `BREAKING CHANGE:` footer | next patch, listed under Breaking Changes |
-| `docs:`, `chore:`, `ci:`, `test:`, `refactor:`, `style:`, `build:` | none |
+| `feat:`, `fix:`, `perf:`, `revert:` | yes |
+| `feat!:`, `fix!:`, or a `BREAKING CHANGE:` footer | yes, listed under Breaking Changes |
+| `docs:`, `chore:`, `ci:`, `test:`, `refactor:`, `style:`, `build:` | no |
 
-After continuous integration (CI) passes on `main`, the Release workflow runs `cargo xtask plan`. If a release is necessary, the workflow does these steps:
-
-1. It increases the workspace version.
-2. It adds the new section at the top of `CHANGELOG.md`.
-3. It commits `chore(release): vX.Y.Z` and adds the tag `vX.Y.Z`.
-4. It builds all targets.
-5. It publishes the GitHub release with checksums.
-
-Other ways to start the workflow:
-
-- Push a `vX.Y.Z` tag for a release or `vX.Y.Z-rc.1` for a pre-release. The version must match `Cargo.toml`. Its major and minor must match `syncedVersion`, and its patch must be at least as high.
-- Run the workflow manually with `dry_run`. The workflow builds all targets and does not release.
-- Run the workflow manually with `bump` set to `patch` and with `dry_run` off. The workflow releases the next version when the commits do not need a release.
+A stable release increases the patch version, adds a section to `CHANGELOG.md`, and tags the commit on `main`. `dev` builds change no file on `main`. See the [release guide](docs/agents/release.md).
 
 ```sh
-cargo xtask plan                 # next version and release decision
-cargo xtask prepare 1.4.0        # set the version and update CHANGELOG.md
+cargo xtask plan                 # next stable version and release decision
+cargo xtask plan --channel dev   # next dev build and release decision
 cargo xtask notes 1.4.0          # print release notes
 ```
 

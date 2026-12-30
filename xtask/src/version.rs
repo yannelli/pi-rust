@@ -10,6 +10,8 @@ pub struct Version {
     pub patch: u64,
     /// Pre-release label without the leading `-`, for example `rc.1`.
     pub pre: Option<String>,
+    /// `N` of a dev build `1.4.2+dev.N`: the commits since the stable release 1.4.2.
+    pub dev: Option<u64>,
 }
 
 impl FromStr for Version {
@@ -17,11 +19,17 @@ impl FromStr for Version {
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let text = text.trim().trim_start_matches('v');
+        let (text, dev) = match text.split_once('+') {
+            Some((text, build)) => {
+                let number = build.strip_prefix("dev.").and_then(|number| number.parse().ok());
+                (text, Some(number.ok_or_else(|| format!("invalid build {build}; expected dev.N"))?))
+            }
+            None => (text, None),
+        };
         let (core, pre) = match text.split_once('-') {
             Some((core, pre)) => (core, Some(pre.to_string())),
             None => (text, None),
         };
-        let core = core.split('+').next().unwrap_or(core);
         let parts: Vec<&str> = core.split('.').collect();
         let number = |part: &str| -> Result<u64, String> {
             if part.is_empty() || (part.len() > 1 && part.starts_with('0')) {
@@ -37,7 +45,7 @@ impl FromStr for Version {
         }) {
             return Err(format!("invalid pre-release label in {text}"));
         }
-        Ok(Self { major: number(parts[0])?, minor: number(parts[1])?, patch: number(parts[2])?, pre })
+        Ok(Self { major: number(parts[0])?, minor: number(parts[1])?, patch: number(parts[2])?, pre, dev })
     }
 }
 
@@ -47,11 +55,24 @@ impl fmt::Display for Version {
         if let Some(pre) = &self.pre {
             write!(formatter, "-{pre}")?;
         }
+        if let Some(dev) = self.dev {
+            write!(formatter, "+dev.{dev}")?;
+        }
         Ok(())
     }
 }
 
 impl Version {
+    /// The release tag. Dev builds are tagged `v1.4.2-dev.7`, because a `+` needs escaping in URLs.
+    pub fn tag(&self) -> String {
+        format!("v{self}").replace('+', "-")
+    }
+
+    /// The dev build of a commit that is `commits` after this stable release.
+    pub fn dev_build(self, commits: u64) -> Self {
+        Self { dev: Some(commits), ..self }
+    }
+
     /// Whether both versions have the same major and minor version.
     pub fn shares_line_with(&self, other: &Version) -> bool {
         (self.major, self.minor) == (other.major, other.minor)
@@ -164,6 +185,11 @@ mod tests {
         assert!("1.2".parse::<Version>().is_err());
         assert!("01.2.3".parse::<Version>().is_err());
         assert!("1.2.3-".parse::<Version>().is_err());
+        let dev = "1.4.2+dev.7".parse::<Version>().unwrap();
+        assert_eq!((dev.to_string().as_str(), dev.tag().as_str()), ("1.4.2+dev.7", "v1.4.2-dev.7"));
+        assert_eq!("v1.4.2".parse::<Version>().unwrap().dev_build(7), dev);
+        assert_eq!("1.4.2".parse::<Version>().unwrap().tag(), "v1.4.2");
+        assert!("1.4.2+abc".parse::<Version>().is_err());
     }
 
     #[test]

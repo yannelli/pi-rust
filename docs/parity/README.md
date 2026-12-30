@@ -79,7 +79,7 @@ node scripts/builtin-providers.mjs <upstream-checkout>
 2. Use the table above to find the Rust counterpart. Keep names, JSON shapes, and error messages the same as upstream.
 3. Port the tests too. Tests use the `faux` provider or a local mock server. Tests do not use real provider keys or the network.
 4. Write `upstream <sha>` with the 9-character SHA in the commit message, for example `fix(ai): recover from Copilot request-size overflow (upstream 73f8de80b)`. The report marks a commit as ported only when it finds that text.
-5. If every commit up to an upstream commit is ported or allowlisted, update `upstream.json`. Move `syncedCommit`, `syncedVersion`, and `syncedOn` to that commit. The next pi-rust release takes the major and minor version of the new `syncedVersion` ([Releases](../../README.md#releases)).
+5. If every commit up to an upstream commit is ported or allowlisted, update `upstream.json`. Move `syncedCommit`, `syncedVersion`, and `syncedOn` to that commit. The next stable pi-rust release takes the major and minor version of the new `syncedVersion` ([Releases](../../README.md#releases)).
 
 ## Verification
 
@@ -95,4 +95,4 @@ CI runs them on Linux, macOS, and Windows. If the code has `cfg(windows)` paths 
 
 ## Release
 
-A merge to `main` starts an automatic release. After CI passes, the Release workflow runs `cargo xtask plan`. The workflow bumps the version from the Conventional Commits and adds a tag. Then it builds every target and publishes the GitHub release. Refer to [the release guide](../agents/release.md).
+After a merge to `main` and a passed CI run, the Release dev workflow publishes a dev build when a releasable commit landed. A maintainer starts stable releases. Refer to [the release guide](../agents/release.md).

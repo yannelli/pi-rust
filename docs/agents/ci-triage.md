@@ -70,8 +70,8 @@ cargo zigbuild --target x86_64-pc-windows-gnu --workspace --tests
 `is_utf8` and `lossy_len` in `crates/pi-durable/src/env/utf8.rs` validate command output and measure file lines in the `pi-env` daemon and the host. They have two candidates: a comparison kernel on x86_64 and aarch64, and a shift DFA on every target. The kernel works in 1 KiB blocks: a block of ASCII costs one pass for its largest byte, a block with a few parts that are not ASCII runs the rules on those parts only, and a block full of other text runs only the rule set that its largest and smallest lead bytes allow (8 rule sets). The smallest lead byte comes out of the rule loop itself, so the rules are picked from the block before, and a block whose own bounds do not fit the rules it ran runs again. The kernel is fast only when the compiler turns its loops into vector code. The DFA does not depend on the compiler that way. At the first long input, each candidate is timed against the method the decoder used before (`str::from_utf8` for `is_utf8`, a `utf8_chunks` count for `lossy_len`) on dense text, repeated emoji between ASCII words, a log with a few marks, and ASCII. A candidate replaces that method only when it is no slower on each kind and at least 10% faster on all of them together, so a build without vector loops is slower than it could be, never wrong, and never slower than the old method on those kinds. The check finds such a build before a release. `lint (ubuntu-latest)` runs it with the current stable Rust, which the Release workflow also uses.
 
 ```sh
-rustup target add <targets>     # once: the targets of release.yml, as listed in the CI step
-cargo xtask utf8-asm            # every target of release.yml
+rustup target add <targets>     # once: the targets of release-build.yml, as listed in the CI step
+cargo xtask utf8-asm            # every target of release-build.yml
 cargo xtask utf8-asm --target aarch64-linux-android -- -C opt-level=s   # one target, extra rustc flags
 ```
 
@@ -86,7 +86,7 @@ The listings are in `target/xtask-utf8/<target>.s`. armv7 has no kernel and alwa
 
 | Failure | Cause and fix |
 | --- | --- |
-| `rustc failed: install it with rustup target add <target>` | `release.yml` has a new target. Add it to the CI step. |
+| `rustc failed: install it with rustup target add <target>` | `release-build.yml` has a new target. Add it to the CI step. |
 | `SCALAR` after a change to `utf8.rs` | The change stopped vectorization. An early exit, a bounds check or a call in the loop can do that. |
 | `SCALAR` after a new stable Rust | The new compiler does not vectorize the loop. Compare with the previous compiler (`cargo +<version> xtask utf8-asm`), then change the loop until the check passes again. |
 | `NOT FOUND` | A function was renamed or inlined, or a generic one has a different number of instances. Update `LOOPS` in `xtask/src/utf8.rs`. |
