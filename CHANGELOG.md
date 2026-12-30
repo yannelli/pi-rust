@@ -2,6 +2,18 @@
 
 All notable changes to pi-rust are documented here. The major and minor version match the upstream pi release that pi-rust has parity with. The patch version counts pi-rust releases.
 
+## [1.4.4] - 2026-12-30
+
+### Added
+
+- **extensions:** add ui.setHeader for native extensions ([af2a24a](https://github.com/yannelli/pi-rust/commit/af2a24ae96cbcd579ad6d77f4ede45f21845c762))
+
+### Fixed
+
+- **extensions:** run ctx.reload() through the interactive reload ([1c32542](https://github.com/yannelli/pi-rust/commit/1c32542d4de84edfcefdd6d31de383a842622945))
+- **extensions:** keep extension headers in step with expansion and the theme ([5f29411](https://github.com/yannelli/pi-rust/commit/5f29411e1c0731228bef19377827104cff1598b1))
+- **coding-agent:** hide the startup help line when showHints is false ([2e1a2e3](https://github.com/yannelli/pi-rust/commit/2e1a2e3c3940c2de6d6a1b4679156d00982773fd))
+
 ## [1.4.3] - 2026-12-30
 
 ### Added
