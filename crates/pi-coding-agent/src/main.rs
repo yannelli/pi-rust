@@ -483,10 +483,9 @@ async fn start(raw: Vec<String>) -> anyhow::Result<i32> {
         };
         return Ok(run_acp_mode(options).await);
     }
+    let appearance = if mode == AppMode::Interactive { pi_coding_agent::appearance::init(&agent_dir) } else { Ok(()) };
     if mode == AppMode::Interactive && should_run_first_time_setup(&pi_coding_agent::config::settings_path(&agent_dir))
     {
-        // The setup screen draws the logo. `run_interactive` loads the file again and reports its errors.
-        let _ = pi_coding_agent::appearance::init(&agent_dir);
         tokio::task::LocalSet::new().run_until(dialogs::show_first_time_setup(&startup_settings)).await;
         time("firstTimeSetup");
     }
@@ -499,7 +498,9 @@ async fn start(raw: Vec<String>) -> anyhow::Result<i32> {
     let startup_diagnostics: Vec<RuntimeDiagnostic> = startup_settings
         .drain_diagnostics()
         .iter()
-        .map(|error| RuntimeDiagnostic::warning(error.diagnostic()))
+        .map(|error| error.diagnostic())
+        .chain(appearance.err())
+        .map(RuntimeDiagnostic::warning)
         .collect();
 
     let env_session_dir =

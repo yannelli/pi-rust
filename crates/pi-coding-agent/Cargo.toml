@@ -96,5 +96,8 @@ pi-tui = { path = "../pi-tui", features = ["testing"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1.1.5", features = ["fs", "pty", "termios"] }
+
 [lints]
 workspace = true
