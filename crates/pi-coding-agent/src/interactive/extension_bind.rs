@@ -133,7 +133,7 @@ impl InteractiveMode {
     /// What the extensions of every session of this mode bind to.
     fn extension_bindings(&self) -> ExtensionBindings {
         let bridge = Arc::downgrade(&self.bridge);
-        let (shutdown, abort, errors) = (bridge.clone(), bridge.clone(), bridge);
+        let (shutdown, abort, reload, errors) = (bridge.clone(), bridge.clone(), bridge.clone(), bridge);
         ExtensionBindings {
             ui: self.extension_ui(),
             mode: ExtensionMode::Tui,
@@ -149,6 +149,12 @@ impl InteractiveMode {
                         mode.restore_queued_messages_to_editor(true, None);
                     });
                 }
+            })),
+            reload: Some(Arc::new(move || {
+                let (done, finished) = tokio::sync::oneshot::channel();
+                // A closed UI drops the call, and `done` with it.
+                drop(reload.upgrade().map(|bridge| bridge.call_and_wait(move |mode| mode.reload(done))));
+                Box::pin(async move { finished.await.unwrap_or_default() })
             })),
             on_error: Some(Arc::new(move |error: &ExtensionError| {
                 let error = error.clone();

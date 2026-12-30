@@ -52,6 +52,10 @@ pub(crate) async fn run(runner: &Arc<ExtensionRunner>, name: &str, args: &Args) 
         if runner.target_runner(target).parent.get().is_some() {
             return Err(JsError::unsupported("ctx.reload() in an SDK child session"));
         }
+        if let Some(reload) = runner.target_runner(target).bindings().reload {
+            reload().await;
+            return Ok(Value::Null);
+        }
         let session = runner.target_session(target)?;
         session.reload_extensions().await.map_err(failure)?;
         return Ok(Value::Null);

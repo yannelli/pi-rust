@@ -61,3 +61,35 @@ async fn a_header_factory_gets_the_live_theme() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn context_reload_drops_the_old_header_and_reads_new_keybindings() {
+    if run_in_child("interactive::extension_header::context_reload_drops_the_old_header_and_reads_new_keybindings") {
+        return;
+    }
+    const BEFORE: &str = r#"export default function (pi) {
+	pi.on("session_start", (_event, ctx) => ctx.ui.setHeader(() => ({ render: () => ["OLD-HEADER"], invalidate() {} })));
+	pi.registerCommand("again", { handler: async (_args, ctx) => { await ctx.reload(); } });
+}
+"#;
+    const AFTER: &str = r#"import { keyText } from "@earendil-works/pi-coding-agent";
+export default function (pi) {
+	pi.on("session_start", (_event, ctx) => ctx.ui.setWidget("key", [`EXPAND-KEY ${keyText("app.tools.expand")}`]));
+}
+"#;
+    local(async {
+        let path = ".pi/extensions/header.ts";
+        let ui = start(Options { files: vec![(path, BEFORE)], ..Options::default() }).await;
+        shows(&ui, "OLD-HEADER").await;
+        std::fs::write(ui.cwd().join(path), AFTER).unwrap();
+        std::fs::write(ui.agent_dir.join("keybindings.json"), r#"{"app.tools.expand": "ctrl+y"}"#).unwrap();
+        ui.submit("/again").await;
+        shows(&ui, "EXPAND-KEY ctrl+y").await;
+        ui.wait_until("the built-in header", |ui| {
+            let screen = ui.screen();
+            screen.contains(BUILTIN) && !screen.contains("OLD-HEADER")
+        })
+        .await;
+    })
+    .await;
+}
