@@ -12,6 +12,7 @@ mod ai_tui_exports;
 mod antigravity_interactive;
 mod branch_summary;
 mod cli;
+mod cli_appearance;
 mod cli_completion;
 mod cli_doctor;
 mod cli_extension_commands;
