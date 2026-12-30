@@ -14,21 +14,19 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/yannelli/pi-rust/main/install.ps1 | iex
 ```
 
-The script does these steps:
+The script:
 
-1. It downloads the latest release for your platform.
-2. It compares the archive with `SHA256SUMS`.
-3. It installs `pi` in `~/.local/bin`. On Windows, it installs `pi` in `%LOCALAPPDATA%\Programs\pi` and adds that folder to your user `Path`.
+1. Downloads the latest release for your platform.
+2. Checks the archive against `SHA256SUMS`.
+3. Installs `pi` in `~/.local/bin`. On Windows, it installs `pi` in `%LOCALAPPDATA%\Programs\pi` and adds that folder to your user `Path`.
 
-The scripts do not use sudo and do not send telemetry. `pi update --self` updates an installation from these scripts.
+The scripts need no sudo and send no telemetry. `pi update --self` updates an installation from these scripts.
 
 ### Script options
 
-To change the installation, set these environment variables:
-
 | Variable | Effect |
 | --- | --- |
-| `PI_VERSION` | Install this release, for example `1.4.2`, in place of the latest release. `nightly` and `dev` install the newest release of that [channel](#release-channels). |
+| `PI_VERSION` | A release to install, such as `1.4.2`, instead of the latest. `nightly` and `dev` install the newest build of that [channel](#release-channels). |
 | `PI_INSTALL_DIR` | Install `pi` in this directory. |
 | `PI_RELEASES_URL` | Download from a mirror of `https://github.com/yannelli/pi-rust/releases`. |
 
@@ -52,11 +50,11 @@ On macOS and Linux (x86_64 and arm64):
 brew install yannelli/tap/pi
 ```
 
-The formula installs the release archive for your platform. To update, run `brew upgrade yannelli/tap/pi`. `pi update --self` does not replace a Homebrew installation.
+The formula installs the release archive for your platform. Update with `brew upgrade yannelli/tap/pi`. `pi update --self` does not replace a Homebrew installation.
 
 ## Manual install
 
-Each [release](https://github.com/yannelli/pi-rust/releases) has one archive for each platform and a `SHA256SUMS` file. Each archive contains a `pi-vX.Y.Z-<target>/` folder with these files:
+Each [release](https://github.com/yannelli/pi-rust/releases) has one archive per platform and a `SHA256SUMS` file. Each archive holds a `pi-vX.Y.Z-<target>/` folder with:
 
 - `pi` or `pi.exe`
 - `README.md` and `CHANGELOG.md`
@@ -76,7 +74,7 @@ Each [release](https://github.com/yannelli/pi-rust/releases) has one archive for
 
 ### Linux, Android, and macOS
 
-In Termux, use the Android archive for your architecture. The Android binaries target Android 7.0 (API 24) or later. The Linux archives contain static musl binaries.
+In Termux, use the Android archive for your architecture. It needs Android 7.0 (API 24) or later. The Linux archives hold static musl binaries.
 
 ```sh
 # Pick your target from the table.
@@ -125,11 +123,11 @@ $bin = "$env:LOCALAPPDATA\pi\pi-$tag-$target"
 )
 ```
 
-Then open a new terminal. The `Path` change applies only to new terminals.
+Then open a new terminal: the `Path` change applies only to new ones.
 
 ### GitHub CLI
 
-To download the latest archive with the GitHub CLI, run this command:
+To download the latest archive with the GitHub CLI:
 
 ```sh
 gh release download --repo yannelli/pi-rust --pattern '*<target>*'
@@ -137,7 +135,7 @@ gh release download --repo yannelli/pi-rust --pattern '*<target>*'
 
 ### Verify the build provenance
 
-Each release file has a signed build provenance attestation. To make sure that a file came from the Release workflow of this repository, run this command:
+Each archive listed in `SHA256SUMS` of a stable release or dev build has a signed build provenance attestation. To check that a file came from the release workflows of this repository:
 
 ```sh
 gh attestation verify pi-$tag-$target.tar.gz --repo yannelli/pi-rust
@@ -155,9 +153,9 @@ On Windows, use the `.zip` file name.
 
 | Channel | Releases |
 | --- | --- |
-| `stable` (default) | Releases that a maintainer publishes, such as `1.4.2`. |
-| `nightly` | The newest `dev` build, once a day. |
-| `dev` | A build after merges to `main`, such as `1.4.2+dev.7`: 7 commits after 1.4.2. |
+| `stable` (default) | Releases such as `1.4.2`, published only when a maintainer runs the Release workflow. |
+| `nightly` | Points at the newest `dev` build. Moves once a day. |
+| `dev` | Builds such as `1.4.2+dev.7` (tag `v1.4.2-dev.7`), 7 commits after 1.4.2, published after merges to `main` once CI passes. |
 
 To choose a channel, open `/settings` and change **Release channel**, or set it in `~/.pi/agent/settings.json`:
 
@@ -189,13 +187,13 @@ If a wrapper or another package manager provides pi, set `PI_SELF_UPDATE_COMMAND
 export PI_SELF_UPDATE_COMMAND="cargo install --locked --git https://github.com/yannelli/pi-rust --tag v{version} {packageName}"
 ```
 
-`pi update` runs it only when the latest GitHub release is newer, replacing `{packageName}`, `{version}`, and `{installSpec}` (`{packageName}@{version}`) with that release. `{packageName}` is `pi-coding-agent`, the Cargo package of pi-rust. The value is split on spaces. For arguments with spaces, use the `selfUpdateCommand` setting in `~/.pi/agent/settings.json` instead, an argv array such as `["nix", "profile", "upgrade", "pi"]`. A project's `.pi/settings.json` cannot set it.
+`pi update` runs it only when the latest stable release is newer, and replaces `{packageName}`, `{version}`, and `{installSpec}` (`{packageName}@{version}`) with that release. `{packageName}` is `pi-coding-agent`, the Cargo package of pi-rust. The value is split on spaces. For arguments with spaces, use the `selfUpdateCommand` setting in `~/.pi/agent/settings.json`, an argv array such as `["nix", "profile", "upgrade", "pi"]`. A project's `.pi/settings.json` cannot set it.
 
-The command replaces the release update for every installation, also for cargo and Homebrew. After it exits, `pi update` prints `Updated pi from X to Y` when `pi --version` reports the new version. Otherwise it prints a warning with the version that `pi --version` reports.
+The command replaces the release update for every installation, including cargo and Homebrew. After it exits, `pi update` prints `Updated pi from X to Y` when `pi --version` reports the new version, else a warning with the version that `pi --version` reports.
 
 ## Build from source
 
-You need Rust 1.88 or newer.
+Requires Rust 1.88 or newer.
 
 ```sh
 cargo install --path crates/pi-coding-agent

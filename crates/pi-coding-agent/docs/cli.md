@@ -1,14 +1,14 @@
 # CLI commands and flags
 
-Run `pi --help` to see all options. This page explains session working directories and the commands that pi-rust adds: `pi completion`, `pi doctor`, `pi sessions`, `pi stats`, `pi extensions`, commands from extensions, the run limits, and structured output.
+`pi --help` lists all options. This page covers session working directories and what pi-rust adds: `pi completion`, `pi doctor`, `pi sessions`, `pi stats`, `pi usage`, `pi extensions`, commands from extensions, run limits, and structured output.
 
-pi-rust also adds `--fast`. It turns on fast mode for one run. See [Fast mode](providers.md#fast-mode-pi-rust-extension).
+pi-rust also adds `--fast`, which turns on fast mode for one run. See [Fast mode](providers.md#fast-mode-pi-rust-extension).
 
 ## Shell completion
 
-`pi completion bash|zsh|fish|powershell` prints a completion script. The script completes options, subcommands, and file paths. For `--model` and `--provider`, the script gets the models of the built-in catalog and `models.json` from pi.
+`pi completion bash|zsh|fish|powershell` prints a completion script for options, subcommands, and file paths. For `--model` and `--provider`, the script asks pi for the models of the built-in catalog and `models.json`.
 
-To see how to install each script, run `pi completion --help`. Examples:
+`pi completion --help` shows how to install each script. Examples:
 
 ```sh
 echo 'eval "$(pi completion bash)"' >> ~/.bashrc
@@ -17,21 +17,21 @@ pi completion fish > ~/.config/fish/completions/pi.fish
 
 ## pi doctor
 
-`pi doctor` prints a short report with these items:
+`pi doctor` prints a short report:
 
 - The version and the target.
-- The installation method and path.
+- The installation method, path, and release channel.
 - Other `pi` programs that come earlier on `PATH`, for example the npm pi.
 - Errors in `settings.json`, `models.json`, `auth.json`, and `mcp.json`.
-- The providers that have credentials. The report shows their names and sources. It does not show the secrets.
-- Model Context Protocol (MCP) servers whose commands are missing.
+- The providers that have credentials, with their names and sources but not the secrets.
+- The Model Context Protocol (MCP) servers, with `not found` for a missing command.
 - The features that the terminal supports.
 
-`pi doctor --json` prints the same report as JSON. `pi doctor` does not use the network and does not start MCP servers. If it finds a problem, it exits with code 1.
+`pi doctor --json` prints the report as JSON. `pi doctor` uses no network and starts no MCP servers. It exits with code 1 when it finds a problem.
 
 ## Session working directories
 
-A session records the working directory where it was created. Tools, `@path` references, project configuration, and context files use the session's working directory. If you open the session from another directory, its saved working directory does not change.
+A session records the working directory where it was created. Tools, `@path` references, project configuration, and context files use that directory, even when you open the session from another one.
 
 | Entry point | Working directory |
 | --- | --- |
@@ -43,11 +43,11 @@ A session records the working directory where it was created. Tools, `@path` ref
 | `--fork <path\|id>` | The current directory, in a new session. Accepts a file path or full or partial ID. |
 | A `--session` ID found in another directory, when you choose to fork it | The current directory, in a new session. |
 
-If the saved directory no longer exists, interactive mode asks whether to use the current directory. This choice applies only to that run; it does not change the saved session header. Other modes return an error.
+If the saved directory no longer exists, interactive mode asks whether to use the current directory for that run. The saved session header does not change. Other modes return an error.
 
 ## Sessions
 
-`pi sessions` lists the saved sessions of the current project, newest first. For each session, it shows a short ID, the last activity, the number of messages, the cost, and the name or the first prompt.
+`pi sessions` lists the saved sessions of the current project, newest first. Each row shows a short ID, the last activity, the number of messages, the cost, and the name or the first prompt.
 
 | Option | Effect |
 | --- | --- |
@@ -55,30 +55,30 @@ If the saved directory no longer exists, interactive mode asks whether to use th
 | `--limit <n>` | Show the newest n sessions. |
 | `--json` | Print an array. |
 
-To delete sessions, use these commands:
+To delete sessions:
 
-- `pi sessions rm <id-prefix|path>...` deletes sessions by ID prefix or by file path. If a prefix matches more than one session, the command deletes nothing and lists the matches.
-- `pi sessions prune --older-than 30d` deletes the sessions that had no activity for that time. The units are `s`, `m`, `h`, `d`, and `w`. The command prints the number of bytes that it frees. With `--dry-run`, it shows the sessions that it can delete and does not delete them.
+- `pi sessions rm <id-prefix|path>...` deletes sessions by ID prefix or file path. If a prefix matches more than one session, it deletes nothing and lists the matches.
+- `pi sessions prune --older-than 30d` deletes sessions with no activity for that long. Units are `s`, `m`, `h`, `d`, and `w`. It prints the bytes it frees. `--dry-run` lists the sessions it would delete and deletes nothing.
 
-On a terminal, both commands ask before they delete. In other cases, they need `--yes`.
+On a terminal, both commands ask before deleting. Elsewhere they need `--yes`.
 
 ## MCP sign-in commands
 
 `pi mcp login <server> [-l] [--timeout <seconds>]` signs in to a configured OAuth server. The timeout covers the whole sign-in and defaults to 300 seconds. `pi mcp logout <server> [-l]` deletes its saved OAuth credentials.
 
-For either command, `-l` or `--local` requires the server to come from the trusted project's `.pi/mcp.json`. The command rejects a server that only the global config defines. Without this option, both commands use the configured server from either scope. If the server name is misspelled, the error suggests a close match when one exists.
+With `-l` or `--local`, the server must come from the trusted project's `.pi/mcp.json`; a server that only the global config defines is rejected. Without it, both commands use the configured server from either scope. For a misspelled server name, the error suggests a close match when one exists.
 
 `pi mcp add <server> --lifecycle lazy ...` adds a server that connects on first use. See [MCP server lifecycle](mcp.md).
 
 ## Usage stats
 
-`pi stats` adds up the sessions of the current project. With `--all`, it adds up the sessions of all projects. It shows these totals:
+`pi stats` totals the sessions of the current project, or of all projects with `--all`:
 
 - The number of sessions, prompts, and assistant turns.
 - The input tokens, output tokens, cache tokens, and cost.
 - The totals for each model and provider, and for each day of the last 14 days.
 
-`--since 7d` counts only the recent activity. `--json` prints the report as JSON.
+`--since 7d` counts only activity within that time. `--json` prints the report as JSON.
 
 `pi stats` and `pi sessions list` only read session files. No session command uses the network. All session commands obey `--session-dir`, `PI_CODING_AGENT_SESSION_DIR`, and the `sessionDir` setting.
 
@@ -117,7 +117,7 @@ pi usage anthropic --json
 | `--max-turns <n>` | Stops a run after n assistant responses to one prompt. Tool results do not count. The count starts at zero for each prompt. |
 | `--max-cost <usd>` | Stops the run when the total cost of the session reaches the limit. This total is the same as the cost in the footer. After this limit stops a run, a new prompt does not start a run. |
 
-Both limits apply in all modes, but only for the current process. A limit stops the run in the same way as Esc, after the tool results of the last turn. Thus the session file stays valid, and `pi -c` can continue it. If a run ends by itself on its last turn under the limit, pi does not stop it.
+Both limits apply in all modes, for the current process only. A limit stops the run as Esc does, after the tool results of the last turn, so the session file stays valid and `pi -c` can continue it. A run that ends by itself on its last turn under the limit ends normally.
 
 ```sh
 pi -p --max-turns 20 --max-cost 0.50 "Fix the failing tests"
@@ -125,11 +125,11 @@ pi -p --max-turns 20 --max-cost 0.50 "Fix the failing tests"
 echo $?
 ```
 
-When a limit stops a run in print mode or in `--mode json`, pi does these steps:
+When a limit stops a run in print mode or `--mode json`, pi:
 
-1. It writes a line such as `pi: stopped after 20 turns (--max-turns)` to stderr.
-2. It does not print the remaining messages.
-3. It exits with code 3.
+1. Writes a line such as `pi: stopped after 20 turns (--max-turns)` to stderr.
+2. Does not print the remaining messages.
+3. Exits with code 3.
 
 JSON mode and remote procedure call (RPC) mode also send a `run_limit` event before `agent_end`:
 
@@ -137,7 +137,7 @@ JSON mode and remote procedure call (RPC) mode also send a `run_limit` event bef
 {"type":"run_limit","limit":"maxTurns","max":20,"turns":20,"cost":0.1234,"message":"stopped after 20 turns (--max-turns)"}
 ```
 
-The event has these fields:
+Fields:
 
 - `limit`: `maxTurns` or `maxCost`.
 - `max`: the limit.
@@ -148,13 +148,13 @@ If the cost limit stops a prompt before its run starts, pi sends only the event.
 
 ## Structured output
 
-`--output-schema <file>` makes the final answer in print mode a JSON value that matches a JSON Schema. Scripts can then read the answer. pi does these steps:
+`--output-schema <file>` makes the final answer in print mode a JSON value that matches a JSON Schema, for scripts to read. pi:
 
-1. It adds the schema to the system prompt.
-2. It checks the last response with the validator that it uses for tool arguments. It accepts one code fence around the JSON, such as ```` ```json ````.
-3. If the response is not valid JSON or does not match the schema, it sends the errors back in the same session. Then it asks for correct JSON.
+1. Adds the schema to the system prompt.
+2. Checks the last response with the validator it uses for tool arguments. One code fence around the JSON, such as ```` ```json ````, is accepted.
+3. If the response is not valid JSON or does not match the schema, sends the errors back in the same session and asks for correct JSON.
 
-`--output-retries <n>` sets the number of correction prompts that pi sends. The default is 1, and `0` sends none.
+`--output-retries <n>` sets how many correction prompts pi sends. The default is 1; `0` sends none.
 
 ```sh
 pi -p --output-schema review.schema.json \
@@ -163,7 +163,7 @@ pi -p --output-schema review.schema.json \
 echo $?
 ```
 
-The results are as follows:
+Results:
 
 - If the answer matches the schema, text mode prints only the JSON value, on one compact line. `--mode json` ends with an `output` event:
 
@@ -175,7 +175,7 @@ The results are as follows:
 - After an error or an aborted response, pi exits with code 1.
 - After a run limit, pi exits with code 3. See [Run limits](#run-limits).
 
-Before pi starts, it checks the schema file. The file must be valid JSON. It must use only local `$ref`s, and only keywords and patterns that the validator supports.
+pi checks the schema file before it starts. The file must be valid JSON and use only local `$ref`s and the keywords and patterns that the validator supports.
 
 The flag works only in print mode: with `-p`, with `--mode json`, or when stdin or stdout is not a terminal. Interactive mode, RPC mode, and Agent Client Protocol (ACP) mode reject it. If an extension registers its own `--output-schema` or `--output-retries` flag, the extension gets the value.
 
@@ -211,16 +211,16 @@ pi config
 
 ## Commands from extensions
 
-An installed package can add commands and flags to pi. For example, a package can add `pi agents` or `pi --bg "<prompt>"`. `pi --help` lists them under "Extension Commands", and the completion scripts include them. To declare them, see [Shell commands](../../../docs/extensions/native-protocol.md#shell-commands).
+An installed package can add commands and flags, such as `pi agents` or `pi --bg "<prompt>"`. `pi --help` lists them under "Extension Commands", and the completion scripts include them. To declare them, see [Shell commands](../../../docs/extensions/native-protocol.md#shell-commands).
 
 - Only installed user packages add commands. Project packages (`-l`), `-e`, and disabled packages add none, so a project cannot change what `pi <name>` runs.
-- A command of pi always wins. A package cannot replace `pi update` or `--model`. With `--version` or `--help` beside a flag of a package, pi answers itself.
+- pi's own commands always win. A package cannot replace `pi update` or `--model`. With `--version` or `--help` beside a flag of a package, pi answers itself.
 - `pi <name>` runs the command only when `<name>` is the first argument. Without a package that adds `<name>`, the word stays a prompt. To send the word as a prompt when a package adds it, use `pi -- <name>`.
 - If two packages add the same name, pi uses the first one in `settings.json` and shows a warning.
 
 ## Extension runtime
 
-pi-rust runs extensions on QuickJS by default. It can also run them on Node 22 or later.
+pi-rust runs extensions on QuickJS by default, or on Node 22 or later.
 
 ```sh
 # Run extensions on Node.
@@ -238,7 +238,7 @@ PI_NODE_PATH=/opt/node22/bin/node pi --extension-runtime node
 
 | Value | Engine |
 | --- | --- |
-| `quickjs` | The embedded QuickJS engine. This is the default. |
+| `quickjs` | The embedded QuickJS engine (default). |
 | `node` | A `node` process. |
 | `auto` | Node for an extension package that requests `pi.runtime: "node"`, declares `pi.extensions` and an `engines.node` range requiring a higher Node major than QuickJS, or ships a `.node` addon in its tree or installed runtime dependencies. An `engines.node` range alone needs a Node that meets it. Otherwise QuickJS. |
 
@@ -247,6 +247,6 @@ PI_NODE_PATH=/opt/node22/bin/node pi --extension-runtime node
 - In `auto`, `>=24.15.0` alone selects Node only if the installed version is 24.15.0 or later. With several higher-major ranges, matching any one is enough. `>=22.19.0` alone does not select Node. Default and explicit QuickJS do not check package engines.
 - If Node is missing, older than version 22, or does not start, pi shows one warning and uses QuickJS.
 
-On QuickJS, pi caches the JavaScript it generates for larger extension files in `~/.pi/agent/cache/pi-js` (or `cache/pi-js` under your agent directory). Pi checks the file contents on each launch, so edits and package updates take effect without clearing the cache. You can delete this directory to reclaim disk space.
+On QuickJS, pi caches the JavaScript it generates for larger extension files in `cache/pi-js` under the agent directory (normally `~/.pi/agent/cache/pi-js`). pi checks the file contents on each launch, so edits and package updates apply without clearing the cache. Delete the directory to reclaim disk space.
 
-See [Node backend](../../../docs/agents/node-compat.md#node-backend) for how the backend works.
+[Node backend](../../../docs/agents/node-compat.md#node-backend) explains how the backend works.

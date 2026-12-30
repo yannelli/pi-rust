@@ -5,7 +5,7 @@
 - Tests must not use real provider APIs or keys: use `pi_ai::providers::faux` or a local mock HTTP server.
 - Providers emit events only through `pi_ai::MessageBuilder`, and every stream must end with `Done` or `Error`.
 - Keep comments short and only where the code cannot say it. No `unsafe` code.
-- Regenerate `crates/pi-ai/models.json` from upstream catalog data instead of editing many entries by hand.
+- Regenerate `crates/pi-ai/models.json` from upstream catalog data. Do not edit many entries by hand.
 - Commit messages use Conventional Commits (`feat(scope): ...`, `fix: ...`, `feat!:` for breaking changes); the release workflows derive versions and CHANGELOG.md from them. Never edit versions or CHANGELOG.md by hand; use `cargo xtask`. To credit someone in the release notes, add a `Thanks: @user` line to the commit message.
 - Never commit unless asked.
 
@@ -24,7 +24,7 @@
 | Change compaction or the user text sent after a summary | [docs/extensions/native-protocol.md](docs/extensions/native-protocol.md#compaction) |
 | Change native footer data or the status line | [Footer data](docs/extensions/native-protocol.md#footer-data) and [Status line](crates/pi-coding-agent/docs/status-line.md) |
 | Change edit diffs, patches, or word highlights | [docs/parity/jsdiff.md](docs/parity/jsdiff.md) |
-| Close a Node API gap in the extension runtime | [docs/agents/node-compat.md](docs/agents/node-compat.md) |
+| Add a missing Node API to the extension runtime | [docs/agents/node-compat.md](docs/agents/node-compat.md) |
 | Diagnose a CI failure or a flaky test | [docs/agents/ci-triage.md](docs/agents/ci-triage.md) |
 | Ship a change or update the release targets | [docs/agents/release.md](docs/agents/release.md) |
 | Run the scheduled gap review | [docs/agents/daily-gap-check.md](docs/agents/daily-gap-check.md) |
@@ -34,7 +34,7 @@
 | Change UTF-8 validation in `pi-durable/src/env/utf8.rs` | [docs/agents/ci-triage.md](docs/agents/ci-triage.md#utf-8-kernel-assembly-check) |
 | Change RSA in `node:crypto` | [crates/pi-js/docs/rsa.md](crates/pi-js/docs/rsa.md) |
 
-All documents are listed in [docs/INDEX.md](docs/INDEX.md).
+[docs/INDEX.md](docs/INDEX.md) and the README's Documentation table list every file under `docs/` and `crates/*/docs/`.
 
 # Shared state
 

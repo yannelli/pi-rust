@@ -98,8 +98,6 @@ The provider started each replay as soon as the session connected. In the 2,200-
 
 The provider waited for every session's first request before streaming any replies. Both harnesses ran the same mix of tasks at each shared session count. Elapsed time includes the wait.
 
-At 250 sessions, pi-rust peaked at 4.32 GiB and Node pi at 21.23 GiB. The median time to first request was 0.59 s for pi-rust and 5.54 s for Node pi.
-
 | Sessions | Harness | Peak (GiB) | In replay | First request (s) | Elapsed (s) |
 | ---: | --- | ---: | ---: | ---: | ---: |
 | 25 | pi-rust | 0.47 | 25 | 0.08 | 23.4 |
@@ -116,7 +114,7 @@ At 250 sessions, pi-rust peaked at 4.32 GiB and Node pi at 21.23 GiB. The median
 | 2,000 | pi-rust | 38.80 | 2,000 | 6.28 | 51.8 |
 | 2,200 | pi-rust | 41.96 | 2,200 | 9.13 | 79.1 |
 
-Replay delay measures how late the provider sent the last event of a reply. In synchronized runs, the recorded schedule for each first reply starts when the provider resumes that reply. The longest delay was 0.61 s at 2,000 synchronized sessions and 13.92 s at 2,200. The 600-session Node pi run had a 5.33 s delay. Elapsed times include the wait.
+Replay delay measures how late the provider sent the last event of a reply. In synchronized runs, the recorded schedule for each first reply starts when the provider resumes that reply. The longest delay was 0.61 s at 2,000 synchronized sessions and 13.92 s at 2,200. The 600-session Node pi run had a 5.33 s delay.
 
 ## Single-session startup
 
@@ -159,7 +157,7 @@ For a session to pass:
 | --- | --- |
 | Batch peak | The batch cgroup's `memory.peak`, including kernel memory and cached files written during the run. |
 | Session peak | Each session's `memory.peak`, including the harness, sandbox and tools. |
-| Harness peak RSS | `VmHWM` from `/proc/<pid>/status` for `pi` or `node`. RSS includes shared pages that the kernel may charge to a different cgroup. |
+| Harness peak RSS | `VmHWM` from `/proc/<pid>/status` for `pi` or `node`. RSS includes shared pages that the kernel can charge to a different cgroup. |
 | Summed PSS and RSS | Highest batch totals from `/proc/<pid>/smaps_rollup`. PSS divides shared pages among processes. RSS counts them once per process. |
 | CPU time | `usage_usec` from the session cgroup's `cpu.stat`, including tools. |
 | First request | Time from process launch until the provider receives the request, including any wait for a CPU. |
@@ -241,7 +239,7 @@ python3 bench.py suite scale --harnesses pi-rust --sessions 2000 --rounds 1 \
   --tiers none --cpu-weight 100 --memory-max 42G --sync-start
 ```
 
-Normal and synchronized runs can share a suite name. `suite.json` records the first invocation. Each batch’s `result.json` records its own settings.
+Normal and synchronized runs can share a suite name. `suite.json` records the first invocation. Each batch's `result.json` records its own settings.
 
 Other commands in `scripts/session-bench/`:
 

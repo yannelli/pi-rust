@@ -4,7 +4,7 @@ Settings load from `<agent dir>/settings.json` (normally `~/.pi/agent/settings.j
 
 ## List overflow
 
-`listOverflow` is a pi-rust setting for selectable TUI lists. Set it in `settings.json`, or open `/settings` and change **List overflow**. Menu changes save globally and apply immediately; a trusted project's override takes precedence.
+`listOverflow` (pi-rust) sets how selectable TUI lists show long items. Set it in `settings.json`, or change **List overflow** in `/settings`. Menu changes save globally and apply at once; a trusted project's value wins.
 
 ```json
 {
@@ -20,7 +20,7 @@ Settings load from `<agent dir>/settings.json` (normally `~/.pi/agent/settings.j
 
 `PI_REDUCED_MOTION=1` makes `"scroll"` behave as `"truncate"`. The scroll timer runs while an overflowing selected row is rendered and stops when it fits or the list closes.
 
-`listOverflow` applies to these lists:
+It applies to:
 
 - Command and extension selection menus.
 - Settings and config resources.
@@ -32,7 +32,7 @@ Native extensions can read the same key with `host.settings::<String>("listOverf
 
 ## Provider identity
 
-`providerIdentity` is a pi-rust setting that chooses how requests to model providers identify the client. Set it in `settings.json`, or open `/settings` and change **Provider identity**. A trusted project's value overrides the global one.
+`providerIdentity` (pi-rust) sets how requests to model providers identify the client. Set it in `settings.json`, or change **Provider identity** in `/settings`. A trusted project's value overrides the global one.
 
 ```json
 {
@@ -49,18 +49,18 @@ Attribution headers, such as OpenRouter's `HTTP-Referer` and `X-OpenRouter-Title
 
 ## Release channel
 
-`releaseChannel` is a pi-rust setting that chooses the releases pi updates to: `"stable"` (default), `"nightly"`, or `"dev"`. Set it in the global `settings.json`, or open `/settings` and change **Release channel**. Project settings cannot change it, and `PI_RELEASE_CHANNEL` overrides it. See [Release channels](install.md#release-channels).
+`releaseChannel` (pi-rust) picks the releases pi updates to: `"stable"` (default), `"nightly"`, or `"dev"`. Set it in the global `settings.json`, or change **Release channel** in `/settings`. Project settings cannot change it, and `PI_RELEASE_CHANNEL` overrides it. See [Release channels](install.md#release-channels).
 
 ## Session sharing
 
-`/share` uploads the current session. By default it works as in upstream pi: Radius when you are signed in to it, else a secret GitHub gist viewed on pi.dev. The first time you run `/share` in interactive mode, pi asks where it should send sessions:
+`/share` uploads the current session. By default it works as in upstream pi: Radius when you are signed in to it, else a secret GitHub gist viewed on pi.dev. The first `/share` in interactive mode asks where to send sessions:
 
 - **pi.dev** (the default) sets `sessionShareDestination` to `"auto"` and `sessionShareViewer` to `"pi.dev"`.
 - **pi-rust.com** sets `sessionShareDestination` to `"pi-rust"` and `sessionShareViewer` to `"pi-rust"`.
 
-pi asks until either setting is set, then never again. Esc cancels that share and saves nothing, so the next `/share` asks again. pi never asks at startup, and print, JSON, and RPC modes use the pi.dev default.
+pi asks until either setting is set. Esc cancels that share and saves nothing, so the next `/share` asks again. pi never asks at startup; print, JSON, and RPC modes use the pi.dev default.
 
-`sessionShareDestination` chooses where. Set it in `settings.json`, or open `/settings` and change **Session share destination**.
+`sessionShareDestination` sets where shares go. Set it in `settings.json`, or change **Session share destination** in `/settings`.
 
 | Value | Behavior |
 | --- | --- |
@@ -73,16 +73,16 @@ A pi-rust.com share uploads the same HTML export as a gist share, up to 25 MiB, 
 
 To sign in, `/share` shows a code and a sign-in URL. Press Enter to open the page and copy the code, then approve the code on pi-rust.com. Esc cancels. The code expires after the time the service sets. pi saves the token in `<agent dir>/pi-rust-account.json`, readable only by you, and not in `auth.json`. If pi-rust.com rejects the token, pi deletes the file, and the next `/share` signs you in again. To sign out, run `/logout` and choose **pi-rust.com**. pi revokes the token on pi-rust.com and deletes the file.
 
-Two settings apply to shares on your pi-rust.com account. Upstream pi has neither.
+Two pi-rust settings apply to shares on your pi-rust.com account:
 
 | Setting | Values | Effect |
 | --- | --- | --- |
 | `sessionShareExpiry` | `"never"` (default), `"1h"`, `"1d"`, `"7d"`, `"30d"` | pi-rust.com deletes the share after this time. |
 | `sessionShareVisibility` | `"link"` (default), `"private"` | `"link"`: anyone with the link can open it. `"private"`: only you, signed in to pi-rust.com. |
 
-After a share, pi shows the expiry and visibility under the URL when they are not the defaults. You can change both later, rename, download, and delete shares at [pi-rust.com/account](https://pi-rust.com/account/). Shares are not indexed by search engines.
+After a share, pi shows the expiry and visibility under the URL when they are not the defaults. At [pi-rust.com/account](https://pi-rust.com/account/) you can change both later, and rename, download, and delete shares. Search engines do not index shares.
 
-`sessionShareViewer` chooses the page that gist links open:
+`sessionShareViewer` sets the page that gist links open:
 
 | Value | Link |
 | --- | --- |
@@ -96,7 +96,7 @@ Environment variables:
 
 ## Git worktrees
 
-In a linked git worktree (`git worktree add`), pi reads each project entry from the worktree first. When the worktree does not have it, pi reads the main checkout's copy at the same path. Thus untracked project settings, such as a `.pi/settings.json` or `.pi/mcp.json` that git ignores, apply in every worktree of the repository.
+In a linked git worktree (`git worktree add`), pi reads each project entry from the worktree. It uses the main checkout's copy at the same path only when the worktree does not have the entry. So untracked project settings, such as a git-ignored `.pi/settings.json` or `.pi/mcp.json`, apply in every worktree of the repository.
 
 - Files: `.pi/settings.json`, `.pi/mcp.json`, `.pi/SYSTEM.md`, and `.pi/APPEND_SYSTEM.md`.
 - Folders: `.pi/skills`, `.pi/prompts`, `.pi/extensions`, and `.pi/themes`. A folder in the worktree replaces the main checkout's folder of the same name.

@@ -6,7 +6,7 @@ Skills in `.claude/skills/` wrap the playbooks above: `parity-check`, `port-upst
 
 Subagents in `.claude/agents/`:
 
-- `parity-auditor` runs the parity report and confirms each finding. It reads only.
+- `parity-auditor` runs the parity report and confirms each finding, read-only.
 - `upstream-porter` ports one upstream commit with tests.
 - `ci-triager` finds the cause of a CI failure and proposes the fix.
 

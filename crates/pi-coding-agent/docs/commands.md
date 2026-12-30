@@ -1,25 +1,25 @@
 # Interactive commands
 
-In interactive mode, type `/` to see the list of commands. Examples are `/login`, `/model`, `/settings`, `/tree`, `/fork`, `/compact`, `/export`, `/share`, `/mcp`, and `/hotkeys`.
+In interactive mode, type `/` to list commands, such as `/login`, `/model`, `/settings`, `/tree`, `/fork`, `/compact`, `/export`, `/share`, `/mcp`, and `/hotkeys`.
 
-If you type while the agent works, pi puts your input in the queue as steering. pi sends steering after the tool calls of the current turn. It sends follow-ups only when the agent stops.
+Input you send while the agent works joins the queue as steering, which pi sends after the tool calls of the current turn. Follow-ups wait until the agent stops.
 
 | Action | Key | Key on Windows |
 | --- | --- | --- |
-| Put your input in the queue as a follow-up. | Alt+Enter | Ctrl+Q |
+| Queue your input as a follow-up. | Alt+Enter | Ctrl+Q |
 | Send the queued follow-ups now. | Alt+Down | Alt+S |
 | Edit the queue. | Alt+Up | Alt+Q |
 
-Alt+Down (Alt+S on Windows) moves the follow-ups to the steering queue and does not stop the current turn. To use a different key for it, set `app.message.sendNow` in `keybindings.json`.
+Alt+Down (Alt+S on Windows) moves the follow-ups to the steering queue without stopping the current turn. To rebind it, set `app.message.sendNow` in `keybindings.json`.
 
-To stop the agent and send your message immediately, press Ctrl+Enter. Ctrl+Enter does the same as Esc and then Enter:
+Ctrl+Enter stops the agent and sends your message at once, as Esc then Enter does:
 
-1. pi stops the current turn or the compaction. This includes a tool call that runs for a long time.
-2. pi sends the queued messages and the text in the editor as one prompt, with a blank line between the messages.
+1. pi stops the current turn or compaction, including a long-running tool call.
+2. pi sends the queued messages and the editor text as one prompt, separated by blank lines.
 
-A slash command or a `!` command in the editor runs as with Enter and does not stop the agent. When the agent does not work, Ctrl+Enter does the same as Enter.
+A slash command or `!` command in the editor runs as with Enter and does not stop the agent. When the agent is idle, Ctrl+Enter acts as Enter.
 
-To use a different key, set `app.message.interrupt` in `keybindings.json`. Terminals without the Kitty keyboard protocol or modifyOtherKeys send Ctrl+Enter as Enter, or in Windows Terminal as a new line. In these terminals, set a different key. If your `keybindings.json` gives Ctrl+Enter to `tui.input.submit` or `tui.input.newLine`, Ctrl+Enter keeps that action, and `app.message.interrupt` has no key until you set one.
+To rebind it, set `app.message.interrupt` in `keybindings.json`. Terminals without the Kitty keyboard protocol or modifyOtherKeys send Ctrl+Enter as Enter, or as a new line in Windows Terminal; there, bind a different key. If your `keybindings.json` gives Ctrl+Enter to `tui.input.submit` or `tui.input.newLine`, Ctrl+Enter keeps that action, and `app.message.interrupt` has no key until you set one.
 
 pi-rust adds these commands:
 
@@ -38,16 +38,16 @@ pi-rust adds these commands:
 | `/widgets` | Shows all widgets in full, or changes how they collapse. |
 | `/fast [on\|off\|status]` | Toggles fast mode, sets it, or checks it for the current provider and model. See [Fast mode](providers.md#fast-mode-pi-rust-extension). |
 
-pi-rust also adds the prompt history and the Markdown output of `/export`. The `/export` command itself is in upstream pi.
+pi-rust also adds [prompt history](#prompt-history) and Markdown output for upstream pi's `/export`.
 
 ## /clear
 
 `/clear` removes the messages from the screen. The session file and the context that the model gets do not change, so the next prompt continues the conversation. To start with an empty context, use `/new`.
 
-- `/clear` runs only when pi is idle. While the agent works, it shows a warning and does not go in the queue.
+- `/clear` runs only when pi is idle. While the agent works, it shows a warning and is not queued.
 - In regular mode, `/clear` also erases the terminal scrollback.
-- `/reload`, a compaction, and a change to the "Cache miss notices" setting show the conversation again, because pi then draws the chat from the session.
-- Upstream pi has no `/clear`, and packages such as `pi-clear` add one. An extension command with the name `clear` replaces this command.
+- `/reload`, a compaction, and a change to the "Cache miss notices" setting show the conversation again, because pi redraws the chat from the session.
+- Upstream pi has no `/clear`; packages such as `pi-clear` add one. An extension command named `clear` replaces this one.
 
 ## /diff
 
@@ -57,11 +57,11 @@ pi-rust also adds the prompt history and the Markdown output of `/export`. The `
 - The untracked files.
 - The diff of the staged and unstaged changes.
 
-With `--stat`, `/diff` does not show the diff. With a path, it shows only the changes to that path. It shows a maximum of 500 lines. A note gives the number of lines that it did not show.
+`--stat` omits the diff. A path limits the output to changes to that path. Output stops at 500 lines, with a note giving the number of hidden lines.
 
 ## /context
 
-`/context` shows how much of the context window of the current model the conversation uses. It shows these items:
+`/context` shows how much of the current model's context window the conversation uses:
 
 - The model and the window size.
 - The tokens in use and their percentage.
@@ -91,7 +91,7 @@ The status line extension (`marketplace:statusline`) shows the limits of the cur
 
 `/export [file]` writes the session to an HTML file. If the file name ends in `.jsonl`, it writes JSONL. `pi --export <session.jsonl> [output]` exports a saved session file to HTML.
 
-With both commands, an output path that ends in `.md` gives a Markdown file. The Markdown file contains the current branch:
+With either command, an output path ending in `.md` writes the current branch as Markdown:
 
 - A title, the date, the models, the working directory, the tokens, and the cost.
 - Each user turn and assistant turn.
@@ -99,11 +99,11 @@ With both commands, an output path that ends in `.md` gives a Markdown file. The
 - Tool calls with their JSON arguments.
 - Tool results. Each result stops after 200 lines.
 
-Images change to placeholders.
+Images become placeholders.
 
 ## /init
 
-`/init [instructions]` tells the agent to examine the project in the working directory. Then the agent writes an `AGENTS.md` file there, based only on what it finds. The file contains these items:
+`/init [instructions]` tells the agent to examine the project in the working directory and write an `AGENTS.md` there, based only on what it finds, with:
 
 - An overview.
 - The build, test, and lint commands.
@@ -111,34 +111,34 @@ Images change to placeholders.
 - The conventions.
 - The known problems.
 
-If the directory already has a context file that pi loads, the agent improves that file. These context files are `AGENTS.md`, `CLAUDE.md`, and `AGENTS.override.md`.
+If the directory already has a context file that pi loads (`AGENTS.md`, `CLAUDE.md`, or `AGENTS.override.md`), the agent improves that file instead.
 
-pi adds the text after `/init` to the prompt as more instructions. The prompt is a normal message. It shows in the chat, uses the current model, and pi saves it in the session.
+Text after `/init` goes into the prompt as extra instructions. The prompt is a normal message: it shows in the chat, uses the current model, and is saved in the session.
 
-As with other built-in commands, `/init` has priority over a prompt template or an extension command with the name `init`. `/init` works only in interactive mode.
+As with other built-in commands, `/init` takes priority over a prompt template or extension command named `init`. It works only in interactive mode.
 
 ## /review
 
-`/review [instructions]` tells the agent to review the uncommitted changes in the working directory. The prompt tells the agent to do these steps:
+`/review [instructions]` tells the agent to review the uncommitted changes in the working directory. The prompt tells the agent to:
 
 1. Run `git status` and `git diff HEAD`.
 2. Read the untracked files.
 3. Report bugs, risky changes, and missing tests in order of severity, with `path:line` references.
 
-The agent does not change files. pi adds the text after `/review` as more instructions, for example an area to examine or a base branch for the comparison. Outside a git repository, `/review` shows an error and sends nothing. As with `/init`, the prompt is a normal message.
+The agent does not change files. Text after `/review` goes in as extra instructions, such as an area to examine or a base branch to compare against. Outside a git repository, `/review` shows an error and sends nothing. As with `/init`, the prompt is a normal message.
 
 ## /undo
 
-`/undo` restores the files that the edit and write tools changed during the last prompt. It writes back the earlier content of these files and deletes the files that the agent created. To go back one more prompt, run `/undo` again.
+`/undo` restores the files that the edit and write tools changed during the last prompt: it writes back their earlier content and deletes files the agent created. Run it again to go back one more prompt.
 
-If a file changed after the agent wrote it, `/undo` does not restore that file and shows it in a list. For example, you or a bash command can change the file. `/undo` does not change the conversation. To move in the conversation, use `/tree`.
+If a file changed after the agent wrote it, for example by you or a bash command, `/undo` skips it and lists it. `/undo` does not change the conversation; use `/tree` to move in it.
 
-`/undo` has these limits:
+Limits:
 
-- It records only the changes from the edit and write tools. It does not record the changes from bash commands.
+- It records only edit and write tool changes, not bash commands.
 - It keeps checkpoints in memory for the last 20 prompts of the current session.
-- It does not keep files that are larger than 4 MB.
-- It loses all checkpoints when pi stops or when you change to a different session.
+- It skips files larger than 4 MB.
+- It loses all checkpoints when pi stops or you switch sessions.
 
 ## /retry
 
@@ -149,21 +149,21 @@ If a file changed after the agent wrote it, `/undo` does not restore that file a
 
 The new answer starts a new branch. To go back to the old answer, use `/tree`.
 
-`/retry` ignores custom messages and prompts from extensions, so it uses the last prompt that you sent. pi knows which prompts came from extensions only while the session that received them is open. After a resume, pi does not know. If the agent works or compacts, or if there is no prompt yet, `/retry` shows an error and sends nothing.
+`/retry` skips custom messages and prompts from extensions, so it uses the last prompt you sent. pi can tell extension prompts apart only while the session that received them is open, not after a resume. While the agent works or compacts, or before the first prompt, `/retry` shows an error and sends nothing.
 
 ## /experimental
 
-`/experimental` lists features marked **Alpha**, **Beta**, or **Experimental** in this build. It appears in command suggestions only when the menu has settings. You can always type `/experimental` directly. Press Esc to return to the editor.
+`/experimental` lists features marked **Alpha**, **Beta**, or **Experimental** in this build. It appears in command suggestions only when the menu has settings, but you can always type it. Esc returns to the editor.
 
-When settings are available, type to search and press Enter to change a value. Each setting appears in either `/experimental` or `/settings`. Moving it between menus keeps your saved value.
+Type to search and press Enter to change a value. Each setting appears in either `/experimental` or `/settings`; moving it between menus keeps your saved value.
 
-You don't need `PI_EXPERIMENTAL=1` to open this menu. That variable still controls the separate `pi experimental` CLI commands.
+The menu does not need `PI_EXPERIMENTAL=1`. That variable controls the separate `pi experimental` CLI commands.
 
 ## /extensions
 
 `/extensions` opens a browser with two tabs:
 
-- **Installed** shows the packages in the `packages` settings first, then the extensions that pi loads. The details of a package show its extensions. A filled dot (●) shows an enabled extension. An empty dot (○) shows a disabled extension.
+- **Installed** shows the packages in the `packages` settings first, then the extensions that pi loads. The details of a package show its extensions. A filled dot (●) marks an enabled extension, an empty dot (○) a disabled one.
 - **Marketplace** shows the extensions in the latest signed marketplace index. A check mark (✓) shows an installed extension. The [Marketplace](marketplace.md) page gives the index and verification rules.
 
 A row can show the version, the source, `disabled`, and `update available`.
@@ -173,15 +173,15 @@ A row can show the version, the source, `disabled`, and `update available`.
 | Tab, Shift+Tab | Go to the other tab. |
 | Typed text | Search the names, IDs, descriptions, sources, and tags. |
 | Up, Down, Page Up, Page Down | Select a row. |
-| Enter | Show the details and the actions of the selected row. In the details, use Up and Down to select an action, and Enter to run it. |
-| Space | On the Installed tab, enable or disable the selected extension. For a package, this applies to all of its extensions. When the search box contains text, Space types a space. |
+| Enter | Show the selected row's details and actions. There, Up and Down select an action and Enter runs it. |
+| Space | On the Installed tab, enable or disable the selected extension, or all extensions of a package. With text in the search box, Space types a space. |
 | Ctrl+I | On the Marketplace tab, install the selected extension. |
 | Ctrl+U | Update the selected package. On the Marketplace tab, this applies to an installed extension. A row with `update available` has a newer release. |
 | Ctrl+D | Remove the selected package, or the selected installed extension on the Marketplace tab. Press `y` to remove it, or `n` or Esc to cancel. |
 | Ctrl+R | Close the browser and reload, as `/reload` does. This key works after a change. |
 | Esc | Close the details or clear the search. With an empty search, close the browser. |
 
-Terminals without the Kitty keyboard protocol send Ctrl+I as Tab. In these terminals, press Enter and select **Install**.
+Terminals without the Kitty keyboard protocol send Ctrl+I as Tab; there, press Enter and select **Install**.
 
 Changes:
 
@@ -190,15 +190,15 @@ Changes:
 - Enable and disable write the same extension entries in the settings as `pi config`.
 - Update moves a marketplace extension to the latest release. A source with a tag stays on its release. Other packages update as `pi update <source>` does.
 
-After a change, the browser shows `Extensions changed. Ctrl+R to reload.` pi loads the change after the reload. While a change runs, the browser shows `busy: changes disabled`. Until the change is complete, you cannot start a different change or close the browser.
+After a change, the browser shows `Extensions changed. Ctrl+R to reload.` The change loads on reload. While a change runs, the browser shows `busy: changes disabled`, and you cannot start another change or close the browser.
 
-If the marketplace index does not load, the Marketplace tab shows `Marketplace unavailable:` and the error. For example, the signature is not correct, or `PI_OFFLINE=1` is set. The Installed tab continues to work.
+If the marketplace index does not load, for example because the signature is wrong or `PI_OFFLINE=1` is set, the Marketplace tab shows `Marketplace unavailable:` and the error. The Installed tab keeps working.
 
-If an install fails, the status line shows `Extension change failed:` and the error. For example, the SHA-256 digest of the archive is not correct. pi does not install the extension or change the settings.
+If an install fails, for example on a wrong SHA-256 digest of the archive, the status line shows `Extension change failed:` and the error. pi installs nothing and leaves the settings unchanged.
 
 ## /widgets
 
-Extensions show widgets above and below the editor, for example the todo list, background tasks, subagents, and goals. All widgets together can use a third of the terminal rows. When they need more rows, each widget shows only its first line and the number of hidden lines. When there are more widgets than rows in the budget, the last row shows `+N more widgets · /widgets`.
+Extensions show widgets above and below the editor, such as the todo list, background tasks, subagents, and goals. Together they get a third of the terminal rows. When they need more, each widget shows only its first line and the number of hidden lines. With more widgets than rows in the budget, the last row shows `+N more widgets · /widgets`.
 
 - `/widgets` shows all widgets in full in the chat, each under its key.
 - `/widgets collapse` shows one line for each widget.
@@ -208,7 +208,7 @@ Extensions show widgets above and below the editor, for example the todo list, b
 
 ## /statusline and /terminal-setup
 
-These commands are in marketplace extensions:
+These commands come from marketplace extensions:
 
 | Command | Extension | Install |
 | --- | --- | --- |
@@ -219,18 +219,18 @@ Without the extension, the command shows the install command. See [Status line](
 
 ## Prompt history
 
-The interactive editor keeps your prompts from all sessions and projects in `~/.pi/agent/prompt-history.jsonl`. The file has one JSON string on each line. On Unix, only you can read the file. If a prompt starts with a space, pi does not save it in the file.
+The interactive editor keeps your prompts from all sessions and projects in `~/.pi/agent/prompt-history.jsonl`, one JSON string per line. On Unix, only you can read the file. A prompt that starts with a space stays out of the file. You can still recall it in the same session.
 
-To move through the prompts, press Up and Down. The newest prompt comes first.
+Up and Down move through the prompts, newest first.
 
 To search the history:
 
 1. Press Ctrl+R to start a reverse search.
-2. Type text to filter the prompts. The search ignores case.
-3. To go to the next older match, press Ctrl+R again.
-4. To put the match in the editor, press Enter. pi does not send it.
+2. Type to filter the prompts. The search ignores case.
+3. Press Ctrl+R again for the next older match.
+4. Press Enter to put the match in the editor without sending it.
 
-To go back to your draft, press Esc.
+Esc returns to your draft.
 
 Settings:
 
