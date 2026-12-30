@@ -10,6 +10,7 @@ use pi_chord::delta::Seg;
 use pi_chord::{Context, Json};
 use tokio::task::JoinHandle;
 
+use super::provider_request::provider_payload_hook;
 use super::{
     GenerationCheckpoint, GenerationHooks, append_assistant, completed, convert_partial, create_generation, decode,
     fail_no_model, hand_over, sleeping, unanswered, waiting,
@@ -99,6 +100,7 @@ pub(super) async fn request(task: TaskRecord, runtime: TaskRuntime, context: Con
         deferred: stream_options.deferred.clone(),
         session_id: Some(ensure_provider_session_id(&runtime, &context).await?),
         reasoning: (thinking_level != pi_ai::ThinkingLevel::Off).then_some(thinking_level),
+        on_payload: Some(provider_payload_hook(&runtime, &context)),
         ..SimpleStreamOptions::default()
     };
     let message = stream_response(&runtime, &model, messages, options, attempt, &context).await?;

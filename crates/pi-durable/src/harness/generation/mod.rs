@@ -3,8 +3,11 @@
 //! `pi.live.run`.
 
 mod classify;
+mod provider_request;
 mod restart;
 mod round;
+
+pub use provider_request::ProviderRequest;
 
 use std::sync::{Arc, LazyLock};
 
@@ -118,6 +121,10 @@ type Hook<A, R> = Arc<dyn Fn(A, HookApi, Context) -> BoxFuture<'static, DurableR
 pub struct GenerationHooks {
     /// Before every request, including recovery; the result is used for that request only.
     pub before_request: Option<Hook<Vec<Message>, Option<Vec<Message>>>>,
+    /// After pi-ai builds the provider request body, before it is sent; the result replaces the body for that request
+    /// only. Runs again whenever pi-ai rebuilds the body, such as a retry within one attempt. The body is in the provider
+    /// API's own format (`request.model.api`), so a hook checks the API before changing it.
+    pub before_provider_request: Option<Hook<ProviderRequest, Option<serde_json::Value>>>,
     /// Every terminal provider message, before classification.
     pub after_response: Option<Hook<AssistantMessage, ()>>,
     /// A final answer; the first continuation appends a user message and continues the run.
