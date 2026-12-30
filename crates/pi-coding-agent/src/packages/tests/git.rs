@@ -7,7 +7,7 @@ use super::*;
 use crate::packages::ProgressKind;
 use crate::resources::SourceScope;
 
-fn git(args: &[&str], cwd: &Path) -> String {
+pub(super) fn git(args: &[&str], cwd: &Path) -> String {
     let output = std::process::Command::new("git")
         .args(["-c", "user.email=test@test.com", "-c", "user.name=Test", "-c", "commit.gpgsign=false"])
         .args(args)
@@ -18,21 +18,31 @@ fn git(args: &[&str], cwd: &Path) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
-fn commit(repo: &Path, file: &str, content: &str, message: &str) -> String {
+pub(super) fn commit(repo: &Path, file: &str, content: &str, message: &str) -> String {
     write(&repo.join(file), content);
     git(&["add", "."], repo);
     git(&["commit", "-q", "-m", message], repo);
     git(&["rev-parse", "HEAD"], repo)
 }
 
-struct Remote {
-    fixture: Fixture,
-    repo: PathBuf,
-    runner: Arc<MockRunner>,
+pub(super) struct Remote {
+    pub fixture: Fixture,
+    pub repo: PathBuf,
+    pub runner: Arc<MockRunner>,
 }
 
 /// A fixture whose `https://github.com/test/extension` is a local repository.
 fn remote() -> Option<Remote> {
+    let remote = remote_with(|call| {
+        anyhow::ensure!(call.spec.program == "npm", "unexpected {:?}", call.argv());
+        Ok(String::new())
+    })?;
+    commit(&remote.repo, "extensions/index.ts", EXTENSION, "Initial commit");
+    Some(remote)
+}
+
+/// Like [`remote`] without a commit. `handler` answers every command except git.
+pub(super) fn remote_with(handler: impl Fn(&Call) -> anyhow::Result<String> + Send + Sync + 'static) -> Option<Remote> {
     if !git_available() {
         eprintln!("git not found; skipping git package test");
         return None;
@@ -42,7 +52,6 @@ fn remote() -> Option<Remote> {
     let repo = remotes.join("extension");
     std::fs::create_dir_all(&repo).unwrap();
     git(&["init", "-q", "--initial-branch=main"], &repo);
-    commit(&repo, "extensions/index.ts", EXTENSION, "Initial commit");
     let remotes = posix(&remotes);
     let base = if remotes.starts_with('/') { format!("file://{remotes}/") } else { format!("file:///{remotes}/") };
     let env = vec![
@@ -52,10 +61,7 @@ fn remote() -> Option<Remote> {
         ("GIT_CONFIG_KEY_1".to_string(), "protocol.file.allow".to_string()),
         ("GIT_CONFIG_VALUE_1".to_string(), "always".to_string()),
     ];
-    let runner = MockRunner::with_real_git(env, |call| {
-        anyhow::ensure!(call.spec.program == "npm", "unexpected {:?}", call.argv());
-        Ok(String::new())
-    });
+    let runner = MockRunner::with_real_git(env, handler);
     Some(Remote { fixture, repo, runner })
 }
 

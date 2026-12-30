@@ -3,6 +3,7 @@
 //! npm runs through a mock runner; git tests use a local repository and skip without git.
 
 mod archive;
+mod cargo_build;
 mod cli;
 mod cli_commands;
 mod config;

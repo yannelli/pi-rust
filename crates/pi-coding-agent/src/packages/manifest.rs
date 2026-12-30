@@ -265,6 +265,15 @@ pub fn has_missing_dependencies(dir: &Path) -> bool {
     })
 }
 
+/// Whether a git package needs `npm install`. A native package without npm dependencies or
+/// scripts does not, so its users do not need npm.
+pub fn needs_npm_install(dir: &Path) -> bool {
+    let path = dir.join("package.json");
+    let Some(package) = read_package_json(&path) else { return path.exists() };
+    let has = |key: &str| package.get(key).and_then(Value::as_object).is_some_and(|entries| !entries.is_empty());
+    native_entries(&package).is_empty() || ["dependencies", "optionalDependencies", "scripts"].into_iter().any(has)
+}
+
 /// Whether `dir/package.json` declares any runtime `dependencies`.
 pub fn has_dependencies(dir: &Path) -> bool {
     read_package_json(&dir.join("package.json"))

@@ -1,12 +1,12 @@
 //! Git package checkouts: clone, reconcile to the configured ref or the remote branch,
-//! clean, reinstall dependencies, and detect available updates.
+//! clean, reinstall dependencies, rebuild Rust programs, and detect available updates.
 
 use std::path::Path;
 
 use anyhow::anyhow;
 
 use super::git_url::GitSource;
-use super::manifest::has_missing_dependencies;
+use super::manifest::{has_missing_dependencies, needs_npm_install};
 use super::paths::{ensure_git_ignore, prune_empty_parents, sibling_marker};
 use super::runner::{CommandSpec, git_dependency_install_args};
 use super::{NETWORK_TIMEOUT, PackageManager, ProgressAction, ProgressEvent, ProgressKind};
@@ -56,9 +56,13 @@ impl PackageManager {
         self.runner.capture(&spec.with_env("GIT_TERMINAL_PROMPT", "0")).await
     }
 
+    /// Install the npm dependencies of a checkout and build its Rust programs.
     async fn install_git_dependencies(&self, dir: &Path) -> anyhow::Result<()> {
-        let manager = self.package_manager_name()?;
-        self.run_npm(git_dependency_install_args(&manager), Some(dir)).await
+        if needs_npm_install(dir) {
+            let manager = self.package_manager_name()?;
+            self.run_npm(git_dependency_install_args(&manager), Some(dir)).await?;
+        }
+        self.build_rust_programs(dir).await
     }
 
     pub(crate) async fn install_git(&self, source: &GitSource, scope: SourceScope) -> anyhow::Result<()> {
@@ -86,10 +90,7 @@ impl PackageManager {
             if let Some(git_ref) = &source.git_ref {
                 self.git(&["checkout", git_ref], &target).await?;
             }
-            if target.join("package.json").exists() {
-                self.install_git_dependencies(&target).await?;
-            }
-            anyhow::Ok(())
+            self.install_git_dependencies(&target).await
         }
         .await;
         if result.is_err() {
@@ -168,9 +169,7 @@ impl PackageManager {
                 )),
             });
         }
-        if dir.join("package.json").exists() {
-            self.install_git_dependencies(dir).await?;
-        }
+        self.install_git_dependencies(dir).await?;
         if cleaned.is_ok() {
             let _ = std::fs::remove_file(marker);
         }
@@ -178,10 +177,10 @@ impl PackageManager {
     }
 
     async fn repair_missing_git_dependencies(&self, dir: &Path) -> anyhow::Result<()> {
-        if !has_missing_dependencies(dir) {
-            return Ok(());
+        if has_missing_dependencies(dir) {
+            return self.install_git_dependencies(dir).await;
         }
-        self.install_git_dependencies(dir).await
+        self.build_rust_programs(dir).await
     }
 
     /// Refresh the cached `-e` checkout unless it already has the requested commit. Branches can move.

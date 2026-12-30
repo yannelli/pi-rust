@@ -40,8 +40,9 @@ async fn browse(marketplace: &Marketplace, action: &str, query: Option<&str>) ->
             .iter()
             .find(|entry| entry.name == name)
             .ok_or_else(|| anyhow::anyhow!("Marketplace extension not found: {name}"))?;
+        let source = entry.source.as_ref().map(|source| format!("\nRepository: {source}")).unwrap_or_default();
         return Ok(format!(
-            "{} ({})\n{}\nVersion: {}\nRelease: {}\nInstalled: {}\nPlatforms: {}\nTags: {}\nInstall: pi install marketplace:{}",
+            "{} ({})\n{}{source}\nVersion: {}\nRelease: {}\nInstalled: {}\nPlatforms: {}\nTags: {}\nInstall: pi install marketplace:{}",
             entry.display_name,
             entry.name,
             entry.description,
@@ -80,6 +81,7 @@ fn render_search(entries: &[MarketplaceEntry], installed: &[InstalledPackage], q
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::packages::marketplace_test_support::MockMarketplace;
     use crate::packages::{CommandOutput, run_config_command, run_package_command};
 
     #[tokio::test]
@@ -117,6 +119,21 @@ mod tests {
             assert!(error.to_lowercase().contains("offline"), "{error}");
         }
         assert!(!options.agent_dir.join("marketplace/packages/todo/package.json").exists());
+    }
+
+    #[tokio::test]
+    async fn info_shows_the_repository_of_an_external_extension() {
+        let mock = MockMarketplace::start().await;
+        let mut index = mock.release("v1.0.0", &["todo", "outside"], "binary");
+        index["extensions"][1]["source"] =
+            serde_json::json!({ "repository": "https://github.com/acme/outside", "commit": "0123456789abcdef" });
+        mock.publish(&index, true);
+        let dir = tempfile::tempdir().unwrap();
+        let marketplace = mock.marketplace(dir.path(), false);
+        let info = browse(&marketplace, "info", Some("outside")).await.unwrap();
+        assert!(info.contains("\nRepository: https://github.com/acme/outside @ 012345678\n"), "{info}");
+        let info = browse(&marketplace, "info", Some("todo")).await.unwrap();
+        assert!(!info.contains("Repository:"), "{info}");
     }
 
     #[test]

@@ -42,6 +42,20 @@ pub struct MarketplaceCommand {
     pub args: Vec<String>,
 }
 
+/// The commit that an extension from another repository is built from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarketplaceSource {
+    /// `https` URL of the repository.
+    pub repository: String,
+    pub commit: String,
+}
+
+impl std::fmt::Display for MarketplaceSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} @ {}", self.repository, self.commit.get(..9).unwrap_or(&self.commit))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MarketplaceEntry {
@@ -63,6 +77,9 @@ pub struct MarketplaceEntry {
     pub npm_parity: Vec<String>,
     #[serde(default)]
     pub platforms: Vec<String>,
+    /// Set for extensions whose code is not in the marketplace repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<MarketplaceSource>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
