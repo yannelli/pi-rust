@@ -48,6 +48,14 @@ pub(super) fn theme_snapshot(theme: &crate::theme::Theme) -> Value {
     })
 }
 
+/// The active theme and the key that identifies it, or null when the caller's `known` key still does.
+fn changed_theme(known: Option<&str>) -> Value {
+    let (version, theme) = crate::theme::versioned_theme();
+    // A theme without its own appearance follows the terminal's, which can change at any time.
+    let key = format!("{version}:{:?}", theme.appearance());
+    if known == Some(key.as_str()) { Value::Null } else { json!({"key": key, "theme": theme_snapshot(&theme)}) }
+}
+
 fn builtin_info(runner: &ExtensionRunner, name: &str) -> Result<Value, JsError> {
     let tool = crate::tools::create_tool(name, runner.cwd()).ok_or_else(|| error(format!("Unknown tool: {name}")))?;
     let info = crate::tools::tool_info(name);
@@ -142,6 +150,7 @@ pub(crate) fn sync(runner: &ExtensionRunner, op: &str, args: &Args) -> Result<Ho
             Value::Null
         }
         "theme.current" => theme_snapshot(&crate::theme::theme()),
+        "theme.changed" => changed_theme(args.opt_str(0).as_deref()),
         "theme.byName" => {
             crate::theme::get_theme(&args.str(0)?).map(|theme| theme_snapshot(&theme)).unwrap_or(Value::Null)
         }

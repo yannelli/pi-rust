@@ -1,6 +1,6 @@
 // Themes for extension components (upstream `modes/interactive/theme/theme.ts`): the ANSI tables
-// come from the Rust theme registry, so colors match the TUI. The current theme refreshes once
-// per task, which picks up theme switches without a call per `fg`.
+// come from the Rust theme registry, so colors match the TUI. The current theme is checked once per
+// task and copied only after it changed.
 import { call, optional } from "./bridge.js";
 
 function wrap(text, open, close) {
@@ -113,14 +113,19 @@ export class Theme {
 }
 
 let current;
+let currentKey;
 let currentSnapshot;
 let fresh = false;
 
 /** The theme the UI shows now. */
 export function currentTheme() {
 	if (!fresh || !current) {
-		currentSnapshot = call("theme.current");
-		current = new Theme(currentSnapshot);
+		const changed = optional(call("theme.changed", currentKey));
+		if (changed) {
+			currentKey = changed.key;
+			currentSnapshot = changed.theme;
+			current = new Theme(currentSnapshot);
+		}
 		fresh = true;
 		queueMicrotask(() => {
 			fresh = false;

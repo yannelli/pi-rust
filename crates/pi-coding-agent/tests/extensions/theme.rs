@@ -95,3 +95,45 @@ async fn the_global_theme_keeps_its_identity_until_the_theme_changes() {
     );
     assert_eq!(miss["line"], json!(false), "{miss}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_theme_appearance_follows_the_terminal() {
+    use pi_coding_agent::theme::{TerminalTheme, create_theme, parse_theme_json_content};
+    use pi_coding_agent::theme::{set_terminal_color_scheme, set_theme_instance};
+
+    if crate::theme_tui::run_in_child("extensions::theme::the_theme_appearance_follows_the_terminal") {
+        return;
+    }
+
+    let extension = r#"export default function (pi) {
+	pi.registerCommand("read", { handler: async (_args, ctx) => {
+		pi.appendEntry("theme-appearance", { appearance: ctx.ui.theme.appearance });
+	} });
+}
+"#;
+    let h = harness(Setup {
+        files: vec![("theme-appearance.ts", extension.into())],
+        load: vec!["theme-appearance.ts"],
+        ..Setup::default()
+    })
+    .await;
+    let mut document: serde_json::Value =
+        serde_json::from_str(pi_coding_agent::theme::builtin_theme_source("dark").unwrap()).unwrap();
+    document.as_object_mut().unwrap().remove("appearance");
+    for color in document["colors"].as_object_mut().unwrap().values_mut() {
+        *color = json!("");
+    }
+    let theme = parse_theme_json_content("plain", &document.to_string()).unwrap();
+    set_theme_instance(std::sync::Arc::new(create_theme(&theme, None, None).unwrap()));
+    for scheme in [TerminalTheme::Dark, TerminalTheme::Light, TerminalTheme::Light] {
+        set_terminal_color_scheme(Some(scheme));
+        h.session.prompt("/read", Vec::new()).await.unwrap();
+    }
+    let entries = h.entries();
+    let read: Vec<_> = entries
+        .iter()
+        .filter(|entry| entry["customType"] == "theme-appearance")
+        .map(|entry| &entry["data"]["appearance"])
+        .collect();
+    assert_eq!(read, ["dark", "light", "light"]);
+}
