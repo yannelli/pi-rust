@@ -3,6 +3,7 @@
 //! `core/pi-manifest.ts`, and `package-manager-cli.ts` (see `docs/packages.md`).
 
 mod archive;
+mod cargo_build;
 mod cli;
 pub mod cli_commands;
 mod cli_marketplace;

@@ -221,6 +221,7 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
 | `pi sessions` and `pi stats` | Lists and deletes sessions only in its session picker (`pi -r` and `/resume`). Shows usage only for the current session (`/session`). | [Sessions](crates/pi-coding-agent/docs/cli.md#sessions) |
 | `pi extensions` lists, installs, removes, enables, and disables extensions through the package and resource settings | | [Extensions](crates/pi-coding-agent/docs/cli.md#extensions) |
 | `marketplace:` package sources, `pi extensions search`, and `pi extensions info`, which use signed indexes and checksummed native binaries | Has no Rust extension marketplace | [Marketplace](crates/pi-coding-agent/docs/marketplace.md) |
+| `pi install git:<repo>` builds Rust extensions with `cargo` | Runs only `npm install` in a git package | [Install from git](docs/extensions/native-protocol.md#install-from-git) |
 | `/experimental` lists settings for alpha, beta, and experimental features separately from `/settings` | Has no `/experimental` command | [/experimental](crates/pi-coding-agent/docs/commands.md#experimental) |
 | The `/extensions` browser searches, installs, updates, removes, enables, and disables extensions, then offers a reload | Has no `/extensions` command | [/extensions](crates/pi-coding-agent/docs/commands.md#extensions) |
 | Run limits (`--max-turns`, `--max-cost`) and structured output (`--output-schema`, `--output-retries`) | | [Run limits](crates/pi-coding-agent/docs/cli.md#run-limits) |

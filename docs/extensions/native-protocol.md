@@ -1,6 +1,6 @@
 # Native extension protocol
 
-Created 2026-10-29. Last updated 2026-12-26.
+Created 2026-10-29. Last updated 2026-12-30.
 
 A native extension is a program that pi starts as a child process. pi and the child exchange JSON-RPC 2.0 messages. The built-in bridge (`crates/pi-coding-agent/src/extensions/js/native*.js`) runs in the extension runtime and maps each message onto the `pi` and `ctx` objects of the JavaScript extension API. The Rust SDK is `crates/pi-ext-sdk` in `yannelli/pi-rust-extensions`.
 
@@ -23,6 +23,31 @@ A package declares native extensions in `package.json`:
 - `args` and `env` are optional. pi adds `env` to its own environment.
 - Each entry loads as one extension. Its extension path is `native:<package name>/<args[0] or file name>`.
 - `--extension <file>` and the settings `extensions` list also accept an executable file that is not `.ts` or `.js`. Its path is `native:<file name>`.
+
+## Install from git
+
+`pi install git:<host>/<owner>/<repo>[@<ref>]` builds Rust extensions with `cargo`. The user needs [Rust](https://rustup.rs), but not npm.
+
+A repository needs no `package.json` when its root crate depends on `pi-ext-sdk` and has one binary. pi writes the manifest from `Cargo.toml` and puts the binary in `bin/`:
+
+```toml
+[package]
+name = "pi-ext-hello"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+pi-ext-sdk = { git = "https://github.com/yannelli/pi-rust-extensions", tag = "v0.5.53" }
+```
+
+Without an extension in the root crate, pi uses the only workspace member that is one.
+
+To set `args`, add `pi.cli` commands, or ship several binaries, add a `package.json` with `pi.native`. pi builds each `command` that the repository does not contain. The file name of `command` must be the name of a binary target.
+
+- The build is `cargo install --locked`, so commit `Cargo.lock`.
+- The build runs in a temporary clone. Cargo does not see the project that a package is installed in (`-l`).
+- `pi update` builds again when the commit changes or a program is missing. If the build fails, the extension does not start until a later update succeeds.
+- pi runs `npm install` for a native package only when its `package.json` has dependencies or scripts.
 
 ## Shell commands
 

@@ -207,6 +207,7 @@ pi config
 - After a change, restart pi or run `/reload`.
 - Third-party extensions are executable code. Install only sources that you trust.
 - Use the [marketplace](marketplace.md) to find native Rust extensions in the signed release catalog.
+- pi builds a Rust extension from git with `cargo`, for example `pi install git:github.com/<owner>/<repo>@v1.0.0`. See [Install from git](../../../docs/extensions/native-protocol.md#install-from-git).
 
 ## Commands from extensions
 
