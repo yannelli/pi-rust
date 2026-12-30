@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use pi_ai::{ContentBlock, Message, UserContent, UserMessage};
 use pi_chord::{Context, Json};
 use pi_durable::env::{LocalEnvOptions, LocalExecutionEnv, SharedEnv};
-use pi_durable::harness::generation::{GenerationHooks, generation_task};
+use pi_durable::harness::generation::{GenerationHooks, ProviderRequest, generation_task};
 use pi_durable::harness::live::LIVE_DOC;
 use pi_durable::harness::tool::ToolHooks;
 use pi_durable::harness::*;
@@ -111,6 +111,104 @@ fn continue_first(text: &'static str) -> GenerationHooks {
         })),
         ..GenerationHooks::default()
     }
+}
+
+/// `payload` with `key: true` added.
+fn marked(payload: &Value, key: &str) -> Value {
+    let mut payload = payload.clone();
+    payload.as_object_mut().expect("an object body").insert(key.into(), true.into());
+    payload
+}
+
+fn provider_hook(
+    run: impl Fn(ProviderRequest) -> DurableResult<Option<Value>> + Send + Sync + 'static,
+) -> GenerationHooks {
+    GenerationHooks {
+        before_provider_request: Some(Arc::new(move |request, _, _| {
+            let result = run(request);
+            Box::pin(async move { result })
+        })),
+        ..GenerationHooks::default()
+    }
+}
+
+/// A response that has pi-ai's `on_payload` build each of `bodies`, as pi-ai does per provider call and again when it
+/// resends within one attempt, and records what it would send.
+fn send_bodies(bodies: Vec<Value>, sent: Arc<Mutex<Vec<Value>>>) -> FauxResponseStep {
+    FauxResponseStep::async_factory(move |_, options, _, model| {
+        let (on_payload, model, bodies, sent) =
+            (options.on_payload.clone(), model.clone(), bodies.clone(), sent.clone());
+        Box::pin(async move {
+            let on_payload = on_payload.expect("on_payload");
+            for body in bodies {
+                let replaced = on_payload(&body, &model).await;
+                sent.lock().unwrap().push(replaced.unwrap_or(body));
+            }
+            Ok(pi_durable::testing::faux::faux_assistant_message("done", Default::default()))
+        })
+    })
+}
+
+#[tokio::test]
+async fn chains_before_provider_request_over_every_provider_request_body() {
+    let setup = chat_setup(Default::default());
+    let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let sink = seen.clone();
+    install(
+        &setup,
+        "first",
+        provider_hook(move |ProviderRequest { model, payload }| {
+            let model = format!("{}/{}", model.provider, model.id);
+            sink.lock().unwrap().push(json!({ "hook": "first", "model": model, "payload": payload }));
+            Ok(Some(marked(&payload, "first")))
+        }),
+    );
+    let sink = seen.clone();
+    install(
+        &setup,
+        "keep",
+        provider_hook(move |ProviderRequest { model, payload }| {
+            let model = format!("{}/{}", model.provider, model.id);
+            sink.lock().unwrap().push(json!({ "hook": "keep", "model": model, "payload": payload }));
+            Ok(None)
+        }),
+    );
+    install(&setup, "last", provider_hook(|request| Ok(Some(marked(&request.payload, "last")))));
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let respond = send_bodies(vec![json!({ "body": 1 }), json!({ "body": 2 })], sent.clone());
+    let Run { harness, status, .. } = run(&setup, vec![respond]).await;
+    assert_eq!(status, SubmissionStatus::Done);
+    assert_eq!(
+        *sent.lock().unwrap(),
+        [json!({ "body": 1, "first": true, "last": true }), json!({ "body": 2, "first": true, "last": true })]
+    );
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [
+            json!({ "hook": "first", "model": "faux/faux-1", "payload": { "body": 1 } }),
+            json!({ "hook": "keep", "model": "faux/faux-1", "payload": { "body": 1, "first": true } }),
+            json!({ "hook": "first", "model": "faux/faux-1", "payload": { "body": 2 } }),
+            json!({ "hook": "keep", "model": "faux/faux-1", "payload": { "body": 2, "first": true } }),
+        ]
+    );
+    harness.close(&ctx()).await.unwrap();
+}
+
+#[tokio::test]
+async fn reports_a_throwing_before_provider_request_hook_and_continues_the_chain() {
+    let setup = chat_setup(Default::default());
+    install(&setup, "broken", provider_hook(|_| Err(DurableError::error("broken hook"))));
+    install(&setup, "after", provider_hook(|request| Ok(Some(marked(&request.payload, "after")))));
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let Run { harness, status, .. } = run(&setup, vec![send_bodies(vec![json!({ "body": 1 })], sent.clone())]).await;
+    assert_eq!(status, SubmissionStatus::Done);
+    assert_eq!(*sent.lock().unwrap(), [json!({ "body": 1, "after": true })]);
+    let infos = serde_json::to_value(&*setup.infos.lock().unwrap()).unwrap();
+    let errors: Vec<&Value> =
+        infos.as_array().unwrap().iter().filter(|info| info["kind"] == "extension_error").collect();
+    assert_eq!(errors.len(), 1, "{infos}");
+    assert_eq!(errors[0]["extension"], "broken");
+    harness.close(&ctx()).await.unwrap();
 }
 
 #[tokio::test]
