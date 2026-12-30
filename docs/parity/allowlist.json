@@ -527,6 +527,12 @@
       "reason": "pi-rust extension: fast mode (README \"Differences from upstream pi\", crates/pi-coding-agent/docs/providers.md#fast-mode-pi-rust-extension)."
     }
   ],
+  "configFiles": [
+    {
+      "item": "appearance.json",
+      "reason": "pi-rust extension: user-level logo pixels and colors, wordmark, and startup header switches; upstream keeps these values in the compiled brand logo (crates/pi-coding-agent/docs/terminal.md#appearance)."
+    }
+  ],
   "settings": [
     {
       "item": "listOverflow",

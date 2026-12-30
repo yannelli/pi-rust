@@ -105,6 +105,7 @@ pub fn build_report(upstream: &Path, root: &Path, synced: &Synced, allowlist: Al
     let sections = vec![
         commits::section(upstream, root, &synced.commit, &synced.repository),
         sections::cli_flags(upstream, root),
+        sections::config_files(upstream, root),
         sections::settings(upstream, root),
         sections::slash_commands(upstream, root),
         sections::tools(upstream, root),
