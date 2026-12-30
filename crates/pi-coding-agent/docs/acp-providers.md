@@ -203,7 +203,7 @@ These optional fields go directly in an `acpAgents` entry. They apply only to th
 | `piTools` | Tool names, for example `["read", "grep"]`. The default is an empty list. Wildcards are invalid. Each tool must be active, visible, and callable without delegating to another tool. In `before_agent_start`, `systemPromptOptions.selectedTools` lists only the tools available to the ACP agent. |
 | `_meta` | Agent-specific session metadata. For example, Kiro accepts `{"kiro":{"modeId":"spec"}}` when that mode is available. Use only documented fields for that agent. |
 | `configOptions` | Defaults for new sessions only, such as `[{"configId":"verbose","type":"boolean","value":true}]`. Use `/acp mode` to change a choice during the session. |
-| `additionalDirectories` | Existing absolute directories, for agents that advertise additional roots. Grants the agent file access and terminal working directories outside the project. |
+| `additionalDirectories` | An array of existing absolute directories, for agents that advertise additional roots. Grants the agent file access and terminal working directories outside the project. |
 
 For example, to share only pi's read tool with Kiro, add `"piTools": ["read"]` to the entry above. The agent receives `pi_read` through `pi-mcp`, and Kiro's own tools stay enabled. The allowlist grants access without a second pi permission dialog. pi checks the active tool list again on each call and runs the usual tool hooks. This setting does not affect servers from `mcp.json`.
 

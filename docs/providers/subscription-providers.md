@@ -53,8 +53,8 @@ pi is an Agent Client Protocol (ACP) client of Google's Antigravity ACP server. 
 
 - Install: if pi does not find the server, `/login google-antigravity` offers to install it. Then pi:
   1. Downloads Google's release 1.4.3 for the platform from `dl.google.com`.
-  2. Checks the size and the SHA-256 of the archive and of the two files in it.
-  3. Unpacks it with the system `unzip` (or `tar`) into `~/.local/opt/agy-acp/versions/<sha256>/`.
+  2. Checks the size and the SHA-256 of the archive.
+  3. Unpacks it with the system `unzip` (or `tar`) into `~/.local/opt/agy-acp/versions/<sha256>/` and checks the names and sizes of the two files in it.
   4. Points `~/.local/opt/agy-acp/current` at that directory.
 
   You can also install `agy_acp_server.par` (`agy_acp_server.exe` on Windows) with `localharness_external` in the same directory yourself. pi looks for the server in this order:

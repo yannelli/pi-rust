@@ -135,7 +135,7 @@ gh release download --repo yannelli/pi-rust --pattern '*<target>*'
 
 ### Verify the build provenance
 
-Every file of a stable release or dev build has a signed build provenance attestation. To check that a file came from the release workflows of this repository:
+Each archive listed in `SHA256SUMS` of a stable release or dev build has a signed build provenance attestation. To check that a file came from the release workflows of this repository:
 
 ```sh
 gh attestation verify pi-$tag-$target.tar.gz --repo yannelli/pi-rust

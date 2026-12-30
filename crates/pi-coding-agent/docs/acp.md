@@ -19,7 +19,7 @@ Add this to the Zed `settings.json`:
 
 ## Version reporting
 
-Some clients check `pi --version` before they launch the agent. A pi-rust version has the major and minor version of the upstream pi release in [`syncedVersion`](../../../docs/parity/upstream.json) and a patch version at least as high, so a check for that release or an older one passes without setup. Dev builds print `X.Y.Z+dev.N`, which passes the same checks.
+Some clients check `pi --version` before they launch the agent. A pi-rust version has the major and minor version of the upstream pi release in [`syncedVersion`](../../../docs/parity/upstream.json) and a patch version at least as high, so a check for that release or an older one passes without setup. A dev build prints the last stable version plus `+dev.N`, so after an upstream sync it can fail a check for the new release until the next stable release.
 
 To report `syncedVersion` itself, set `PI_REPORT_UPSTREAM_VERSION=1` in the client's launch environment. It applies to `--version`, `-v`, the `initialize` response's `agentInfo.version`, and the session startup message.
 

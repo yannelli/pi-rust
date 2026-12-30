@@ -219,7 +219,7 @@ Without the extension, the command shows the install command. See [Status line](
 
 ## Prompt history
 
-The interactive editor keeps your prompts from all sessions and projects in `~/.pi/agent/prompt-history.jsonl`, one JSON string per line. On Unix, only you can read the file. pi does not save a prompt that starts with a space.
+The interactive editor keeps your prompts from all sessions and projects in `~/.pi/agent/prompt-history.jsonl`, one JSON string per line. On Unix, only you can read the file. A prompt that starts with a space stays out of the file. You can still recall it in the same session.
 
 Up and Down move through the prompts, newest first.
 

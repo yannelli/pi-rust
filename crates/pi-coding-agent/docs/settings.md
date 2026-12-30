@@ -96,7 +96,7 @@ Environment variables:
 
 ## Git worktrees
 
-In a linked git worktree (`git worktree add`), pi reads each project entry from the worktree first, then from the main checkout's copy at the same path. So untracked project settings, such as a git-ignored `.pi/settings.json` or `.pi/mcp.json`, apply in every worktree of the repository.
+In a linked git worktree (`git worktree add`), pi reads each project entry from the worktree. It uses the main checkout's copy at the same path only when the worktree does not have the entry. So untracked project settings, such as a git-ignored `.pi/settings.json` or `.pi/mcp.json`, apply in every worktree of the repository.
 
 - Files: `.pi/settings.json`, `.pi/mcp.json`, `.pi/SYSTEM.md`, and `.pi/APPEND_SYSTEM.md`.
 - Folders: `.pi/skills`, `.pi/prompts`, `.pi/extensions`, and `.pi/themes`. A folder in the worktree replaces the main checkout's folder of the same name.
