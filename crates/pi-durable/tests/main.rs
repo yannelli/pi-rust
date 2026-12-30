@@ -20,6 +20,7 @@ mod harness_conversations;
 mod harness_deferred_progress;
 mod harness_generation;
 mod harness_generation_recovery;
+mod harness_hook_reads;
 mod harness_inbox;
 mod harness_input_entries;
 mod harness_inspect;
