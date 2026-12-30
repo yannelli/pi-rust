@@ -2,6 +2,22 @@
 
 All notable changes to pi-rust are documented here. The major and minor version match the upstream pi release that pi-rust has parity with. The patch version counts pi-rust releases.
 
+## [1.4.5] - 2026-12-30
+
+### Added
+
+- **packages:** build native git extensions ([97df818](https://github.com/yannelli/pi-rust/commit/97df818784da3f70698f9554dc5a92d0490e7f06))
+- **marketplace:** show extension source repository ([5385b33](https://github.com/yannelli/pi-rust/commit/5385b33c84283f399550e41ecaccb7864873f9bb))
+
+### Changed
+
+- **extensions:** reuse bound theme methods ([d1d8ae7](https://github.com/yannelli/pi-rust/commit/d1d8ae78ce15291ee1f8c08a7478d289697fed52))
+- **extensions:** copy the theme only after it changes ([7b295fe](https://github.com/yannelli/pi-rust/commit/7b295fe54ec486976244f29fc8189e199327ce1c))
+
+### Fixed
+
+- **coding-agent:** load appearance.json at startup ([7a5dc9a](https://github.com/yannelli/pi-rust/commit/7a5dc9a3ef55e5ba77d45291e64d0931146f9e4e))
+
 ## [1.4.4] - 2026-12-30
 
 ### Added
