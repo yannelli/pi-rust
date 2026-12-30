@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. The major and minor version match the upstream pi release that pi-rust has parity with. The patch version counts pi-rust releases.
 
+## [1.4.6] - 2026-12-30
+
+### Added
+
+- **coding-agent:** add release channel setting ([c768dc7](https://github.com/yannelli/pi-rust/commit/c768dc77fac0485df91892d202a5a757d4c4c422))
+
 ## [1.4.5] - 2026-12-30
 
 ### Added
