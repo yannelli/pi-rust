@@ -5,7 +5,7 @@ use pi_tui::list_overflow::ListRow;
 use pi_tui::utils::{truncate_to_width, wrap_text_with_ansi};
 
 use super::input::space_toggles;
-use super::{AboutField, BrowserTab, ExtensionRow, ExtensionsBrowser, Mode};
+use super::{AboutField, BrowserTab, ExtensionRow, ExtensionsBrowser, Mode, Parity};
 use crate::interactive_components::links::web_link;
 use crate::interactive_components::{key_hint, raw_key_hint};
 use crate::theme::{ThemeColor, theme};
@@ -146,9 +146,15 @@ fn markers(row: &ExtensionRow) -> String {
 
 /// Wrapped in full, so that a URL can be read and copied on a narrow screen.
 fn about_lines(field: &AboutField, width: usize) -> Vec<String> {
-    let label = theme().fg(ThemeColor::Muted, &format!("{}:", field.label));
+    let t = theme();
+    let label = t.fg(ThemeColor::Muted, &format!("{}:", field.label));
     let text = field.url.as_ref().map_or_else(|| field.text.clone(), |url| web_link(&field.text, url));
-    let lines = wrap_text_with_ansi(&format!("{label} {text}"), width.saturating_sub(1).max(1));
+    let parity = match field.parity {
+        Some(Parity::Full) => t.fg(ThemeColor::Success, " (full parity)"),
+        Some(Parity::Partial) => t.fg(ThemeColor::Warning, " (partial parity)"),
+        None => String::new(),
+    };
+    let lines = wrap_text_with_ansi(&format!("{label} {text}{parity}"), width.saturating_sub(1).max(1));
     lines.into_iter().map(|line| format!(" {line}")).collect()
 }
 

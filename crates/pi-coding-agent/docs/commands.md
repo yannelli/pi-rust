@@ -173,7 +173,7 @@ A row can show the version, the source, `disabled`, and `update available`.
 | Tab, Shift+Tab | Go to the other tab. |
 | Typed text | Search the names, IDs, descriptions, sources, and tags. |
 | Up, Down, Page Up, Page Down | Select a row. |
-| Enter | Show the selected row's details and actions. There, Up and Down select an action and Enter runs it. On the Marketplace tab, the details link the author, the repository, and the website that the index lists. |
+| Enter | Show the selected row's details and actions. There, Up and Down select an action and Enter runs it. On the Marketplace tab, the details also show [who made the extension](marketplace.md#authors-and-parity). |
 | Space | On the Installed tab, enable or disable the selected extension, or all extensions of a package. With text in the search box, Space types a space. |
 | Ctrl+I | On the Marketplace tab, install the selected extension. |
 | Ctrl+U | Update the selected package. On the Marketplace tab, this applies to an installed extension. A row with `update available` has a newer release. |

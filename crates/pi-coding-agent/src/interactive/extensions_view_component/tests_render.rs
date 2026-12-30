@@ -1,7 +1,8 @@
 use pi_tui::Component;
 
-use super::{AboutField, BrowserAction, ExtensionRow, ExtensionsBrowser};
+use super::{AboutField, BrowserAction, ExtensionRow, ExtensionsBrowser, Parity};
 use crate::interactive_components::test_support::{Calls, keys, render_text, setup};
+use crate::theme::{ThemeColor, theme};
 
 pub(super) fn row(id: &str, name: &str, enabled: Option<bool>, update: bool) -> ExtensionRow {
     ExtensionRow {
@@ -74,8 +75,12 @@ fn marketplace_details(about: Vec<AboutField>) -> ExtensionsBrowser {
 #[test]
 fn marketplace_details_link_the_author_repository_and_website() {
     let _keys = setup();
-    let field =
-        |label, text: &str, url: Option<&str>| AboutField { label, text: text.into(), url: url.map(Into::into) };
+    let field = |label, text: &str, url: Option<&str>| AboutField {
+        label,
+        text: text.into(),
+        url: url.map(Into::into),
+        parity: None,
+    };
     let repository = "https://github.com/acme/telnyx/tree/v1.0.0/extensions/telnyx";
     let mut browser = marketplace_details(vec![
         field("Author", "Ada Lovelace (@ada)", Some("https://github.com/ada")),
@@ -96,6 +101,25 @@ fn marketplace_details_link_the_author_repository_and_website() {
     for line in browser.render(40) {
         assert!(pi_tui::utils::visible_width(&line) <= 40, "{line:?}");
     }
+}
+
+#[test]
+fn marketplace_details_color_the_parity_of_a_port() {
+    let _keys = setup();
+    let field = |version: &str, parity| AboutField {
+        label: "Ported from",
+        text: format!("pi-telnyx {version}"),
+        url: None,
+        parity: Some(parity),
+    };
+    let mut browser = marketplace_details(vec![field("0.2.1", Parity::Full), field("0.3.0", Parity::Partial)]);
+    let raw = browser.render(120).join("\n");
+    let t = theme();
+    assert!(raw.contains(&t.fg(ThemeColor::Success, " (full parity)")), "{raw:?}");
+    assert!(raw.contains(&t.fg(ThemeColor::Warning, " (partial parity)")), "{raw:?}");
+    let text = render_text(&mut browser, 120);
+    assert!(text.contains("Ported from: pi-telnyx 0.2.1 (full parity)"), "{text}");
+    assert!(text.contains("Ported from: pi-telnyx 0.3.0 (partial parity)"), "{text}");
 }
 
 #[test]

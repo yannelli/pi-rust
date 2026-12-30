@@ -130,6 +130,10 @@ async fn marketplace_details_show_who_made_an_extension() {
         entries[1]["website"] = json!("https://telnyx.ada.dev");
         entries[2]["sourceUrl"] = json!("https://github.com/acme/extensions/tree/v1.0.0/extensions/todo");
         entries[2]["author"] = json!({"name": "Grace Hopper"});
+        entries[2]["portedFrom"] = json!([{
+            "package": "pi-todo", "version": "1.2.3", "author": {"name": "Ada Lovelace", "handle": "ada"},
+            "url": "https://www.npmjs.com/package/pi-todo/v/1.2.3",
+        }]);
         mock.publish(&index);
         let ui = start(&[]).await;
         ui.mode.show_extensions_browser(ui.package_manager(), mock.marketplace(&ui.agent_dir, false));
@@ -148,8 +152,13 @@ async fn marketplace_details_show_who_made_an_extension() {
             ),
             (
                 "todo",
-                vec!["Author: Grace Hopper", "Repository: https://github.com/acme/extensions/tree/v1.0.0"],
-                vec!["Website:", "(@"],
+                vec![
+                    "Author: Ada Lovelace (@ada)",
+                    "Ported by: Grace Hopper",
+                    "Ported from: pi-todo 1.2.3 (partial parity)",
+                    "Repository: https://github.com/acme/extensions/tree/v1.0.0",
+                ],
+                vec!["Website:"],
             ),
         ] {
             ui.send(name).await;

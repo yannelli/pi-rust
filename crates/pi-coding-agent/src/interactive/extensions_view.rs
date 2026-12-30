@@ -1,3 +1,5 @@
+#[path = "extensions_view_about.rs"]
+mod about;
 #[path = "extensions_view_actions.rs"]
 mod actions;
 #[path = "extensions_view_component/mod.rs"]
