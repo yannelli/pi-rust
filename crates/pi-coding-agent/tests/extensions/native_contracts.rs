@@ -338,6 +338,7 @@ async fn tool_renderers_draw_tools_without_renderers_and_animate_spinner_tokens(
         "ui.working",
         "ui.chatStyle",
         "ui.promptRail",
+        "ui.setHeader",
         "contextEntries",
         "toolResultExpander",
         "providerAuth",

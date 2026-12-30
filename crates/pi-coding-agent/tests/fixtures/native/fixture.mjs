@@ -52,7 +52,7 @@ const registrations = {
 		"native-ask", "native-panel", "native-llm", "native-crash", "native-theme", "native-write", "native-probe",
 		"native-ctx", "native-find", "native-usage", "native-input", "native-exec", "native-exec-cap", "native-settle", "native-llm-headers", "native-log",
 		"native-settings", "native-oauth", "native-auth", "native-login", "native-card", "native-order", "native-restyle", "native-render-count", "native-usage-slot",
-		"native-mcp", "native-mcp-wait", "native-expander", "native-message-ids",
+		"native-mcp", "native-mcp-wait", "native-expander", "native-message-ids", "native-header",
 	].map((name) => ({ name })),
 	flags: [{ name: "native-flag", type: "string", default: "off" }],
 	events: [
@@ -268,6 +268,9 @@ async function runCommand({ name, args, ctx }) {
 	} else if (name === "native-order") {
 		orderArmed = true;
 		order.length = 0;
+	} else if (name === "native-header") {
+		const lines = args === "clear" ? null : [`NATIVE-HEADER ${args}`];
+		await request("ui.setHeader", { lines, expandedLines: [`NATIVE-OPEN ${args}`] });
 	} else if (name === "native-crash") {
 		process.exit(3);
 	}
@@ -332,7 +335,8 @@ const methods = {
 
 function onNotification({ method, params }) {
 	if (method === "$/cancelRequest") cancels.get(params.id)?.();
-	if (method === "ui.resize") notify("ui.update", { surface: params.surface, lines: [`width ${params.width} height ${params.height ?? "none"}`] });
+	if (method === "ui.closed") void append("native-closed", params);
+	if (method === "ui.resize" && params.surface !== "header") notify("ui.update", { surface: params.surface, lines: [`width ${params.width} height ${params.height ?? "none"}`] });
 	if (method === "ui.key") panelWaiters.get(params.surface)?.(`${params.data}/${params.key}`);
 	if (method === "footer.changed" && params.footer.gitBranch === "feature-x" && !footerSeen) {
 		footerSeen = true;
