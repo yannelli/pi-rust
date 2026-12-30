@@ -4,6 +4,7 @@ pub mod acp;
 pub mod acp_client;
 pub mod agent_session;
 pub mod app;
+pub mod appearance;
 pub mod auth_cli;
 pub mod cache_stats;
 pub mod cache_warmer;

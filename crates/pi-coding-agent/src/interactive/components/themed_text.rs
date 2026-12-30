@@ -7,7 +7,7 @@ use std::rc::Rc;
 use pi_tui::line_chunks::LineChunks;
 use pi_tui::{Component, MouseResponse, Text, TuiMouseEvent, TuiMouseEventResult, TuiMouseEventType};
 
-use super::pi_logo::{PI_LOGO_HEIGHT, PI_LOGO_WIDTH};
+use super::pi_logo::pi_logo_size;
 
 /// Builds the text; must return the same content each time apart from colors.
 pub type TextBuilder = Box<dyn Fn() -> String>;
@@ -105,7 +105,8 @@ impl Component for ExpandableText {
 
     fn handle_mouse(&mut self, event: &TuiMouseEvent) -> Option<MouseResponse> {
         let on_click = self.on_logo_click.as_mut()?;
-        let (width, height) = (PI_LOGO_WIDTH as i32, PI_LOGO_HEIGHT as i32);
+        let (width, height) = pi_logo_size();
+        let (width, height) = (width as i32, height as i32);
         if event.kind != TuiMouseEventType::Click || event.y >= height || event.x < 1 || event.x > width {
             return None;
         }

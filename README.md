@@ -91,6 +91,7 @@ pi-rust reads the same files as upstream pi, so the two can use one setup. To us
 | --- | --- |
 | `~/.pi/agent/auth.json` | API keys and OAuth logins from `/login` or `pi auth` |
 | `~/.pi/agent/settings.json` | Settings. In a trusted project, `<project>/.pi/settings.json` overrides them. |
+| `~/.pi/agent/appearance.json` | Logo pixels and colors, wordmark, and startup header switches (pi-rust only, see [Appearance](crates/pi-coding-agent/docs/terminal.md#appearance)). |
 | `~/.pi/agent/models.json` | Custom providers and models |
 | `~/.pi/agent/keybindings.json` | Key bindings |
 | `~/.pi/agent/mcp.json`, `<project>/.pi/mcp.json` | MCP servers |
@@ -238,6 +239,7 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
 | A terminal notification when a run takes 10 seconds or more | Has this only as the example extension `notify.ts` | [Notifications](crates/pi-coding-agent/docs/terminal.md#notifications) |
 | The status line and `/statusline`, as the `marketplace:statusline` extension | Changes the footer only through extensions | [Status line](crates/pi-coding-agent/docs/status-line.md) |
 | More harness themes | | [Themes](crates/pi-coding-agent/docs/terminal.md#themes) |
+| `appearance.json` sets logo pixels and colors, the wordmark, and startup header switches | Keeps these values in the compiled source | [Appearance](crates/pi-coding-agent/docs/terminal.md#appearance) |
 | Mermaid `gantt` charts and `gitGraph` diagrams render as terminal art. Git graphs are always drawn top to bottom (`BT` flips them). | Shows these diagrams as source | |
 | The iTerm2 integration and `/terminal-setup`, as the `marketplace:iterm2` extension | | [iTerm2 integration](crates/pi-coding-agent/docs/terminal.md#iterm2-integration) |
 | The extension UI call `ctx.ui.writeTerminal(data, { tmuxPassthrough })` writes raw bytes to the terminal | Has no such call | |

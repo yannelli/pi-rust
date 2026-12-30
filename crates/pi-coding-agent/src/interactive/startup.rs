@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use pi_tui::{Spacer, Text, component};
 
-use super::components::pi_logo::{pi_logo_lines, pi_wordmark, supports_pi_logo};
+use super::components::pi_logo::supports_pi_logo;
 use super::components::{ExpandableText, ThemedText};
 use super::mode::InteractiveMode;
 use crate::interactive_components::{DynamicBorder, key_hint, key_text, raw_key_hint};
@@ -182,14 +182,10 @@ impl InteractiveMode {
             return;
         }
         let show_details = self.should_show_startup_details();
-        let show_logo = supports_pi_logo();
+        let pixel_logo = supports_pi_logo();
         let with_logo = move |hints: String| {
             let version = theme().fg(ThemeColor::Dim, &format!("v{VERSION}"));
-            if !show_logo {
-                return format!("{} {version}\n{hints}", pi_wordmark());
-            }
-            let [top, bottom] = pi_logo_lines();
-            format!("{top} {version}\n{bottom} {hints}")
+            crate::interactive::components::pi_logo::pi_header_text(&version, &hints, pixel_logo)
         };
         let collapsed = {
             move || {
@@ -217,9 +213,12 @@ impl InteractiveMode {
             1,
             0,
         )));
-        if show_logo {
+        if pixel_logo {
             let weak = self.weak.clone();
             header_text.borrow_mut().set_on_logo_click(Some(Box::new(move |column, row| {
+                if !crate::appearance::current().header.show_logo {
+                    return;
+                }
                 if let Some(mode) = weak.upgrade() {
                     let (column, row) = (column.max(0) as usize, row.max(0) as usize);
                     crate::interactive_components::play_pi_logo_3d(&mode.tui(), column, row);

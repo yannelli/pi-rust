@@ -426,9 +426,16 @@ impl InteractiveMode {
             }
             mode.register_resource_themes();
             mode.apply_runtime_settings();
+            if let Err(error) = crate::appearance::init(&mode.agent_dir) {
+                mode.show_warning(&error.diagnostic());
+            }
+            if let Some(header) = mode.state.borrow().header.clone() {
+                pi_tui::Component::invalidate(&mut *header.borrow_mut());
+            }
             if let Some(controller) = mode.theme_controller() {
                 controller.apply_from_settings();
             }
+            mode.request_full_render();
             mode.after_extensions_bound();
             mode.show_loaded_resources(false, true);
             if let Some(error) = mode.session().model_runtime().load_error() {
