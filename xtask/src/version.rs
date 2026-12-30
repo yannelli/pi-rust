@@ -141,6 +141,24 @@ pub struct Change {
     pub scope: Option<String>,
     pub description: String,
     pub hash: String,
+    /// GitHub logins of the `Thanks:` trailers, without the `@`.
+    pub thanks: Vec<String>,
+}
+
+/// The logins in `Thanks: @user` trailers. One line can name several, as in `Thanks: @a, @b`.
+fn thanked_logins(body: &str) -> Vec<String> {
+    let is_login = |name: &&str| {
+        !name.is_empty() && name.len() <= 39 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    };
+    let mut logins: Vec<String> = Vec::new();
+    let trailers = body.lines().filter_map(|line| line.trim().strip_prefix("Thanks:"));
+    let names = trailers.flat_map(|names| names.split([',', ' '])).filter_map(|name| name.strip_prefix('@'));
+    for login in names.filter(is_login) {
+        if !logins.iter().any(|known| known.eq_ignore_ascii_case(login)) {
+            logins.push(login.to_string());
+        }
+    }
+    logins
 }
 
 /// Parse `type(scope)!: description`. Returns `None` for commits that do not
@@ -167,7 +185,13 @@ pub fn classify(commit: &Commit) -> Option<Change> {
     if description.is_empty() {
         return None;
     }
-    Some(Change { section, scope, description: description.to_string(), hash: commit.hash.clone() })
+    Some(Change {
+        section,
+        scope,
+        description: description.to_string(),
+        hash: commit.hash.clone(),
+        thanks: thanked_logins(&commit.body),
+    })
 }
 
 #[cfg(test)]
@@ -240,6 +264,15 @@ mod tests {
     fn a_parity_change_alone_does_not_trigger_a_release() {
         let current: Version = "1.4.0".parse().unwrap();
         assert_eq!(current.plan_release(&"1.5.0".parse().unwrap(), true, false).unwrap(), None);
+    }
+
+    #[test]
+    fn thanks_trailers_name_github_logins() {
+        let thanks = |body: &str| classify(&commit("fix: crash", body)).unwrap().thanks;
+        assert_eq!(thanks("Fixes a crash.\n\nThanks: @rgaricano"), ["rgaricano"]);
+        assert_eq!(thanks("Thanks: @a-b, @c\nThanks: @C @d"), ["a-b", "c", "d"]);
+        assert!(thanks("Thanks to @someone for the report").is_empty());
+        assert!(thanks("Thanks: someone, @bad/name, @").is_empty());
     }
 
     #[test]

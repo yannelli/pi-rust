@@ -335,6 +335,8 @@ The commit messages decide whether a commit is releasable, as in [Conventional C
 | `feat!:`, `fix!:`, or a `BREAKING CHANGE:` footer | yes, listed under Breaking Changes |
 | `docs:`, `chore:`, `ci:`, `test:`, `refactor:`, `style:`, `build:` | no |
 
+A `Thanks: @user` line in a commit message credits that GitHub user in the release notes.
+
 A stable release increases the patch version, adds a section to `CHANGELOG.md`, and tags the commit on `main`. `dev` builds change no file on `main`. See the [release guide](docs/agents/release.md).
 
 ```sh
