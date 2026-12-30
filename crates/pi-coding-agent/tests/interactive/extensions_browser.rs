@@ -117,6 +117,65 @@ async fn installs_and_removes_a_marketplace_extension() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn marketplace_details_show_who_made_an_extension() {
+    local(async {
+        let mock = MockMarketplace::start().await;
+        let mut index = mock.release("v1.0.0", &["notes", "telnyx", "todo"], "binary-v1");
+        let entries = index["extensions"].as_array_mut().unwrap();
+        // An index from an older release has `source` for external extensions and no other field.
+        entries[0]["source"] = json!({"repository": "https://github.com/acme/notes", "commit": "abcdef0123456789"});
+        entries[1]["source"] = json!({"repository": "https://github.com/acme/telnyx", "commit": "0123456789abcdef"});
+        entries[1]["sourceUrl"] = json!("https://github.com/acme/telnyx/tree/0123456789abcdef");
+        entries[1]["author"] = json!({"name": "Ada Lovelace", "handle": "ada"});
+        entries[1]["website"] = json!("https://telnyx.ada.dev");
+        entries[2]["sourceUrl"] = json!("https://github.com/acme/extensions/tree/v1.0.0/extensions/todo");
+        entries[2]["author"] = json!({"name": "Grace Hopper"});
+        mock.publish(&index);
+        let ui = start(&[]).await;
+        ui.mode.show_extensions_browser(ui.package_manager(), mock.marketplace(&ui.agent_dir, false));
+        ui.wait_for("Marketplace (3)").await;
+        ui.send("\t").await;
+        for (name, shown, hidden) in [
+            ("notes", vec!["Repository: https://github.com/acme/notes @ abcdef012"], vec!["Author:", "Website:"]),
+            (
+                "telnyx",
+                vec![
+                    "Author: Ada Lovelace (@ada)",
+                    "Repository: https://github.com/acme/telnyx @ 012345678",
+                    "Website: https://telnyx.ada.dev",
+                ],
+                vec![],
+            ),
+            (
+                "todo",
+                vec!["Author: Grace Hopper", "Repository: https://github.com/acme/extensions/tree/v1.0.0"],
+                vec!["Website:", "(@"],
+            ),
+        ] {
+            ui.send(name).await;
+            ui.wait_for(&format!("The {name} extension")).await;
+            ui.send("\r").await;
+            ui.wait_for("Actions").await;
+            let screen = ui.screen();
+            for text in shown {
+                assert!(screen.contains(text), "{text}: {screen}");
+            }
+            for text in hidden {
+                assert!(!screen.contains(text), "{text}: {screen}");
+            }
+            ui.send(ESCAPE).await;
+            ui.wait_until("list", |ui| !ui.screen().contains("Actions")).await;
+            ui.send(ESCAPE).await;
+            ui.wait_until("search cleared", |ui| {
+                ["notes", "telnyx", "todo"].iter().all(|name| ui.screen().contains(&format!("The {name} extension")))
+            })
+            .await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ctrl_i_installs_from_the_marketplace_tab() {
     local(async {
         let mock = MockMarketplace::start().await;

@@ -15,12 +15,22 @@ use pi_tui::components::{Input, InputOptions};
 use pi_tui::fuzzy::fuzzy_filter;
 use pi_tui::list_overflow::ListOverflowState;
 
+/// A labeled value in the details, such as the author, with the web page it opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AboutField {
+    pub label: &'static str,
+    pub text: String,
+    pub url: Option<String>,
+}
+
 /// One extension as the browser shows it, installed or from the catalog.
 #[derive(Clone, Debug)]
 pub struct ExtensionRow {
     pub id: String,
     pub name: String,
     pub description: String,
+    /// Shown below the description in the details.
+    pub about: Vec<AboutField>,
     pub source: String,
     pub version: String,
     pub path: String,

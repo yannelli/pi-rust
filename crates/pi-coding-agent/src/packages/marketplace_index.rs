@@ -57,6 +57,14 @@ impl std::fmt::Display for MarketplaceSource {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarketplaceAuthor {
+    pub name: String,
+    /// GitHub login without `@`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MarketplaceEntry {
     pub name: String,
@@ -80,6 +88,13 @@ pub struct MarketplaceEntry {
     /// Set for extensions whose code is not in the marketplace repository.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<MarketplaceSource>,
+    /// Web page with the code of the released version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<MarketplaceAuthor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub website: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

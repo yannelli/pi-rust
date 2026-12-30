@@ -2,13 +2,13 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use super::component::ExtensionRow;
+use super::component::{AboutField, ExtensionRow};
 use crate::agent_session::AgentSession;
 use crate::packages::InstalledPackage;
 use crate::packages::marketplace::{host_target, is_newer_tag};
 use crate::packages::native_ports::native_port;
 use crate::packages::{
-    ConfigEditor, ConfigItem, ConfigWriteScope, Marketplace, MarketplaceIndex, MissingSourceAction,
+    ConfigEditor, ConfigItem, ConfigWriteScope, Marketplace, MarketplaceEntry, MarketplaceIndex, MissingSourceAction,
     MissingSourceHandler, PackageManager, PackageManagerOptions, ScopedResolvedPaths,
 };
 use crate::resources::{ResourceType, SourceOrigin, SourceScope};
@@ -90,6 +90,7 @@ impl BrowserBackend {
                 id: id.clone(),
                 name: package.source.clone(),
                 description: manifest["description"].as_str().unwrap_or_default().into(),
+                about: Vec::new(),
                 source: format!("{} ({:?})", package.source, package.scope),
                 version: manifest["version"].as_str().unwrap_or_default().into(),
                 path: package.installed_path.as_ref().map(|path| path.display().to_string()).unwrap_or_default(),
@@ -141,6 +142,7 @@ impl BrowserBackend {
             id: id.clone(),
             name: format!("  {}", item.display_name),
             description: manifest["description"].as_str().unwrap_or_default().into(),
+            about: Vec::new(),
             source: format!("{} ({:?})", item.metadata.source, item.metadata.scope),
             version: if item.metadata.source == "builtin" {
                 env!("CARGO_PKG_VERSION").into()
@@ -213,6 +215,7 @@ impl BrowserBackend {
                     id: format!("marketplace:{}", entry.name),
                     name: format!("{} ({})", entry.display_name, entry.name),
                     description: entry.description.clone(),
+                    about: about(entry),
                     source: format!("marketplace:{}", entry.name),
                     version: entry.version.clone(),
                     path: package.map(|package| package.path.display().to_string()).unwrap_or_default(),
@@ -220,19 +223,39 @@ impl BrowserBackend {
                     enabled: None,
                     installed: package.is_some(),
                     update_available,
-                    details: [
-                        entry.source.as_ref().map(|source| format!("Repository: {source}")),
-                        Some(format!("Release: {}", index.tag)),
-                        Some(format!("Platforms: {}", entry.platforms.join(", "))),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .collect(),
+                    details: vec![
+                        format!("Release: {}", index.tag),
+                        format!("Platforms: {}", entry.platforms.join(", ")),
+                    ],
                 }
             })
             .collect();
         Ok(CatalogRows { rows, installed })
     }
+}
+
+/// The author, repository, and website that the index has for `entry`.
+fn about(entry: &MarketplaceEntry) -> Vec<AboutField> {
+    let author = entry.author.as_ref().map(|author| match &author.handle {
+        Some(handle) => AboutField {
+            label: "Author",
+            text: format!("{} (@{handle})", author.name),
+            url: Some(format!("https://github.com/{handle}")),
+        },
+        None => AboutField { label: "Author", text: author.name.clone(), url: None },
+    });
+    let pinned = entry.source.as_ref();
+    let repository = entry.source_url.as_ref().or(pinned.map(|source| &source.repository)).map(|url| AboutField {
+        label: "Repository",
+        text: pinned.map_or_else(|| url.clone(), ToString::to_string),
+        url: Some(url.clone()),
+    });
+    let website = entry.website.as_ref().map(|website| AboutField {
+        label: "Website",
+        text: website.clone(),
+        url: Some(website.clone()),
+    });
+    [author, repository, website].into_iter().flatten().collect()
 }
 
 pub(super) fn mark_updates(snapshot: &mut Snapshot, catalog: &CatalogRows, index: &MarketplaceIndex) {

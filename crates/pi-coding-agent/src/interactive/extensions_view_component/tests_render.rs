@@ -1,6 +1,6 @@
 use pi_tui::Component;
 
-use super::{BrowserAction, ExtensionRow, ExtensionsBrowser};
+use super::{AboutField, BrowserAction, ExtensionRow, ExtensionsBrowser};
 use crate::interactive_components::test_support::{Calls, keys, render_text, setup};
 
 pub(super) fn row(id: &str, name: &str, enabled: Option<bool>, update: bool) -> ExtensionRow {
@@ -8,6 +8,7 @@ pub(super) fn row(id: &str, name: &str, enabled: Option<bool>, update: bool) -> 
         id: id.to_string(),
         name: name.to_string(),
         description: format!("{name} description"),
+        about: Vec::new(),
         source: format!("npm:{}", id.rsplit(':').next().unwrap_or(id)),
         version: "1.2.0".to_string(),
         path: format!("/home/user/.pi/extensions/{name}"),
@@ -59,6 +60,51 @@ fn renders_details_with_path_tags_details_and_actions() {
     assert!(text.contains("Commands: /linter"), "{text}");
     assert!(text.contains("→ Enable"), "{text}");
     assert!(!text.contains("Remove"), "{text}");
+}
+
+fn marketplace_details(about: Vec<AboutField>) -> ExtensionsBrowser {
+    let (mut browser, _calls) = browser();
+    let entry = ExtensionRow { about, ..row("marketplace:telnyx", "Telnyx (telnyx)", None, false) };
+    browser.set_catalog(vec![entry], None);
+    browser.handle_input(keys::TAB);
+    browser.handle_input(keys::ENTER);
+    browser
+}
+
+#[test]
+fn marketplace_details_link_the_author_repository_and_website() {
+    let _keys = setup();
+    let field =
+        |label, text: &str, url: Option<&str>| AboutField { label, text: text.into(), url: url.map(Into::into) };
+    let repository = "https://github.com/acme/telnyx/tree/v1.0.0/extensions/telnyx";
+    let mut browser = marketplace_details(vec![
+        field("Author", "Ada Lovelace (@ada)", Some("https://github.com/ada")),
+        field("Repository", repository, Some(repository)),
+        field("Website", "https://ada.dev", Some("file:///etc/passwd")),
+    ]);
+    let raw = browser.render(120).join("\n");
+    assert!(raw.contains("\x1b]8;;https://github.com/ada\x1b\\Ada Lovelace (@ada)"), "{raw:?}");
+    assert!(!raw.contains("file:"), "only web pages open: {raw:?}");
+    let text = render_text(&mut browser, 120);
+    let position = |needle: &str| text.find(needle).unwrap_or_else(|| panic!("no {needle:?} in {text}"));
+    let order = ["description", "Author: Ada Lovelace (@ada)", "Repository: https", "Website: https://ada.dev", "ID:"];
+    assert!(order.map(position).is_sorted(), "{text}");
+
+    let narrow = render_text(&mut browser, 40);
+    let joined: String = narrow.split_whitespace().collect();
+    assert!(joined.contains(repository), "a long URL wraps in full: {narrow}");
+    for line in browser.render(40) {
+        assert!(pi_tui::utils::visible_width(&line) <= 40, "{line:?}");
+    }
+}
+
+#[test]
+fn marketplace_details_leave_out_what_the_index_lacks() {
+    let _keys = setup();
+    let text = render_text(&mut marketplace_details(Vec::new()), 120);
+    for label in ["Author:", "Repository:", "Website:"] {
+        assert!(!text.contains(label), "{text}");
+    }
 }
 
 #[test]

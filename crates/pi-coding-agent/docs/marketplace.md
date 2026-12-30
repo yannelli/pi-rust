@@ -12,7 +12,7 @@ pi extensions info todo
 
 Search checks names, descriptions, and tags. Results show the release tag of each installed extension.
 
-For an extension from another repository, `pi extensions info` and the details in `/extensions` show a `Repository` line with the URL and the commit the binary was built from.
+For an extension from another repository, `pi extensions info` shows a `Repository` line with the URL and the commit the binary was built from.
 
 In interactive mode, `/extensions` shows the installed extensions and the marketplace. You can search, install, update, remove, enable, and disable extensions there. The [/extensions](commands.md#extensions) section lists the keys.
 
