@@ -123,6 +123,11 @@ export default function (pi) {
     .await;
 }
 
+/// The completion list has a row for the `tiny` model, which the footer names too.
+fn lists_tiny(ui: &Ui) -> bool {
+    ui.screen().lines().any(|line| line.starts_with("  tiny ") || line.starts_with("\u{2192} tiny "))
+}
+
 /// Replacing the provider or the editor, as the end of extension startup does, once closed the list for good.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_open_model_list_survives_a_new_provider_and_a_new_editor() {
@@ -147,10 +152,12 @@ export default function (pi) {
         let ui = start(Options { files: vec![(".pi/extensions/swap.ts", extension)], ..Options::default() }).await;
         let selected = |ui: &Ui| ui.screen().lines().find(|line| line.contains('\u{2192}')).map(str::to_string);
         ui.send("/model ").await;
-        ui.wait_until("models listed", |ui| selected(ui).is_some()).await;
+        ui.wait_until("models listed", lists_tiny).await;
+        ui.send("\x1b[B").await;
         ui.send("\x1b[B").await;
         ui.settle(50).await;
         let row = selected(&ui);
+        assert!(row.is_some(), "{}", ui.screen());
 
         ui.send("\x1b[18~").await;
         ui.wait_for("PROVIDER-1").await;
@@ -159,7 +166,7 @@ export default function (pi) {
 
         ui.send("\x1b[19~").await;
         ui.wait_for("CUSTOM-EDITOR").await;
-        ui.wait_until("models listed in the custom editor", |ui| selected(ui).is_some()).await;
+        ui.wait_until("models listed in the custom editor", lists_tiny).await;
         assert!(ui.screen().contains("/model"), "{}", ui.screen());
 
         ui.send("\x1b[B").await;
@@ -171,6 +178,79 @@ export default function (pi) {
         assert_eq!(selected(&ui), row, "the custom editor: {}", ui.screen());
     })
     .await;
+}
+
+/// The arguments of an extension command, in the built-in editor and in an extension editor.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_argument_list_follows_edits_and_completions() {
+    for custom in [false, true] {
+        local(async move {
+            let command = r#"const values = (prefix) => prefix.startsWith("use ") ? ["use claude", "use codex"] : ["status", "refresh", "use "];
+export default function (pi) {
+    pi.registerCommand("router", {
+        getArgumentCompletions: (prefix) =>
+            values(prefix).filter((value) => value.startsWith(prefix)).map((value) => ({ value, label: `<${value.trim()}>` })),
+        handler: async (args, ctx) => ctx.ui.notify(`RAN[${args}]`),
+    });
+}"#;
+            let editor = r#"import { CustomEditor } from "@earendil-works/pi-coding-agent";
+export default function (pi) {
+    pi.on("session_start", (_event, ctx) => ctx.ui.setEditorComponent((...args) => new class extends CustomEditor {
+        renderTopBorder() { return "CUSTOM-EDITOR"; }
+    }(...args)));
+}"#;
+            let mut files = vec![(".pi/extensions/router.ts", command)];
+            if custom {
+                files.push((".pi/extensions/editor.ts", editor));
+            }
+            let ui = start(Options { files, ..Options::default() }).await;
+            if custom {
+                ui.wait_for("CUSTOM-EDITOR").await;
+            }
+            let shows = async |text: &str| ui.wait_until(&format!("{text}, extension editor: {custom}"), |ui| {
+                ui.screen().contains(text)
+            }).await;
+            let hides = async |text: &str| ui.wait_until(&format!("no {text}, extension editor: {custom}"), |ui| {
+                !ui.screen().contains(text)
+            }).await;
+
+            ui.send("/rout").await;
+            shows("[p]").await;
+            ui.send("\t").await;
+            shows("  <status>").await;
+            ui.send("\r").await;
+            shows("RAN[]").await;
+
+            for key in ["/", "r", "o", "u", "t", "e", "r", "\x1b", " "] {
+                ui.send(key).await;
+                ui.settle(20).await;
+            }
+            shows("  <refresh>").await;
+            ui.send("st").await;
+            hides("<refresh>").await;
+            shows("\u{2192} <status>").await;
+            ui.send("\x17").await;
+            shows("  <refresh>").await;
+
+            ui.send("u").await;
+            hides("<refresh>").await;
+            ui.send("\t").await;
+            shows("  <use codex>").await;
+            ui.send("\x1b[A").await;
+            shows("\u{2192} <use codex>").await;
+            ui.send("\t").await;
+            hides("<use codex>").await;
+            ui.undo().await;
+            shows("  <use codex>").await;
+            ui.send("cl").await;
+            hides("<use codex>").await;
+            ui.send("aude").await;
+            ui.settle(50).await;
+            ui.send("\r").await;
+            shows("RAN[use claude]").await;
+        })
+        .await;
+    }
 }
 
 /// Providers that answer late, fail, or never answer, in the built-in editor and in an extension editor.
@@ -216,12 +296,9 @@ export default function (pi) {
                 for key in ["m", "o", "d", "e", "l", " "] {
                     ui.send(key).await;
                 }
-                ui.wait_until(&format!("{mode}: models listed, extension editor: {custom}"), |ui| {
-                    ui.screen().contains("\u{2192} tiny")
-                })
-                .await;
+                ui.wait_until(&format!("{mode}: models listed, extension editor: {custom}"), lists_tiny).await;
                 ui.send("\x1b").await;
-                ui.wait_until("the list closes", |ui| !ui.screen().contains("\u{2192} tiny")).await;
+                ui.wait_until("the list closes", |ui| !lists_tiny(ui)).await;
                 ui.send("\x15").await;
                 ui.send("\x1b[18~").await;
             }
