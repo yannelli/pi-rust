@@ -1,0 +1,93 @@
+name: Release dev
+
+# Publishes a dev build after CI passes on main, when a releasable commit landed since the last
+# one. Merges that land close together can share a build.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  # Builds every target and publishes nothing.
+  pull_request:
+    paths:
+      - ".github/workflows/release*.yml"
+      - "scripts/smoke-test.sh"
+      - "xtask/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+
+permissions:
+  contents: read
+
+# A new run cancels the one that waits in its group. A run without a passed CI run of main does
+# nothing, so it gets a group of its own and cannot cancel a build.
+concurrency:
+  group: >-
+    release-dev-${{ github.event_name == 'pull_request' && github.ref ||
+    (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request' &&
+    github.event.workflow_run.head_repository.full_name == github.repository) && 'main' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plan:
+    # workflow_run filters by branch name only, and a fork can name its branch `main`. The build
+    # publishes this commit, so the CI run must be of this repository.
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event != 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      ref: ${{ steps.commit.outputs.ref }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Name the commit
+        id: commit
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then git merge-base --is-ancestor HEAD origin/main; fi
+          echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Plan version
+        id: plan
+        run: |
+          # The last dev build or stable release that the dev channel names.
+          since=$(git show origin/release-channels:dev 2>/dev/null || true)
+          args=(${since:+--since "$since"})
+          bump=auto
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then bump=patch; fi
+          cargo xtask plan --channel dev --bump "$bump" "${args[@]}" --github-output
+          version=$(cargo xtask plan --channel dev --bump "$bump" "${args[@]}" | sed -n 's/^version=//p')
+          [ -n "$version" ] || exit 0
+          cargo xtask notes "$version" "${args[@]}" > notes.md
+          cargo xtask stamp "$version"
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.release == 'true'
+        with:
+          name: release-plan
+          path: |
+            Cargo.toml
+            Cargo.lock
+            notes.md
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release-build.yml
+    with:
+      ref: ${{ needs.plan.outputs.ref }}
+      version: ${{ needs.plan.outputs.version }}
+      tag: ${{ needs.plan.outputs.tag }}
+      channel: dev
+      publish: ${{ github.event_name == 'workflow_run' }}

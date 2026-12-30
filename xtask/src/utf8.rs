@@ -158,7 +158,7 @@ fn options(args: &[String]) -> Result<(Vec<String>, Vec<String>), String> {
 
 /// The `target:` entries of the Release workflow's build matrices.
 fn release_targets(root: &Path) -> Result<Vec<String>, String> {
-    let path = root.join(".github/workflows/release.yml");
+    let path = root.join(".github/workflows/release-build.yml");
     let workflow = std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     let targets: Vec<String> = workflow
         .lines()

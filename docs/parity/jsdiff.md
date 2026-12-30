@@ -50,4 +50,4 @@ For the large inputs, append `--large /path/to/sqlite3.c` to the oracle script c
 
 jsdiff uses the BSD 3-Clause license, and the port is a close translation of its code, so pi-rust keeps the notice. The notice is in [LICENSE-jsdiff](../../crates/pi-durable/src/diff/LICENSE-jsdiff) and in the README license table. `about.hbs` adds it to `THIRD-PARTY-LICENSES.md`, which goes into each release archive.
 
-To do: `release.yml` copies the `LICENSE-*` file of each other ported part into the release archives. Add `crates/pi-durable/src/diff/LICENSE-jsdiff` to that `cp` line with a token that has the `workflow` scope.
+To do: `release-build.yml` copies the `LICENSE-*` file of each other ported part into the release archives. Add `crates/pi-durable/src/diff/LICENSE-jsdiff` to that `cp` line with a token that has the `workflow` scope.

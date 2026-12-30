@@ -1,6 +1,6 @@
-//! Release tooling: `cargo xtask plan | prepare | notes | check-tag`. Conventional commits since
-//! the last `v*` tag decide whether to release. The major and minor version follow `syncedVersion`
-//! in `docs/parity/upstream.json`; see `usage()` for arguments.
+//! Release tooling: `cargo xtask plan | prepare | stamp | notes`. Conventional commits since the
+//! last release of the channel decide whether to release. The major and minor version follow
+//! `syncedVersion` in `docs/parity/upstream.json`; see `usage()` for arguments.
 
 mod models;
 mod parity;
@@ -21,10 +21,11 @@ const REPOSITORY: &str = "https://github.com/yannelli/pi-rust";
 
 fn usage() -> String {
     "usage: cargo xtask <command>
-  plan [--bump auto|patch] [--github-output]               next version; patch releases without new commits
+  plan [--channel stable|dev] [--since <tag>] [--bump auto|patch] [--github-output]
+                                                           next version; patch releases without new commits
   prepare <version>                                        set the version, refresh Cargo.lock, update CHANGELOG.md
-  notes <version>                                          print the CHANGELOG.md section for a version
-  check-tag <tag>                                          fail unless the tag matches the workspace version
+  stamp <version>                                          set the version and refresh Cargo.lock
+  notes <version> [--since <tag>]                          print the release notes; a dev build lists its commits
   models <upstream-data-dir> [--out <path>]                regenerate crates/pi-ai/models.json from upstream
   vendor-js <upstream-root> [--out <path>]                 bundle the upstream JavaScript the extension host embeds
   parity --upstream <path> [--out <file>] [--strict]       write a Markdown gap report against an upstream pi checkout
@@ -91,9 +92,10 @@ fn set_workspace_version(version: &Version) -> Result<(), String> {
     std::fs::write(&path, lines.join("\n") + "\n").map_err(|error| error.to_string())
 }
 
-/// The nearest `v*` tag reachable from HEAD.
-fn last_tag() -> Option<String> {
-    git(&["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*"]).ok().map(|tag| tag.trim().to_string())
+/// The nearest stable tag reachable from HEAD.
+fn last_stable_tag() -> Option<String> {
+    let describe = git(&["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "--exclude", "*-*"]);
+    describe.ok().map(|tag| tag.trim().to_string())
 }
 
 fn tag_exists(tag: &str) -> bool {
@@ -120,16 +122,48 @@ struct Plan {
     changes: Vec<Change>,
 }
 
-fn plan(force: bool) -> Result<Plan, String> {
+fn changes_since(tag: Option<&str>) -> Result<Vec<Change>, String> {
+    Ok(commits_since(tag)?.iter().filter_map(classify).collect())
+}
+
+fn plan_stable(force: bool) -> Result<Plan, String> {
     let current = workspace_version()?;
-    let changes: Vec<Change> = commits_since(last_tag().as_deref())?.iter().filter_map(classify).collect();
+    let changes = changes_since(last_stable_tag().as_deref())?;
     let tagged = tag_exists(&format!("v{current}"));
     let version = current.plan_release(&upstream_version()?, tagged, force || !changes.is_empty())?;
     Ok(Plan { version, changes })
 }
 
+/// A dev build of HEAD when a releasable commit landed since `since`, the previous dev build.
+fn plan_dev(since: Option<&str>, force: bool) -> Result<Plan, String> {
+    let stable = last_stable_tag().ok_or("no stable release tag is reachable from HEAD")?;
+    let changes = changes_since(Some(since.unwrap_or(&stable)))?;
+    let count = git(&["rev-list", "--count", &format!("{stable}..HEAD")])?;
+    let commits: u64 = count.trim().parse().map_err(|error| format!("git rev-list --count: {error}"))?;
+    let due = commits > 0 && (force || !changes.is_empty());
+    let version = if due { Some(stable.parse::<Version>()?.dev_build(commits)) } else { None };
+    Ok(Plan { version, changes })
+}
+
+/// Set the workspace version in `Cargo.toml` and `Cargo.lock`.
+fn stamp(version: &Version) -> Result<(), String> {
+    if *version != workspace_version()? {
+        set_workspace_version(version)?;
+    }
+    let status = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+        .args(["update", "--workspace", "--offline"])
+        .current_dir(root())
+        .status()
+        .map_err(|error| error.to_string())?;
+    if status.success() { Ok(()) } else { Err("cargo update --workspace failed".into()) }
+}
+
 fn render_section(version: &Version, date: &str, changes: &[Change]) -> String {
-    let mut text = format!("## [{version}] - {date}\n");
+    format!("## [{version}] - {date}\n{}", render_changes(changes))
+}
+
+fn render_changes(changes: &[Change]) -> String {
+    let mut text = String::new();
     for section in [Section::Breaking, Section::Added, Section::Changed, Section::Fixed] {
         let entries: Vec<String> = changes
             .iter()
@@ -148,6 +182,12 @@ fn render_section(version: &Version, date: &str, changes: &[Change]) -> String {
         text.push_str("\nMaintenance release.\n");
     }
     text
+}
+
+/// The notes of a dev build: its commit and the changes since the previous dev build.
+fn dev_notes(commit: &str, changes: &[Change]) -> String {
+    let changes = render_changes(changes);
+    format!("Dev build of [`{}`]({REPOSITORY}/commit/{commit}).\n\n{}", &commit[..commit.len().min(9)], changes.trim())
 }
 
 /// Put `section` above the earlier releases, under the current `CHANGELOG_HEADER`.
@@ -193,13 +233,15 @@ fn run(args: &[String]) -> Result<(), String> {
                     ));
                 }
             };
-            let plan = plan(force)?;
-            let version = plan.version.map(|version| version.to_string()).unwrap_or_default();
+            let plan = match flag_value("--channel").as_deref() {
+                None | Some("stable") => plan_stable(force)?,
+                Some("dev") => plan_dev(flag_value("--since").as_deref(), force)?,
+                Some(other) => return Err(format!("unknown channel {other}; use stable or dev")),
+            };
             let pairs = [
-                ("release", (!version.is_empty()).to_string()),
-                ("tag", if version.is_empty() { String::new() } else { format!("v{version}") }),
-                ("prerelease", version.contains('-').to_string()),
-                ("version", version),
+                ("release", plan.version.is_some().to_string()),
+                ("tag", plan.version.as_ref().map(Version::tag).unwrap_or_default()),
+                ("version", plan.version.map(|version| version.to_string()).unwrap_or_default()),
                 ("changes", plan.changes.len().to_string()),
             ];
             for (key, value) in &pairs {
@@ -213,18 +255,8 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("prepare") => {
             let version: Version = args.get(1).ok_or("prepare needs a version")?.parse()?;
             version.check_release(&upstream_version()?)?;
-            let changes: Vec<Change> = commits_since(last_tag().as_deref())?.iter().filter_map(classify).collect();
-            if version != workspace_version()? {
-                set_workspace_version(&version)?;
-            }
-            let status = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
-                .args(["update", "--workspace", "--offline"])
-                .current_dir(root())
-                .status()
-                .map_err(|error| error.to_string())?;
-            if !status.success() {
-                return Err("cargo update --workspace failed".into());
-            }
+            let changes = changes_since(last_stable_tag().as_deref())?;
+            stamp(&version)?;
             let path = root().join("CHANGELOG.md");
             let changelog = std::fs::read_to_string(&path).unwrap_or_default();
             if section_notes(&changelog, &version).is_none() {
@@ -235,23 +267,18 @@ fn run(args: &[String]) -> Result<(), String> {
             println!("Prepared v{version}");
             Ok(())
         }
+        Some("stamp") => stamp(&args.get(1).ok_or("stamp needs a version")?.parse()?),
         Some("notes") => {
             let version: Version = args.get(1).ok_or("notes needs a version")?.parse()?;
+            if version.dev.is_some() {
+                let since = flag_value("--since").or_else(last_stable_tag);
+                println!("{}", dev_notes(git(&["rev-parse", "HEAD"])?.trim(), &changes_since(since.as_deref())?));
+                return Ok(());
+            }
             let changelog = std::fs::read_to_string(root().join("CHANGELOG.md")).unwrap_or_default();
             let notes =
                 section_notes(&changelog, &version).ok_or(format!("CHANGELOG.md has no section for {version}"))?;
             println!("{notes}");
-            Ok(())
-        }
-        Some("check-tag") => {
-            let tag = args.get(1).ok_or("check-tag needs a tag")?;
-            let tagged: Version = tag.parse()?;
-            let current = workspace_version()?;
-            if !tag.starts_with('v') || tagged != current {
-                return Err(format!("tag {tag} does not match workspace version {current}"));
-            }
-            tagged.check_release(&upstream_version()?)?;
-            println!("Tag {tag} matches the workspace version");
             Ok(())
         }
         Some("models") => models::run(&args[1..], &root()),
@@ -297,6 +324,17 @@ mod tests {
         assert!(notes.contains("### Fixed\n\n- crash"));
         assert!(!notes.contains("0.1.0"));
         assert!(section_notes(&changelog, &first).unwrap().contains("picker"));
+    }
+
+    #[test]
+    fn dev_notes_name_the_commit_and_the_changes() {
+        let notes = dev_notes("0123456789abcdef", &[change(Section::Fixed, None, "crash", "1234567890")]);
+        assert!(
+            notes.starts_with(&format!(
+                "Dev build of [`012345678`]({REPOSITORY}/commit/0123456789abcdef).\n\n### Fixed"
+            ))
+        );
+        assert!(notes.contains("- crash ([1234567]"));
     }
 
     #[test]

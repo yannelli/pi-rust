@@ -1,0 +1,28 @@
+name: Release nightly
+
+# Points the nightly channel at the newest dev build once a day. It builds nothing.
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-nightly
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Move the nightly channel
+        run: |
+          if ! git fetch --quiet --depth 1 origin release-channels; then
+            echo "::notice::No dev build is published yet."
+            exit 0
+          fi
+          scripts/move-release-channel.sh "$(git show FETCH_HEAD:dev)" nightly
