@@ -142,21 +142,34 @@ fn argument_provider(
     .shared()
 }
 
-fn enter_after(provider: Rc<dyn AutocompleteProvider>, typed: &str) -> String {
+/// The editor text after Enter on the list of `typed`, and what Enter submitted.
+fn enter_on(provider: Rc<dyn AutocompleteProvider>, typed: &str) -> (String, String) {
     let editor = editor();
     editor.set_autocomplete_provider(provider);
+    let submitted = Rc::new(RefCell::new(String::new()));
+    let sink = submitted.clone();
+    editor.on_submit(move |text| *sink.borrow_mut() = text.to_string());
     type_text(&editor, typed);
     assert_eq!(editor.get_text(), typed);
     flush();
     assert!(editor.is_showing_autocomplete(), "{typed:?}");
     editor.handle_input("\r");
-    editor.get_text()
+    (editor.get_text(), submitted.take())
+}
+
+fn enter_after(provider: Rc<dyn AutocompleteProvider>, typed: &str) -> String {
+    enter_on(provider, typed).0
+}
+
+/// Upstream closes the list on this Enter and submits on the next one.
+fn submitted_after(provider: Rc<dyn AutocompleteProvider>, typed: &str) -> String {
+    enter_on(provider, typed).1
 }
 
 #[test]
-fn enter_keeps_an_exact_typed_argument() {
+fn enter_submits_an_exact_typed_argument() {
     let provider = argument_provider("argtest", &["one", "two", "three"], true);
-    assert_eq!(enter_after(provider, "/argtest two"), "/argtest two");
+    assert_eq!(submitted_after(provider, "/argtest two"), "/argtest two");
 }
 
 #[test]
@@ -194,9 +207,9 @@ fn selects_the_first_of_several_prefix_matches() {
 }
 
 #[test]
-fn keeps_an_exact_model_like_argument() {
+fn submits_an_exact_model_like_argument() {
     let provider = argument_provider("model", &["gpt-4o", "gpt-4o-mini", "claude-sonnet"], true);
-    assert_eq!(enter_after(provider, "/model gpt-4o-mini"), "/model gpt-4o-mini");
+    assert_eq!(submitted_after(provider, "/model gpt-4o-mini"), "/model gpt-4o-mini");
 }
 
 fn skills_provider(command: SlashCommand) -> Rc<dyn AutocompleteProvider> {
@@ -290,6 +303,7 @@ fn an_open_list_is_asked_of_a_new_provider_and_keeps_the_selected_row() {
     type_text(&editor, "/model ");
     flush();
     editor.handle_input("\x1b[B");
+    editor.handle_input("\x1b[B");
     assert!(popup(&editor).contains("→ beta"), "{}", popup(&editor));
 
     editor.set_autocomplete_provider(models(&["new", "alpha", "beta"]));
@@ -300,7 +314,7 @@ fn an_open_list_is_asked_of_a_new_provider_and_keeps_the_selected_row() {
 
     editor.set_autocomplete_provider(models(&["other"]));
     flush();
-    assert!(popup(&editor).contains("→ other"), "{}", popup(&editor));
+    assert!(popup(&editor).contains("  other"), "{}", popup(&editor));
 
     editor.set_autocomplete_provider(models(&[]));
     flush();
@@ -326,15 +340,13 @@ fn a_request_in_flight_is_asked_of_a_new_provider() {
 fn tab_completes_the_arguments_a_command_offers() {
     let editor = editor();
     editor.set_autocomplete_provider(models(&["alpha", "beta"]));
-    type_text(&editor, "/mod");
+    type_text(&editor, "/model ");
     flush();
+    editor.handle_input("\x1b");
+    assert!(!editor.is_showing_autocomplete());
     editor.handle_input("\t");
     flush();
-    assert_eq!(editor.get_text(), "/model ");
-    assert!(!editor.is_showing_autocomplete(), "Enter opens the selector right after the name completes");
-    editor.handle_input("\t");
-    flush();
-    assert!(popup(&editor).contains("beta"), "{}", popup(&editor));
+    assert!(popup(&editor).contains("→ alpha"), "{}", popup(&editor));
 }
 
 /// Answers `/model ` with its arguments after `delay`; without one, never.

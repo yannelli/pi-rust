@@ -79,6 +79,7 @@ impl EditorCore {
             self.jump_mode = None;
             if let Some(target) = printable {
                 self.jump_to_char(&target, direction);
+                self.update_autocomplete();
                 return;
             }
             // A control key cancels the jump and is handled normally.
@@ -122,6 +123,7 @@ impl EditorCore {
         }
         if kb.matches(data, ids::EDITOR_UNDO) {
             self.undo();
+            self.refresh_autocomplete();
             return;
         }
         if kb.matches(data, ids::EDITOR_HISTORY_SEARCH) {
@@ -143,6 +145,7 @@ impl EditorCore {
 
         if let Some((_, action)) = EDIT_ACTIONS.iter().find(|(id, _)| kb.matches(data, id)) {
             action(self);
+            self.refresh_autocomplete();
             return;
         }
         if kb.matches(data, ids::EDITOR_DELETE_CHAR_BACKWARD) || matches_key(data, "shift+backspace") {
@@ -155,10 +158,12 @@ impl EditorCore {
         }
         if kb.matches(data, ids::EDITOR_YANK) {
             self.yank();
+            self.refresh_autocomplete();
             return;
         }
         if kb.matches(data, ids::EDITOR_YANK_POP) {
             self.yank_pop();
+            self.refresh_autocomplete();
             return;
         }
 
@@ -176,6 +181,7 @@ impl EditorCore {
 
         if let Some((_, action)) = MOVE_ACTIONS.iter().find(|(id, _)| kb.matches(data, id)) {
             action(self);
+            self.update_autocomplete();
             return;
         }
 
@@ -241,8 +247,18 @@ impl EditorCore {
                 self.cancel_autocomplete();
                 return false;
             }
-            let selected = self.autocomplete_list.as_ref().and_then(|list| list.selected_item().cloned());
+            let list = self.autocomplete_list.as_ref();
+            // Without a chosen row, Tab takes the first one and Enter runs the command as typed.
+            let selected = list.and_then(|list| list.selected_item().or(list.first_item().filter(|_| is_tab)).cloned());
             if let Some(item) = selected.filter(|_| self.provider.is_some()) {
+                // An argument typed in full leaves nothing to complete, so Enter runs the command.
+                if !is_tab
+                    && item.value.trim_end() == self.autocomplete_prefix
+                    && self.is_in_slash_command_context(self.text_before_cursor())
+                {
+                    self.cancel_autocomplete();
+                    return false;
+                }
                 // Enter runs a slash command only from the command-name menu. Path and argument menus can also have a
                 // "/" prefix ("look at /tmp/fi", "/open /tm"), so the prefix alone does not identify the menu. Read the
                 // context before applying the completion: the completed "/model " already contains a space.

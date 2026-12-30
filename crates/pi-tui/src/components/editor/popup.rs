@@ -36,7 +36,8 @@ fn truncate(text: &str, width: usize) -> String {
 
 pub(crate) struct AutocompleteList {
     items: Vec<AutocompleteItem>,
-    selected: usize,
+    /// `None` until the user chooses a row of a list that starts without one.
+    selected: Option<usize>,
     mouse_pressed: Option<usize>,
     max_visible: usize,
     theme: SelectListTheme,
@@ -51,19 +52,23 @@ impl AutocompleteList {
         column_bounds: Option<(usize, usize)>,
     ) -> Self {
         let bounds = column_bounds.unwrap_or((DEFAULT_PRIMARY_COLUMN_WIDTH, DEFAULT_PRIMARY_COLUMN_WIDTH));
-        Self { items, selected: 0, mouse_pressed: None, max_visible, theme, column_bounds: bounds }
+        Self { items, selected: Some(0), mouse_pressed: None, max_visible, theme, column_bounds: bounds }
     }
 
-    pub fn set_selected_index(&mut self, index: usize) {
-        self.selected = index.min(self.items.len().saturating_sub(1));
+    pub fn set_selected_index(&mut self, index: Option<usize>) {
+        self.selected = index.map(|index| index.min(self.items.len().saturating_sub(1)));
     }
 
     pub fn selected_item(&self) -> Option<&AutocompleteItem> {
-        self.items.get(self.selected)
+        self.items.get(self.selected?)
+    }
+
+    pub fn first_item(&self) -> Option<&AutocompleteItem> {
+        self.items.first()
     }
 
     fn visible_range(&self) -> (usize, usize) {
-        let centered = self.selected.saturating_sub(self.max_visible / 2);
+        let centered = self.selected.unwrap_or(0).saturating_sub(self.max_visible / 2);
         let start = centered.min(self.items.len().saturating_sub(self.max_visible));
         (start, (start + self.max_visible).min(self.items.len()))
     }
@@ -75,12 +80,13 @@ impl AutocompleteList {
         if count == 0 {
             return;
         }
+        let current = self.selected.unwrap_or(0);
         if kb.matches(data, ids::SELECT_UP) {
-            self.selected = if self.selected == 0 { count - 1 } else { self.selected - 1 };
+            self.selected = Some(if current == 0 { count - 1 } else { current - 1 });
         } else if kb.matches(data, ids::SELECT_DOWN) {
-            self.selected = if self.selected + 1 == count { 0 } else { self.selected + 1 };
-        } else if let Some(page_index) = get_select_page_index(&kb, data, self.selected, count, self.max_visible) {
-            self.selected = page_index;
+            self.selected = Some(self.selected.map_or(0, |index| (index + 1) % count));
+        } else if let Some(page_index) = get_select_page_index(&kb, data, current, count, self.max_visible) {
+            self.selected = Some(page_index);
         }
     }
 
@@ -93,8 +99,10 @@ impl AutocompleteList {
             && let Some(delta) = event.wheel_delta.filter(|delta| *delta != 0)
         {
             let previous = self.selected;
-            self.selected =
-                if delta < 0 { previous.saturating_sub(1) } else { (previous + 1).min(self.items.len() - 1) };
+            self.selected = Some(match previous {
+                Some(index) if delta > 0 => (index + 1).min(self.items.len() - 1),
+                index => index.unwrap_or(0).saturating_sub(1),
+            });
             let changed = self.selected != previous;
             let result = TuiMouseEventResult { handled: true, render: Some(changed), ..Default::default() };
             return (Some(result), None);
@@ -112,11 +120,11 @@ impl AutocompleteList {
         let index = index as usize;
         if event.kind == TuiMouseEventType::Press {
             self.mouse_pressed = Some(index);
-            self.selected = index;
+            self.selected = Some(index);
             return (Some(TuiMouseEventResult { handled: true, focus: true, ..Default::default() }), None);
         }
-        self.selected = self.mouse_pressed.take().unwrap_or(index);
-        (Some(TuiMouseEventResult::handled()), self.items.get(self.selected).cloned())
+        self.selected = Some(self.mouse_pressed.take().unwrap_or(index));
+        (Some(TuiMouseEventResult::handled()), self.selected_item().cloned())
     }
 
     fn primary_column_width(&self) -> usize {
@@ -139,11 +147,11 @@ impl AutocompleteList {
             .map(|index| {
                 let item = &self.items[index];
                 let description = item.description.as_deref().map(single_line).filter(|d| !d.is_empty());
-                self.render_item(item, index == self.selected, width, description.as_deref(), primary_width)
+                self.render_item(item, Some(index) == self.selected, width, description.as_deref(), primary_width)
             })
             .collect();
         if start > 0 || end < self.items.len() {
-            let scroll_text = format!("  ({}/{})", self.selected + 1, self.items.len());
+            let scroll_text = format!("  ({}/{})", self.selected.map_or(0, |index| index + 1), self.items.len());
             lines.push((self.theme.scroll_info)(&truncate(&scroll_text, width.saturating_sub(2))));
         }
         lines

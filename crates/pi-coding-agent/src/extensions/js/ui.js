@@ -357,16 +357,18 @@ export function autocompleteChain(target, ids) {
 export function setEditorAutocomplete(editor, chain) {
 	const pending = editor.autocompletePending;
 	const open = editor.autocompleteState && { force: editor.autocompleteState === "force", explicitTab: false };
+	const unmatched = editor.autocompleteUnmatched;
 	const selected = editor.autocompleteList?.getSelectedItem?.()?.value;
 	editor.setAutocompleteProvider?.(chain.provider);
 	const request = pending ?? open;
+	if (!request && unmatched) editor.requestAutocompleteInContext?.();
 	if (!request || typeof editor.requestAutocomplete !== "function") return;
 	editor.requestAutocomplete(request);
 	if (selected === undefined) return;
 	// Keep the row the user moved to.
 	void editor.autocompleteRequestTask?.then(() => {
 		const index = editor.autocompleteList?.filteredItems?.findIndex((item) => item.value === selected) ?? -1;
-		if (index > 0) editor.autocompleteList.setSelectedIndex(index);
+		if (index >= 0) editor.autocompleteList.setSelectedIndex(index);
 	});
 }
 
