@@ -420,10 +420,7 @@ impl InteractiveMode {
             mode.rebuild_chat_from_messages();
             crate::keybindings::reload_installed_keybindings(&mode.agent_dir);
             let expanded = mode.state.borrow().tool_output_expanded;
-            let header = mode.state.borrow().header.clone();
-            if let Some(header) = header {
-                header.borrow_mut().set_expanded(expanded);
-            }
+            mode.set_header_expanded(expanded);
             mode.register_resource_themes();
             mode.apply_runtime_settings();
             if let Err(error) = crate::appearance::init(&mode.agent_dir) {

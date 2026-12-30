@@ -3,7 +3,7 @@
 // when the TUI shows them (`createComponent`).
 import { Editor, KeybindingsManager, setKeybindings, truncateToWidth, TUI_KEYBINDINGS, TuiAltScreen, TuiMainScreen } from "@earendil-works/pi-tui";
 import { call, callAsync, invokeCallback, optional, registerCallback, releaseCallback, signalFor, signalId } from "./bridge.js";
-import { currentTheme, getEditorTheme, themeByName } from "./theme.js";
+import { getEditorTheme, theme, themeByName } from "./theme.js";
 import { transcriptFor } from "./transcript.js";
 
 /** Key of the hidden third `notify` argument: the extension path for `notification` events. */
@@ -96,8 +96,9 @@ export function appKeybindings() {
 export async function createComponent(id, target, extra) {
 	const entry = factories.get(id);
 	if (!entry) throw new Error(`Unknown component factory ${id}`);
+	// Rust builds these once per call; `custom()` releases its own, and autocomplete rebuilds its chain.
+	if (entry.kind !== "custom" && entry.kind !== "autocomplete") factories.delete(id);
 	const tui = tuiHandle(target);
-	const theme = currentTheme();
 	switch (entry.kind) {
 		case "custom": {
 			const done = (result) => call("ui.customDone", id, result === undefined ? null : result);
@@ -291,9 +292,7 @@ export function createUiContext(target, prompt) {
 			return factoryCall("ui.setEditorComponent", "editor", factory);
 		},
 		getEditorComponent: () => editorFactory,
-		get theme() {
-			return currentTheme();
-		},
+		theme,
 		getAllThemes: () => call("ui.getAllThemes", target).map((info) => ({ name: info.name, path: optional(info.path) })),
 		getTheme: (name) => themeByName(name),
 		setTheme: (theme) => {
