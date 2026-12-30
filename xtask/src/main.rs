@@ -171,7 +171,9 @@ fn render_changes(changes: &[Change]) -> String {
             .map(|change| {
                 let scope = change.scope.as_deref().map(|scope| format!("**{scope}:** ")).unwrap_or_default();
                 let short = &change.hash[..change.hash.len().min(7)];
-                format!("- {scope}{} ([{short}]({REPOSITORY}/commit/{}))", change.description, change.hash)
+                let logins: Vec<String> = change.thanks.iter().map(|login| format!("@{login}")).collect();
+                let thanks = if logins.is_empty() { String::new() } else { format!(", thanks {}", logins.join(", ")) };
+                format!("- {scope}{} ([{short}]({REPOSITORY}/commit/{})){thanks}", change.description, change.hash)
             })
             .collect();
         if !entries.is_empty() {
@@ -304,7 +306,13 @@ mod tests {
     use super::*;
 
     fn change(section: Section, scope: Option<&str>, description: &str, hash: &str) -> Change {
-        Change { section, scope: scope.map(String::from), description: description.into(), hash: hash.into() }
+        Change {
+            section,
+            scope: scope.map(String::from),
+            description: description.into(),
+            hash: hash.into(),
+            thanks: Vec::new(),
+        }
     }
 
     #[test]
@@ -324,6 +332,16 @@ mod tests {
         assert!(notes.contains("### Fixed\n\n- crash"));
         assert!(!notes.contains("0.1.0"));
         assert!(section_notes(&changelog, &first).unwrap().contains("picker"));
+    }
+
+    #[test]
+    fn changelog_entries_credit_the_thanked_logins() {
+        let entry = |thanks: &[&str]| {
+            let thanks = thanks.iter().map(|login| login.to_string()).collect();
+            render_changes(&[Change { thanks, ..change(Section::Fixed, None, "crash", "1234567890") }])
+        };
+        assert!(entry(&["rgaricano", "octocat"]).ends_with("/commit/1234567890)), thanks @rgaricano, @octocat\n"));
+        assert!(entry(&[]).ends_with("/commit/1234567890))\n"));
     }
 
     #[test]
