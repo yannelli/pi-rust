@@ -27,6 +27,7 @@ pub use controller::{
     InteractiveThemeController, TERMINAL_QUERY_TIMEOUT, ThemeControllerOptions, ThemeHost, ThemeSelection,
 };
 pub use export::{ThemeExportColors, export_theme, get_resolved_theme_colors, get_theme_export_colors, is_light_theme};
+pub(crate) use registry::versioned_theme;
 pub use registry::{
     BUILTIN_THEME_NAMES, ThemeInfo, builtin_theme_source, create_system_theme, create_theme, current_theme_name,
     custom_themes_dir, default_color_mode, get_all_themes, get_available_themes, get_available_themes_with_paths,

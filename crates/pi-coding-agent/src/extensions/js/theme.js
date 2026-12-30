@@ -1,6 +1,6 @@
 // Themes for extension components (upstream `modes/interactive/theme/theme.ts`): the ANSI tables
-// come from the Rust theme registry, so colors match the TUI. The current theme refreshes once
-// per task, which picks up theme switches without a call per `fg`.
+// come from the Rust theme registry, so colors match the TUI. The current theme is checked once per
+// task and copied only after it changed.
 import { call, optional } from "./bridge.js";
 
 function wrap(text, open, close) {
@@ -112,15 +112,30 @@ export class Theme {
 	}
 }
 
+/** A theme whose methods work without their receiver, as upstream's `theme` proxy allows. */
+function boundTheme(snapshot) {
+	const bound = new Theme(snapshot);
+	for (const [name, { value }] of Object.entries(Object.getOwnPropertyDescriptors(Theme.prototype))) {
+		if (name !== "constructor" && typeof value === "function") bound[name] = value.bind(bound);
+	}
+	return bound;
+}
+
 let current;
-let currentSnapshot;
+let currentKey;
+let currentPalette;
 let fresh = false;
 
-/** The theme the UI shows now. */
+/** The theme the UI shows now: the same object until the theme or its palette changes. */
 export function currentTheme() {
-	if (!fresh || !current) {
-		currentSnapshot = call("theme.current");
-		current = new Theme(currentSnapshot);
+	if (!fresh) {
+		const changed = optional(call("theme.changed", currentKey));
+		if (changed) {
+			currentKey = changed.key;
+			const palette = JSON.stringify(changed.theme);
+			if (palette !== currentPalette) current = boundTheme(changed.theme);
+			currentPalette = palette;
+		}
 		fresh = true;
 		queueMicrotask(() => {
 			fresh = false;
@@ -136,43 +151,13 @@ export function themeByName(name) {
 }
 
 /** The current theme, resolved on every access (upstream's global `theme` proxy). */
-export const theme = new Proxy(
-	{},
-	{
-		get(_target, key) {
-			const target = currentTheme();
-			const value = target[key];
-			return typeof value === "function" ? value.bind(target) : value;
-		},
-	},
-);
-
-let published;
-let publishedFrom;
-let publishedKey;
-
-/** Upstream's global theme instance: the same object until the theme or its palette changes. */
-function publishedTheme() {
-	const target = currentTheme();
-	if (target === publishedFrom) return published;
-	publishedFrom = target;
-	const key = JSON.stringify(currentSnapshot);
-	if (key !== publishedKey) {
-		publishedKey = key;
-		published = new Theme(currentSnapshot);
-		// Upstream's own proxy forwards calls with itself as `this`, which private fields reject.
-		for (const [name, { value }] of Object.entries(Object.getOwnPropertyDescriptors(Theme.prototype))) {
-			if (name !== "constructor" && typeof value === "function") published[name] = value.bind(published);
-		}
-	}
-	return published;
-}
+export const theme = new Proxy({}, { get: (_target, key) => currentTheme()[key] });
 
 // Upstream `setGlobalTheme` publishes the theme under these keys, and extensions read them directly.
 // Extensions cache rendered lines by its identity. The host owns the theme, so assignments (such as
 // from a bundled copy of upstream's theme module) are ignored.
 for (const key of ["@earendil-works/pi-coding-agent:theme", "@mariozechner/pi-coding-agent:theme"]) {
-	Object.defineProperty(globalThis, Symbol.for(key), { configurable: true, get: publishedTheme, set() {} });
+	Object.defineProperty(globalThis, Symbol.for(key), { configurable: true, get: currentTheme, set() {} });
 }
 
 export function highlightCode(code, lang) {

@@ -55,6 +55,8 @@ pub(crate) type ChangeCallback = Arc<dyn Fn() + Send + Sync>;
 
 pub(crate) struct Registry {
     pub current: Option<Arc<Theme>>,
+    /// Changes every time another theme becomes active.
+    pub version: u64,
     pub current_name: Option<String>,
     pub registered: Vec<Arc<Theme>>,
     pub custom_dir: Option<PathBuf>,
@@ -65,6 +67,7 @@ pub(crate) struct Registry {
 static REGISTRY: LazyLock<RwLock<Registry>> = LazyLock::new(|| {
     RwLock::new(Registry {
         current: None,
+        version: 0,
         current_name: None,
         registered: Vec::new(),
         custom_dir: None,
@@ -304,11 +307,16 @@ pub(crate) fn upsert_registered(theme: Arc<Theme>) {
 
 /// The active theme. Before [`init_theme`] runs, this is the `system` theme.
 pub fn theme() -> Arc<Theme> {
-    if let Some(theme) = read_registry(|registry| registry.current.clone()) {
-        return theme;
+    versioned_theme().1
+}
+
+/// [`theme`] with a number that stays the same until another theme becomes active.
+pub(crate) fn versioned_theme() -> (u64, Arc<Theme>) {
+    if let Some(current) = read_registry(|registry| registry.current.clone().map(|theme| (registry.version, theme))) {
+        return current;
     }
     let theme = Arc::new(create_system_theme(None));
-    with_registry(|registry| registry.current.get_or_insert(theme).clone())
+    with_registry(|registry| (registry.version, registry.current.get_or_insert(theme).clone()))
 }
 
 /// The name the active theme was selected by (`<in-memory>` for [`set_theme_instance`]).
@@ -317,7 +325,10 @@ pub fn current_theme_name() -> Option<String> {
 }
 
 pub(crate) fn set_global(theme: Arc<Theme>) {
-    with_registry(|registry| registry.current = Some(theme));
+    with_registry(|registry| {
+        registry.current = Some(theme);
+        registry.version += 1;
+    });
 }
 
 fn notify_changed() {
