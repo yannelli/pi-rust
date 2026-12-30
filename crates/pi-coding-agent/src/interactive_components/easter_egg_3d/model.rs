@@ -79,6 +79,20 @@ pub fn pi_logo_model(origin: ModelOrigin, colors: [Rgb; 3]) -> Model {
     Model::new(4, 4, pixel, 10.0, 0.35, |random, _| if random < 0.4 { 2 } else { 1 }, Some(origin))
 }
 
+/// The pi logo with the pixels and colors of the active appearance, lifting off at `origin`.
+pub fn pi_logo_model_from_appearance(origin: ModelOrigin) -> Model {
+    let appearance = crate::appearance::current();
+    let logo = &appearance.logo;
+    let (columns, rows) = (logo.width(), logo.pixels.len());
+    let colors: std::collections::BTreeMap<char, Rgb> =
+        logo.colors.iter().map(|(ch, color)| (*ch, super::math::to_rgb(color))).collect();
+    let pixel = move |column: usize, row: usize| {
+        let ch = logo.pixels.get(row)?.chars().nth(column)?;
+        if ch == '.' || ch.is_whitespace() { None } else { colors.get(&ch).copied() }
+    };
+    Model::new(columns, rows, pixel, 10.0, 0.35, |random, _| if random < 0.4 { 2 } else { 1 }, Some(origin))
+}
+
 /// Armin in one color, growing out of the center.
 pub fn armin_model(color: Rgb) -> Model {
     let pixel = move |column: usize, row: usize| is_armin_pixel(column, row).then_some(color);

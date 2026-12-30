@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use pi_tui::{Spacer, Text, component};
 
-use super::components::pi_logo::{pi_logo_lines, pi_wordmark, supports_pi_logo};
+use super::components::pi_logo::supports_pi_logo;
 use super::components::{ExpandableText, ThemedText};
 use super::mode::InteractiveMode;
 use crate::interactive_components::{DynamicBorder, key_hint, key_text, raw_key_hint};
@@ -182,14 +182,10 @@ impl InteractiveMode {
             return;
         }
         let show_details = self.should_show_startup_details();
-        let show_logo = supports_pi_logo();
+        let pixel_logo = supports_pi_logo();
         let with_logo = move |hints: String| {
             let version = theme().fg(ThemeColor::Dim, &format!("v{VERSION}"));
-            if !show_logo {
-                return format!("{} {version}\n{hints}", pi_wordmark());
-            }
-            let [top, bottom] = pi_logo_lines();
-            format!("{top} {version}\n{bottom} {hints}")
+            crate::interactive::components::pi_logo::pi_header_text(&version, &hints, pixel_logo)
         };
         let collapsed = {
             move || {
@@ -206,10 +202,11 @@ impl InteractiveMode {
                     ThemeColor::Dim,
                     &format!("Press {} to show full startup help{resources}.", key_text("app.tools.expand")),
                 );
-                format!("{}\n{onboarding}\n\n{}", with_logo(compact), onboarding_line())
+                let body = format!("{onboarding}\n\n{}", onboarding_line());
+                join_startup_header(&with_logo(compact), &body, false)
             }
         };
-        let expanded = move || format!("{}\n\n{}", with_logo(expanded_instructions()), onboarding_line());
+        let expanded = move || join_startup_header(&with_logo(expanded_instructions()), &onboarding_line(), true);
         let header_text = Rc::new(std::cell::RefCell::new(ExpandableText::new(
             Box::new(collapsed),
             Box::new(expanded),
@@ -217,9 +214,12 @@ impl InteractiveMode {
             1,
             0,
         )));
-        if show_logo {
+        if pixel_logo {
             let weak = self.weak.clone();
             header_text.borrow_mut().set_on_logo_click(Some(Box::new(move |column, row| {
+                if !crate::appearance::current().header.show_logo {
+                    return;
+                }
                 if let Some(mode) = weak.upgrade() {
                     let (column, row) = (column.max(0) as usize, row.max(0) as usize);
                     crate::interactive_components::play_pi_logo_3d(&mode.tui(), column, row);
@@ -513,5 +513,28 @@ struct FooterDataWatch;
 impl FooterDataWatch {
     fn start(mode: &InteractiveMode, on_change: impl Fn() + 'static) {
         super::footer_data::FooterData::watch(&mode.footer_data, on_change);
+    }
+}
+
+fn join_startup_header(logo: &str, body: &str, blank_line: bool) -> String {
+    if logo.is_empty() {
+        body.to_string()
+    } else if blank_line {
+        format!("{logo}\n\n{body}")
+    } else {
+        format!("{logo}\n{body}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::join_startup_header;
+
+    #[test]
+    fn hidden_header_does_not_leave_leading_blank_lines() {
+        assert_eq!(join_startup_header("", "body", false), "body");
+        assert_eq!(join_startup_header("", "body", true), "body");
+        assert_eq!(join_startup_header("logo", "body", false), "logo\nbody");
+        assert_eq!(join_startup_header("logo", "body", true), "logo\n\nbody");
     }
 }

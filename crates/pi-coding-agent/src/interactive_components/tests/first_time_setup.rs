@@ -157,6 +157,21 @@ fn shows_the_logo_and_analytics_options() {
 }
 
 #[test]
+fn shows_the_configured_logo() {
+    let _theme = global_state();
+    let appearance =
+        crate::appearance::parse_appearance(r##"{"logo":{"pixels":["a."],"colors":{"a":"#ff0000"}}}"##).unwrap();
+    crate::appearance::set_current(appearance);
+    let (harness, _, _) = mount();
+    let logo = if supports_pi_logo() { pi_logo_lines().to_vec() } else { vec![pi_wordmark()] };
+    assert_eq!(logo[0].contains("▀"), supports_pi_logo());
+    let lines = harness.component.borrow_mut().render(90);
+    for logo_line in &logo {
+        assert!(lines.iter().any(|line| line.contains(logo_line.as_str())), "{lines:?}");
+    }
+}
+
+#[test]
 fn enter_submits_and_escape_cancels() {
     let _theme = global_state();
     for (keys, share_analytics) in [(&["\r"][..], true), (&["j", "\r"][..], false), (&["j", "k", "\n"][..], true)] {

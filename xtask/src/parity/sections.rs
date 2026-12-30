@@ -84,6 +84,37 @@ pub fn files_under(dir: &Path, extensions: &[&str]) -> Vec<PathBuf> {
     found
 }
 
+/// Top-level JSON files joined with the agent directory in upstream `config.ts` and pi-rust `config.rs`.
+pub fn config_files(upstream: &Path, root: &Path) -> Section {
+    build("configFiles", "Agent config files", |section| {
+        let up = agent_json_files(&read_upstream(upstream, &format!("{CODING_AGENT}/config.ts"))?, "getAgentDir()");
+        let local = agent_json_files(&read_local(root, &format!("{RUST_AGENT}/config.rs"))?, "agent_dir.join");
+        compare(section, &up, &local, "JSON config files in the agent directory");
+        Ok(())
+    })
+}
+
+fn agent_json_files(text: &str, anchor: &str) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if !line.contains(anchor) || trimmed.starts_with("//") || trimmed.starts_with('*') {
+            continue;
+        }
+        let mut rest = line;
+        while let Some(start) = rest.find('"') {
+            let after = &rest[start + 1..];
+            let Some(end) = after.find('"') else { break };
+            let value = &after[..end];
+            if value.ends_with(".json") && !value.contains('/') && !value.contains('\\') {
+                found.insert(value.to_string());
+            }
+            rest = &after[end + 1..];
+        }
+    }
+    found
+}
+
 pub fn cli_flags(upstream: &Path, root: &Path) -> Section {
     build("cliFlags", "CLI flags", |section| {
         let up = long_flags(&read_upstream(upstream, &format!("{CODING_AGENT}/cli/args.ts"))?);

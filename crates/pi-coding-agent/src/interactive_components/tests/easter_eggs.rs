@@ -20,7 +20,8 @@ use crate::interactive_components::armin::{
 use crate::interactive_components::earendil_announcement::{BLOG_URL, EarendilAnnouncementComponent};
 use crate::interactive_components::easter_egg_3d::{
     Clock, EasterEgg3d, EasterEgg3dAnimation, ModelOrigin, Rgb, TerminalDefaults, armin_model, glyph_ink, hash,
-    is_playing, parse_screen, pi_logo_model, play_armin_3d, play_easter_egg_3d, play_pi_logo_3d, shuffle_steps,
+    is_playing, parse_screen, pi_logo_model, pi_logo_model_from_appearance, play_armin_3d, play_easter_egg_3d,
+    play_pi_logo_3d, shuffle_steps,
 };
 use crate::interactive_components::test_support::{Calls, Harness, keys, plain, setup};
 use crate::theme::tests::global_state;
@@ -240,6 +241,28 @@ fn armin_3d_frames_match_upstream() {
 fn light_background_halo_frames_match_upstream() {
     let light = TerminalDefaults { foreground: [30.0, 30.0, 30.0], background: [255.0, 255.0, 255.0] };
     check_frames("light", 40, 14, true, light, &[0.4, 3.0, 5.5]);
+}
+
+#[test]
+fn configured_logo_model_uses_appearance_pixels_and_colors() {
+    let _theme = global_state();
+    let default_model = pi_logo_model_from_appearance(ModelOrigin { column: 2, row: 1 });
+    let explicit = pi_logo_model(
+        ModelOrigin { column: 2, row: 1 },
+        [[222.0, 94.0, 40.0], [163.0, 59.0, 26.0], [230.0, 152.0, 79.0]],
+    );
+    assert_eq!(default_model.blocks, explicit.blocks);
+    let appearance = crate::appearance::parse_appearance(
+        r##"{"logo":{"pixels":["a.", "a.", "ab"],"colors":{"a":"#ff0000","b":"#0000ff"}}}"##,
+    )
+    .unwrap();
+    crate::appearance::set_current(appearance);
+    let model = pi_logo_model_from_appearance(ModelOrigin { column: 2, row: 1 });
+    assert_eq!((model.columns, model.rows), (2, 3));
+    assert_eq!(model.origin, Some(ModelOrigin { column: 2, row: 1 }));
+    assert_eq!(model.blocks.len(), 4);
+    assert_eq!(model.blocks[0].color, [255.0, 0.0, 0.0]);
+    assert_eq!(model.blocks[3].color, [0.0, 0.0, 255.0]);
 }
 
 #[test]

@@ -34,6 +34,14 @@ fn fake_upstream() -> tempfile::TempDir {
         &format!("{agent}/core/slash-commands.ts"),
         "export const BUILTIN_SLASH_COMMANDS = [\n\t{ name: \"model\", description: \"m\" },\n\t{ name: \"zzzfake\", description: \"z\" },\n];",
     );
+    write(
+        up,
+        &format!("{agent}/config.ts"),
+        "export function getModelsPath(): string {\n\treturn join(getAgentDir(), \"models.json\");\n}\n\
+         export function getAuthPath(): string {\n\treturn join(getAgentDir(), \"auth.json\");\n}\n\
+         export function getSettingsPath(): string {\n\treturn join(getAgentDir(), \"settings.json\");\n}\n\
+         export function getZzzPath(): string {\n\treturn join(getAgentDir(), \"zzz-upstream.json\");\n}\n",
+    );
     write(up, &format!("{agent}/core/tools/bash.ts"), "const t = { name: \"bash\" };");
     write(up, &format!("{agent}/core/tools/zzztool.ts"), "const t = { name: \"zzztool\" };");
     write(up, &format!("{agent}/core/tools/truncate.ts"), "export const MAX = 1;");
@@ -89,10 +97,16 @@ fn report_on_a_fake_upstream_tree() {
     let dir = fake_upstream();
     let report = build_report(dir.path(), root(), &synced(), Allowlist::default());
     let text = report.render();
-    assert_eq!(report.sections.len(), 11);
-    for heading in
-        ["Upstream commits", "CLI flags", "Settings keys", "Slash commands", "Built-in tools", "Model catalog"]
-    {
+    assert_eq!(report.sections.len(), 12);
+    for heading in [
+        "Upstream commits",
+        "CLI flags",
+        "Agent config files",
+        "Settings keys",
+        "Slash commands",
+        "Built-in tools",
+        "Model catalog",
+    ] {
         assert!(text.contains(heading), "{heading}");
     }
     for heading in ["Extension API", "Node built-ins", "Packages", "Last sync: `d2e7d8b7c`"] {
@@ -104,6 +118,8 @@ fn report_on_a_fake_upstream_tree() {
     assert!(matches!(&find("commits").status, Status::Skipped(reason) if reason.contains("git checkout")));
     assert_eq!(names(&find("cliFlags").missing), ["--zzz-fake"]);
     assert!(names(&find("cliFlags").extra).contains(&"--provider".to_string()));
+    assert_eq!(names(&find("configFiles").missing), ["zzz-upstream.json"]);
+    assert_eq!(names(&find("configFiles").extra), ["appearance.json"]);
     assert_eq!(
         names(&find("settings").missing),
         ["markdown.zzzMd", "retry.provider.zzzProvider", "terminal.zzzTerm", "zzzFake", "zzzOnly"]

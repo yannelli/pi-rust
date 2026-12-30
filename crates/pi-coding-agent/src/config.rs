@@ -85,6 +85,11 @@ pub fn settings_path(agent_dir: &Path) -> PathBuf {
     agent_dir.join("settings.json")
 }
 
+/// User appearance settings for the logo, wordmark, and startup header.
+pub fn appearance_path(agent_dir: &Path) -> PathBuf {
+    agent_dir.join("appearance.json")
+}
+
 pub fn auth_path(agent_dir: &Path) -> PathBuf {
     agent_dir.join("auth.json")
 }

@@ -7,7 +7,7 @@ use std::rc::Rc;
 use pi_tui::line_chunks::LineChunks;
 use pi_tui::{Component, MouseResponse, Text, TuiMouseEvent, TuiMouseEventResult, TuiMouseEventType};
 
-use super::pi_logo::{PI_LOGO_HEIGHT, PI_LOGO_WIDTH};
+use super::pi_logo::pi_logo_size;
 
 /// Builds the text; must return the same content each time apart from colors.
 pub type TextBuilder = Box<dyn Fn() -> String>;
@@ -104,8 +104,12 @@ impl Component for ExpandableText {
     }
 
     fn handle_mouse(&mut self, event: &TuiMouseEvent) -> Option<MouseResponse> {
+        if !crate::appearance::current().header.show_logo {
+            return None;
+        }
         let on_click = self.on_logo_click.as_mut()?;
-        let (width, height) = (PI_LOGO_WIDTH as i32, PI_LOGO_HEIGHT as i32);
+        let (width, height) = pi_logo_size();
+        let (width, height) = (width as i32, height as i32);
         if event.kind != TuiMouseEventType::Click || event.y >= height || event.x < 1 || event.x > width {
             return None;
         }
@@ -143,6 +147,7 @@ mod tests {
 
     #[test]
     fn logo_clicks_cover_the_logo_and_report_its_top_left_cell() {
+        let _theme = crate::theme::tests::global_state();
         let clicks = Rc::new(RefCell::new(Vec::new()));
         let record = clicks.clone();
         let mut header = ExpandableText::new(String::new, String::new, false, 1, 0);
@@ -151,5 +156,18 @@ mod tests {
             header.handle_mouse(&click(x, y));
         }
         assert_eq!(*clicks.borrow(), [(11, 5), (11, 5)]);
+    }
+
+    #[test]
+    fn hidden_logo_does_not_capture_clicks() {
+        let _theme = crate::theme::tests::global_state();
+        let appearance = crate::appearance::parse_appearance(r#"{"header":{"showLogo":false}}"#).unwrap();
+        crate::appearance::set_current(appearance);
+        let clicks = Rc::new(RefCell::new(Vec::new()));
+        let record = clicks.clone();
+        let mut header = ExpandableText::new(String::new, String::new, false, 1, 0);
+        header.set_on_logo_click(Some(Box::new(move |column, row| record.borrow_mut().push((column, row)))));
+        assert!(header.handle_mouse(&click(1, 0)).is_none());
+        assert!(clicks.borrow().is_empty());
     }
 }
