@@ -13,7 +13,7 @@ use crate::autocomplete::{
     is_autocomplete_separator,
 };
 use crate::ui_loop;
-use crate::utils::{is_js_whitespace, is_whitespace_char, js_trim};
+use crate::utils::{is_js_whitespace, is_whitespace_char};
 
 /// Debounce for symbol completions (`@`, `#`, provider triggers) while typing.
 const SYMBOL_DEBOUNCE: Duration = Duration::from_millis(20);
@@ -66,6 +66,7 @@ impl EditorCore {
     pub fn set_autocomplete_provider(&mut self, provider: Rc<dyn AutocompleteProvider>) {
         let open = self.autocomplete_mode.map(|mode| mode == AutocompleteMode::Force);
         let request = self.autocomplete_request.or(open.map(|force| RequestOptions { force, explicit_tab: false }));
+        let unmatched = self.autocomplete_unmatched;
         self.cancel_autocomplete_request();
         let mut triggers: Vec<String> = DEFAULT_TRIGGER_CHARACTERS.iter().map(|c| c.to_string()).collect();
         for trigger in provider.trigger_characters() {
@@ -78,6 +79,9 @@ impl EditorCore {
         self.provider = Some(provider);
         if let Some(options) = request {
             self.request_autocomplete(options);
+        } else if unmatched {
+            // The typed text had no matches, such as `/login ` before the providers loaded.
+            self.request_autocomplete_in_context();
         }
     }
 
@@ -95,12 +99,10 @@ impl EditorCore {
         self.is_in_slash_command_context(text_before_cursor) && !trim_start(text_before_cursor).contains(' ')
     }
 
-    pub fn is_at_start_of_message(&self) -> bool {
-        if self.state.cursor_line != 0 {
-            return false;
-        }
-        let before = js_trim(self.text_before_cursor());
-        before.is_empty() || before == "/"
+    /// An argument of a slash command starts at the cursor: "/model " or "/mcp login ".
+    fn is_at_slash_argument_start(&self) -> bool {
+        let before = self.text_before_cursor();
+        self.is_in_slash_command_context(before) && before.ends_with(is_js_whitespace)
     }
 
     pub fn try_trigger_autocomplete(&mut self) {
@@ -122,6 +124,24 @@ impl EditorCore {
             return;
         }
         self.request_autocomplete(RequestOptions { force: mode == AutocompleteMode::Force, explicit_tab: false });
+    }
+
+    /// After an edit, an open list follows the text, and a closed one may have matches again.
+    pub fn refresh_autocomplete(&mut self) {
+        match self.autocomplete_mode {
+            // Completing files of an empty text would list the whole folder.
+            Some(AutocompleteMode::Force) if self.text_before_cursor().is_empty() => self.cancel_autocomplete(),
+            Some(_) => self.update_autocomplete(),
+            None => self.request_autocomplete_in_context(),
+        }
+    }
+
+    /// Requests completions when the cursor is in a slash command or a trigger token.
+    fn request_autocomplete_in_context(&mut self) {
+        let before = self.text_before_cursor();
+        if self.is_in_slash_command_context(before) || self.matches_trigger_context(before) {
+            self.try_trigger_autocomplete();
+        }
     }
 
     fn request_autocomplete(&mut self, options: RequestOptions) {
@@ -190,11 +210,13 @@ impl EditorCore {
         }
         let Some(suggestions) = suggestions.filter(|s| !s.items.is_empty()) else {
             self.cancel_autocomplete();
+            self.autocomplete_unmatched = !options.force;
             self.request_render();
             return;
         };
         if options.force && options.explicit_tab && suggestions.items.len() == 1 {
             self.apply_completion_item(&suggestions.items[0], &suggestions.prefix);
+            self.request_next_arguments();
             self.request_render();
             return;
         }
@@ -208,14 +230,16 @@ impl EditorCore {
         // The same text asked again, of a new provider: keep the row the user moved to.
         let kept = self.autocomplete_list.as_ref().filter(|_| self.autocomplete_prefix == suggestions.prefix);
         let kept = kept.and_then(|list| list.selected_item()).map(|item| item.value.as_str());
-        let best = kept
-            .and_then(|value| suggestions.items.iter().position(|item| item.value == value))
-            .or_else(|| best_match_index(&suggestions.items, &suggestions.prefix));
+        let kept = kept.and_then(|value| suggestions.items.iter().position(|item| item.value == value));
+        // No row starts out chosen for an argument the user has not begun, so Enter still runs the command as typed.
+        let selected = if mode == AutocompleteMode::Regular && self.is_at_slash_argument_start() {
+            kept
+        } else {
+            kept.or_else(|| best_match_index(&suggestions.items, &suggestions.prefix)).or(Some(0))
+        };
         let theme = self.theme.select_list.clone();
         let mut list = AutocompleteList::new(suggestions.items, self.autocomplete_max_visible, theme, bounds);
-        if let Some(index) = best {
-            list.set_selected_index(index);
-        }
+        list.set_selected_index(selected);
         self.autocomplete_prefix = suggestions.prefix;
         self.autocomplete_list = Some(list);
         self.autocomplete_mode = Some(mode);
@@ -246,11 +270,20 @@ impl EditorCore {
         let prefix = self.autocomplete_prefix.clone();
         self.apply_completion_item(item, &prefix);
         self.cancel_autocomplete();
+        self.request_next_arguments();
+    }
+
+    /// Lists the arguments that can follow a completed command name or argument.
+    fn request_next_arguments(&mut self) {
+        if self.is_at_slash_argument_start() {
+            self.try_trigger_autocomplete();
+        }
     }
 
     pub fn cancel_autocomplete_request(&mut self) {
         self.autocomplete_start_token += 1;
         self.autocomplete_request = None;
+        self.autocomplete_unmatched = false;
         if let Some(timer) = self.autocomplete_debounce.take() {
             ui_loop::clear_timer(timer);
         }

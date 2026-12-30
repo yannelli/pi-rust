@@ -7,7 +7,7 @@ use regex::{Captures, Regex};
 use super::EditorEvent;
 use super::segment::{PASTE_MARKER_REGEX, paste_marker_id};
 use super::state::{EditorCore, LastAction, TextState};
-use crate::utils::{CJK_BREAK_REGEX, is_whitespace_char};
+use crate::utils::is_whitespace_char;
 
 /// CSI-u Ctrl+letter sequences that tmux popups use for control bytes inside a paste.
 static CSI_U_CTRL: LazyLock<Regex> =
@@ -19,9 +19,6 @@ static PASTED_ESCAPE_SEQUENCE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\x1b\[[0-9;:<=>?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
         .unwrap_or_else(|err| panic!("pasted escape regex: {err}"))
 });
-
-static AUTOCOMPLETE_WORD_CHAR: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"[a-zA-Z0-9.\-_]").unwrap_or_else(|err| panic!("word char regex: {err}")));
 
 const LARGE_PASTE_LINES: usize = 10;
 const LARGE_PASTE_CHARS: usize = 1000;
@@ -41,33 +38,12 @@ impl EditorCore {
         self.set_cursor_col(col + text.len());
         self.emit_change();
 
-        if self.autocomplete_mode.is_some() {
-            self.update_autocomplete();
-            return;
-        }
-        // A list that is loading counts as open. Upstream asks again only for the characters below, so the space of a
-        // `/model ` typed before the first answer left no list.
-        if self.autocomplete_request.is_some_and(|request| !request.force) {
+        // A list that is loading counts as open.
+        if self.autocomplete_mode.is_none() && self.autocomplete_request.is_some_and(|request| !request.force) {
             self.try_trigger_autocomplete();
             return;
         }
-        if text == "/" && self.is_at_start_of_message() {
-            self.try_trigger_autocomplete();
-        } else if self.trigger_characters.iter().any(|c| c == text) {
-            if self.matches_trigger_context(self.text_before_cursor()) {
-                self.try_trigger_autocomplete();
-            }
-        } else if AUTOCOMPLETE_WORD_CHAR.is_match(text) || CJK_BREAK_REGEX.is_match(text) {
-            self.retrigger_autocomplete_in_context();
-        }
-    }
-
-    /// Requests completions when the cursor is in a slash command or a trigger token.
-    pub fn retrigger_autocomplete_in_context(&mut self) {
-        let before = self.text_before_cursor();
-        if self.is_in_slash_command_context(before) || self.matches_trigger_context(before) {
-            self.try_trigger_autocomplete();
-        }
+        self.refresh_autocomplete();
     }
 
     pub fn insert_text_at_cursor(&mut self, text: &str) {
@@ -209,13 +185,7 @@ impl EditorCore {
             self.set_cursor_col(joined_at);
         }
         self.emit_change();
-
-        if self.autocomplete_mode.is_some() {
-            self.update_autocomplete();
-        } else {
-            // Completion may have closed for lack of matches; deleting can bring matches back.
-            self.retrigger_autocomplete_in_context();
-        }
+        self.refresh_autocomplete();
     }
 
     /// Forgets paste `target` and renumbers higher ids (and their markers) down by one.
@@ -265,12 +235,7 @@ impl EditorCore {
             self.state.lines[line].push_str(&next);
         }
         self.emit_change();
-
-        if self.autocomplete_mode.is_some() {
-            self.update_autocomplete();
-        } else {
-            self.retrigger_autocomplete_in_context();
-        }
+        self.refresh_autocomplete();
     }
 
     /// Joins the current line onto the line above, killing the newline.

@@ -172,7 +172,10 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
 - The `providerIdentity` setting chooses how model provider requests identify pi-rust. With `"pi"` (the default), the `User-Agent` is `pi/<version>` with the upstream pi version that pi-rust has parity with, and attribution headers name pi and `pi.dev`. With `"pi-rust"`, the `User-Agent` is `pi-rust/<pi-rust version>`, and attribution headers name pi-rust and `pi-rust.com`. Attribution headers are sent only while install telemetry is on. Upstream pi always reports its own version. See [Settings](crates/pi-coding-agent/docs/settings.md#provider-identity).
 - The completion list of the editor, also of an extension editor, differs from upstream pi in these ways:
   - An open or loading list stays when its commands or models change or when an extension replaces the editor, for example at the end of startup. Upstream pi closes it.
-  - Each key typed while the list loads asks for it again. Upstream pi ignores the space of a `/model ` typed before the list opens.
+  - The list follows every edit and cursor move, including spaces, deleted words and lines, yank, and undo. Upstream pi asks again only after letters, Backspace, Delete, and the arrow keys.
+  - Tab on a command name lists the arguments of the command, and an argument that takes a value lists the values. Upstream pi closes the list.
+  - The argument list starts without a chosen row, so Enter runs `/model ` as typed. Tab takes the first row, and Up and Down choose one. In upstream pi, Enter takes the first row.
+  - Enter runs a command with an argument typed in full. In upstream pi, the first Enter only closes the list.
   - An aborted completion request delays the next one by at most 250 ms. In upstream pi, a request that fails or never ends stops completions.
   - Tab after a command name and a space, such as `/model `, lists the arguments of the command, then files. Upstream pi lists files only, and only after more text.
 - Word movement in Chinese, Japanese, Korean (CJK), and Thai text uses ICU4X dictionaries, so some word boundaries differ from `Intl.Segmenter` in Node.

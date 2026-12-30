@@ -38,6 +38,7 @@ mod components_lists;
 mod components_text;
 mod editor_autocomplete;
 mod editor_autocomplete_args;
+mod editor_autocomplete_refresh;
 mod editor_history;
 mod editor_history_keybindings;
 mod editor_history_search;
