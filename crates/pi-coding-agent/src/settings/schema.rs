@@ -449,6 +449,40 @@ pub enum ProviderIdentity {
     PiRust,
 }
 
+/// `releaseChannel` (pi-rust extension): the releases that the update check and `pi update --self`
+/// follow.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReleaseChannel {
+    #[default]
+    Stable,
+    /// The newest dev build, once a day.
+    Nightly,
+    /// A build after merges to main.
+    Dev,
+}
+
+impl ReleaseChannel {
+    pub const NAMES: &[&str] = &["stable", "nightly", "dev"];
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "stable" => Some(Self::Stable),
+            "nightly" => Some(Self::Nightly),
+            "dev" => Some(Self::Dev),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Nightly => "nightly",
+            Self::Dev => "dev",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CacheWarmingMode {
@@ -582,6 +616,9 @@ pub struct Settings {
     /// Global only. Argv `pi update` runs to update pi itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub self_update_command: Option<Vec<String>>,
+    /// Global only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_channel: Option<ReleaseChannel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collapse_changelog: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -708,6 +745,7 @@ pub const PI_SETTINGS_KEYS: &[&str] = &[
     "shellCommandPrefix",
     "npmCommand",
     "selfUpdateCommand",
+    "releaseChannel",
     "collapseChangelog",
     "enableInstallTelemetry",
     "providerIdentity",

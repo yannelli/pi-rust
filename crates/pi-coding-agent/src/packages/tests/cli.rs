@@ -3,6 +3,7 @@ use serde_json::json;
 use super::*;
 use crate::packages::{CommandOutput, PackageCommandOptions, SelfUpdateRequest, run_package_command};
 use crate::resources::ProjectTrustStore;
+use crate::settings::schema::ReleaseChannel;
 
 struct Run {
     code: i32,
@@ -216,7 +217,7 @@ async fn update_targets_call_the_models_and_self_update_owners() {
 }
 
 #[tokio::test]
-async fn self_update_requests_carry_only_the_global_self_update_command() {
+async fn self_update_requests_carry_only_global_settings() {
     let fixture = Fixture::new();
     let (mut options, buffers) = command_options(&fixture, MockRunner::failing());
     let requests = Arc::new(Mutex::new(Vec::<SelfUpdateRequest>::new()));
@@ -225,15 +226,24 @@ async fn self_update_requests_carry_only_the_global_self_update_command() {
         sink.lock().unwrap().push(request);
         Box::pin(async { 0 })
     }));
-    write(&fixture.cwd.join(".pi/settings.json"), &json!({"selfUpdateCommand": ["project-wrapper"]}).to_string());
+    write(
+        &fixture.cwd.join(".pi/settings.json"),
+        &json!({"selfUpdateCommand": ["project-wrapper"], "releaseChannel": "dev"}).to_string(),
+    );
     fixture.settings.reload();
     assert_eq!(run_with(&options, &buffers, "update --self").await.code, 0);
-    fixture.set_global(json!({"selfUpdateCommand": ["mise", "use", "-g", "npm:{packageName}@{version}"]}));
+    fixture.set_global(
+        json!({"selfUpdateCommand": ["mise", "use", "-g", "npm:{packageName}@{version}"], "releaseChannel": "nightly"}),
+    );
     assert_eq!(run_with(&options, &buffers, "update --self").await.code, 0);
     let requests = requests.lock().unwrap();
-    assert_eq!(requests[0].self_update_command, None, "a project cannot inject a command");
+    let first = &requests[0].global_settings;
+    assert_eq!(first.self_update_command, None, "a project cannot inject a command");
+    assert_eq!(first.release_channel, None, "a project cannot switch the channel");
     let global = ["mise", "use", "-g", "npm:{packageName}@{version}"].map(String::from).to_vec();
-    assert_eq!(requests[1].self_update_command, Some(global));
+    let second = &requests[1].global_settings;
+    assert_eq!(second.self_update_command, Some(global));
+    assert_eq!(second.release_channel, Some(ReleaseChannel::Nightly));
 }
 
 #[tokio::test]

@@ -1,10 +1,12 @@
 #!/bin/sh
 # Install pi (pi-rust) on Linux, Android (Termux), or macOS: curl -fsSL https://raw.githubusercontent.com/yannelli/pi-rust/main/install.sh | sh
-# Settings: PI_VERSION (default: latest), PI_INSTALL_DIR (default: ~/.local/bin), PI_RELEASES_URL.
+# Settings: PI_VERSION (a version, nightly, dev, or the default: latest), PI_INSTALL_DIR (default: ~/.local/bin),
+# PI_RELEASES_URL.
 
 set -eu
 
 REPO_URL=https://github.com/yannelli/pi-rust
+CHANNELS_URL=https://raw.githubusercontent.com/yannelli/pi-rust/release-channels
 
 say() { printf '%s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
@@ -109,6 +111,19 @@ main() {
 	[ -w "$dir" ] || die "$dir is not writable. Set PI_INSTALL_DIR to a directory you can write to (no sudo needed)"
 
 	tmp=$(mktemp -d 2>/dev/null || mktemp -d -t pi-install) || die "could not create a temporary directory"
+	channel=
+	case "$version" in
+	nightly | dev)
+		channel=$version
+		if [ -n "${PI_RELEASES_URL:-}" ]; then channel_url="$base/channels/$channel"; else channel_url="$CHANNELS_URL/$channel"; fi
+		download "$channel_url" "$tmp/channel" || die "the $channel channel has no release yet ($channel_url)"
+		version=$(tr -d ' \r\n' <"$tmp/channel")
+		case "$version" in
+		v[0-9]*.[0-9]*.[0-9]*) ;;
+		*) die "$channel_url does not name a release" ;;
+		esac
+		;;
+	esac
 	if [ "$version" = latest ]; then
 		sums_url="$base/latest/download/SHA256SUMS"
 		wanted=
@@ -160,6 +175,9 @@ main() {
 		path_hint
 		;;
 	esac
+	if [ -n "$channel" ]; then
+		say "To keep getting $channel builds, set \"releaseChannel\": \"$channel\" in ~/.pi/agent/settings.json"
+	fi
 	say "Update later with: pi update --self"
 }
 

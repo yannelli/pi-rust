@@ -3,6 +3,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::*;
 use crate::platform::test_http::{TestReply, TestServer, client};
+use crate::settings::schema::ReleaseChannel;
 #[cfg(unix)]
 use crate::update::SELF_UPDATE_PACKAGE_NAME;
 use crate::update::{GITHUB_REPO, ReleaseSource};
@@ -12,6 +13,7 @@ fn options(server: &TestServer, dir: &Path, cargo_home: &Path) -> SelfUpdateOpti
     std::fs::write(&executable, b"binary").unwrap();
     SelfUpdateOptions {
         source: ReleaseSource { api_url: server.url.clone(), repo: GITHUB_REPO.into(), client: client(), token: None },
+        channel: ChannelSelection::default(),
         current_version: "1.0.0".into(),
         force: false,
         executable,
@@ -60,6 +62,23 @@ async fn self_update_reports_up_to_date_installs_and_refuses_cargo_installs() {
     );
     assert!(lines[3].starts_with("Installed at: "));
     assert_eq!(server.requests().len(), 1, "cargo installs never ask GitHub");
+}
+
+#[tokio::test]
+async fn self_update_names_a_channel_the_installation_cannot_follow() {
+    let server = TestServer::start(|request| match request.path() {
+        "/repos/yannelli/pi-rust/releases/latest" => {
+            TestReply::json(&json!({"tag_name": "v1.0.0", "prerelease": false, "assets": []}))
+        }
+        _ => TestReply::status(404, "{}"),
+    })
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let channel = ChannelSelection { requested: ReleaseChannel::Dev, followed: ReleaseChannel::Stable };
+    let options = SelfUpdateOptions { channel, ..options(&server, dir.path(), &dir.path().join("cargo")) };
+    let (code, out, err) = run(&options).await;
+    assert_eq!((code, out.as_str()), (0, "pi is already up to date (v1.0.0)\n"));
+    assert_eq!(err, "The dev channel works only with a release installation. This installation follows stable.\n");
 }
 
 #[tokio::test]

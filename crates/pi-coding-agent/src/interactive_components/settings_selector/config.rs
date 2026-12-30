@@ -13,7 +13,7 @@ use crate::settings::defaults::{
 };
 use crate::settings::schema::{
     CacheWarmingMode, DoubleEscapeAction, FullscreenExitOutput, FullscreenScrollbar, MermaidRenderingMode, Notice,
-    NoticeSettings, ProviderIdentity, SessionShareDestination, SessionShareExpiry, SessionShareViewer,
+    NoticeSettings, ProviderIdentity, ReleaseChannel, SessionShareDestination, SessionShareExpiry, SessionShareViewer,
     SessionShareVisibility, TreeFilterMode, TuiMode,
 };
 use crate::settings::{ProviderRetryConfig, QuietStartup, RetryConfig};
@@ -112,6 +112,7 @@ pub struct SettingsConfig {
     pub show_link_urls: bool,
     pub collapse_changelog: bool,
     pub enable_install_telemetry: bool,
+    pub release_channel: ReleaseChannel,
     pub provider_identity: ProviderIdentity,
     pub double_escape_action: DoubleEscapeAction,
     pub tree_filter_mode: TreeFilterMode,
@@ -181,6 +182,7 @@ impl Default for SettingsConfig {
             show_link_urls: false,
             collapse_changelog: false,
             enable_install_telemetry: false,
+            release_channel: ReleaseChannel::Stable,
             provider_identity: ProviderIdentity::Pi,
             double_escape_action: DoubleEscapeAction::Tree,
             tree_filter_mode: TreeFilterMode::Default,
@@ -255,6 +257,7 @@ pub struct SettingsCallbacks {
     pub on_show_link_urls_change: OnChange<bool>,
     pub on_collapse_changelog_change: OnChange<bool>,
     pub on_enable_install_telemetry_change: OnChange<bool>,
+    pub on_release_channel_change: OnChange<ReleaseChannel>,
     pub on_provider_identity_change: OnChange<ProviderIdentity>,
     pub on_double_escape_action_change: OnChange<DoubleEscapeAction>,
     pub on_tree_filter_mode_change: OnChange<TreeFilterMode>,
@@ -319,6 +322,7 @@ impl Default for SettingsCallbacks {
             on_show_link_urls_change: ignore(),
             on_collapse_changelog_change: ignore(),
             on_enable_install_telemetry_change: ignore(),
+            on_release_channel_change: ignore(),
             on_provider_identity_change: ignore(),
             on_double_escape_action_change: ignore(),
             on_tree_filter_mode_change: ignore(),

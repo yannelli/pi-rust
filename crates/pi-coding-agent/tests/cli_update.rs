@@ -115,14 +115,16 @@ fn release_archive(tag: &str, target: &str, binary: &[u8]) -> (String, Vec<u8>) 
     (name, bytes)
 }
 
-/// A GitHub API server whose latest release `tag` holds an archive of `binary` for `target`.
+/// A GitHub API server whose latest release and dev channel release `tag` holds an archive of `binary` for `target`.
 async fn release_server(tag: &'static str, target: &str, binary: &[u8]) -> Server {
     let (name, archive) = release_archive(tag, target, binary);
     let sums = format!("{}  {name}\n", sha256_hex(&archive));
+    let by_tag = format!("/repos/yannelli/pi-rust/releases/tags/{tag}");
     Server::start(move |request| {
         let base = format!("http://{}", request.header("host").unwrap_or_default());
         match request.path() {
-            "/repos/yannelli/pi-rust/releases/latest" => Reply::json(&json!({
+            "/repos/yannelli/pi-rust/contents/dev" => Reply::bytes(format!("{tag}\n").into_bytes()),
+            path if path == "/repos/yannelli/pi-rust/releases/latest" || path == by_tag => Reply::json(&json!({
             "tag_name": tag, "prerelease": false, "body": "## Changes", "assets": [
                 {"name": name, "browser_download_url": format!("{base}/download/{name}"), "size": archive.len()},
                 {"name": "SHA256SUMS", "browser_download_url": format!("{base}/download/SHA256SUMS"), "size": 1},
@@ -157,6 +159,29 @@ async fn update_self_replaces_a_release_install_with_the_latest_github_release()
     assert!(text(&output.stdout).contains(&format!("Updated pi from {VERSION} to 99.0.0")), "{}", text(&output.stdout));
     assert_eq!(std::fs::read(&executable).unwrap(), b"new pi binary");
     assert_eq!(server.count("/download/SHA256SUMS"), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn update_self_follows_the_release_channel_of_the_environment_before_the_setting() {
+    let Some(target) = release_target() else { return };
+    let root = tempfile::tempdir().unwrap();
+    setup(root.path(), "http://127.0.0.1:9/v1");
+    std::fs::write(root.path().join("agent/settings.json"), json!({"releaseChannel": "nightly"}).to_string()).unwrap();
+    let server = release_server("v99.0.0-dev.3", target, b"dev pi binary").await;
+    let executable = install_copy(&root.path().join("install"), target);
+    let mut envs = vec![("PI_GITHUB_API_URL", server.url.clone())];
+
+    let output = run(executable.clone(), root.path(), &["update", "--self"], &envs).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).contains("the nightly channel has no release yet"), "{}", text(&output.stderr));
+
+    envs.push(("PI_RELEASE_CHANNEL", "dev".into()));
+    let output = run(executable.clone(), root.path(), &["update", "--self"], &envs).await;
+    assert!(output.status.success(), "stderr: {}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(stdout.contains(&format!("Updated pi from {VERSION} to 99.0.0+dev.3")), "{stdout}");
+    assert_eq!(std::fs::read(&executable).unwrap(), b"dev pi binary");
+    assert_eq!(server.count("/repos/yannelli/pi-rust/releases/latest"), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]

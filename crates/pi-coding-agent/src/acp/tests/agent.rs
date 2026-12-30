@@ -464,4 +464,9 @@ fn update_notices_need_a_newer_release() {
     );
     assert_eq!(update_notice(Some(&release("0.73.1")), "0.73.1"), None);
     assert_eq!(update_notice(None, "0.73.1"), None);
+    assert_eq!(
+        update_notice(Some(&release("1.4.2+dev.10")), "1.4.2+dev.9").as_deref(),
+        Some("New version available: v1.4.2+dev.10 (installed v1.4.2+dev.9). Run: `pi update`")
+    );
+    assert_eq!(update_notice(Some(&release("1.4.2")), "1.4.2+dev.9"), None);
 }

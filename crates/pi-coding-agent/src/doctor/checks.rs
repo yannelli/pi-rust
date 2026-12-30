@@ -9,7 +9,8 @@ use pi_tui::terminal_image::{ImageProtocol, detect_capabilities};
 use super::{DoctorInputs, InstallReport, McpReport, McpServerReport, PathReport, TerminalReport};
 use crate::resources::brand::APP_NAME;
 use crate::resources::trust::ProjectTrustStore;
-use crate::update::{InstallMethod, detect_install_method};
+use crate::update::channel::requested_channel;
+use crate::update::{ChannelSelection, InstallMethod, configured_self_update_argv, detect_install_method};
 
 /// The target this binary was built for, such as `x86_64-unknown-linux-gnu`.
 pub fn target_triple() -> String {
@@ -91,19 +92,28 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-pub(super) fn install(inputs: &DoctorInputs) -> InstallReport {
-    let method = match &inputs.executable {
-        Some(executable) => match detect_install_method(executable, inputs.cargo_home.as_deref(), &inputs.home) {
-            InstallMethod::Cargo => "cargo",
-            InstallMethod::Release => "release",
-            InstallMethod::Homebrew => "homebrew",
-        },
-        None => "unknown",
+/// The installation, with a warning when it cannot follow the requested release channel.
+pub(super) fn install(inputs: &DoctorInputs) -> (InstallReport, Option<String>) {
+    let executable = inputs.executable.as_deref();
+    let method = executable.map(|path| detect_install_method(path, inputs.cargo_home.as_deref(), &inputs.home));
+    let global = inputs.settings().global_settings();
+    let requested = requested_channel(inputs.release_channel.as_deref(), global.release_channel.unwrap_or_default());
+    let command =
+        configured_self_update_argv(inputs.self_update_command.as_deref(), global.self_update_command.as_deref());
+    let channel =
+        ChannelSelection::new(requested, method.as_ref().unwrap_or(&InstallMethod::Release), command.is_some());
+    let report = InstallReport {
+        method: match method {
+            Some(InstallMethod::Cargo) => "cargo",
+            Some(InstallMethod::Release) => "release",
+            Some(InstallMethod::Homebrew) => "homebrew",
+            None => "unknown",
+        }
+        .into(),
+        executable: executable.map(|path| path.display().to_string()),
+        release_channel: channel.followed,
     };
-    InstallReport {
-        method: method.into(),
-        executable: inputs.executable.as_ref().map(|path| path.display().to_string()),
-    }
+    (report, channel.note())
 }
 
 pub(super) fn path(inputs: &DoctorInputs) -> PathReport {

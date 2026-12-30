@@ -4,7 +4,7 @@ use pi_agent::QueueMode;
 use pi_ai::{Model, ThinkingLevel, Transport};
 use serde_json::{Value, json};
 
-use super::schema::{CacheWarmingMode, ExtensionRuntime, Notice, NoticeSettings, TuiMode};
+use super::schema::{CacheWarmingMode, ExtensionRuntime, Notice, NoticeSettings, ReleaseChannel, TuiMode};
 use super::*;
 
 fn write(path: &Path, value: Value) {
@@ -334,12 +334,15 @@ fn global_only_keys_ignore_project_values() {
     write(
         &dirs.project(),
         json!({"cacheWarming": "off", "defaultProjectTrust": "never", "deviceId": "project-id",
-        "httpProxy": "http://project"}),
+        "httpProxy": "http://project", "releaseChannel": "dev"}),
     );
     let settings = dirs.manager(true);
     assert_eq!(settings.cache_warming_mode(), CacheWarmingMode::Idle);
     assert_eq!(settings.default_project_trust(), "always");
     assert_eq!(settings.http_proxy(), None);
+    assert_eq!(settings.release_channel(), ReleaseChannel::Stable);
+    settings.set_release_channel(ReleaseChannel::Nightly);
+    assert_eq!(read(&dirs.global())["releaseChannel"], "nightly");
     let id = settings.get_or_create_device_id();
     assert_ne!(id, "project-id");
     assert_eq!(id.len(), 36);

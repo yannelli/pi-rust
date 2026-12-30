@@ -11,6 +11,7 @@ use super::config::{
 };
 use crate::platform::VERSION;
 use crate::settings::QuietStartup;
+use crate::settings::schema::ReleaseChannel;
 
 /// The serde name of a settings enum, such as `one-at-a-time`.
 pub(super) fn enum_str<T: Serialize>(value: T) -> String {
@@ -260,6 +261,13 @@ pub(super) fn build_items(config: &SettingsConfig, supports_images: bool, submen
             BOOL,
         ),
         item(
+            "release-channel",
+            "Release channel",
+            "Releases pi updates to: 'stable', 'nightly' (a daily build), or 'dev' (a build after merges)",
+            enum_str(config.release_channel),
+            ReleaseChannel::NAMES,
+        ),
+        item(
             "provider-identity",
             "Provider identity",
             &format!("How model requests identify pi: 'pi' as upstream pi {UPSTREAM_PI_VERSION}, 'pi-rust' as pi-rust {VERSION}"),
@@ -405,6 +413,7 @@ pub(super) fn dispatch_change(callbacks: &mut SettingsCallbacks, id: &str, value
             (callbacks.on_quiet_startup_change)(quiet);
         }
         "install-telemetry" => (callbacks.on_enable_install_telemetry_change)(flag),
+        "release-channel" => parse_enum(value).into_iter().for_each(&mut callbacks.on_release_channel_change),
         "provider-identity" => parse_enum(value).into_iter().for_each(&mut callbacks.on_provider_identity_change),
         "default-project-trust" => {
             let trust = DefaultProjectTrust::ALL.into_iter().find(|trust| trust.label() == value);

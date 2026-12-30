@@ -615,6 +615,10 @@
       "reason": "pi-rust extension: chooses whether provider requests identify as pi or pi-rust in the User-Agent and attribution headers (crates/pi-coding-agent/docs/settings.md)."
     },
     {
+      "item": "releaseChannel",
+      "reason": "pi-rust extension: global-only choice of the stable, nightly, or dev releases that pi updates to (crates/pi-coding-agent/docs/install.md#release-channels)."
+    },
+    {
       "item": "sessionShareExpiry",
       "reason": "pi-rust extension: expiry of shares on a pi-rust.com account (crates/pi-coding-agent/docs/settings.md)."
     },

@@ -51,6 +51,7 @@ use crate::app::AppOptions;
 use crate::cli::Args;
 use crate::config::{expand_tilde, home_dir};
 use crate::rpc::{RawStdout, RpcOutput};
+use crate::settings::{SettingsManager, SettingsOptions};
 
 /// Options of [`serve_acp`].
 #[derive(Clone)]
@@ -120,13 +121,17 @@ async fn termination_signal() -> i32 {
 pub async fn serve_acp(options: AcpModeOptions, input: impl AsyncRead + Unpin, output: Box<dyn Write + Send>) -> i32 {
     let output = RpcOutput::spawn(output);
     let client = ClientConnection::new(output.clone());
+    let check = options.version_check.then(|| {
+        let agent_dir = &options.app.agent_dir;
+        let settings = SettingsManager::create(agent_dir, agent_dir, SettingsOptions { project_trusted: false });
+        crate::startup::spawn_version_check(&settings.global_settings())
+    });
     let factory = Arc::new(RuntimeBackendFactory {
         app: options.app,
         session_dir: options.session_dir,
         extension_host: options.extension_host,
     });
-    let check = if options.version_check { crate::startup::spawn_version_check() } else { None };
-    let agent = AcpAgent::new(client.clone(), factory, options.agent, check);
+    let agent = AcpAgent::new(client.clone(), factory, options.agent, check.flatten());
     let handle_signals = options.handle_signals;
     let stop = async move { if handle_signals { termination_signal().await } else { std::future::pending().await } };
     let code = connection::read_loop(&agent, &client, input, stop).await;
