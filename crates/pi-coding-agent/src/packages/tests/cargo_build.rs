@@ -70,7 +70,15 @@ async fn a_cargo_repository_is_built_installed_and_updated() {
     let calls = cargo_calls(&runner);
     assert_eq!(calls.len(), 2);
     let build_dir = calls[1].spec.cwd.clone().unwrap();
-    assert!(!build_dir.starts_with(fixture.root()) && !build_dir.exists(), "{}", build_dir.display());
+    // Not under the project, which may be a Cargo workspace, nor a shared directory such as /tmp.
+    let builds = fixture.agent_dir.join("tmp/cargo");
+    assert!(build_dir.starts_with(&builds) && !build_dir.starts_with(&fixture.cwd), "{}", build_dir.display());
+    assert!(!build_dir.exists(), "{}", build_dir.display());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&builds).unwrap().permissions().mode() & 0o777, 0o700);
+    }
     assert!(calls[1].argv().contains(&"--locked".to_string()));
 
     manager.update(None).await.unwrap();

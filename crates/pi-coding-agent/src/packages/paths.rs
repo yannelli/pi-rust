@@ -15,7 +15,12 @@ use crate::resources::paths::{normalize, resolve_path};
 
 /// `<agent dir>/tmp/extensions`, created private to the user.
 pub fn extension_temp_folder(agent_dir: &Path) -> std::io::Result<PathBuf> {
-    let folder = agent_dir.join("tmp").join("extensions");
+    private_temp_folder(agent_dir, "extensions")
+}
+
+/// `<agent dir>/tmp/<name>`, created private to the user.
+pub(crate) fn private_temp_folder(agent_dir: &Path, name: &str) -> std::io::Result<PathBuf> {
+    let folder = agent_dir.join("tmp").join(name);
     std::fs::create_dir_all(&folder)?;
     #[cfg(unix)]
     {
