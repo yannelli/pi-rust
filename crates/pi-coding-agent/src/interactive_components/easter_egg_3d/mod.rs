@@ -18,7 +18,7 @@ use pi_tui::{OverlayAnchor, OverlayHandle, OverlayOptions, SizeValue, Tui, compo
 
 pub use animation::{Clock, EasterEgg3dAnimation, TerminalDefaults, monotonic_clock};
 pub use math::{Rgb, hash};
-pub use model::{Block, Model, ModelOrigin, armin_model, pi_logo_model, pi_logo_model_from_appearance, shuffle_steps};
+pub use model::{Block, Model, ModelOrigin, armin_model, pi_logo_model, shuffle_steps};
 pub use screen::{ScreenCell, glyph_ink, parse_screen};
 
 use crate::theme::{ThemeAppearance, ThemeColor, theme};
@@ -86,7 +86,9 @@ fn start(tui: &Tui, screen: Vec<String>, egg: EasterEgg3d) {
         }
         let model = match egg {
             EasterEgg3d::Armin => armin_model(math::to_rgb(&active.color(ThemeColor::Accent))),
-            EasterEgg3d::PiLogo { column, row } => pi_logo_model_from_appearance(ModelOrigin { column, row }),
+            EasterEgg3d::PiLogo { column, row } => {
+                pi_logo_model(ModelOrigin { column, row }, &crate::appearance::current().logo)
+            }
         };
         let overlay: Rc<RefCell<Option<OverlayHandle>>> = Rc::default();
         let handle = overlay.clone();

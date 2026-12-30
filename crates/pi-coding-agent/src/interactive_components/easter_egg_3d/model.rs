@@ -1,6 +1,7 @@
 //! Block models of the 3D easter eggs and the deterministic sliding puzzle.
 
 use super::math::{DEPTH, PUZZLE_STEPS, Rgb, hash, hypot3, js_round};
+use crate::appearance::LogoAppearance;
 use crate::interactive_components::armin::{ARMIN_HEIGHT, ARMIN_WIDTH, is_armin_pixel};
 
 /// Grid position of a block: column and row in the bitmap, and layer (-1, 0, 1) in depth.
@@ -66,31 +67,11 @@ impl Model {
     }
 }
 
-const PI_LOGO_PIXELS: [&str; 4] = ["ttt.", "l.t.", "ll.r", "l..r"];
-
-/// The pi logo with `colors` for its top bar, left leg, and right leg, lifting off the header logo at `origin`.
-pub fn pi_logo_model(origin: ModelOrigin, colors: [Rgb; 3]) -> Model {
-    let pixel = move |column: usize, row: usize| match PI_LOGO_PIXELS[row].as_bytes()[column] {
-        b't' => Some(colors[0]),
-        b'l' => Some(colors[1]),
-        b'r' => Some(colors[2]),
-        _ => None,
-    };
-    Model::new(4, 4, pixel, 10.0, 0.35, |random, _| if random < 0.4 { 2 } else { 1 }, Some(origin))
-}
-
-/// The pi logo with the pixels and colors of the active appearance, lifting off at `origin`.
-pub fn pi_logo_model_from_appearance(origin: ModelOrigin) -> Model {
-    let appearance = crate::appearance::current();
-    let logo = &appearance.logo;
-    let (columns, rows) = (logo.width(), logo.pixels.len());
-    let colors: std::collections::BTreeMap<char, Rgb> =
-        logo.colors.iter().map(|(ch, color)| (*ch, super::math::to_rgb(color))).collect();
-    let pixel = move |column: usize, row: usize| {
-        let ch = logo.pixels.get(row)?.chars().nth(column)?;
-        if ch == '.' || ch.is_whitespace() { None } else { colors.get(&ch).copied() }
-    };
-    Model::new(columns, rows, pixel, 10.0, 0.35, |random, _| if random < 0.4 { 2 } else { 1 }, Some(origin))
+/// The pi logo with the pixels and colors of `logo`, lifting off the header logo at `origin`.
+pub fn pi_logo_model(origin: ModelOrigin, logo: &LogoAppearance) -> Model {
+    let pixel = |column: usize, row: usize| logo.pixels[row][column].as_ref().map(super::math::to_rgb);
+    let moves = |random, _| if random < 0.4 { 2 } else { 1 };
+    Model::new(logo.width(), logo.pixels.len(), pixel, 10.0, 0.35, moves, Some(origin))
 }
 
 /// Armin in one color, growing out of the center.
