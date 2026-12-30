@@ -8,8 +8,6 @@ The 2026-12-26 review compared `9f3396b95` with pi-rust `971e9b5d`. Counts as of
 
 Open commits by package: 587 chord, 139 coding-agent, 83 ai, 62 durable, 38 env, 31 tui, 4 agent, 2 evals, 2 mcp, and 1 telemetry. A commit counts once for each package it touches. 577 touch only chord.
 
-`a92283056` stays open: pi-rust `6c081921` ports its draft-tracker regression cases, but the older tracker differences remain.
-
 The allowlist covers commits ported under a message that names the upstream issue instead of the SHA, revert pairs, npm, vitest, example, and TypeScript-only changes, and the Pi Roam, Radius relay, p2, and pi-images host commits, because pi-rust has none of those hosts. Catalog-only fixes are not allowlisted; they land with the next catalog regeneration ([Model catalog](#model-catalog)). `177e2ad7e` is allowlisted as catalog state, and PR #191 added the OpenCode endpoint test expectations. Neither is a full parity claim. The conditional upstream Node oracle has not run.
 
 ## Model catalog

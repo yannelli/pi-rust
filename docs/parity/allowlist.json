@@ -495,6 +495,14 @@
     {
       "item": "05ef087bc",
       "reason": "Already present: pi-mcp sends every sign-in request through the caller's reqwest client, and its auth refreshes through its own client before expiry and through the transport's client after a 401. Upstream adds the fetch option that gives TypeScript the same choice."
+    },
+    {
+      "item": "c2760d32c",
+      "reason": "Changes the npm and pnpm message of pi update. pi-rust has no npm or pnpm install method: crates/pi-coding-agent/src/update/install.rs detects only release, cargo and Homebrew installs by exact directory."
+    },
+    {
+      "item": "a92283056",
+      "reason": "A V8 fix: the Delta tracker holds its open change in a plain field instead of a WeakRef, with stale semantics unchanged. Rust has no WeakRef pretenuring. pi-rust 6c081921 ports its regression tests (crates/pi-chord/tests/tracker.rs, delta_retention.rs)."
     }
   ],
   "cliFlags": [
