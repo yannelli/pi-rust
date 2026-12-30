@@ -152,9 +152,9 @@ fn thanked_logins(body: &str) -> Vec<String> {
         !name.is_empty() && name.len() <= 39 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
     };
     let mut logins: Vec<String> = Vec::new();
-    let body = body.trim_end();
-    let trailer_block = body.rsplit_once("\n\n").map_or(body, |(_, last)| last);
-    let trailers = trailer_block.lines().filter_map(|line| line.trim().strip_prefix("Thanks:"));
+    let lines: Vec<&str> = body.trim_end().lines().collect();
+    let block_start = lines.iter().rposition(|line| line.trim().is_empty()).map_or(0, |blank| blank + 1);
+    let trailers = lines[block_start..].iter().filter_map(|line| line.trim().strip_prefix("Thanks:"));
     let names = trailers.flat_map(|names| names.split([',', ' '])).filter_map(|name| name.strip_prefix('@'));
     for login in names.filter(is_login) {
         if !logins.iter().any(|known| known.eq_ignore_ascii_case(login)) {
@@ -278,6 +278,8 @@ mod tests {
         assert!(thanks("Thanks: someone, @bad/name, @").is_empty());
         assert!(thanks("Thanks: @quoted\n\nThe fix keeps the old path.").is_empty());
         assert_eq!(thanks("Thanks: @quoted\n\nFixes it.\n\nRefs: #622\nThanks: @real\n"), ["real"]);
+        assert_eq!(thanks("Thanks: @quoted\r\n\r\nThanks: @real\r\n"), ["real"]);
+        assert_eq!(thanks("Thanks: @quoted\n \t \nThanks: @real"), ["real"]);
     }
 
     #[test]
