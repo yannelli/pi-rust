@@ -430,8 +430,8 @@ impl InteractiveMode {
             mode.set_header_expanded(expanded);
             mode.register_resource_themes();
             mode.apply_runtime_settings();
-            if let Err(error) = crate::appearance::init(&mode.agent_dir) {
-                mode.show_warning(&error.diagnostic());
+            if let Err(message) = crate::appearance::init(&mode.agent_dir) {
+                mode.show_warning(&message);
             }
             if let Some(header) = mode.state.borrow().header.clone() {
                 pi_tui::Component::invalidate(&mut *header.borrow_mut());

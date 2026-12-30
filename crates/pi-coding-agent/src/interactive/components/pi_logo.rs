@@ -1,62 +1,32 @@
 //! The pi logo: half blocks drawn from the pixels and colors of `appearance.json` (default: the
 //! 4-by-4 pi glyph in rust tones, matching upstream `components/pi-logo.ts`).
 
-use pi_tui::colors::{Color, TerminalColorMode, background_ansi, foreground_ansi, rgb_color};
+use pi_tui::colors::{Color, TerminalColorMode, background_ansi, foreground_ansi};
 use pi_tui::is_apple_terminal_session;
 
-use crate::appearance::{self, LogoAppearance};
+use crate::appearance::{self, LogoAppearance, WordmarkAppearance};
 use crate::theme::theme;
 
 const RESET: &str = "\x1b[0m";
 
-/// The default logo's top bar (rust orange), left leg (oxide), and right leg (copper).
-pub const PI_LOGO_COLORS: [[f64; 3]; 3] = [[222.0, 94.0, 40.0], [163.0, 59.0, 26.0], [230.0, 152.0, 79.0]];
-
-/// Default width of the logo in cells.
-pub const PI_LOGO_WIDTH: usize = 4;
-/// Default height of the logo in lines.
-pub const PI_LOGO_HEIGHT: usize = 2;
-
-fn default_color(index: usize) -> Color {
-    let [r, g, b] = PI_LOGO_COLORS[index];
-    rgb_color(r, g, b).unwrap_or(Color::Indexed(7))
+/// One cell with `upper` and `lower` as square pixels.
+fn half_block(upper: Option<Color>, lower: Option<Color>, mode: TerminalColorMode) -> String {
+    let (colors, glyph) = match (upper, lower) {
+        (None, None) => return " ".into(),
+        (Some(upper), Some(lower)) if upper == lower => (foreground_ansi(&upper, mode), '█'),
+        (Some(upper), Some(lower)) => (foreground_ansi(&upper, mode) + &background_ansi(&lower, mode), '▀'),
+        (Some(upper), None) => (foreground_ansi(&upper, mode), '▀'),
+        (None, Some(lower)) => (foreground_ansi(&lower, mode), '▄'),
+    };
+    format!("{colors}{glyph}{RESET}")
 }
 
 fn render_logo(logo: &LogoAppearance, mode: TerminalColorMode) -> Vec<String> {
-    let width = logo.width();
-    (0..logo.line_count())
-        .map(|line| {
-            let (upper_row, lower_row) = (line * 2, line * 2 + 1);
-            let mut rendered = String::new();
-            for column in 0..width {
-                match (logo.pixel(column, upper_row), logo.pixel(column, lower_row)) {
-                    (None, None) => rendered.push(' '),
-                    (Some(upper), None) => {
-                        rendered.push_str(&foreground_ansi(&upper, mode));
-                        rendered.push('▀');
-                        rendered.push_str(RESET);
-                    }
-                    (None, Some(lower)) => {
-                        rendered.push_str(&foreground_ansi(&lower, mode));
-                        rendered.push('▄');
-                        rendered.push_str(RESET);
-                    }
-                    (Some(upper), Some(lower)) if upper == lower => {
-                        rendered.push_str(&foreground_ansi(&upper, mode));
-                        rendered.push('█');
-                        rendered.push_str(RESET);
-                    }
-                    (Some(upper), Some(lower)) => {
-                        rendered.push_str(&foreground_ansi(&upper, mode));
-                        rendered.push_str(&background_ansi(&lower, mode));
-                        rendered.push('▀');
-                        rendered.push_str(RESET);
-                    }
-                }
-            }
-            rendered
-        })
-        .collect()
+    let line = |rows: &[Vec<Option<Color>>]| {
+        let lower = |column: usize| rows.get(1).and_then(|row| row[column]);
+        rows[0].iter().enumerate().map(|(column, upper)| half_block(*upper, lower(column), mode)).collect()
+    };
+    logo.pixels.chunks(2).map(line).collect()
 }
 
 /// The logo lines at the current appearance; the last line is padded to the same width.
@@ -111,17 +81,9 @@ pub fn supports_pi_logo() -> bool {
 pub fn pi_wordmark() -> String {
     let appearance = appearance::current();
     let mode = theme().get_color_mode();
-    let wordmark = &appearance.wordmark;
-    let first = wordmark.colors.first().copied().unwrap_or_else(|| default_color(0));
-    let rest = wordmark.colors.get(1).copied().unwrap_or(first);
-    let mut rendered = String::new();
-    for (index, ch) in wordmark.text.chars().enumerate() {
-        let color = if index == 0 { first } else { rest };
-        rendered.push_str(&foreground_ansi(&color, mode));
-        rendered.push(ch);
-        rendered.push_str(RESET);
-    }
-    rendered
+    let WordmarkAppearance { text, colors } = &appearance.wordmark;
+    let paint = |(index, ch): (usize, char)| format!("{}{ch}{RESET}", foreground_ansi(&colors[index.min(1)], mode));
+    text.chars().enumerate().map(paint).collect()
 }
 
 #[cfg(test)]
@@ -135,7 +97,7 @@ mod tests {
         let _theme = global_state();
         assert_eq!(plain(&pi_logo_lines()), ["▀▀█ ", "█▀ █"]);
         assert!(pi_logo_lines()[0].contains("\x1b[38;2;222;94;40m") || pi_logo_lines()[0].contains("\x1b[38;5;"));
-        assert_eq!(pi_logo_size(), (PI_LOGO_WIDTH, PI_LOGO_HEIGHT));
+        assert_eq!(pi_logo_size(), (4, 2));
     }
 
     #[test]

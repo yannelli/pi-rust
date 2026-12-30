@@ -193,9 +193,6 @@ impl InteractiveMode {
         if pixel_logo {
             let weak = self.weak.clone();
             header_text.borrow_mut().set_on_logo_click(Some(Box::new(move |column, row| {
-                if !crate::appearance::current().header.show_logo {
-                    return;
-                }
                 if let Some(mode) = weak.upgrade() {
                     let (column, row) = (column.max(0) as usize, row.max(0) as usize);
                     crate::interactive_components::play_pi_logo_3d(&mode.tui(), column, row);

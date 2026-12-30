@@ -483,13 +483,10 @@ async fn start(raw: Vec<String>) -> anyhow::Result<i32> {
         };
         return Ok(run_acp_mode(options).await);
     }
-    let appearance_diagnostic = if mode == AppMode::Interactive {
-        pi_coding_agent::appearance::init(&agent_dir).err().map(|error| error.diagnostic())
-    } else {
-        None
-    };
     if mode == AppMode::Interactive && should_run_first_time_setup(&pi_coding_agent::config::settings_path(&agent_dir))
     {
+        // The setup screen draws the logo. `run_interactive` loads the file again and reports its errors.
+        let _ = pi_coding_agent::appearance::init(&agent_dir);
         tokio::task::LocalSet::new().run_until(dialogs::show_first_time_setup(&startup_settings)).await;
         time("firstTimeSetup");
     }
@@ -499,14 +496,11 @@ async fn start(raw: Vec<String>) -> anyhow::Result<i32> {
     if startup_benchmark_enabled() && mode != AppMode::Interactive {
         return Err(fail("PI_STARTUP_BENCHMARK only supports interactive mode").into());
     }
-    let mut startup_diagnostics: Vec<RuntimeDiagnostic> = startup_settings
+    let startup_diagnostics: Vec<RuntimeDiagnostic> = startup_settings
         .drain_diagnostics()
         .iter()
         .map(|error| RuntimeDiagnostic::warning(error.diagnostic()))
         .collect();
-    if let Some(message) = appearance_diagnostic {
-        startup_diagnostics.push(RuntimeDiagnostic::warning(message));
-    }
 
     let env_session_dir =
         process_env_value(&pi_coding_agent::resources::brand::session_dir_env_var()).filter(|dir| !dir.is_empty());

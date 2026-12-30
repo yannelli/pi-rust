@@ -111,11 +111,8 @@ pub struct InteractiveOptions {
 /// `keybindings.json` and runs the UI in a `LocalSet`.
 pub async fn run_interactive(runtime: Arc<AgentSessionRuntime>, mut options: InteractiveOptions) -> anyhow::Result<()> {
     let agent_dir = options.agent_dir.get_or_insert_with(crate::config::agent_dir);
-    if let Err(error) = crate::appearance::init(agent_dir) {
-        let message = error.diagnostic();
-        if !options.startup_diagnostics.iter().any(|diagnostic| diagnostic.message == message) {
-            options.startup_diagnostics.push(RuntimeDiagnostic::warning(message));
-        }
+    if let Err(message) = crate::appearance::init(agent_dir) {
+        options.startup_diagnostics.push(RuntimeDiagnostic::warning(message));
     }
     crate::keybindings::KeybindingsManager::create(agent_dir).install();
     InteractiveStartup::default().run(runtime, options).await

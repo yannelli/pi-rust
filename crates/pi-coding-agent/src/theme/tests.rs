@@ -35,7 +35,7 @@ fn reset_globals() {
     set_custom_themes_dir(None);
     let _ = set_registered_themes(Vec::new());
     stop_theme_watcher();
-    crate::appearance::reset();
+    crate::appearance::set_current(Default::default());
     init_theme(Some("dark"), false);
 }
 

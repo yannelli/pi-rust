@@ -19,9 +19,8 @@ use crate::interactive_components::armin::{
 };
 use crate::interactive_components::earendil_announcement::{BLOG_URL, EarendilAnnouncementComponent};
 use crate::interactive_components::easter_egg_3d::{
-    Clock, EasterEgg3d, EasterEgg3dAnimation, ModelOrigin, Rgb, TerminalDefaults, armin_model, glyph_ink, hash,
-    is_playing, parse_screen, pi_logo_model, pi_logo_model_from_appearance, play_armin_3d, play_easter_egg_3d,
-    play_pi_logo_3d, shuffle_steps,
+    Clock, EasterEgg3d, EasterEgg3dAnimation, Model, ModelOrigin, Rgb, TerminalDefaults, armin_model, glyph_ink, hash,
+    is_playing, parse_screen, pi_logo_model, play_armin_3d, play_easter_egg_3d, play_pi_logo_3d, shuffle_steps,
 };
 use crate::interactive_components::test_support::{Calls, Harness, keys, plain, setup};
 use crate::theme::tests::global_state;
@@ -31,7 +30,10 @@ static FIXTURES: LazyLock<Value> =
     LazyLock::new(|| serde_json::from_str(include_str!("fixtures/easter_eggs.json")).expect("fixture json"));
 
 /// Upstream's logo colors. The fixtures come from upstream, so the logo tests render with these, not pi-rust's.
-const UPSTREAM_LOGO_COLORS: [Rgb; 3] = [[228.0, 138.0, 122.0], [79.0, 142.0, 179.0], [234.0, 182.0, 93.0]];
+fn upstream_logo_model(column: usize, row: usize) -> Model {
+    let colors = r##"{"logo":{"colors":{"t":"#e48a7a","l":"#4f8eb3","r":"#eab65d"}}}"##;
+    pi_logo_model(ModelOrigin { column, row }, &crate::appearance::parse_appearance(colors).unwrap().logo)
+}
 
 fn strings(value: &Value) -> Vec<String> {
     value.as_array().expect("array").iter().map(|line| line.as_str().expect("string").to_string()).collect()
@@ -196,11 +198,7 @@ fn check_frames(name: &str, width: usize, height: usize, model_for: bool, colors
     let _kb = setup();
     dark_truecolor();
     let (_terminal, tui) = test_tui(width, height);
-    let model = if model_for {
-        pi_logo_model(ModelOrigin { column: 0, row: 0 }, UPSTREAM_LOGO_COLORS)
-    } else {
-        armin_model([138.0, 190.0, 183.0])
-    };
+    let model = if model_for { upstream_logo_model(0, 0) } else { armin_model([138.0, 190.0, 183.0]) };
     let (now, clock) = clock();
     let mut animation = EasterEgg3dAnimation::with_clock(&tui, screen(), model, colors, clock, || {});
     let expected = FIXTURES[name].as_array().expect("frames");
@@ -244,25 +242,14 @@ fn light_background_halo_frames_match_upstream() {
 }
 
 #[test]
-fn configured_logo_model_uses_appearance_pixels_and_colors() {
-    let _theme = global_state();
-    let default_model = pi_logo_model_from_appearance(ModelOrigin { column: 2, row: 1 });
-    let explicit = pi_logo_model(
-        ModelOrigin { column: 2, row: 1 },
-        [[222.0, 94.0, 40.0], [163.0, 59.0, 26.0], [230.0, 152.0, 79.0]],
-    );
-    assert_eq!(default_model.blocks, explicit.blocks);
-    let appearance = crate::appearance::parse_appearance(
-        r##"{"logo":{"pixels":["a.", "a.", "ab"],"colors":{"a":"#ff0000","b":"#0000ff"}}}"##,
-    )
-    .unwrap();
-    crate::appearance::set_current(appearance);
-    let model = pi_logo_model_from_appearance(ModelOrigin { column: 2, row: 1 });
-    assert_eq!((model.columns, model.rows), (2, 3));
-    assert_eq!(model.origin, Some(ModelOrigin { column: 2, row: 1 }));
-    assert_eq!(model.blocks.len(), 4);
-    assert_eq!(model.blocks[0].color, [255.0, 0.0, 0.0]);
-    assert_eq!(model.blocks[3].color, [0.0, 0.0, 255.0]);
+fn logo_model_uses_configured_pixels_and_colors() {
+    let config = r##"{"logo":{"pixels":["a.", "a.", "ab"],"colors":{"a":"#ff0000","b":"#0000ff"}}}"##;
+    let origin = ModelOrigin { column: 2, row: 1 };
+    let model = pi_logo_model(origin, &crate::appearance::parse_appearance(config).unwrap().logo);
+    assert_eq!((model.columns, model.rows, model.origin), (2, 3, Some(origin)));
+    let colors: Vec<Rgb> = model.blocks.iter().map(|block| block.color).collect();
+    let (red, blue) = ([255.0, 0.0, 0.0], [0.0, 0.0, 255.0]);
+    assert_eq!(colors, [red, red, red, blue]);
 }
 
 #[test]
@@ -291,7 +278,7 @@ fn shuffle_is_deterministic_and_never_stacks_blocks() {
             assert!(distance <= 1);
         }
     }
-    let logo = pi_logo_model(ModelOrigin { column: 2, row: 1 }, UPSTREAM_LOGO_COLORS);
+    let logo = upstream_logo_model(2, 1);
     assert_eq!(logo.blocks.len(), 10);
     let moved =
         |steps: &[Vec<[i64; 3]>], step: usize| steps[step].iter().zip(&steps[step + 1]).filter(|(a, b)| a != b).count();
@@ -348,7 +335,7 @@ fn escape_plays_the_exit_and_a_second_escape_skips_it() {
     let counter = RefCell::new(Some(done.counter()));
     let harness = Harness::new(40, 14, move |tui| {
         let on_done = counter.borrow_mut().take().unwrap();
-        let model = pi_logo_model(ModelOrigin { column: 0, row: 0 }, UPSTREAM_LOGO_COLORS);
+        let model = upstream_logo_model(0, 0);
         EasterEgg3dAnimation::with_clock(tui, screen(), model, DARK, clock, on_done)
     });
     now.set(4000.0);
@@ -370,7 +357,7 @@ fn ctrl_c_and_clicks_close_and_the_timer_finishes_the_exit() {
     let counter = RefCell::new(Some(done.counter()));
     let harness = Harness::new(40, 14, move |tui| {
         let on_done = counter.borrow_mut().take().unwrap();
-        let model = pi_logo_model(ModelOrigin { column: 0, row: 0 }, UPSTREAM_LOGO_COLORS);
+        let model = upstream_logo_model(0, 0);
         EasterEgg3dAnimation::with_clock(tui, screen(), model, DARK, clock, on_done)
     });
     harness.send(&keys::ctrl('c'));
