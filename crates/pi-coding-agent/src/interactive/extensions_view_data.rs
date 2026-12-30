@@ -220,10 +220,14 @@ impl BrowserBackend {
                     enabled: None,
                     installed: package.is_some(),
                     update_available,
-                    details: vec![
-                        format!("Release: {}", index.tag),
-                        format!("Platforms: {}", entry.platforms.join(", ")),
-                    ],
+                    details: [
+                        entry.source.as_ref().map(|source| format!("Repository: {source}")),
+                        Some(format!("Release: {}", index.tag)),
+                        Some(format!("Platforms: {}", entry.platforms.join(", "))),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect(),
                 }
             })
             .collect();
