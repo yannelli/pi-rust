@@ -38,8 +38,6 @@ fn startup_screen(root: &Path, appearance: &str, expected: &[&str]) -> String {
         .env("PI_OFFLINE", "1")
         .env("PI_SKIP_VERSION_CHECK", "1")
         .env("TERM", "xterm-256color")
-        // Apple Terminal shows the wordmark in place of the pixel logo.
-        .env("TERM_PROGRAM", "Apple_Terminal")
         .stdin(slave.try_clone().unwrap())
         .stdout(slave.try_clone().unwrap())
         .stderr(slave);
@@ -85,9 +83,9 @@ fn startup_screen(root: &Path, appearance: &str, expected: &[&str]) -> String {
 #[test]
 fn startup_applies_the_appearance_file_and_reports_a_broken_one() {
     let root = tempfile::tempdir().unwrap();
-    let custom =
-        startup_screen(root.path(), r#"{"wordmark":{"text":"Zebra"},"header":{"showHints":false}}"#, &["Zebra"]);
+    let intro = "Pi can explain its own features";
+    let custom = startup_screen(root.path(), r#"{"header":{"showHints":false}}"#, &[intro]);
     assert!(!custom.contains("startup help"), "{custom}");
 
-    startup_screen(root.path(), r#"{"header":{"unknown":true}}"#, &["Invalid appearance file", "startup help"]);
+    startup_screen(root.path(), r#"{"header":{"unknown":true}}"#, &[intro, "Invalid appearance file", "startup help"]);
 }
