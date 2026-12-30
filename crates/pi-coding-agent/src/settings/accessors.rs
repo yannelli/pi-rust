@@ -462,6 +462,15 @@ impl SettingsManager {
         self.set_global_value("cacheWarming", serde_json::to_value(mode).ok());
     }
 
+    /// Global only: a project must not switch the installation to another channel.
+    pub fn release_channel(&self) -> ReleaseChannel {
+        self.state().global_typed.release_channel.unwrap_or_default()
+    }
+
+    pub fn set_release_channel(&self, channel: ReleaseChannel) {
+        self.set_global_value("releaseChannel", serde_json::to_value(channel).ok());
+    }
+
     /// `externalEditor`, then `$VISUAL`, then `$EDITOR`, then `notepad` or `nano`.
     pub fn external_editor_command(&self) -> String {
         let configured = self.state().merged.external_editor.clone().filter(|editor| !editor.trim().is_empty());

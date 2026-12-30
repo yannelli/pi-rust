@@ -8,6 +8,7 @@ use flate2::write::GzEncoder;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
+use super::channel::{parse_channel_file, requested_channel, version_of_tag};
 use super::install::{replace_by_quarantine, replace_by_rename};
 use super::*;
 use crate::diagnostics::zip::{ZipEntry, create_zip_archive};
@@ -27,7 +28,8 @@ fn tar_gz(files: &[(&str, &[u8])]) -> Vec<u8> {
     builder.into_inner().unwrap().finish().unwrap()
 }
 
-/// A release server for `tag` whose archive holds `binary`; `corrupt` breaks the checksum.
+/// A release server for `tag` whose archive holds `binary`; `corrupt` breaks the checksum. The
+/// release is the latest, and the dev channel names it.
 async fn release_server(tag: &'static str, binary: &'static [u8], corrupt: bool) -> TestServer {
     let (name, _) = archive_name(tag, TARGET);
     let archive =
@@ -36,10 +38,12 @@ async fn release_server(tag: &'static str, binary: &'static [u8], corrupt: bool)
     let sums = format!("{}  other.zip\n{digest}  {name}\n", "1".repeat(64));
     let url = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
     let base = url.clone();
+    let by_tag = format!("/repos/yannelli/pi-rust/releases/tags/{tag}");
     let server = TestServer::start(move |request| {
         let base = base.lock().unwrap().clone();
         match request.path() {
-            "/repos/yannelli/pi-rust/releases/latest" => {
+            "/repos/yannelli/pi-rust/contents/dev" => TestReply::status(200, &format!("{tag}\n")),
+            path if path == "/repos/yannelli/pi-rust/releases/latest" || path == by_tag => {
                 assert!(request.header("user-agent").unwrap().starts_with("pi/"));
                 assert_eq!(request.header("accept"), Some("application/vnd.github+json"));
                 TestReply::json(&json!({"tag_name": tag, "prerelease": false, "body": "## Notes", "assets": [
@@ -60,6 +64,7 @@ async fn release_server(tag: &'static str, binary: &'static [u8], corrupt: bool)
 fn options(server: &TestServer, executable: &Path, current: &str) -> SelfUpdateOptions {
     SelfUpdateOptions {
         source: ReleaseSource { api_url: server.url.clone(), repo: GITHUB_REPO.into(), client: client(), token: None },
+        channel: ChannelSelection::default(),
         current_version: current.into(),
         force: false,
         executable: executable.to_path_buf(),
@@ -109,6 +114,78 @@ async fn up_to_date_installs_are_left_alone_unless_forced() {
     let forced = SelfUpdateOptions { force: true, ..options(&server, &executable, "0.3.0") };
     run_self_update(&forced).await.unwrap();
     assert_eq!(std::fs::read(&executable).unwrap(), b"new binary");
+}
+
+fn following(channel: ReleaseChannel) -> ChannelSelection {
+    ChannelSelection { requested: channel, followed: channel }
+}
+
+#[tokio::test]
+async fn dev_installs_follow_the_release_the_channel_names() {
+    let server = release_server("v1.4.2-dev.10", b"dev binary", false).await;
+    let dir = tempfile::tempdir().unwrap();
+    let executable = installed(dir.path());
+    let dev =
+        SelfUpdateOptions { channel: following(ReleaseChannel::Dev), ..options(&server, &executable, "1.4.2+dev.9") };
+    let outcome = run_self_update(&dev).await.unwrap();
+    assert_eq!(outcome.message(), "Updated pi from 1.4.2+dev.9 to 1.4.2+dev.10");
+    assert_eq!(std::fs::read(&executable).unwrap(), b"dev binary");
+    assert!(server.requests().iter().all(|request| !request.path().ends_with("/releases/latest")));
+    let current = SelfUpdateOptions { current_version: "1.4.2+dev.10".into(), ..dev };
+    assert_eq!(run_self_update(&current).await.unwrap().message(), "pi is already up to date (v1.4.2+dev.10)");
+}
+
+#[tokio::test]
+async fn a_slower_channel_never_downgrades_without_force() {
+    let server = release_server("v1.4.2", b"stable binary", false).await;
+    let dir = tempfile::tempdir().unwrap();
+    let executable = installed(dir.path());
+    let back = options(&server, &executable, "1.4.2+dev.9");
+    assert_eq!(
+        run_self_update(&back).await.unwrap().message(),
+        "pi v1.4.2+dev.9 is newer than the latest stable release (v1.4.2). To install that release, run: pi update --self --force"
+    );
+    assert_eq!(std::fs::read(&executable).unwrap(), b"old binary");
+    run_self_update(&SelfUpdateOptions { force: true, ..back }).await.unwrap();
+    assert_eq!(std::fs::read(&executable).unwrap(), b"stable binary");
+}
+
+#[tokio::test]
+async fn a_channel_without_a_release_says_so() {
+    let server = release_server("v1.4.2", b"stable binary", false).await;
+    let dir = tempfile::tempdir().unwrap();
+    let executable = installed(dir.path());
+    let nightly =
+        SelfUpdateOptions { channel: following(ReleaseChannel::Nightly), ..options(&server, &executable, "1.4.2") };
+    assert_eq!(
+        run_self_update(&nightly).await.unwrap_err().to_string(),
+        "Could not determine latest pi version: the nightly channel has no release yet"
+    );
+}
+
+#[test]
+fn only_release_installs_leave_the_stable_channel() {
+    let followed = |method, custom| ChannelSelection::new(ReleaseChannel::Dev, &method, custom).followed;
+    assert_eq!(followed(InstallMethod::Release, false), ReleaseChannel::Dev);
+    assert_eq!(followed(InstallMethod::Release, true), ReleaseChannel::Stable);
+    assert_eq!(followed(InstallMethod::Cargo, false), ReleaseChannel::Stable);
+    assert_eq!(followed(InstallMethod::Homebrew, false), ReleaseChannel::Stable);
+    assert_eq!(following(ReleaseChannel::Dev).note(), None);
+    assert_eq!(requested_channel(Some("Nightly"), ReleaseChannel::Dev), ReleaseChannel::Nightly);
+    assert_eq!(requested_channel(Some("weekly"), ReleaseChannel::Dev), ReleaseChannel::Dev);
+    assert_eq!(requested_channel(None, ReleaseChannel::Dev), ReleaseChannel::Dev);
+}
+
+#[test]
+fn channel_files_hold_one_release_tag() {
+    assert_eq!(parse_channel_file("v1.4.2-dev.7\n"), Some("v1.4.2-dev.7"));
+    assert_eq!(parse_channel_file("v1.4.3"), Some("v1.4.3"));
+    for invalid in ["", "1.4.2", "v1.4", "v1.4.2/../../other", "<html>"] {
+        assert_eq!(parse_channel_file(invalid), None, "{invalid}");
+    }
+    assert_eq!(version_of_tag("v1.4.2-dev.7"), "1.4.2+dev.7");
+    assert_eq!(version_of_tag("v1.4.3"), "1.4.3");
+    assert_eq!(version_of_tag("v1.4.3-rc.1"), "1.4.3-rc.1");
 }
 
 #[tokio::test]

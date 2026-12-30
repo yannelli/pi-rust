@@ -1,11 +1,13 @@
 # Install pi (pi-rust) on Windows: irm https://raw.githubusercontent.com/yannelli/pi-rust/main/install.ps1 | iex
-# Settings: PI_VERSION (default: latest), PI_INSTALL_DIR (default: %LOCALAPPDATA%\Programs\pi), PI_RELEASES_URL.
+# Settings: PI_VERSION (a version, nightly, dev, or the default: latest), PI_INSTALL_DIR (default:
+# %LOCALAPPDATA%\Programs\pi), PI_RELEASES_URL.
 # Runs in a script block so `irm | iex` leaves no variables or preferences behind in the session.
 
 & {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
     $repoUrl = 'https://github.com/yannelli/pi-rust'
+    $channelsUrl = 'https://raw.githubusercontent.com/yannelli/pi-rust/release-channels'
 
     function Get-PiFile([string]$Url, [string]$OutFile, [string]$Hint) {
         try {
@@ -49,6 +51,15 @@
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ('pi-install-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $tmp | Out-Null
     try {
+        $channel = $null
+        if ($version -in 'nightly', 'dev') {
+            $channel = $version.ToLowerInvariant()
+            $channelUrl = if ($env:PI_RELEASES_URL) { "$base/channels/$channel" } else { "$channelsUrl/$channel" }
+            $channelFile = Join-Path $tmp 'channel'
+            Get-PiFile $channelUrl $channelFile " The $channel channel may have no release yet."
+            $version = (Get-Content -Raw -LiteralPath $channelFile).Trim()
+            if ($version -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$') { throw "$channelUrl does not name a release" }
+        }
         if ($version -eq 'latest') {
             $sumsUrl = "$base/latest/download/SHA256SUMS"
             $wanted = $null
@@ -121,6 +132,9 @@
     $first = Get-Command pi -CommandType Application, ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($first -and $first.Source -ne $dest) {
         Write-Warning "Another pi comes first on Path: $($first.Source) (for example the npm package). Remove it, or move $dir before it in your Path."
+    }
+    if ($channel) {
+        Write-Host "To keep getting $channel builds, set `"releaseChannel`": `"$channel`" in ~\.pi\agent\settings.json"
     }
     Write-Host 'Update later with: pi update --self'
 }

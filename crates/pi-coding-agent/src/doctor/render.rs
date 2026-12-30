@@ -21,6 +21,7 @@ pub fn render_text(report: &DoctorReport) -> String {
     let mut text = format!("{APP_NAME} {} ({})\n", report.version, report.target);
     let executable = report.install.executable.as_deref().unwrap_or("unknown");
     row(&mut text, "executable", &format!("{executable} ({} install)", report.install.method));
+    row(&mut text, "release channel", report.install.release_channel.as_str());
     match report.path.found.as_slice() {
         [] => row(&mut text, "on PATH", "none"),
         found => {

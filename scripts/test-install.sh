@@ -39,6 +39,10 @@ release() {
 release v9.9.7 corrupt
 release v9.9.8
 release v9.9.9
+release v9.9.9-dev.12
+mkdir -p "$work/site/channels"
+printf 'v9.9.9-dev.12\n' >"$work/site/channels/dev"
+printf '<html>\n' >"$work/site/channels/nightly"
 mkdir -p "$work/site/latest/download"
 cp "$work/site/download/v9.9.9/SHA256SUMS" "$work/site/latest/download/"
 
@@ -80,6 +84,18 @@ expect_version "$work/bin" 9.9.8
 run_install sh "$work/bin" PI_VERSION=v9.9.9 || fail "upgrade to PI_VERSION=v9.9.9 failed"
 expect_version "$work/bin" 9.9.9
 pass "PI_VERSION selects a release and replaces an existing pi"
+
+run_install sh "$work/bin" PI_VERSION=dev || fail "install of PI_VERSION=dev failed"
+expect_version "$work/bin" 9.9.9-dev.12
+expect_output '"releaseChannel": "dev"'
+if run_install sh "$work/channel" PI_VERSION=nightly; then fail "a channel file without a tag was accepted"; fi
+expect_output "does not name a release"
+rm "$work/site/channels/nightly"
+if run_install sh "$work/channel" PI_VERSION=nightly; then fail "a channel without a release did not fail"; fi
+expect_output "the nightly channel has no release yet"
+[ ! -e "$work/channel/pi" ] || fail "pi was installed without a channel release"
+pass "PI_VERSION selects a release channel"
+run_install sh "$work/bin" || fail "install over a dev build failed"
 
 mkdir -p "$work/mock"
 printf '%s\n' '#!/bin/sh' 'case "$1" in -s) echo Linux ;; -m) echo "$TEST_ARCH" ;; esac' >"$work/mock/uname"

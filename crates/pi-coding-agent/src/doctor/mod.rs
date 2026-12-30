@@ -20,7 +20,9 @@ use crate::config::{auth_path, models_path};
 use crate::packages::Marketplace;
 use crate::packages::moved_features::doctor_warnings;
 use crate::resources::brand::APP_NAME;
+use crate::settings::schema::ReleaseChannel;
 use crate::settings::{SettingsManager, SettingsOptions, SettingsScope};
+use crate::update::{RELEASE_CHANNEL_ENV, SELF_UPDATE_COMMAND_ENV};
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -44,6 +46,8 @@ pub struct InstallReport {
     /// `release` (`pi update --self` replaces it), `cargo`, `homebrew`, or `unknown`.
     pub method: String,
     pub executable: Option<String>,
+    /// The release channel this installation follows.
+    pub release_channel: ReleaseChannel,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -142,9 +146,17 @@ pub struct DoctorInputs {
     pub home: PathBuf,
     pub cargo_home: Option<PathBuf>,
     pub oauth: OAuthLookup,
+    /// `PI_RELEASE_CHANNEL`.
+    pub release_channel: Option<String>,
+    /// `PI_SELF_UPDATE_COMMAND`.
+    pub self_update_command: Option<String>,
 }
 
 impl DoctorInputs {
+    fn settings(&self) -> SettingsManager {
+        SettingsManager::create(&self.cwd, &self.agent_dir, SettingsOptions { project_trusted: true })
+    }
+
     pub fn from_env(cwd: PathBuf, agent_dir: PathBuf, oauth: OAuthLookup) -> Self {
         Self {
             cwd,
@@ -152,8 +164,10 @@ impl DoctorInputs {
             executable: std::env::current_exe().ok(),
             path_var: std::env::var_os("PATH"),
             home: crate::config::home_dir(),
-            cargo_home: std::env::var_os("CARGO_HOME").filter(|home| !home.is_empty()).map(PathBuf::from),
+            cargo_home: crate::update::cargo_home(),
             oauth,
+            release_channel: pi_ai::env::process_env_value(RELEASE_CHANNEL_ENV),
+            self_update_command: pi_ai::env::process_env_value(SELF_UPDATE_COMMAND_ENV),
         }
     }
 }
@@ -205,7 +219,7 @@ async fn config_and_auth(inputs: &DoctorInputs, problems: &mut Vec<String>) -> (
 
 /// Legacy `statusLine` and `terminal.iterm2` settings whose marketplace extension is missing.
 fn moved_feature_warnings(inputs: &DoctorInputs) -> Vec<String> {
-    let settings = SettingsManager::create(&inputs.cwd, &inputs.agent_dir, SettingsOptions { project_trusted: true });
+    let settings = inputs.settings();
     let marketplace = Marketplace::new(inputs.agent_dir.clone(), reqwest::Client::new(), true);
     doctor_warnings(&settings, &marketplace)
 }
@@ -214,7 +228,8 @@ fn moved_feature_warnings(inputs: &DoctorInputs) -> Vec<String> {
 pub async fn collect(inputs: &DoctorInputs) -> DoctorReport {
     let mut problems = Vec::new();
     let mut warnings = Vec::new();
-    let install = checks::install(inputs);
+    let (install, channel_note) = checks::install(inputs);
+    warnings.extend(channel_note);
     let path = checks::path(inputs);
     let current = install.executable.clone().unwrap_or_else(|| "this program".into());
     if let Some(first) = path.found.first().filter(|_| path.shadowed) {

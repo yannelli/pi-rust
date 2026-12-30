@@ -1,4 +1,4 @@
-//! GitHub releases of pi-rust: the latest release, the archive for this build's target, and
+//! GitHub releases of pi-rust: the newest release of a channel, the archive for this build's target, and
 //! its `SHA256SUMS` entry.
 
 use std::fmt;
@@ -6,7 +6,9 @@ use std::fmt;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
+use super::channel::{CHANNEL_FILE_ACCEPT, channel_url, parse_channel_file, version_of_tag};
 use crate::platform::http::{FetchRetryOptions, VERSION, fetch_with_retry, format_network_error, pi_user_agent};
+use crate::settings::schema::ReleaseChannel;
 
 pub const GITHUB_REPO: &str = "yannelli/pi-rust";
 pub const GITHUB_API_URL: &str = "https://api.github.com";
@@ -59,9 +61,9 @@ pub struct GitHubRelease {
 }
 
 impl GitHubRelease {
-    /// The tag without its `v` prefix.
-    pub fn version(&self) -> &str {
-        self.tag_name.strip_prefix('v').unwrap_or(&self.tag_name)
+    /// The version this release prints.
+    pub fn version(&self) -> String {
+        version_of_tag(&self.tag_name)
     }
 
     pub fn asset(&self, name: &str) -> Option<&ReleaseAsset> {
@@ -181,33 +183,61 @@ impl ReleaseSource {
         }
     }
 
-    /// GET `url` with retries; the response body on success.
-    pub async fn download(&self, url: &str, accept: &str, cancel: &CancellationToken) -> Result<Vec<u8>, UpdateError> {
+    /// GET `url` with retries, whatever the status.
+    async fn get(&self, url: &str, accept: &str, cancel: &CancellationToken) -> Result<reqwest::Response, UpdateError> {
         let options = FetchRetryOptions::default();
-        let response =
-            fetch_with_retry(|| self.request(url, accept), &options, cancel).await.map_err(|error| match error {
-                crate::platform::http::FetchError::Cancelled => UpdateError::Cancelled,
-                other => UpdateError::Network(format!("Could not download {url}: {other}")),
-            })?;
-        let status = response.status();
-        if !status.is_success() {
-            return Err(UpdateError::Network(format!("Could not download {url}: HTTP {}", status.as_u16())));
-        }
-        let body = tokio::select! {
-            _ = cancel.cancelled() => return Err(UpdateError::Cancelled),
-            body = response.bytes() => body,
-        };
-        body.map(|bytes| bytes.to_vec()).map_err(|error| {
-            UpdateError::Network(format!("Could not download {url}: {}", format_network_error(&error)))
+        fetch_with_retry(|| self.request(url, accept), &options, cancel).await.map_err(|error| match error {
+            crate::platform::http::FetchError::Cancelled => UpdateError::Cancelled,
+            other => UpdateError::Network(format!("Could not download {url}: {other}")),
         })
     }
 
-    /// The latest published release (GitHub excludes drafts and pre-releases).
-    pub async fn latest_release(&self, cancel: &CancellationToken) -> Result<GitHubRelease, UpdateError> {
-        let url = format!("{}/repos/{}/releases/latest", self.api_url.trim_end_matches('/'), self.repo);
+    /// GET `url` with retries; the response body on success.
+    pub async fn download(&self, url: &str, accept: &str, cancel: &CancellationToken) -> Result<Vec<u8>, UpdateError> {
+        read_body(self.get(url, accept, cancel).await?, url, cancel).await
+    }
+
+    /// The newest release of `channel`.
+    pub async fn newest_release(
+        &self,
+        channel: ReleaseChannel,
+        cancel: &CancellationToken,
+    ) -> Result<GitHubRelease, UpdateError> {
+        let url = match channel {
+            ReleaseChannel::Stable => channel_url(&self.api_url, &self.repo, channel),
+            ReleaseChannel::Nightly | ReleaseChannel::Dev => {
+                let tag = self.channel_tag(channel, cancel).await?;
+                format!("{}/repos/{}/releases/tags/{tag}", self.api_url.trim_end_matches('/'), self.repo)
+            }
+        };
         let body = self.download(&url, "application/vnd.github+json", cancel).await?;
         let value: Value = serde_json::from_slice(&body)
             .map_err(|error| UpdateError::Release(format!("Invalid release response: {error}")))?;
         GitHubRelease::from_json(&value).ok_or_else(|| UpdateError::Release("Invalid release response".into()))
     }
+
+    async fn channel_tag(&self, channel: ReleaseChannel, cancel: &CancellationToken) -> Result<String, UpdateError> {
+        let url = channel_url(&self.api_url, &self.repo, channel);
+        let response = self.get(&url, CHANNEL_FILE_ACCEPT, cancel).await?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Err(UpdateError::Release(format!("the {} channel has no release yet", channel.as_str())));
+        }
+        let body = read_body(response, &url, cancel).await?;
+        let tag = std::str::from_utf8(&body).ok().and_then(parse_channel_file);
+        tag.map(String::from)
+            .ok_or_else(|| UpdateError::Release(format!("the {} channel names no valid release", channel.as_str())))
+    }
+}
+
+async fn read_body(response: reqwest::Response, url: &str, cancel: &CancellationToken) -> Result<Vec<u8>, UpdateError> {
+    let status = response.status();
+    if !status.is_success() {
+        return Err(UpdateError::Network(format!("Could not download {url}: HTTP {}", status.as_u16())));
+    }
+    let body = tokio::select! {
+        _ = cancel.cancelled() => return Err(UpdateError::Cancelled),
+        body = response.bytes() => body,
+    };
+    body.map(|bytes| bytes.to_vec())
+        .map_err(|error| UpdateError::Network(format!("Could not download {url}: {}", format_network_error(&error))))
 }

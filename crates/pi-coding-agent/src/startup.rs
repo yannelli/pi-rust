@@ -24,9 +24,10 @@ use crate::platform::version_check::{
 use crate::resources::brand::APP_NAME;
 use crate::resources::trust::{ProjectTrustStore, has_trust_requiring_project_resources};
 use crate::settings::SettingsManager;
+use crate::settings::schema::Settings;
 use crate::update::{
-    SELF_UPDATE_COMMAND_ENV, SelfUpdateOptions, UpdateError, cleanup_update_quarantine, run_configured_self_update,
-    run_self_update,
+    ChannelSelection, SELF_UPDATE_COMMAND_ENV, SelfUpdateOptions, UpdateError, cleanup_update_quarantine,
+    run_configured_self_update, run_self_update,
 };
 
 /// Record panics in the crash log of `agent_dir` and remove executables an update moved
@@ -61,12 +62,12 @@ pub fn models_update_fn() -> ModelsUpdateFn {
     })
 }
 
-/// `pi update --self`: replace the running binary with the latest GitHub release.
+/// `pi update --self`: replace the running binary with the newest release of its channel.
 pub fn self_update_fn() -> SelfUpdateFn {
     Arc::new(|request: SelfUpdateRequest| {
         async move {
             let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
-            match SelfUpdateOptions::for_current_process(request.force, request.self_update_command.as_deref()) {
+            match SelfUpdateOptions::for_current_process(request.force, &request.global_settings) {
                 Ok(options) => self_update_command(&options, &mut out, &mut err).await,
                 Err(error) => {
                     let _ = writeln!(err, "Error: {error}");
@@ -85,6 +86,9 @@ pub async fn self_update_command(
     out: &mut (dyn Write + Send),
     err: &mut (dyn Write + Send),
 ) -> i32 {
+    if let Some(note) = options.channel.note() {
+        let _ = writeln!(err, "{note}");
+    }
     let result = match &options.configured_command {
         Some(argv) => run_configured_self_update(options, argv, out).await,
         None => run_self_update(options).await,
@@ -146,13 +150,15 @@ pub fn spawn_install_telemetry(settings: &SettingsManager) -> Option<JoinHandle<
     }))
 }
 
-/// The startup version check against the latest GitHub release; `PI_SKIP_VERSION_CHECK` and
-/// `PI_OFFLINE` skip it. The task yields a newer release, if any.
-pub fn spawn_version_check() -> Option<JoinHandle<Option<LatestPiRelease>>> {
+/// The startup version check against the newest release of the channel; `PI_SKIP_VERSION_CHECK`
+/// and `PI_OFFLINE` skip it. `global` holds the global settings. The task yields a newer release,
+/// if any.
+pub fn spawn_version_check(global: &Settings) -> Option<JoinHandle<Option<LatestPiRelease>>> {
     if version_check_skipped() || crate::config::offline() {
         return None;
     }
-    Some(tokio::spawn(async { check_for_new_pi_version(VERSION, &VersionCheckOptions::default(), false).await }))
+    let options = VersionCheckOptions::for_channel(ChannelSelection::for_current_process(global).followed);
+    Some(tokio::spawn(async move { check_for_new_pi_version(VERSION, &options, false).await }))
 }
 
 /// `PI_STARTUP_BENCHMARK`: whether to time the interactive startup and exit.

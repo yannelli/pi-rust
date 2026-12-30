@@ -1,11 +1,12 @@
 //! The startup info block of a new session (upstream `buildStartupInfo` and
 //! `buildUpdateNotice`): pi's version, context file, skills, prompts, and extensions.
 
+use std::cmp::Ordering;
 use std::path::Path;
 
 use serde_json::Value;
 
-use crate::platform::version_check::LatestPiRelease;
+use crate::platform::version_check::{LatestPiRelease, compare_package_versions};
 use crate::resources::brand::project_config_path;
 
 /// What the startup info lists.
@@ -22,10 +23,7 @@ pub fn update_notice(release: Option<&LatestPiRelease>, installed: &str) -> Opti
     let release = release?;
     let latest = release.version.trim_start_matches(['v', 'V']);
     let installed = installed.trim_start_matches(['v', 'V']);
-    let newer = match (semver::Version::parse(latest), semver::Version::parse(installed)) {
-        (Ok(latest), Ok(installed)) => latest > installed,
-        _ => false,
-    };
+    let newer = compare_package_versions(latest, installed) == Some(Ordering::Greater);
     newer.then(|| format!("New version available: v{latest} (installed v{installed}). Run: `pi update`"))
 }
 

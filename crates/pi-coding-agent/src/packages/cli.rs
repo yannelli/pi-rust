@@ -285,8 +285,8 @@ async fn run_update(
         force: parsed.force,
         agent_dir: options.agent_dir.clone(),
         package_dir: super::package_dir(),
-        npm_command: global.npm_command,
-        self_update_command: global.self_update_command,
+        npm_command: global.npm_command.clone(),
+        global_settings: global,
     };
     Ok(self_update(request).await)
 }

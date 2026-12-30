@@ -54,6 +54,7 @@ fn doctor_json_reports_a_healthy_setup() {
     let names: Vec<&str> =
         report["config"]["files"].as_array().unwrap().iter().map(|file| file["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["settings", "project settings", "models", "auth"]);
+    assert_eq!(report["install"]["releaseChannel"], json!("stable"));
     assert_eq!(report["config"]["files"][0]["exists"], json!(true));
     let mock = json!({"provider": "mock", "authType": "api_key", "source": "configured API key"});
     assert!(report["auth"]["providers"].as_array().unwrap().contains(&mock), "{report:#}");

@@ -28,21 +28,21 @@ To change the installation, set these environment variables:
 
 | Variable | Effect |
 | --- | --- |
-| `PI_VERSION` | Install this release, for example `0.5.3`, in place of the latest release. |
+| `PI_VERSION` | Install this release, for example `1.4.2`, in place of the latest release. `nightly` and `dev` install the newest release of that [channel](#release-channels). |
 | `PI_INSTALL_DIR` | Install `pi` in this directory. |
 | `PI_RELEASES_URL` | Download from a mirror of `https://github.com/yannelli/pi-rust/releases`. |
 
 Do not set `PI_INSTALL_DIR` to `~/.cargo/bin`. `pi update --self` treats a binary there as a cargo installation.
 
-The mirror in `PI_RELEASES_URL` must serve `latest/download/SHA256SUMS` and `download/<tag>/<file>`.
+The mirror in `PI_RELEASES_URL` must serve `latest/download/SHA256SUMS` and `download/<tag>/<file>`. For `nightly` and `dev`, it must also serve `channels/nightly` and `channels/dev`, each a text file with one release tag.
 
 Example:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/yannelli/pi-rust/main/install.sh | PI_VERSION=0.5.3 sh
+curl -fsSL https://raw.githubusercontent.com/yannelli/pi-rust/main/install.sh | PI_VERSION=1.4.2 sh
 ```
 
-In PowerShell, set `$env:PI_VERSION = "0.5.3"` before `irm`.
+In PowerShell, set `$env:PI_VERSION = "1.4.2"` before `irm`.
 
 ## Homebrew
 
@@ -147,9 +147,39 @@ On Windows, use the `.zip` file name.
 
 ## Update
 
-- `pi update --self` replaces a release installation with the latest release.
+- `pi update --self` replaces a release installation with the newest release of its [channel](#release-channels).
 - `brew upgrade yannelli/tap/pi` updates a Homebrew installation.
 - `pi update --models` updates the model catalogs.
+
+### Release channels
+
+| Channel | Releases |
+| --- | --- |
+| `stable` (default) | Releases that a maintainer publishes, such as `1.4.2`. |
+| `nightly` | The newest `dev` build, once a day. |
+| `dev` | A build after merges to `main`, such as `1.4.2+dev.7`: 7 commits after 1.4.2. |
+
+To choose a channel, open `/settings` and change **Release channel**, or set it in `~/.pi/agent/settings.json`:
+
+```json
+{
+  "releaseChannel": "nightly"
+}
+```
+
+`PI_RELEASE_CHANNEL` overrides the setting. A project's `.pi/settings.json` cannot set it. The startup version check and `pi update --self` follow the channel, and `pi doctor` shows it.
+
+A change of channel never installs an older build. After a change from `dev` to `stable`, pi waits for the next stable release. To go back at once, run `pi update --self --force`.
+
+To install a channel with the install script:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/yannelli/pi-rust/main/install.sh | PI_VERSION=dev sh
+```
+
+`PI_VERSION` selects only this download. Set `releaseChannel` too, or later updates come from `stable`.
+
+Cargo, Homebrew, and custom update command installations always follow `stable`.
 
 ### Custom update command
 

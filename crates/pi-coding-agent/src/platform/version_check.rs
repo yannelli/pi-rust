@@ -1,4 +1,4 @@
-//! Version check against the latest GitHub release of pi-rust, the source `pi update` installs
+//! Version check against the newest pi-rust release of the release channel, the source `pi update` installs
 //! from (upstream `utils/version-check.ts` asks pi.dev, which reports the TypeScript releases).
 //! `PI_OFFLINE` disables every request; `PI_SKIP_VERSION_CHECK` disables only the startup check.
 
@@ -9,9 +9,10 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use super::http::{FetchError, FetchRetryOptions, fetch_with_retry, pi_user_agent};
-use crate::update::GitHubRelease;
+use crate::settings::schema::ReleaseChannel;
+use crate::update::channel::{CHANNEL_FILE_ACCEPT, channel_url, parse_channel_file, version_of_tag};
+use crate::update::{GITHUB_REPO, GitHubRelease, github_api_url};
 
-pub const LATEST_VERSION_URL: &str = "https://api.github.com/repos/yannelli/pi-rust/releases/latest";
 const DEFAULT_TIMEOUT: Duration = Duration::from_millis(10_000);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -28,9 +29,16 @@ fn parse_version(value: &str) -> Option<semver::Version> {
     semver::Version::parse(bare).ok()
 }
 
-/// Semantic version order, or `None` when either side is not a valid version.
+/// `N` of a `+dev.N` build and 0 for a release without one. Semantic version order ignores it.
+fn dev_build(version: &semver::Version) -> u64 {
+    version.build.strip_prefix("dev.").and_then(|build| build.parse().ok()).unwrap_or(0)
+}
+
+/// Release order: semantic version order, then the dev build. `None` when either side is not a
+/// valid version.
 pub fn compare_package_versions(left: &str, right: &str) -> Option<Ordering> {
-    Some(parse_version(left)?.cmp_precedence(&parse_version(right)?))
+    let (left, right) = (parse_version(left)?, parse_version(right)?);
+    Some(left.cmp_precedence(&right).then_with(|| dev_build(&left).cmp(&dev_build(&right))))
 }
 
 /// Newer by semantic version; any difference counts when a version does not parse.
@@ -43,7 +51,8 @@ pub fn is_newer_package_version(candidate: &str, current: &str) -> bool {
 
 #[derive(Clone, Debug)]
 pub struct VersionCheckOptions {
-    /// The GitHub "latest release" endpoint; `PI_GITHUB_API_URL` replaces api.github.com.
+    pub channel: ReleaseChannel,
+    /// Names the newest release of `channel`; `PI_GITHUB_API_URL` replaces api.github.com.
     pub url: String,
     pub timeout: Duration,
     /// Retry transient failures twice, as `pi update` does.
@@ -54,15 +63,11 @@ pub struct VersionCheckOptions {
     pub token: Option<String>,
 }
 
-impl Default for VersionCheckOptions {
-    fn default() -> Self {
-        let api_url = crate::update::github_api_url();
-        let url = match api_url.as_str() {
-            crate::update::release::GITHUB_API_URL => LATEST_VERSION_URL.into(),
-            _ => format!("{api_url}/repos/{}/releases/latest", crate::update::GITHUB_REPO),
-        };
+impl VersionCheckOptions {
+    pub fn for_channel(channel: ReleaseChannel) -> Self {
         Self {
-            url,
+            channel,
+            url: channel_url(&github_api_url(), GITHUB_REPO, channel),
             timeout: DEFAULT_TIMEOUT,
             retry: false,
             offline: crate::config::offline(),
@@ -72,7 +77,7 @@ impl Default for VersionCheckOptions {
     }
 }
 
-/// The latest release on GitHub, or `None` offline, on an HTTP error, or without a tag.
+/// The newest release of the channel, or `None` offline, on an HTTP error, or without a tag.
 pub async fn get_latest_pi_release(
     current_version: &str,
     options: &VersionCheckOptions,
@@ -86,12 +91,12 @@ pub async fn get_latest_pi_release(
         ..FetchRetryOptions::default()
     };
     let agent = pi_user_agent(current_version);
+    let accept = match options.channel {
+        ReleaseChannel::Stable => "application/vnd.github+json",
+        ReleaseChannel::Nightly | ReleaseChannel::Dev => CHANNEL_FILE_ACCEPT,
+    };
     let build = || {
-        let request = options
-            .client
-            .get(&options.url)
-            .header("User-Agent", agent.as_str())
-            .header("accept", "application/vnd.github+json");
+        let request = options.client.get(&options.url).header("User-Agent", agent.as_str()).header("accept", accept);
         match &options.token {
             Some(token) => request.header("Authorization", format!("Bearer {token}")),
             None => request,
@@ -101,17 +106,24 @@ pub async fn get_latest_pi_release(
     if !response.status().is_success() {
         return Ok(None);
     }
-    let data: Value = match tokio::time::timeout(options.timeout, response.json()).await {
-        Ok(Ok(data)) => data,
-        Ok(Err(error)) => return Err(FetchError::Request(error)),
-        Err(_) => return Err(FetchError::TimedOut),
+    let version = match options.channel {
+        ReleaseChannel::Stable => {
+            let data: Value = within(options.timeout, response.json()).await?;
+            GitHubRelease::from_json(&data).filter(|release| !release.prerelease).map(|release| release.version())
+        }
+        ReleaseChannel::Nightly | ReleaseChannel::Dev => {
+            parse_channel_file(&within(options.timeout, response.text()).await?).map(version_of_tag)
+        }
     };
-    let Some(release) = GitHubRelease::from_json(&data).filter(|release| !release.prerelease) else { return Ok(None) };
-    let version = release.version().trim();
-    if version.is_empty() {
-        return Ok(None);
+    let version = version.filter(|version| !version.is_empty());
+    Ok(version.map(|version| LatestPiRelease { version, package_name: None, note: None }))
+}
+
+async fn within<T>(timeout: Duration, body: impl Future<Output = reqwest::Result<T>>) -> Result<T, FetchError> {
+    match tokio::time::timeout(timeout, body).await {
+        Ok(body) => body.map_err(FetchError::Request),
+        Err(_) => Err(FetchError::TimedOut),
     }
-    Ok(Some(LatestPiRelease { version: version.to_string(), package_name: None, note: None }))
 }
 
 pub async fn get_latest_pi_version(
@@ -154,6 +166,7 @@ mod tests {
 
     fn options(server: &TestServer) -> VersionCheckOptions {
         VersionCheckOptions {
+            channel: ReleaseChannel::Stable,
             url: format!("{}{PATH}", server.url),
             timeout: Duration::from_secs(5),
             retry: false,
@@ -178,6 +191,42 @@ mod tests {
         assert!(!is_newer_package_version("0.70.5", "0.70.5"));
         assert!(is_newer_package_version("0.70.6", "0.70.5"));
         assert!(is_newer_package_version("nightly", "0.70.5"));
+    }
+
+    #[test]
+    fn dev_builds_sort_between_stable_releases() {
+        let order = ["1.4.2", "1.4.2+dev.1", "1.4.2+dev.9", "1.4.2+dev.10", "1.4.3", "1.4.3+dev.1", "1.5.0"];
+        for pair in order.windows(2) {
+            assert!(is_newer_package_version(pair[1], pair[0]), "{pair:?}");
+            assert!(!is_newer_package_version(pair[0], pair[1]), "{pair:?}");
+        }
+        assert!(!is_newer_package_version("1.4.2+dev.9", "1.4.2+dev.9"));
+        assert!(!is_newer_package_version("1.4.2+build", "1.4.2"));
+    }
+
+    #[tokio::test]
+    async fn other_channels_read_the_channel_file() {
+        let server = TestServer::start(|request| match request.path() {
+            "/repos/yannelli/pi-rust/contents/dev" => {
+                assert_eq!(request.query("ref").as_deref(), Some("release-channels"));
+                assert_eq!(request.header("accept"), Some("application/vnd.github.raw+json"));
+                TestReply::status(200, "v1.4.2-dev.7\n")
+            }
+            "/repos/yannelli/pi-rust/contents/nightly" => TestReply::status(200, "not a tag"),
+            _ => TestReply::status(404, "{}"),
+        })
+        .await;
+        let check = |channel| VersionCheckOptions {
+            channel,
+            url: channel_url(&server.url, GITHUB_REPO, channel),
+            ..options(&server)
+        };
+        let dev = check(ReleaseChannel::Dev);
+        assert_eq!(check_for_new_pi_version("1.4.2+dev.6", &dev, false).await.unwrap().version, "1.4.2+dev.7");
+        assert_eq!(check_for_new_pi_version("1.4.2+dev.7", &dev, false).await, None);
+        assert_eq!(check_for_new_pi_version("1.4.3", &dev, false).await, None);
+        assert_eq!(check_for_new_pi_version("1.4.2", &check(ReleaseChannel::Nightly), false).await, None);
+        assert_eq!(check_for_new_pi_version("1.4.2+dev.7", &check(ReleaseChannel::Stable), false).await, None);
     }
 
     #[tokio::test]

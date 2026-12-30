@@ -47,6 +47,10 @@ Native extensions can read the same key with `host.settings::<String>("listOverf
 
 Attribution headers, such as OpenRouter's `HTTP-Referer` and `X-OpenRouter-Title`, are sent only while install telemetry is on (`enableInstallTelemetry` or `PI_TELEMETRY=1`). Requests that pi-rust makes to its own services, such as the version check, always send the pi-rust version.
 
+## Release channel
+
+`releaseChannel` is a pi-rust setting that chooses the releases pi updates to: `"stable"` (default), `"nightly"`, or `"dev"`. Set it in the global `settings.json`, or open `/settings` and change **Release channel**. Project settings cannot change it, and `PI_RELEASE_CHANNEL` overrides it. See [Release channels](install.md#release-channels).
+
 ## Session sharing
 
 `/share` uploads the current session. By default it works as in upstream pi: Radius when you are signed in to it, else a secret GitHub gist viewed on pi.dev. The first time you run `/share` in interactive mode, pi asks where it should send sessions:

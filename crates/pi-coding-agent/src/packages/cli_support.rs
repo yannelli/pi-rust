@@ -12,13 +12,14 @@ use crate::resources::trust::{
     ProjectTrustResolution, ProjectTrustStore, apply_project_trust_choice, has_trust_requiring_project_resources,
     resolve_project_trust,
 };
+use crate::settings::schema::Settings;
 use crate::settings::{SettingsManager, SettingsOptions};
 
 /// `pi update --models`: refresh model catalogs (owned by the model catalog stream).
 pub type ModelsUpdateFn = Arc<dyn Fn(PathBuf) -> BoxFuture<'static, anyhow::Result<()>> + Send + Sync>;
 
 /// What `pi update --self` (or `pi update pi`) asks the self-update owner to do.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SelfUpdateRequest {
     pub force: bool,
     pub agent_dir: PathBuf,
@@ -26,8 +27,9 @@ pub struct SelfUpdateRequest {
     pub package_dir: PathBuf,
     /// The global `npmCommand` setting, used by npm-managed installs.
     pub npm_command: Option<Vec<String>>,
-    /// The global `selfUpdateCommand` setting; project settings cannot inject a command.
-    pub self_update_command: Option<Vec<String>>,
+    /// The source of `selfUpdateCommand` and `releaseChannel`: project settings cannot inject a
+    /// command or switch the channel.
+    pub global_settings: Settings,
 }
 
 /// Self-update; prints its own progress and returns the exit code.

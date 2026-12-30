@@ -43,14 +43,14 @@ impl InteractiveMode {
         if self.options.borrow().skip_update_checks {
             return;
         }
-        if let Some(check) = crate::startup::spawn_version_check() {
+        let session = self.session();
+        if let Some(check) = crate::startup::spawn_version_check(&session.settings().global_settings()) {
             self.spawn(move |mode| async move {
                 if let Ok(Some(release)) = check.await {
                     mode.show_new_version_notification(&release);
                 }
             });
         }
-        let session = self.session();
         let options = PackageManagerOptions::new(session.cwd(), &self.agent_dir, session.settings().clone());
         self.spawn(move |mode| async move {
             let check = async move { PackageManager::new(options).check_for_available_updates().await };

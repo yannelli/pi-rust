@@ -49,6 +49,9 @@ try {
     New-FakeRelease v9.9.7 -Corrupt
     New-FakeRelease v9.9.8
     New-FakeRelease v9.9.9
+    New-FakeRelease v9.9.9-dev.12
+    New-Item -ItemType Directory -Force -Path (Join-Path $site 'channels') | Out-Null
+    Set-Content -LiteralPath (Join-Path $site 'channels\dev') -Value 'v9.9.9-dev.12'
     New-Item -ItemType Directory -Force -Path (Join-Path $site 'latest\download') | Out-Null
     Copy-Item (Join-Path $site 'download\v9.9.9\SHA256SUMS') (Join-Path $site 'latest\download\SHA256SUMS')
 
@@ -69,6 +72,13 @@ try {
         $bin = Join-Path $work "bin-$shell"
         Assert-Installed (Invoke-Install $shell $bin '') (Join-Path $bin 'pi.exe') v9.9.9 "$shell installs the latest release"
         Assert-Installed (Invoke-Install $shell $bin '9.9.8' -Iex) (Join-Path $bin 'pi.exe') v9.9.8 "$shell via iex installs PI_VERSION over an existing pi"
+
+        $result = Invoke-Install $shell $bin 'dev'
+        Assert-Installed $result (Join-Path $bin 'pi.exe') v9.9.9-dev.12 "$shell installs the dev channel"
+        if ($result.Output -notmatch '"releaseChannel": "dev"') { throw "$shell did not name the setting`n$($result.Output)" }
+        $result = Invoke-Install $shell (Join-Path $work "channel-$shell") 'nightly'
+        if ($result.Code -eq 0 -or (Test-Path (Join-Path $work "channel-$shell\pi.exe"))) { throw "$shell installed a missing channel`n$($result.Output)" }
+        Write-Host "ok: $shell fails on a channel without a release"
 
         $result = Invoke-Install $shell (Join-Path $work "bad-$shell") 'v9.9.7'
         if ($result.Code -eq 0 -or $result.Output -notmatch 'Checksum mismatch') { throw "$shell installed a bad checksum`n$($result.Output)" }
