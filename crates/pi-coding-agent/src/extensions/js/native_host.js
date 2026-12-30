@@ -212,6 +212,7 @@ const CTX_METHODS = new Set([
 	"ui.writeTerminal",
 	"ui.setWidget",
 	"ui.setFooter",
+	"ui.setHeader",
 	"ui.custom",
 	"session.getEntries",
 	CUSTOM_MESSAGE_IDS,

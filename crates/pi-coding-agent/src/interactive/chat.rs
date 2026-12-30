@@ -505,10 +505,7 @@ impl InteractiveMode {
             return;
         }
         self.state.borrow_mut().tool_output_expanded = expanded;
-        let header = self.state.borrow().header.clone();
-        if let Some(header) = header {
-            header.borrow_mut().set_expanded(expanded);
-        }
+        self.set_header_expanded(expanded);
         for container in [&self.ui.loaded_resources, &self.ui.chat, &self.ui.pending] {
             let children = container.borrow().children.clone();
             for child in &children {

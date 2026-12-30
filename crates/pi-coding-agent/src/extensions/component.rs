@@ -157,19 +157,24 @@ impl JsComponent {
 
     /// Call `dispose()` when the component has one.
     pub fn dispose(&self) {
-        let _ = self.component.blocking_call_optional_method("dispose");
+        let _ = self.component.blocking_call_optional_method("dispose", Vec::new());
+    }
+
+    /// Call `setExpanded(expanded)` when the component has one (upstream `isExpandable`).
+    pub fn set_expanded(&self, expanded: bool) {
+        let _ = self.component.blocking_call_optional_method("setExpanded", vec![json!(expanded).into()]);
     }
 }
 
 /// Calling a method only when the object has it.
 trait OptionalMethod {
-    fn blocking_call_optional_method(&self, method: &str) -> Result<(), JsError>;
+    fn blocking_call_optional_method(&self, method: &str, args: Vec<HostValue>) -> Result<(), JsError>;
 }
 
 impl OptionalMethod for JsRef {
-    fn blocking_call_optional_method(&self, method: &str) -> Result<(), JsError> {
+    fn blocking_call_optional_method(&self, method: &str, args: Vec<HostValue>) -> Result<(), JsError> {
         if let HostValue::Ref(_) = self.blocking_get(method)? {
-            self.blocking_call_method(method, Vec::new())?;
+            self.blocking_call_method(method, args)?;
         }
         Ok(())
     }
@@ -214,7 +219,7 @@ impl Component for JsComponent {
     }
 
     fn invalidate(&mut self) {
-        let _ = self.component.blocking_call_optional_method("invalidate");
+        let _ = self.component.blocking_call_optional_method("invalidate", Vec::new());
     }
 
     fn is_focusable(&self) -> bool {

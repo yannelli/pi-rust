@@ -11,6 +11,7 @@ mod dialogs;
 mod diff;
 mod extension_components;
 mod extension_dialogs;
+mod extension_header;
 mod extensions;
 mod gaps;
 pub(crate) mod harness;

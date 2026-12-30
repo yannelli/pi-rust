@@ -315,6 +315,19 @@ impl InteractiveMode {
         custom.or_else(|| state.header.clone().map(|header| header as ComponentRef))
     }
 
+    /// Expand or collapse the header shown now (upstream `activeHeader.setExpanded`).
+    pub(super) fn set_header_expanded(&self, expanded: bool) {
+        let custom = self.extensions_state().header.as_ref().and_then(|header| header.js.clone());
+        if let Some(js) = custom {
+            js.borrow().set_expanded(expanded);
+            return;
+        }
+        let builtin = self.state.borrow().header.clone();
+        if let Some(builtin) = builtin {
+            builtin.borrow_mut().set_expanded(expanded);
+        }
+    }
+
     fn replace_header(&self, next: ComponentRef) {
         let current = self.current_header();
         let mut container = self.ui.header.borrow_mut();
@@ -331,6 +344,7 @@ impl InteractiveMode {
         let Some(builtin) = builtin else { return };
         if let Some(factory) = factory {
             return self.build_component("header".into(), factory, |mode, js| {
+                js.set_expanded(mode.state.borrow().tool_output_expanded);
                 let mounted = Mounted::js(js);
                 mode.replace_header(mounted.component.clone());
                 if let Some(old) = mode.extensions_state().header.replace(mounted) {

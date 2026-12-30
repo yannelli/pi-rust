@@ -37,6 +37,7 @@ impl RpcExtensionHost for ExtensionRpcHost {
             runtime: Some(Arc::downgrade(&binding.runtime)),
             shutdown: Some(Arc::new(move |_next| shutdown.request())),
             abort: None,
+            reload: None,
             on_error: Some(Arc::new(move |error: &ExtensionError| {
                 reporter.report_error(&ExtensionErrorRecord {
                     extension_path: error.extension_path.clone(),

@@ -47,6 +47,8 @@ pub struct ExtensionLoadError {
 pub type ExtensionErrorFn = Arc<dyn Fn(&ExtensionError) + Send + Sync>;
 /// `ctx.shutdown()`, with the program to start in place of pi (`then`).
 pub type ShutdownFn = Arc<dyn Fn(Option<NextProgram>) + Send + Sync>;
+/// `ctx.reload()` of a mode that has UI to reset; resolves when the reload ended.
+pub type ReloadFn = Arc<dyn Fn() -> futures::future::BoxFuture<'static, ()> + Send + Sync>;
 
 /// What the running mode supplies (upstream `ExtensionBindings`).
 #[derive(Clone)]
@@ -60,6 +62,8 @@ pub struct ExtensionBindings {
     pub shutdown: Option<ShutdownFn>,
     /// `ctx.abort()`; the session's abort when unset.
     pub abort: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// The session's own extension reload when unset.
+    pub reload: Option<ReloadFn>,
     pub on_error: Option<ExtensionErrorFn>,
 }
 
@@ -71,6 +75,7 @@ impl Default for ExtensionBindings {
             runtime: None,
             shutdown: None,
             abort: None,
+            reload: None,
             on_error: None,
         }
     }

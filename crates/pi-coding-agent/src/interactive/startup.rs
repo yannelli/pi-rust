@@ -183,33 +183,9 @@ impl InteractiveMode {
         }
         let show_details = self.should_show_startup_details();
         let pixel_logo = supports_pi_logo();
-        let with_logo = move |hints: String| {
-            let version = theme().fg(ThemeColor::Dim, &format!("v{VERSION}"));
-            crate::interactive::components::pi_logo::pi_header_text(&version, &hints, pixel_logo)
-        };
-        let collapsed = {
-            move || {
-                let compact = [
-                    key_hint("app.interrupt", "interrupt"),
-                    raw_key_hint(&format!("{}/{}", key_text("app.clear"), key_text("app.exit")), "clear/exit"),
-                    raw_key_hint("/", "commands"),
-                    raw_key_hint("!", "bash"),
-                    key_hint("app.tools.expand", "more"),
-                ]
-                .join(&theme().fg(ThemeColor::Muted, " · "));
-                let resources = if show_details { " and loaded resources" } else { "" };
-                let onboarding = theme().fg(
-                    ThemeColor::Dim,
-                    &format!("Press {} to show full startup help{resources}.", key_text("app.tools.expand")),
-                );
-                let body = format!("{onboarding}\n\n{}", onboarding_line());
-                join_startup_header(&with_logo(compact), &body, false)
-            }
-        };
-        let expanded = move || join_startup_header(&with_logo(expanded_instructions()), &onboarding_line(), true);
         let header_text = Rc::new(std::cell::RefCell::new(ExpandableText::new(
-            Box::new(collapsed),
-            Box::new(expanded),
+            move || collapsed_header(pixel_logo, show_details),
+            move || expanded_header(pixel_logo),
             self.startup_expanded(),
             1,
             0,
@@ -516,6 +492,34 @@ impl FooterDataWatch {
     }
 }
 
+/// The built-in header's logo, version, and `hints`, as `appearance.json` shows them.
+fn header_logo(hints: &str, pixel_logo: bool) -> String {
+    let version = theme().fg(ThemeColor::Dim, &format!("v{VERSION}"));
+    super::components::pi_logo::pi_header_text(&version, hints, pixel_logo)
+}
+
+fn collapsed_header(pixel_logo: bool, show_details: bool) -> String {
+    if !crate::appearance::current().header.show_hints {
+        return join_startup_header(&header_logo("", pixel_logo), &onboarding_line(), true);
+    }
+    let compact = [
+        key_hint("app.interrupt", "interrupt"),
+        raw_key_hint(&format!("{}/{}", key_text("app.clear"), key_text("app.exit")), "clear/exit"),
+        raw_key_hint("/", "commands"),
+        raw_key_hint("!", "bash"),
+        key_hint("app.tools.expand", "more"),
+    ]
+    .join(&theme().fg(ThemeColor::Muted, " · "));
+    let resources = if show_details { " and loaded resources" } else { "" };
+    let more = format!("Press {} to show full startup help{resources}.", key_text("app.tools.expand"));
+    let body = format!("{}\n\n{}", theme().fg(ThemeColor::Dim, &more), onboarding_line());
+    join_startup_header(&header_logo(&compact, pixel_logo), &body, false)
+}
+
+fn expanded_header(pixel_logo: bool) -> String {
+    join_startup_header(&header_logo(&expanded_instructions(), pixel_logo), &onboarding_line(), true)
+}
+
 fn join_startup_header(logo: &str, body: &str, blank_line: bool) -> String {
     if logo.is_empty() {
         body.to_string()
@@ -528,7 +532,17 @@ fn join_startup_header(logo: &str, body: &str, blank_line: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::join_startup_header;
+    use super::{collapsed_header, join_startup_header};
+    use crate::appearance::{parse_appearance, set_current};
+
+    #[test]
+    fn hidden_hints_take_the_startup_help_line_with_them() {
+        let _state = crate::theme::tests::global_state();
+        assert!(collapsed_header(true, true).contains("to show full startup help and loaded resources."));
+        set_current(parse_appearance(r#"{"header":{"showHints":false}}"#).unwrap());
+        let header = collapsed_header(true, true);
+        assert!(!header.contains("startup help") && header.contains("Pi can explain"), "{header}");
+    }
 
     #[test]
     fn hidden_header_does_not_leave_leading_blank_lines() {

@@ -379,6 +379,11 @@ impl InteractiveMode {
 
     /// `/reload`: settings, keybindings, skills, prompts, themes, and context files.
     pub(super) fn handle_reload_command(&self) {
+        self.reload(tokio::sync::oneshot::channel().0);
+    }
+
+    /// `/reload` and `ctx.reload()`; drops `done` when the reload ends or cannot start.
+    pub(super) fn reload(&self, done: tokio::sync::oneshot::Sender<()>) {
         let session = self.session();
         if session.is_streaming() {
             return self.show_warning("Wait for the current response to finish before reloading.");
@@ -400,7 +405,10 @@ impl InteractiveMode {
         self.show_in_editor_slot(reload_box.clone(), reload_box);
         self.request_full_render();
         self.spawn(|mode| async move {
+            let _done = done;
             tokio::task::yield_now().await;
+            // The new extension runtime copies the installed keybindings when it starts.
+            crate::keybindings::reload_installed_keybindings(&mode.agent_dir);
             let session = mode.session();
             let error = match tokio::spawn(async move { session.reload_extensions().await }).await {
                 Ok(Ok(())) => None,
@@ -418,12 +426,8 @@ impl InteractiveMode {
                 state.output_pad = usize::from(settings.output_pad());
             }
             mode.rebuild_chat_from_messages();
-            crate::keybindings::reload_installed_keybindings(&mode.agent_dir);
             let expanded = mode.state.borrow().tool_output_expanded;
-            let header = mode.state.borrow().header.clone();
-            if let Some(header) = header {
-                header.borrow_mut().set_expanded(expanded);
-            }
+            mode.set_header_expanded(expanded);
             mode.register_resource_themes();
             mode.apply_runtime_settings();
             if let Err(error) = crate::appearance::init(&mode.agent_dir) {
