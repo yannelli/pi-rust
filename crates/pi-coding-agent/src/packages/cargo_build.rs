@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::PackageManager;
 use super::manifest::{cli_entries, native_entries, native_program, read_package_json};
+use super::paths::private_temp_folder;
 use super::runner::CommandSpec;
 use crate::resources::paths::normalize;
 use crate::session::ids::uuid_v4;
@@ -119,8 +120,12 @@ fn needs_cargo_build(dir: &Path) -> bool {
 struct BuildDir(PathBuf);
 
 impl BuildDir {
-    fn create() -> anyhow::Result<Self> {
-        let path = std::env::temp_dir().join(format!("pi-cargo-{}", uuid_v4()));
+    /// Cargo and rustup read `.cargo/config.toml` and `rust-toolchain.toml` from every parent of
+    /// the build, so it must not run under a shared directory such as `/tmp`.
+    fn create(agent_dir: &Path) -> anyhow::Result<Self> {
+        let parent = private_temp_folder(agent_dir, "cargo")
+            .with_context(|| format!("Could not create {}", agent_dir.join("tmp/cargo").display()))?;
+        let path = parent.join(format!("pi-cargo-{}", uuid_v4()));
         create_private_dir(&path).with_context(|| format!("Could not create {}", path.display()))?;
         Ok(Self(path))
     }
@@ -183,7 +188,7 @@ impl PackageManager {
         if !needs_cargo_build(dir) {
             return Ok(());
         }
-        let build = BuildDir::create()?;
+        let build = BuildDir::create(&self.agent_dir)?;
         let source = build.0.join("source");
         self.git(&["clone", "--quiet", &dir.display().to_string(), &source.display().to_string()], dir).await?;
         let metadata = self.cargo_metadata(&source).await?;
