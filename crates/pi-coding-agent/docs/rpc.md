@@ -32,19 +32,19 @@ The text is plain text that also reads as Markdown. Tables, such as the `/contex
 
 A `/reload` or an extension change binds the extensions again. Extensions from `--extension`, extension dialogs, and the `/mcp` command keep working.
 
-`get_commands` lists these commands after `/mcp` and before the extension commands, in the shape of the `/mcp` entry: `source` is `extension`, and `sourceInfo.path` is `builtin:<name>` with `sourceInfo.source` `builtin`.
+`get_commands` lists these commands after `/mcp` and before the extension commands, in the shape of the `/mcp` entry: `source` is `extension`, `sourceInfo.path` is `builtin:<name>`, and `sourceInfo.source` is `builtin`.
 
 An extension command with the same name as a built-in command replaces it: the prompt runs the extension command, and `get_commands` lists only the extension command. Upstream pi has no built-in RPC commands, so its extension commands always run.
 
 ## Extension dialogs
 
-pi holds extension dialogs (`select`, `confirm`, `input`, and `editor`) until the client sends a command other than a `get_*` query. Then pi sends the held dialogs and sends later dialogs at once. A client can start pi, query it with `get_state` or `get_commands`, and start to read records before the first dialog arrives. A client that only queries pi, such as the Paseo probe that checks `get_commands` for `/mcp`, gets no dialogs. pi sends notifications and the other records that need no answer at once.
+pi holds extension dialogs (`select`, `confirm`, `input`, and `editor`) until the client sends a command other than a `get_*` query. Then pi sends the held dialogs and sends later dialogs at once. A client can start pi, query it with `get_state` or `get_commands`, and start to read records before the first dialog arrives. A client that only queries pi, such as the Paseo probe that checks `get_commands` for `/mcp`, gets no dialogs. pi sends notifications and other records that need no answer at once.
 
 The timeout of a held dialog starts when pi sends the dialog.
 
-`get_commands` waits for the `session_start` and `resources_discover` handlers, as in upstream pi. While a dialog waits for the client, `get_commands` answers at once. That list does not have the skills and prompts that `resources_discover` adds after the dialog. A `prompt` waits until the `session_start` handlers finish.
+`get_commands` waits for the `session_start` and `resources_discover` handlers, as in upstream pi. While a dialog waits for the client, `get_commands` answers at once, without the skills and prompts that `resources_discover` adds after the dialog. A `prompt` waits until the `session_start` handlers finish.
 
-Upstream pi sends dialogs at once and reads no input until its `session_start` handlers finish. A `session_start` dialog without a timeout stops upstream pi.
+Upstream pi sends dialogs at once and reads no input until its `session_start` handlers finish, so a `session_start` dialog without a timeout stops it.
 
 ## End of input
 
@@ -66,14 +66,14 @@ The `prompt` response data has `agentInvoked` when pi knows whether the prompt r
 
 A client can finish the turn at once when `agentInvoked` is `false`.
 
-When an extension command sends a prompt, the response can come before the run starts. An abort can cancel that prompt, or an `input` handler can take it. If the prompt then starts no run, pi sends `{"type": "prompt_result", "id": <the prompt's id>, "agentInvoked": false}` once no extension prompt is pending. The client can then finish the turn.
+When an extension command sends a prompt, the response can come before the run starts. An abort can cancel that prompt, or an `input` handler can take it. If the prompt then starts no run, pi sends `{"type": "prompt_result", "id": <the prompt's id>, "agentInvoked": false}` once no extension prompt is pending, and the client can finish the turn.
 
 ## Abort
 
 `abort` answers after the last event of the aborted run, `agent_settled` with `aborted: true`. Upstream pi answers when the session is idle, which can take seconds when an extension handler or a tool is slow. pi-rust limits this wait:
 
-- After an abort, the running tools and the extension handlers of the run's remaining events (`tool_call`, `tool_result`, `turn_end`, `agent_end`, `agent_settled`, and the others) have 400 ms together. A tool that takes longer stops with the result `Operation aborted`. A handler that takes longer keeps running, and pi does not use its result. An abort that arrives while `agent_settled` handlers run gives them the same 400 ms.
-- `abort` answers at most 1.5 s after the command arrives, also when the run has not settled yet. Clients such as Paseo give `clear_queue` and `abort` 2 seconds together.
+- After an abort, the running tools and the extension handlers of the run's remaining events (`tool_call`, `tool_result`, `turn_end`, `agent_end`, `agent_settled`, and the others) have 400 ms together. A tool that takes longer stops with the result `Operation aborted`. A handler that takes longer keeps running, and pi ignores its result. An abort that arrives while `agent_settled` handlers run gives them the same 400 ms.
+- `abort` answers at most 1.5 s after the command arrives, even when the run has not settled. Clients such as Paseo give `clear_queue` and `abort` 2 seconds together.
 - As in upstream pi, a run aborted during tool calls ends with an assistant message whose `stopReason` is `aborted`. pi-rust creates this message without the provider request that upstream sends.
 - An extension prompt (`pi.sendUserMessage`) or a turn-starting extension message (`pi.sendMessage` with `triggerTurn`) that was waiting to start when the abort arrived does not start a run. The message of a turn-starting extension message joins the conversation without a turn. Upstream pi starts these runs after the abort.
 
@@ -81,11 +81,11 @@ A `prompt` that arrives while an aborted run ends waits for the run to end and t
 
 ## Thinking levels
 
-`get_available_models` includes `thinkingLevels` on each model. Use this ordered list of IDs for a picker before selecting the model. `thinkingLevelMap` maps levels to provider values and can omit [thinking modes](providers.md#thinking-modes-pi-rust-extension) that pi supports. For example, `openai/gpt-6.3-astra` offers `ultra` and `persistent`, while the same model on GitHub Copilot offers `ultra` only among the modes.
+`get_available_models` includes `thinkingLevels` on each model: an ordered list of IDs for a picker before the model is selected. `thinkingLevelMap` maps levels to provider values and can omit [thinking modes](providers.md#thinking-modes-pi-rust-extension) that pi supports. For example, `openai/gpt-6.3-astra` offers `ultra` and `persistent`, while the same model on GitHub Copilot offers only `ultra` among the modes.
 
 `get_available_thinking_levels` lists the current model's levels. Pass one of the IDs to `set_thinking_level`, for example `{"type":"set_thinking_level","level":"persistent"}`.
 
 ## Other additions
 
-- `get_available_models` reports `fastModeAvailable` for each provider and model. `get_state` reports the current model's `fastModeAvailable` and the session's `fastMode` preference. Both must be true for fast mode to be active. `set_fast_mode` changes the preference for this session. See [Fast mode](providers.md#fast-mode-pi-rust-extension).
+- `get_available_models` reports `fastModeAvailable` for each provider and model. `get_state` reports the current model's `fastModeAvailable` and the session's `fastMode` preference. Fast mode is active only when both are true. `set_fast_mode` changes the preference for this session. See [Fast mode](providers.md#fast-mode-pi-rust-extension).
 - The `run_limit` event. See [Run limits](cli.md#run-limits).

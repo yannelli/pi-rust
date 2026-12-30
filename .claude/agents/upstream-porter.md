@@ -12,6 +12,6 @@ Rules:
 - Port the tests. Tests use the `faux` provider or a local mock server, never real keys or network.
 - Touch only the files the port needs. No refactors outside the change.
 - Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and the tests of the crates you changed.
-- Commit only if the task says so, with `type(scope): <what> (upstream <short-sha>)`. Do not push.
+- Commit only if the task says so, with `type(scope): <what> (upstream <sha>)` and the 9-character SHA. Do not push.
 
 Reply in under 15 lines: what changed (files), tests added, check results, and anything you could not port with the reason.

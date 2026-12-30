@@ -7,7 +7,7 @@ description: Find gaps between pi-rust and upstream pi (earendil-works/pi). Use 
 
 Full playbook: `docs/parity/README.md`.
 
-1. Get an up-to-date upstream checkout:
+1. Update the upstream checkout:
    `git clone https://github.com/earendil-works/pi ../pi-upstream` once, then `git -C ../pi-upstream pull --ff-only`.
 2. Run `cargo xtask parity --upstream ../pi-upstream --out parity-report.md`.
 3. Read the summary table, then check each finding in both codebases. The report compares text, so a rename or a moved file shows up as a gap.

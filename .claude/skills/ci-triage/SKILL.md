@@ -10,7 +10,7 @@ Full playbook: `docs/agents/ci-triage.md`.
 1. List the jobs: `gh run view <run-id> -R yannelli/pi-rust --json jobs --jq '.jobs[]|[.name,.status,.conclusion,.databaseId]|@tsv'`.
 2. Read a finished job's log while the run continues: `gh api --allow-escape-sequences repos/yannelli/pi-rust/actions/jobs/<job-id>/logs`. Strip the color codes and grep for `panicked|FAILED|timed out|error`.
 3. A job far past its usual time is hung: cancel the run to get the logs.
-4. Compare the symptom with the Windows table in the playbook. Most Windows-only failures so far were paths, named pipes, handle passing, or code that ran before `process` was ready.
+4. Compare the symptom with the Windows table in the playbook. Most Windows-only failures were paths, named pipes, handle passing, or code that ran before `process` was ready.
 5. Reproduce locally. For a race, stress the test binary with the loop in the playbook before and after the fix.
 6. Fix the cause. Do not add retries or loosen assertions to hide a race.
 

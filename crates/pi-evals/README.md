@@ -1,13 +1,13 @@
 # pi-evals
 
-Behavioral evals for the pi coding agent. This crate ports the upstream private package
-`@earendil-works/pi-evals`. It is not published.
+Behavioral evals for the pi coding agent, ported from the private upstream package
+`@earendil-works/pi-evals`. This crate is not published.
 
 Eval suites live in `evals/`:
 
 - `*.docs.eval.rs` files are documentation-lift evals. Each case runs in separate
   `without_docs` and `with_docs` containers, and the report shows the lift.
-- Other `*.eval.rs` files are host evals. They run on this machine.
+- Other `*.eval.rs` files are host evals, which run on this machine.
 
 The harness runs the Rust `pi` binary in print mode. Each run gets a new home, agent
 directory, workspace, and session. A reload step starts the next prompt in a new `pi`
@@ -38,10 +38,10 @@ target/debug/pi-evals docs -t "adds the model"
 
 `PI_EVAL_RUNS_PER_VARIANT=5` is the same as `--runs-per-variant 5`.
 
-The comparison builds the two images from `docker/Dockerfile`, with the repository root as
-the build context. Both images contain the same `pi` binary. Only `with_docs` contains the
-repository `README.md` and `CHANGELOG.md`, and only `with_docs` keeps the documentation
-section of the default system prompt. Documentation evals allow only `read`, `write`,
+The comparison builds both images from `docker/Dockerfile` with the repository root as the
+build context. Both contain the same `pi` binary. Only `with_docs` contains the repository
+`README.md` and `CHANGELOG.md` and keeps the documentation section of the default system
+prompt. Documentation evals allow only `read`, `write`,
 `edit`, `grep`, `find`, and `ls`. The runner stays root, and each `pi` process runs as
 UID 65532. The `pi-evals` binary, which holds the eval definitions, judges, and fixtures,
 is readable only by root.
@@ -57,4 +57,4 @@ uses the Vitest JSON shape that upstream reads.
 cargo test -p pi-evals
 ```
 
-The tests use no network access and no real provider.
+The tests need no network and no real provider.

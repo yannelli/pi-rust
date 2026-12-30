@@ -15,11 +15,11 @@ pi-rust has all the wire protocols of upstream pi:
 - `mistral-conversations`
 - `pi-messages`
 
-The bundled model catalog is the catalog of upstream pi. `pi update --models` updates it.
+The bundled model catalog is upstream pi's catalog. `pi update --models` updates it.
 
 pi-rust also has `cursor-agent` and `antigravity-acp` for the subscription providers in the next section.
 
-`/login` supports OAuth for Anthropic, OpenAI Codex, GitHub Copilot, OpenRouter, xAI, Kimi, Meta, Radius, Cursor, and Google Antigravity. pi also accepts API keys and the default AWS and Google credentials of your system. llama.cpp servers and virtual models work as in upstream pi.
+`/login` supports OAuth for Anthropic, OpenAI (Sign in with ChatGPT), OpenAI Codex, GitHub Copilot, OpenRouter, xAI, Kimi, Meta, Radius, Cursor, and Google Antigravity. pi also accepts API keys and the default AWS and Google credentials of your system. llama.cpp servers and virtual models work as in upstream pi.
 
 ## Cursor and Google Antigravity (pi-rust extension)
 
@@ -27,7 +27,7 @@ These providers use your subscription. Log in with `/login cursor` or `/login go
 
 | Provider | Login | Default model |
 | --- | --- | --- |
-| `cursor` | pi opens the Cursor login page and waits until you approve the login. | `claude-opus-5` |
+| `cursor` | pi opens the Cursor login page and waits for your approval. | `claude-opus-5` |
 | `google-antigravity` | Google sign-in. See the steps under this table. | `gemini-3.1-pro` |
 
 To log in to Google Antigravity:
@@ -37,7 +37,7 @@ To log in to Google Antigravity:
 3. On a remote machine, paste the `127.0.0.1` address from the browser into pi.
 
 - Cursor runs the model on Cursor's agent service. pi gives its tools to Cursor as MCP tools and runs them itself. The model list, the thinking levels, and the context sizes come from your Cursor account.
-- Google Antigravity runs through the Antigravity ACP server. The agent uses the pi tools, so pi runs each tool. The agent also connects to your MCP servers. The model list and the thinking levels come from the server.
+- Google Antigravity runs through the Antigravity ACP server. The agent uses pi's tools, which pi runs, and connects to your MCP servers. The model list and the thinking levels come from the server.
 
 [Subscription providers](../../../docs/providers/subscription-providers.md) has the protocol details.
 
@@ -47,7 +47,7 @@ Kiro CLI, Amp, and the agents of the ACP registry run as providers with the API 
 
 ## Fast mode (pi-rust extension)
 
-Some models have a fast mode. The provider runs the model faster and charges more. Upstream pi does not have fast mode.
+Some models have a fast mode: the provider runs the model faster and charges more. Upstream pi does not have fast mode.
 
 | Provider | Models | Request |
 | --- | --- | --- |
@@ -59,12 +59,12 @@ Some models have a fast mode. The provider runs the model faster and charges mor
 
 The `anthropic`, `openai`, and `xai` rows also apply to other provider IDs that use the same API host, for example a second Claude account named `anthropic-2`. When a request already sets a service tier, pi keeps that tier.
 
-Use `/fast status` in the terminal, ACP, or RPC to check the current provider and model without changing the setting. The model picker marks supported models with **Fast available**. The terminal footer shows **⚡ FAST** only while fast mode is active.
+`/fast status`, in the terminal, ACP, or RPC, checks the current provider and model without changing the setting. The model picker marks supported models with **Fast available**. The terminal footer shows **⚡ FAST** only while fast mode is active.
 
 To turn fast mode on or off:
 
-- In the TUI, type `/fast` to toggle fast mode. Type `/fast on` or `/fast off` to set it.
-- To turn on fast mode for one run, start pi with `--fast`. pi does not save this choice.
+- In the TUI, `/fast` toggles fast mode, and `/fast on` or `/fast off` sets it.
+- `--fast` turns fast mode on for one run without saving the choice.
 - In ACP mode, use the **Fast mode** option or `/fast`. The editor shows the option only for models that have a fast mode.
 - In RPC mode, send `{"type": "set_fast_mode", "enabled": true}`, or a `prompt` with `/fast`. `get_state` returns `fastMode` and `fastModeAvailable`.
 
@@ -87,7 +87,7 @@ To mark a model in `models.json`, set `compat.fastMode`. `true` gives the model 
 
 ## Thinking modes (pi-rust extension)
 
-Three thinking levels after `max` change how the agent works, not only how much the model reasons. Codex calls the first and the last Ultra and Persistent, and Claude Code calls the second ultracode. Upstream pi does not have them. Cursor, Google Antigravity, and ACP agents offer only the levels of their own service.
+Three thinking levels after `max` change how the agent works, not only how much the model reasons. Codex calls the first and last Ultra and Persistent; Claude Code calls the second ultracode. Upstream pi does not have them. Cursor, Google Antigravity, and ACP agents offer only the levels of their own service.
 
 | Level | Models | Effort that pi sends | Instructions |
 | --- | --- | --- | --- |
@@ -95,7 +95,7 @@ Three thinking levels after `max` change how the agent works, not only how much 
 | `ultracode` | Claude models with `xhigh` effort, on each provider that serves them | `xhigh`, as `claude --effort ultracode` does | Orchestrate a workflow for each substantive task, as Claude Code ultracode does |
 | `persistent` | GPT-6.3 Astra on OpenAI's own APIs: `openai`, `azure`, and `openai-codex` | A 24-hour deadline instead of an effort (see below) | Keep working, improve, and verify until the goal is met, as Codex Persistent mode does |
 
-pi puts the instructions of a mode in the `thinking_mode` section of the system prompt. When the level changes, pi sends a system update that adds, replaces, or removes the section. On APIs that take system messages mid-conversation, such as OpenAI and Codex, the prompt cache stays. Other APIs get the changed prompt at the start, so their cache starts again.
+pi puts the instructions of a mode in the `thinking_mode` section of the system prompt. When the level changes, pi sends a system update that adds, replaces, or removes the section. On APIs that take system messages mid-conversation, such as OpenAI and Codex, the prompt cache survives. Other APIs get the changed prompt at the start, which resets their cache.
 
 `ultra` and `ultracode` use the agent tools of your extensions, such as the `subagent` tool of `marketplace:subagents` and the `workflow` tool of `marketplace:workflows`. Without such a tool, the model works alone at the effort of the mode. A child agent of these extensions that inherits a mode runs at its effort instead: `xhigh` for `ultra` and `ultracode`, `max` for `persistent`.
 
@@ -106,7 +106,7 @@ pi sends persistent reasoning in one of two ways:
 - With an OpenAI API key, and on Azure, pi sends `reasoning.experimental.persistent.deadline: "24h"` with the hosted `clock` tool and no effort. The request runs in background mode: the stream sends keepalives, a dropped connection continues from the last event, and an abort cancels the response on the server. pi keeps the timing items of each reply (the deadline and the clock checks), shows them as thinking, and sends them back in order. When one turn runs longer than 12 hours, pi renews the deadline with a `configuration_update` item.
 - With Sign in with ChatGPT and with `openai-codex`, the API does not accept the hosted clock. pi sends the effort `disabled` as the Codex CLI does, and a developer message with the Codex turn budget and a deadline 24 hours after your prompt. pi renews the deadline every 12 hours.
 
-Each turn gets its own 24-hour window. A turn starts with your prompt; steering messages during the turn keep its deadline. When a turn passes its deadline, the reply ends with an error. Send a message to start a new window. If you abort a hosted persistent turn, or its stream fails, pi cancels the background response so that it stops on the server.
+Each turn gets its own 24-hour window. A turn starts with your prompt; steering messages during the turn keep its deadline. When a turn passes its deadline, the reply ends with an error. Send a message to start a new window. If you abort a hosted persistent turn, or its stream fails, pi cancels the background response on the server.
 
 ### Choose a mode
 
@@ -140,7 +140,7 @@ When `--models` or `enabledModels` limits the cycle, a saved model outside it jo
 
 To keep the default model fixed, set `rememberLastModel` to `false` in `settings.json`, or turn off **Remember last model** in `/settings`. Then only the selector's set-as-default key and model cycling save it. This matches upstream pi except for model cycling: upstream pi does not save the model on Ctrl+P, and pi-rust saves it with either setting.
 
-RPC `set_model` and `cycle_model` change only the model of the session and never save it, as in upstream pi. RPC clients such as Paseo set the model of each session they run, so saving it would change the default model of every other session.
+RPC `set_model` and `cycle_model` change only the session's model and never save it, as in upstream pi. RPC clients such as Paseo set the model of each session they run, and saving it would change the default model of every other session.
 
 `--model`, model changes from extensions, and logins keep their own behavior with either setting.
 
@@ -154,18 +154,18 @@ To hide a provider from model selection, add its exact ID to `disabledProviders`
 }
 ```
 
-You can also open `/settings` in the TUI and use **Disabled providers**. Press Enter to switch the selected provider between enabled and disabled. Type to search the list. When the search box is empty, Space also switches the provider. The change applies immediately and pi saves it to the global settings file.
+Or use **Disabled providers** in `/settings`. Enter toggles the selected provider. Typing searches the list, and Space also toggles while the search box is empty. The change applies at once and saves to the global settings file.
 
-After you edit the file manually, restart pi or its ACP connection.
+After a manual edit, restart pi or its ACP connection.
 
-- pi removes the models of these providers from model selection. This applies to ACP, RPC, the TUI, CLI lists, and completions.
-- The filter stays after a catalog refresh. It also applies to custom models and extension models.
+- pi removes these providers' models from model selection in ACP, RPC, the TUI, CLI lists, and completions.
+- The filter survives catalog refreshes and applies to custom and extension models.
 - Project settings cannot override the filter.
 - pi keeps the credentials and the cached catalogs. To show the models again, remove the ID.
 
 ## Retry settings
 
-The TUI `/settings` menu shows these items after **Cache warming**. Each change applies immediately and pi saves it to the global settings file.
+The `/settings` menu lists these items after **Cache warming**. Each change applies at once and saves to the global settings file.
 
 | Item | Setting | Default |
 | --- | --- | --- |
@@ -177,15 +177,15 @@ The TUI `/settings` menu shows these items after **Cache warming**. Each change 
 | Provider max retries | `retry.provider.maxRetries` | `default`: the provider limit |
 | Max server retry delay | `retry.provider.maxRetryDelayMs` | 1 min; `no limit` writes 0 |
 
-When you set **Provider request timeout** or **Provider max retries** to `default`, pi removes the key from `settings.json`. After you edit the file manually, restart pi.
+Setting **Provider request timeout** or **Provider max retries** to `default` removes the key from `settings.json`. After a manual edit, restart pi.
 
 ## OpenRouter
 
 To log in, use `/login openrouter` or set `OPENROUTER_API_KEY`.
 
-With a key, pi lists only the OpenRouter chat models that the key can use. For each model, it shows the context size, the maximum output, and the prices for that key. This data comes from the OpenRouter `/models/user` endpoint. Thus it includes the guardrails and provider limits that you set in OpenRouter. pi does not filter image and classifier models.
+With a key, pi lists only the OpenRouter chat models the key can use, with the context size, maximum output, and prices for that key. The data comes from OpenRouter's `/models/user` endpoint, so it reflects the guardrails and provider limits you set in OpenRouter. pi does not filter image and classifier models.
 
-pi updates the list in the background at these times:
+pi updates the list in the background:
 
 - When it starts in interactive, RPC, or ACP mode.
 - When `/model` opens.
@@ -204,19 +204,19 @@ Regional endpoints show only the models of their region. To use a regional endpo
 }
 ```
 
-If the base URL rejects the key at `/models/user`, or does not have that endpoint, pi lists all OpenRouter models. A proxy that you set as the OpenRouter base URL is an example.
+If the base URL rejects the key at `/models/user` or lacks that endpoint, as a proxy can, pi lists all OpenRouter models.
 
 ## Account model lists
 
-Upstream pi limits only OpenRouter to the models of your key. pi-rust does the same for other providers. With a credential, pi gets the model list of the provider a maximum of 1 time in 4 hours. pi also gets the list immediately after `/login` and when you run `pi update --models`.
+Upstream pi limits only OpenRouter to the models of your key; pi-rust does the same for other providers. With a credential, pi fetches the provider's model list at most once every 4 hours, and also right after `/login` and on `pi update --models`.
 
-When pi gets the list, it does these steps:
+With the list, pi:
 
-1. It removes the catalog chat models that the list does not name.
-2. It uses the context size and maximum output from the list, if the list has them.
-3. It adds the listed chat models that the catalog does not have. Each one is a copy of the nearest catalog model.
+1. Removes the catalog chat models that the list does not name.
+2. Uses the context size and maximum output from the list, if it has them.
+3. Adds the listed chat models that the catalog lacks, each a copy of the nearest catalog model.
 
-If the list does not name the default model of the provider, pi removes no models. It only uses the limits and adds models.
+If the list does not name the provider's default model, pi removes no models; it only applies the limits and adds models.
 
 - pi does not filter image and classifier models.
 - pi saves the list in `models-store.json` with the pi version. It does not save the credential.
@@ -228,7 +228,7 @@ If the list does not name the default model of the provider, pi removes no model
 
 To get the full catalog, set the `baseUrl` of the provider in `models.json` to an endpoint that has no model list, such as a proxy.
 
-pi also shows all catalog models in these cases:
+pi also shows all catalog models when:
 
 - The model list answers 401, 403, or 404.
 - pi cannot read the body of the model list.
@@ -238,13 +238,13 @@ After other failures, including redirects, pi keeps the last saved list.
 
 ### OpenAI Codex
 
-With a ChatGPT login, pi reads the models of the account from the Codex backend at `<base URL>/codex/models`. This is the list that Codex shows. pi skips hidden models. The endpoint is not a public API, so pi accepts some changes in its format. For example, pi uses `id` when `slug` is missing.
+With a ChatGPT login, pi reads the models of the account from the Codex backend at `<base URL>/codex/models`. This is the list Codex shows, without hidden models. The endpoint is not a public API, so pi tolerates format changes, for example using `id` when `slug` is missing.
 
-pi sends `client_version=0.166.0`, the Codex CLI release of 2026-10-29. The backend leaves out models that need a newer client. pi copies the `service_tiers[].id` values of each model into `compat.serviceTiers`. A model with `priority` in this list has a [fast mode](#fast-mode-pi-rust-extension).
+pi sends `client_version=0.177.4`, the Codex CLI release of 2026-12-12. The backend leaves out models that need a newer client. pi copies the `service_tiers[].id` values of each model into `compat.serviceTiers`. A model with `priority` in this list has a [fast mode](#fast-mode-pi-rust-extension).
 
 ### Anthropic
 
-With an API key or a Claude subscription login, pi reads `GET /v1/models` with the authentication headers of the provider. It reads all pages of the list. The list gives the context size and maximum output of each model.
+With an API key or a Claude subscription login, pi reads all pages of `GET /v1/models` with the provider's authentication headers. The list gives each model's context size and maximum output.
 
 ### GitHub Copilot
 
@@ -252,13 +252,13 @@ With a Copilot login, pi reads `GET /models` from the Copilot endpoint of the lo
 
 ### OpenAI and xAI
 
-With an API key, pi reads `GET <base URL>/models`. This list also names embedding, audio, image, moderation, and realtime models. Thus pi adds only listed models of a model family that the catalog has, such as `gpt-` or `grok-`. It does not add models of the other types. The list gives no limits, so pi keeps the limits from the catalog.
+With an API key, pi reads `GET <base URL>/models`. This list also names embedding, audio, image, moderation, and realtime models, so pi adds only listed models of a family the catalog has, such as `gpt-` or `grok-`, and none of those other types. The list gives no limits, so pi keeps the catalog's limits.
 
 With a ChatGPT login for `openai`, the same request returns the models of the account by `slug`. pi uses the `context_window` of each model as its context size. It does not use the larger `max_context_window`.
 
 ### Google
 
-With a Gemini API key, pi reads `GET <base URL>/models` with `x-goog-api-key` and reads all pages. It uses only the models that support `generateContent`, with their input and output token limits. pi adds new models only for a model family that the catalog has.
+With a Gemini API key, pi reads all pages of `GET <base URL>/models` with `x-goog-api-key`. It uses only the models that support `generateContent`, with their input and output token limits. pi adds new models only for a model family that the catalog has.
 
 ### Cursor
 
@@ -270,7 +270,7 @@ With a Cursor login, pi reads `AvailableModels` from the Cursor agent service. p
 
 ### Google Antigravity
 
-With a Google Antigravity login, pi starts the Antigravity ACP server and opens a session. pi reads the `model` selector of the session. For each model, pi reads the values of the `thought_level` selector, which become the thinking levels of the model. The value `extra_high` is the level `xhigh`. The context size comes from the bundled model of the same ID, else from the first bundled Antigravity model.
+With a Google Antigravity login, pi starts the Antigravity ACP server, opens a session, and reads its `model` selector. The values of each model's `thought_level` selector become its thinking levels. The value `extra_high` is the level `xhigh`. The context size comes from the bundled model of the same ID, else from the first bundled Antigravity model.
 
 If the server is not installed, pi shows the bundled models.
 

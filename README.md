@@ -6,17 +6,17 @@
 
 # pi-rust
 
-pi-rust is a drop-in Rust port of the [pi](https://github.com/earendil-works/pi) coding agent harness, built for 1:1 parity with pi. In this file, "upstream pi" is the original pi, which is written in TypeScript.
+pi-rust is a drop-in Rust port of the [pi](https://github.com/earendil-works/pi) coding agent harness, built for 1:1 parity. "Upstream pi" means the original TypeScript pi.
 
-- Drop-in replacement: pi-rust is the same `pi` command, and it reads your `~/.pi/agent` setup. Session files, settings keys, config paths, and RPC and JSON events match upstream pi byte for byte, so the two can use one setup.
-- Extensions: your TypeScript extensions, skills, prompt templates, themes, and pi packages work as they are. Extensions run on an embedded QuickJS engine with the Node built-in modules, so pi-rust does not need Node.js or another JavaScript runtime. To run them on Node 22 or later, set `extensionRuntime` to `"node"`.
-- 1:1 parity: the [Parity workflow](docs/parity/README.md) compares pi-rust with upstream pi every day and updates the [parity report](https://github.com/yannelli/pi-rust/issues?q=label%3Aparity-report). [Differences from upstream pi](#differences-from-upstream-pi) lists each intended difference.
+- Drop-in replacement: the same `pi` command reads your `~/.pi/agent` setup. Session files, settings keys, config paths, and RPC and JSON events match upstream pi byte for byte, so both can share one setup.
+- Extensions: your TypeScript extensions, skills, prompt templates, themes, and pi packages work unchanged. Extensions run on an embedded QuickJS engine with the Node built-in modules, so pi-rust needs no Node.js or other JavaScript runtime. To run them on Node 22 or later, set `extensionRuntime` to `"node"`.
+- Parity: the major and minor version name the upstream pi release that pi-rust fully matches (see [Releases](#releases)). The [Parity workflow](docs/parity/README.md) compares pi-rust with upstream pi daily and updates the [parity report](https://github.com/yannelli/pi-rust/issues?q=label%3Aparity-report). [Differences from upstream pi](#differences-from-upstream-pi) lists each intended difference.
 
-One binary has these parts:
+One binary contains:
 
 - A streaming API for large language models (LLMs) from many providers.
 - An agent loop that calls tools.
-- The `pi` coding agent, which has a command-line interface (CLI).
+- The `pi` coding agent command-line interface (CLI).
 
 Website and documentation: [pi-rust.com](https://pi-rust.com).
 
@@ -40,7 +40,7 @@ Homebrew (macOS and Linux):
 brew install yannelli/tap/pi
 ```
 
-The script downloads the latest release, compares it with `SHA256SUMS`, and installs `pi`. For script options, manual install, and build from source, see [Install](crates/pi-coding-agent/docs/install.md).
+The script downloads the latest stable release, checks it against `SHA256SUMS`, and installs `pi`. [Install](crates/pi-coding-agent/docs/install.md) covers script options, manual install, and building from source.
 
 ## Quick start
 
@@ -65,7 +65,7 @@ cat error.log | pi -p "Explain this error"
 pi install npm:<package>
 ```
 
-Run `pi --help` to see all options. In interactive mode, type `/` to see the commands.
+`pi --help` lists all options. In interactive mode, type `/` to list the commands.
 
 ## Documentation
 
@@ -85,7 +85,7 @@ Run `pi --help` to see all options. In interactive mode, type `/` to see the com
 
 ## Configuration
 
-pi-rust reads the same files as upstream pi, so the two can use one setup. To use a different folder in place of `~/.pi/agent`, set `PI_CODING_AGENT_DIR` or pass `--agent-dir <dir>`, which takes precedence.
+pi-rust reads the same files as upstream pi. To use a folder other than `~/.pi/agent`, set `PI_CODING_AGENT_DIR` or pass `--agent-dir <dir>`, which takes precedence.
 
 | Path | Contents |
 | --- | --- |
@@ -100,25 +100,25 @@ pi-rust reads the same files as upstream pi, so the two can use one setup. To us
 | `~/.pi/agent/sessions/` | Sessions as JSONL trees in the pi format |
 | `~/.pi/agent/prompt-history.jsonl` | The prompts that you sent, for Up, Down, and Ctrl+R (pi-rust only) |
 
-When pi-rust starts for the first time, it moves files from older pi layouts, as upstream pi does. For example, it moves `oauth.json` into `auth.json`.
+On first start, pi-rust moves files from older pi layouts as upstream pi does, for example `oauth.json` into `auth.json`.
 
 ## Differences from upstream pi
 
-pi-rust ports the upstream `pi` CLI and its libraries. This section lists the differences and SDK limits.
+pi-rust ports the upstream `pi` CLI and its libraries. These are the differences and SDK limits.
 
 ### Runtime
 
 - Sessions, settings, and RPC can carry the thinking levels `ultra`, `ultracode`, and `persistent` (see Additions). Upstream pi does not read them. RPC [`get_available_models`](crates/pi-coding-agent/docs/rpc.md#thinking-levels) lists each model's supported levels in `thinkingLevels`.
 - Tool search (`tool_search`, `api()`, `searchTools()`) splits Han and Thai text into single characters, where upstream uses ICU dictionary segmentation.
 - If an extension adds a custom message after the reply, `pi -p` still prints the reply. Upstream pi prints nothing.
-- In print mode (`pi -p`), Ctrl+C stops the run as SIGTERM does: pi aborts the agent, disposes the runtime, and exits with code 130. Before any exit, pi waits up to 15 seconds for a background persistent response to be cancelled on the server. Upstream pi exits on Ctrl+C at once.
+- In print mode (`pi -p`), Ctrl+C stops the run as SIGTERM does: pi aborts the agent, disposes the runtime, and exits with code 130. Before any exit, pi waits up to 15 seconds for the server to cancel a background persistent response. Upstream pi exits on Ctrl+C at once.
 - New Kimi Code OAuth logins use the global `.ai` endpoints.
   - For a mainland China login, set `KIMI_CODE_OAUTH_HOST=https://auth.kimi.com`.
   - A new login stores its OAuth and API endpoints for later refreshes. Older logins without this metadata keep their mainland endpoints.
   - `KIMI_CODE_OAUTH_HOST` and `KIMI_CODE_BASE_URL`, when set, override the saved endpoints. A custom model `baseUrl` in `models.json` stays in effect.
 - Kimi and Moonshot tool requests infer omitted types from enums, constants, and unambiguous schema structure.
 - QuickJS answers `localhost` and loopback reverse queries locally. It rejects `onion` and `invalid` names and their subdomains without contacting a DNS server. If the OS supplies no DNS servers, `getServers()` returns an empty list. Extensions can supply a server with `setServers()`. See [DNS behavior](docs/parity/GAPS.md#extension-runtime-pi-js).
-- Extensions run on an embedded QuickJS engine, so pi-rust does not need Node.js. All Node built-in modules load. These include:
+- Extensions run on an embedded QuickJS engine without Node.js. All Node built-in modules load, including:
   - `zlib` with gzip, brotli, and zstd.
   - `async_hooks` with `AsyncLocalStorage`, and `v8` serialization.
   - The network modules `net`, `tls`, `dgram`, `dns`, `http`, `https`, and `http2`. On Windows, QuickJS uses the adapter metric alone if it cannot read the system route table.
@@ -126,13 +126,13 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
   - `node:sqlite` on the bundled SQLite, `node:test` with TAP and spec output, and `repl` over any streams.
   - In-process `inspector` sessions, and `wasi` with a `WebAssembly` global on the wasmi interpreter.
 
-  The APIs that do not work throw `ERR_PI_UNSUPPORTED`. Examples are rare `crypto` ciphers such as Camellia, and structured cloning of a `CryptoKey`. `crates/pi-js/src/unsupported.rs` lists all of them. Native npm addons cannot load on QuickJS. Packages that need one, such as pi-deltabox, @ff-labs/pi-fff, and @onkernel/browser-loop (`sharp`), run with `--extension-runtime auto` or `node`.
+  Unsupported APIs throw `ERR_PI_UNSUPPORTED`, for example rare `crypto` ciphers such as Camellia and structured cloning of a `CryptoKey`. `crates/pi-js/src/unsupported.rs` lists them all. Native npm addons cannot load on QuickJS. Packages that need one, such as pi-deltabox, @ff-labs/pi-fff, and @onkernel/browser-loop (`sharp`), run with `--extension-runtime auto` or `node`.
 
   To run extensions on Node 22 or later, set `extensionRuntime` to `"node"` or `"auto"`, or use `--extension-runtime` or `PI_EXTENSION_RUNTIME`. On Node, native addons, `child_process.fork`, and V8-only modules work. If Node is missing, pi uses QuickJS. See [Node backend](docs/agents/node-compat.md#node-backend).
   The [extension package audit](docs/parity/extension-packages.md) compares the 70 most downloaded npm extension packages with upstream pi and lists the engine each one needs.
 - QuickJS child processes need `--input-type` for ES modules or TypeScript passed through `--eval` or stdin. `fork()` drops inherited eval and print options to run the child file. See [Extension runtime](docs/parity/GAPS.md#extension-runtime-pi-js).
 - QuickJS uses the ICU 78.2 list patterns from Node 22.22.2 for `Intl.ListFormat`. The Node backend uses the ICU data installed with Node.
-- QuickJS comes from a vendored copy of `rquickjs-sys` 0.14.0 with changes to `quickjs.c` for module loading and evaluation, `require()` of ES modules, CommonJS files that ES modules import, and V8's wording for runtime errors. See `[patch.crates-io]` in `Cargo.toml`.
+- QuickJS is a vendored `rquickjs-sys` 0.14.0 with changes to `quickjs.c` for module loading and evaluation, `require()` of ES modules, CommonJS files that ES modules import, and V8's wording for runtime errors. See `[patch.crates-io]` in `Cargo.toml`.
 - `VERSION` of `@earendil-works/pi-coding-agent` is the upstream pi version that pi-rust has parity with, so version checks written for upstream releases pass. `PI_RUST_VERSION` is the pi-rust release. Upstream has no such export.
 - IPC handle retries use a pi-js-specific wrapper. Internal handle listeners receive an object with only `close()`. Cluster connections queued to a disconnected worker are not reclaimed. See [Extension runtime](docs/parity/GAPS.md#extension-runtime-pi-js).
 - On non-Linux Unix, a concurrent child spawn can inherit an IPC socket before QuickJS marks it close-on-exec. Node closes inherited descriptors in its macOS `posix_spawn` path. See [Platform](docs/parity/GAPS.md#platform).
@@ -143,7 +143,7 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
 - User packages can [supply extension factories before import](docs/extensions/loaders.md). Project packages cannot install loaders.
 - Extensions such as `@bismawy/pi-arnative` can wrap `InteractiveMode.prototype.showPackageUpdateNotification` and `setExtensionWidget` when they load. These wrappers do not change the native UI.
 - The `tui` object of extension component factories has `mode`, but not `layoutRoot`, the fullscreen layout tree that upstream keeps private. pi-rust has layout slots for extension components instead (see Additions).
-- The extension SDK still has gaps in child sessions, resource loading, and model runtimes.
+- The extension SDK has gaps in child sessions, resource loading, and model runtimes.
   - A `DefaultResourceLoader` with extensions serves one child session for each `reload()`. Its factories run in the caller's extension host.
   - `SettingsManager` supports custom storage and queued writes, with limits on JSON values and live object references.
   - `createMcpExtension` starts the native MCP of pi-rust. It registers no `/mcp` command and does not take the callback options.
@@ -151,7 +151,7 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
   See [Extension module exports](docs/parity/GAPS.md#extension-module-exports) for the remaining differences.
 - `pi.registerProvider(provider)` with an upstream `Provider` object registers its models, auth, and stream. pi-rust reads the model list of the object at registration and after each `refreshModels` publish, not on every call, and calls only `streamSimple`. An object without `getModels()` registers as a provider config. See [Extension module exports](docs/parity/GAPS.md#extension-module-exports).
 - The providers that extensions get from `@earendil-works/pi-ai/providers/all` stream, classify, generate images, and resolve auth in Rust. Their API key login asks for one key, including for Amazon Bedrock, Google Vertex AI, and Cloudflare. See [Extension module exports](docs/parity/GAPS.md#extension-module-exports).
-- When you quit the interactive mode, pi waits at most 3 seconds for the running turn and the `session_shutdown` handlers, then exits. Upstream pi waits until they finish.
+- When you quit interactive mode, pi waits at most 3 seconds for the running turn and the `session_shutdown` handlers. Upstream pi waits until they finish.
 - An abort finishes in less than a second. Upstream pi waits for every tool and handler.
   - The running tools and the extension handlers of the run's last events share 400 ms. Slow handlers keep running without blocking.
   - RPC `abort` answers within 1.5 s.
@@ -160,17 +160,17 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
 
   See [RPC mode](crates/pi-coding-agent/docs/rpc.md#abort).
 - In RPC mode, extension dialogs wait until the client sends a command other than a `get_*` query. `get_commands` answers while a `session_start` handler waits for a dialog. Upstream pi sends dialogs at once and reads no input until its `session_start` handlers finish. See [RPC mode](crates/pi-coding-agent/docs/rpc.md#extension-dialogs).
-- `grep` and `find` use the Rust `ignore` crate, so pi-rust does not download `rg` or `fd`.
+- `grep` and `find` use the Rust `ignore` crate, so pi-rust downloads no `rg` or `fd`.
 - The version check and `pi update --self` use the releases of this repository, from the `stable`, `nightly`, or `dev` [release channel](crates/pi-coding-agent/docs/install.md#release-channels).
-- `pi --version`, `pi -v`, and ACP report the pi-rust version. Its major and minor version match the upstream release that pi-rust has parity with (see [Releases](#releases)), so a client that requires that upstream release or an older one accepts pi-rust. Set `PI_REPORT_UPSTREAM_VERSION=1` to report the upstream version itself. See [Version reporting](crates/pi-coding-agent/docs/acp.md#version-reporting) for Paseo and other clients.
-- Newer models come from the catalog at `pi-rust.com` (`PI_CATALOG_URL` overrides it), which this repository generates from upstream's catalog generator at the upstream commit of the latest release. Upstream pi reads its catalog from `pi.dev`. See [Model catalog](docs/model-catalog.md).
+- `pi --version`, `pi -v`, and ACP report the pi-rust version. Its major and minor version match the upstream release that pi-rust has parity with (see [Releases](#releases)), so a client that requires that upstream release or an older one accepts pi-rust. Set `PI_REPORT_UPSTREAM_VERSION=1` to report the upstream version. See [Version reporting](crates/pi-coding-agent/docs/acp.md#version-reporting) for Paseo and other clients.
+- Newer models come from the catalog at `pi-rust.com` (`PI_CATALOG_URL` overrides it), which this repository generates with upstream's catalog generator at the upstream commit of the latest stable release. Upstream pi reads its catalog from `pi.dev`. See [Model catalog](docs/model-catalog.md).
 - `/bug` offers Upload Report, Open GitHub Issue, and Export as Zip. Upload Report sends the report privately to `pi-rust.com` (`PI_BUG_REPORT_URL` overrides it). Open GitHub Issue writes the zip archive and opens a public prefilled issue form on `yannelli/pi-rust`; you submit it and attach the zip yourself. Upstream pi uploads the report to its Radius gateway (`radius.pi.dev`).
-- Install telemetry is off unless you turn it on with the `enableInstallTelemetry` setting or `PI_TELEMETRY=1`. When it is on, pi-rust sends the anonymous install and update ping (version and `User-Agent` only) to `pi-rust.com` (`PI_TELEMETRY_URL` overrides it). Upstream pi turns install telemetry on by default and pings `pi.dev`. For the same reason, the extension SDK's `SettingsManager.getEnableInstallTelemetry()` returns `false` when the setting is not set. Upstream returns `true`.
-- `/share` can upload the session's HTML export to your pi-rust.com account. Set `sessionShareDestination` to `"pi-rust"`; if you are not signed in, the share first signs you in with a device code, and `/logout` signs you out. With `sessionShareViewer` set to `"pi-rust"`, gist links open on `pi-rust.com/session/` and `"auto"` uses the account first when you are signed in. By default both work as upstream pi: Radius or a gist, with gist links on `pi.dev`. `PI_SHARE_URL` replaces the `pi-rust.com` service origin. See [Settings](crates/pi-coding-agent/docs/settings.md#session-sharing).
+- Install telemetry is off until you turn it on with the `enableInstallTelemetry` setting or `PI_TELEMETRY=1`. When on, pi-rust sends the anonymous install and update ping (version and `User-Agent` only) to `pi-rust.com` (`PI_TELEMETRY_URL` overrides it). Upstream pi turns install telemetry on by default and pings `pi.dev`. Likewise, the extension SDK's `SettingsManager.getEnableInstallTelemetry()` returns `false` when the setting is not set. Upstream returns `true`.
+- `/share` can upload the session's HTML export to your pi-rust.com account. Set `sessionShareDestination` to `"pi-rust"`. If you are not signed in, the share signs you in first with a device code. `/logout` signs you out. With `sessionShareViewer` set to `"pi-rust"`, gist links open on `pi-rust.com/session/` and `"auto"` uses the account first when you are signed in. By default both work as upstream pi: Radius or a gist, with gist links on `pi.dev`. `PI_SHARE_URL` replaces the `pi-rust.com` service origin. See [Settings](crates/pi-coding-agent/docs/settings.md#session-sharing).
 - Shares on a pi-rust.com account can expire (`sessionShareExpiry`) and can be private to you (`sessionShareVisibility`). On pi-rust.com you can rename, download, and delete them, and see their view counts. Upstream pi has no such options.
 - The first interactive `/share` asks where it sends sessions: pi.dev, as upstream pi does (Radius, or gists viewed on pi.dev), or a pi-rust.com account. pi.dev is the default, and nothing asks at startup. Upstream pi has no such question. See [Session sharing](crates/pi-coding-agent/docs/settings.md#session-sharing).
 - The `providerIdentity` setting chooses how model provider requests identify pi-rust. With `"pi"` (the default), the `User-Agent` is `pi/<version>` with the upstream pi version that pi-rust has parity with, and attribution headers name pi and `pi.dev`. With `"pi-rust"`, the `User-Agent` is `pi-rust/<pi-rust version>`, and attribution headers name pi-rust and `pi-rust.com`. Attribution headers are sent only while install telemetry is on. Upstream pi always reports its own version. See [Settings](crates/pi-coding-agent/docs/settings.md#provider-identity).
-- The completion list of the editor, also of an extension editor, differs from upstream pi in these ways:
+- The editor's completion list, including in an extension editor, differs from upstream pi:
   - An open or loading list stays when its commands or models change or when an extension replaces the editor, for example at the end of startup. Upstream pi closes it.
   - The list follows every edit and cursor move, including spaces, deleted words and lines, yank, and undo. Upstream pi asks again only after letters, Backspace, Delete, and the arrow keys.
   - Tab on a command name lists the arguments of the command, and an argument that takes a value lists the values. Upstream pi closes the list.
@@ -179,9 +179,9 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
   - An aborted completion request delays the next one by at most 250 ms. In upstream pi, a request that fails or never ends stops completions.
   - Tab after a command name and a space, such as `/model `, lists the arguments of the command, then files. Upstream pi lists files only, and only after more text.
 - Word movement in Chinese, Japanese, Korean (CJK), and Thai text uses ICU4X dictionaries, so some word boundaries differ from `Intl.Segmenter` in Node.
-- `pi-env` looks for remote daemons in a `pi-env-daemons` folder next to the `pi` program. Each release has a `pi-env-daemons-<tag>.tar.gz` archive with the daemons for Linux, Android (Termux), macOS, and Windows on x86-64 and arm64. Extract this archive in the folder that contains `pi`.
+- `pi-env` looks for remote daemons in a `pi-env-daemons` folder next to the `pi` program. Each release has a `pi-env-daemons-<tag>.tar.gz` archive with the daemons for Linux, Android (Termux), macOS, and Windows on x86-64 and arm64. Extract it in the folder that contains `pi`.
 - For staged remote writes over 512 KiB, `pi-env` checks for cancellation again before sending `commit`. If it sees a cancellation then, it leaves the file unchanged. Upstream pi checks only before sending each chunk.
-- `pi experimental` and its commands `server`, `client`, `durable`, and `vacation` need `PI_EXPERIMENTAL=1`, as in upstream pi. `server` and `client` use Unix sockets. On Windows, they show a message that they need Unix. Upstream pi also has no Windows transport.
+- `pi experimental` and its commands `server`, `client`, `durable`, and `vacation` need `PI_EXPERIMENTAL=1`, as in upstream pi. `server` and `client` use Unix sockets. On Windows, they exit with an error that they need Unix. Upstream pi also has no Windows transport.
 - When a local shell command exits, pi-durable stops waiting for output as upstream does: 100 ms after the exit, or 100 ms after the last chunk that follows the exit. Then:
   - It delivers the queued chunks and any chunk that the readers finish reading before they observe the stop signal.
   - On Unix, it also takes at most 64 KiB more per stream, if that data is readable without waiting.
@@ -246,7 +246,7 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
 | `appearance.json` sets logo pixels and colors, the wordmark, and startup header switches | Keeps these values in the compiled source | [Appearance](crates/pi-coding-agent/docs/terminal.md#appearance) |
 | Mermaid `gantt` charts and `gitGraph` diagrams render as terminal art. Git graphs are always drawn top to bottom (`BT` flips them). | Shows these diagrams as source | |
 | The iTerm2 integration and `/terminal-setup`, as the `marketplace:iterm2` extension | | [iTerm2 integration](crates/pi-coding-agent/docs/terminal.md#iterm2-integration) |
-| The extension UI call `ctx.ui.writeTerminal(data, { tmuxPassthrough })` writes raw bytes to the terminal | Has no such call | |
+| `ctx.ui.writeTerminal(data, { tmuxPassthrough })` writes raw bytes to the terminal | Has no such call | |
 | `ctx.ui.custom(factory, { signal })` takes an abort signal like the other dialogs. An aborted signal shows nothing, and an abort closes the shown component. The call then resolves with `undefined`. | Has no `signal` option for `custom` | [#489](https://github.com/yannelli/pi-rust/issues/489) |
 | Footer data of `ctx.ui.setFooter` also has `getSessionStats()` for token counts, context, billing, routing, the login of the latest request, and Fast Mode, plus `getRunState()` (`idle`, `working`, `blocked`, `done`, or `error`) | Has neither | [Footer data](docs/extensions/native-protocol.md#footer-data) |
 | Native extensions: a package lists programs in `package.json` `pi.native`, and pi runs each one as an extension over a JSON-RPC protocol on stdio | Loads only TypeScript and JavaScript extensions | [Native extension protocol](docs/extensions/native-protocol.md) |
@@ -261,7 +261,7 @@ pi-rust ports the upstream `pi` CLI and its libraries. This section lists the di
 | `pi.registerProvider` takes `oauth: { builtin: "<provider id>", name? }`: the provider logs in and refreshes with a login flow of pi, and stores the credential under its own id | Reuses a flow only through an imported OAuth object | [provider.register](docs/extensions/native-protocol.md#providers) |
 | Extension widgets above and below the editor share a budget of a third of the terminal rows. Over the budget, each widget shows its first line. | Caps only text widgets, at 10 lines each | [/widgets](crates/pi-coding-agent/docs/commands.md#widgets) |
 | MCP servers with `"lifecycle": "lazy"` in `mcp.json` connect on first use. A saved tool list makes their tools known before they connect. | Connects every enabled server when the session starts | [MCP server lifecycle](crates/pi-coding-agent/docs/mcp.md) |
-| MCP elicitation: servers can ask the user for form data or to open a URL. The extension events `mcp_elicitation` and `mcp_elicitation_result` can answer a request or change the answer of the user. | Has no MCP elicitation | [MCP elicitation events](docs/extensions/native-protocol.md#mcp-elicitation-events) |
+| MCP elicitation: servers can ask the user for form data or to open a URL. The extension events `mcp_elicitation` and `mcp_elicitation_result` can answer a request or change the user's answer. | Has no MCP elicitation | [MCP elicitation events](docs/extensions/native-protocol.md#mcp-elicitation-events) |
 | The extension event `message_display` replaces the text of an assistant message on the screen in the TUI. The session and the model context keep the original text. | Has no display-only event. `registerMarkdownTransformer` changes the Markdown at each render. | [Events](docs/extensions/native-protocol.md#events) |
 | Deferred context: the `contextExposure` setting and the skill frontmatter `exposure: deferred` keep skills and extension context entries, such as agent configs, out of the system prompt. `tool_search` finds them. | Lists every skill in the system prompt. Only tools can be deferred. | [Deferred context](crates/pi-coding-agent/docs/deferred-context.md) |
 | Fullscreen layout slots ([#320](https://github.com/yannelli/pi-rust/issues/320)): `ctx.ui.setSidePanel(factory, { width })` places an extension component to the right of the transcript and `ctx.ui.setBottomBar(factory)` one below the dock, in fullscreen mode. The panel is drawn at `width` columns, or 30% of the terminal without it, so a panel that fills its width leaves the transcript the rest of the row. `null` or `undefined` clears a slot. | Keeps `tui.layoutRoot` private, so an extension cannot place components beside the chat | [#320](https://github.com/yannelli/pi-rust/issues/320) |
@@ -313,11 +313,11 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-The tests use the `faux` provider and local mock HTTP servers. They do not need API keys or network access.
+The tests use the `faux` provider and local mock HTTP servers, with no API keys or network access.
 
 ## Releases
 
-pi-rust versions follow upstream pi. The major and minor version are those of the upstream release that pi-rust has full parity with, `syncedVersion` in [`docs/parity/upstream.json`](docs/parity/upstream.json). The patch version counts pi-rust releases and is never lower than upstream's. While `syncedVersion` is 1.4.0, releases are 1.4.0, 1.4.1, 1.4.2, and so on. When it moves to 1.5.0, the next release is 1.5.0. Releases before 1.4.0 used pi-rust's own 0.x versions.
+pi-rust's major and minor version are those of the upstream release that pi-rust has full parity with: `syncedVersion` in [`docs/parity/upstream.json`](docs/parity/upstream.json). The patch version counts pi-rust releases and is never lower than upstream's. While `syncedVersion` is 1.4.0, releases are 1.4.0, 1.4.1, 1.4.2, and so on. When it moves to 1.5.0, the next release is 1.5.0. Releases before 1.4.0 used pi-rust's own 0.x versions.
 
 There are three [release channels](crates/pi-coding-agent/docs/install.md#release-channels):
 
@@ -327,7 +327,7 @@ There are three [release channels](crates/pi-coding-agent/docs/install.md#releas
 | `dev` | `1.4.3+dev.7`, tag `v1.4.3-dev.7`: 7 commits after 1.4.3 | After CI passes on `main`, if a releasable commit landed |
 | `nightly` | The version of its `dev` build | Every day at 06:23 UTC, from the newest `dev` build |
 
-The commit messages decide whether a commit is releasable, as in [Conventional Commits](https://www.conventionalcommits.org/):
+Commit messages decide whether a commit is releasable, following [Conventional Commits](https://www.conventionalcommits.org/):
 
 | Commit | Releasable |
 | --- | --- |
@@ -364,4 +364,4 @@ These parts come from other projects. Each release archive includes their licens
 | Edit diffs and the word highlights of the diff view | [jsdiff](https://github.com/kpdecker/jsdiff) 8.0.4 by Kevin Decker, BSD 3-Clause | [`LICENSE-jsdiff`](crates/pi-durable/src/diff/LICENSE-jsdiff) |
 | File locks and exit cleanup for `ProjectTrustStore` | [proper-lockfile](https://github.com/moxystudio/node-proper-lockfile) 4.1.2 and [signal-exit](https://github.com/tapjs/signal-exit) 3.0.7 | [`LICENSE-proper-lockfile`](crates/pi-coding-agent/src/extensions/js/LICENSE-proper-lockfile), [`LICENSE-signal-exit`](crates/pi-coding-agent/src/extensions/js/LICENSE-signal-exit) |
 
-The release archives also include `THIRD-PARTY-LICENSES.md` with the licenses of the third-party Rust crates in the binaries. The Release workflow writes it with [cargo-about](https://github.com/EmbarkStudios/cargo-about) from `about.toml` and `about.hbs`.
+The release archives also include `THIRD-PARTY-LICENSES.md` with the licenses of the third-party Rust crates in the binaries. The Release build workflow writes it with [cargo-about](https://github.com/EmbarkStudios/cargo-about) from `about.toml` and `about.hbs`.

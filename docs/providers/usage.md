@@ -40,9 +40,9 @@ The lines under `### Quota Limits` in the Antigravity report have this format:
   - **<bucket>:** 91% remaining (resets Oct 02, 2026, 08:22 UTC)
 ```
 
-The Antigravity ACP server answers `/usage` itself and does not start a model turn. For a personal Google login it calls `cloudcode-pa` `v1internal:retrieveUserQuotaSummary`. For a business login it calls Vertex AI `FetchQuotaStatus`. oh-my-pi calls `retrieveUserQuotaSummary` and `fetchAvailableModels` directly, because it keeps the Google token itself.
+The Antigravity ACP server answers `/usage` itself without a model turn. For a personal Google login it calls `cloudcode-pa` `v1internal:retrieveUserQuotaSummary`, and for a business login Vertex AI `FetchQuotaStatus`. oh-my-pi calls `retrieveUserQuotaSummary` and `fetchAvailableModels` directly, because it keeps the Google token itself.
 
-oh-my-pi reads Cursor usage from `https://cursor.com/api/usage-summary` with a session cookie, and from `GetPlanInfo` for the weekly reset. pi uses the paseo request, because it uses the bearer token of the Cursor login on the provider host.
+oh-my-pi reads Cursor usage from `https://cursor.com/api/usage-summary` with a session cookie, and from `GetPlanInfo` for the weekly reset. pi uses the paseo request instead, because it uses the bearer token of the Cursor login on the provider host.
 
 ## What pi shows
 
@@ -56,7 +56,7 @@ oh-my-pi reads Cursor usage from `https://cursor.com/api/usage-summary` with a s
 
 - Each window has `label`, `usedPercent` (0 to 100), `resetsAt` (ISO 8601 UTC or `null`), and `windowMinutes` (or `null`). It also has:
   - `scope`: `provider`, or `model` for a limit of some models only, with `families` (for example `["opus"]` from `seven_day_opus`). Every window has `scope`, so a missing `scope` means an older pi.
-  - `id`: the name the provider gives the window, for example `five_hour`, `seven_day_opus`, `primary_window`, or `Spark/primary_window` for an extra Codex limit.
+  - `id`: the provider's name for the window, for example `five_hour`, `seven_day_opus`, `primary_window`, or `Spark/primary_window` for an extra Codex limit.
   - `resetsAtMs`: the reset in Unix milliseconds, as exact as the provider reports it. Codex `reset_after_seconds` counts from the fetch.
   - `windowSeconds`: the exact window length when the provider reports a whole number of seconds (`windowMinutes` is rounded).
 - An entry can also have `credits` (`{ available, unlimited, balance }`, Codex).
@@ -64,8 +64,8 @@ oh-my-pi reads Cursor usage from `https://cursor.com/api/usage-summary` with a s
   - `errorKind` is `login`, `unsupported`, `rejected`, `rateLimited`, `http`, `network`, or `response`.
   - `retryAfterMs` is the `retry-after` header in milliseconds, from a delay or an HTTP date.
 - `plan` is the Codex `plan_type` (or `tier`) and the Anthropic `plan_type`.
-- An extension provider that logs in with `oauth: { builtin: "anthropic" | "openai-codex" | "cursor" | "xai" }` reads its usage with that provider's endpoint and its own login. For example, `usage.get { provider: "anthropic-2" }` sends the token of `anthropic-2`. pi caches the result under the id of the extension provider, and unregistering the provider removes it. A `google-antigravity` slot has no usage: its fetcher starts the one ACP session of pi, which cannot use a second login.
-- pi keeps each result for 60 seconds. For `google-antigravity` it keeps a result for 5 minutes, because each fetch starts the ACP server. `/usage` and `pi usage` fetch again. `usage.get` fetches again with `refresh: true`. Reads of one provider at the same time share one request.
+- An extension provider that logs in with `oauth: { builtin: "anthropic" | "openai-codex" | "cursor" | "xai" }` reads its usage from that provider's endpoint with its own login. For example, `usage.get { provider: "anthropic-2" }` sends the token of `anthropic-2`. pi caches the result under the extension provider's id, and unregistering the provider removes it. A `google-antigravity` slot has no usage: its fetcher starts pi's one ACP session, which cannot use a second login.
+- pi keeps each result for 60 seconds, and a `google-antigravity` result for 5 minutes, because each fetch starts the ACP server. `/usage` and `pi usage` fetch again. `usage.get` fetches again with `refresh: true`. Concurrent reads of one provider share one request.
 - A failed request with `retry-after` answers every read until that time, at most one hour. An HTTP 429 without `retry-after` answers for 5 minutes. In that time `/usage` and `refresh: true` do not fetch again, because usage endpoints such as Anthropic's limit each account and every early request extends the limit. A new login of the provider, for example after `/login`, ends the wait.
 - These cases give an entry with `error` and no windows:
   - a provider without a login

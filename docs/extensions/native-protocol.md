@@ -2,7 +2,7 @@
 
 Created 2026-10-29. Last updated 2026-12-30.
 
-A native extension is a program that pi starts as a child process. pi and the child exchange JSON-RPC 2.0 messages. The built-in bridge (`crates/pi-coding-agent/src/extensions/js/native*.js`) runs in the extension runtime and maps each message onto the `pi` and `ctx` objects of the JavaScript extension API. The Rust SDK is `crates/pi-ext-sdk` in `yannelli/pi-rust-extensions`.
+A native extension is a child process that exchanges JSON-RPC 2.0 messages with pi. The built-in bridge (`crates/pi-coding-agent/src/extensions/js/native*.js`) runs in the extension runtime and maps each message onto the `pi` and `ctx` objects of the JavaScript extension API. The Rust SDK is `crates/pi-ext-sdk` in `yannelli/pi-rust-extensions`.
 
 ## Manifest
 
@@ -26,7 +26,7 @@ A package declares native extensions in `package.json`:
 
 ## Install from git
 
-`pi install git:<host>/<owner>/<repo>[@<ref>]` builds Rust extensions with `cargo`. The user needs [Rust](https://rustup.rs), but not npm.
+`pi install git:<host>/<owner>/<repo>[@<ref>]` builds Rust extensions with `cargo`. The user needs [Rust](https://rustup.rs), not npm.
 
 A repository needs no `package.json` when its root crate depends on `pi-ext-sdk` and has one binary. pi writes the manifest from `Cargo.toml` and puts the binary in `bin/`:
 
@@ -40,7 +40,7 @@ edition = "2024"
 pi-ext-sdk = { git = "https://github.com/yannelli/pi-rust-extensions", tag = "v0.5.53" }
 ```
 
-Without an extension in the root crate, pi uses the only workspace member that is one.
+When the root crate is not an extension, pi uses the only workspace member that is one.
 
 To set `args`, add `pi.cli` commands, or ship several binaries, add a `package.json` with `pi.native`. pi builds each `command` that the repository does not contain. The file name of `command` must be the name of a binary target.
 
@@ -51,7 +51,7 @@ To set `args`, add `pi.cli` commands, or ship several binaries, add a `package.j
 
 ## Shell commands
 
-The `pi.cli` entries of `package.json` add shell commands and flags to pi. pi starts the program of the entry in its own place, without the JSON-RPC protocol:
+The `pi.cli` entries of `package.json` add shell commands and flags to pi. pi runs the entry's program in its own place, without JSON-RPC:
 
 ```json
 {
@@ -81,13 +81,13 @@ The `pi.cli` entries of `package.json` add shell commands and flags to pi. pi st
 - An entry needs a `name`, `flags`, or both. pi ignores a name or a flag that pi itself has.
 - `PI_CLI_PROGRAM` holds the path of the pi that started the program.
 - On Unix the program replaces the pi process. On Windows pi waits for it and returns its exit code.
-- Only installed user packages add commands. A pi without this feature ignores `pi.cli`.
+- Only installed user packages add commands. Hosts without the `cli` feature ignore `pi.cli`.
 - An entry of the marketplace index has the same list as `cli`, without `command` and `env`. pi copies it to the generated manifest.
 
 ## Transport
 
 - One JSON object per line (UTF-8, `\n`) on the child's stdin (host to extension) and stdout (extension to host). The child writes nothing else to stdout.
-- stderr is the extension log. pi prints each line with the prefix `[<extension path>]` to the extension runtime's stderr. In `tui` mode, after the first event, pi shows each line in the chat as a notification instead, and removes the level prefix:
+- stderr is the extension log. pi prints each line, prefixed with `[<extension path>]`, to the extension runtime's stderr. In `tui` mode, after the first event, pi shows each line in the chat as a notification instead, without the level prefix:
   - `error:` lines show as errors.
   - `warn:` lines show as warnings.
   - `info:` and `debug:` lines show as status lines.
@@ -112,11 +112,11 @@ Error codes:
 | `-32004` | the MCP server is not connected |
 | `-32005` | timed out |
 
-A request that needs a ctx and arrives before the first event waits for that event. Other requests get an answer at once, also during `initialize`. The bridge takes the ctx of `session_start` for every extension.
+A request that needs a ctx and arrives before the first event waits for that event. Other requests get an answer at once, also during `initialize`. The bridge captures the ctx of `session_start` for every extension, subscribed or not.
 
 Requests that need a ctx:
 
-- `ui.notify`, `ui.select`, `ui.confirm`, `ui.input`, `ui.editor`, `ui.setStatus`, `ui.setTitle`, `ui.setEditorText`, `ui.getEditorText`, `ui.writeTerminal`, `ui.setWidget`, `ui.setFooter`, `ui.setHeader`, and `ui.custom`
+- `ui.notify`, `ui.select`, `ui.confirm`, `ui.input`, `ui.editor`, `ui.setStatus`, `ui.setTitle`, `ui.setWorkingMessage`, `ui.setWorkingIndicator`, `ui.setWorkingVisible`, `ui.setHiddenThinkingLabel`, `ui.setChatStyle`, `ui.setEditorText`, `ui.getEditorText`, `ui.writeTerminal`, `ui.setWidget`, `ui.setFooter`, `ui.setHeader`, and `ui.custom`
 - `session.getEntries`, `session.getBranch`, and `session.findCustomMessageIds`
 - `model.get`, `model.set`, and `model.find`
 - `ctx.*`
@@ -130,12 +130,12 @@ Requests that need a ctx:
 1. pi starts the child and sends `initialize`. It waits 10 seconds for the answer.
 2. The extension answers with its registrations. pi registers them while the extension loads.
 3. pi sends the `initialized` notification.
-4. pi sends `event`, `tool.execute`, `command.run`, and other requests. The extension sends requests to the host at any time.
-5. On `session_shutdown` pi sends `shutdown` (2 second limit), then the `exit` notification, and closes stdin. pi stops the child 2 seconds later when it still runs. An extension also exits when stdin closes.
+4. pi sends `event`, `tool.execute`, `command.run`, and other requests. The extension can send requests to the host at any time.
+5. On `session_shutdown` pi sends `shutdown` (2 second limit), then the `exit` notification, and closes stdin. If the child still runs 2 seconds later, pi kills it. An extension also exits when stdin closes.
 
 When the child exits early, pi shows one error notification, fails the pending requests, and removes the extension's tools from the registry and the active tools. `tools.getAll` and the model no longer see them. pi-rust 0.8.5 and older keep the tools in the registry and answer each call with an error result.
 
-Renderers of the dead child draw nothing, so pi draws its own rows. A reload (`/reload`) starts the child again, and its tools register and become active again.
+Renderers of the dead child draw nothing, so pi draws its own rows. `/reload` restarts the child, and its tools register and become active again.
 
 ### `initialize` (host to extension)
 
@@ -161,6 +161,7 @@ Params:
 - `theme_changed`
 - `ui.working`
 - `ui.chatStyle`
+- `ui.promptRail`: the `rail`, `spaced-rail`, and `spaced` values of `promptLayout` in `ui.setChatStyle`.
 - `ui.setHeader`
 - `contextEntries`: a `resources_discover` result can have `contextEntries`. See [Deferred context](../../crates/pi-coding-agent/docs/deferred-context.md#extension-api-context-entries).
 - `toolResultExpander`
@@ -170,12 +171,13 @@ Params:
 - `cli`: pi runs the `pi.cli` entries of a package. See [Shell commands](#shell-commands).
 - `shutdown.then`: `ctx.shutdown` can start another program in place of pi. See [Handing over the terminal](#handing-over-the-terminal).
 - `shortcut.when`: a shortcut can have `when`.
+- `session.findCustomMessageIds`: see [Session, model, and tools](#session-model-and-tools).
 
 Older hosts send no `features`. Treat a missing list as empty.
 
-pi loads extensions before it binds the session. `mode` and `hasUI` are the mode the session binds the extensions in: `tui` in interactive mode, and `rpc`, `json`, or `print` for the CLI modes. Hosts that do not know the mode at load time, for example SDK sessions, send `print` and `false`. The ctx snapshot of each event has the current values.
+pi loads extensions before it binds the session. `mode` and `hasUI` give the mode the session will bind the extensions in: `tui` in interactive mode, and `rpc`, `json`, or `print` for the CLI modes. Hosts that do not know the mode at load time, such as SDK sessions, send `print` and `false`. The ctx snapshot of each event has the current values.
 
-`flags` holds the values pi has at load time, and is empty for flags this extension declares in its answer. Read flag values from `ctx.flags` or with `flags.get`.
+`flags` is `{}`, because the extension declares its flags in its answer. Read flag values from `ctx.flags` or with `flags.get`.
 
 Result:
 
@@ -215,7 +217,7 @@ All fields except `protocolVersion` are optional.
 | `command.complete` | `{ name, prefix }` | `[{ value, label?, description? }]` or `null` |
 | `shortcut.run` | `{ shortcut, ctx }` | `null` |
 | `autocomplete.suggest` | `{ lines, cursorLine, cursorCol, force }` | `{ items, prefix, merge? }` or `null` (pi's own suggestions) |
-| `virtualModel.route` | `{ provider, id, request }` | the route result of the JavaScript API |
+| `virtualModel.route` | `{ provider, id, request, ctx }` | the route result of the JavaScript API |
 | `tool.prepare` | `{ name, args }` | the prepared arguments |
 | `render.toolCall` | `{ toolName, toolCallId, args, context, width }` | `{ lines }` or `null` |
 | `render.toolResult` | `{ toolName, toolCallId, result, options, context, width }` | `{ lines }` or `null` |
@@ -234,21 +236,21 @@ Notifications:
 - `ui.resize` `{ surface, width, height? }`
 - `ui.key` `{ surface, data, key }`
 - `ui.closed` `{ surface }`
-- `footer.changed` `{ footer }`: pi sends it to an extension that lists `footer_changed` in `events`, when the `footer` of the ctx snapshot changes in `tui` mode. pi checks the footer data 4 times per second, so it sends at most 4 notifications per second.
-- `theme.changed` `{ theme }`: pi sends it to an extension that lists `theme_changed` in `events`, when the theme of the TUI changes in `tui` mode (`/settings`, a system theme that follows the terminal, or an edit of the theme file). `theme` has the shape of the `ui.getTheme` result. pi checks 4 times per second.
+- `footer.changed` `{ footer }`: sent in `tui` mode to an extension that lists `footer_changed` in `events`, when the `footer` of the ctx snapshot changes. pi checks the footer data 4 times per second, so it sends at most 4 notifications per second.
+- `theme.changed` `{ theme }`: sent in `tui` mode to an extension that lists `theme_changed` in `events`, when the TUI theme changes (`/settings`, a system theme that follows the terminal, or an edit of the theme file). `theme` has the shape of the `ui.getTheme` result. pi checks 4 times per second.
 - `$/cancelRequest`
 
 ### Events
 
 pi sends `event` only for the names the extension subscribed to. `footer_changed` and `theme_changed` are not events: they subscribe to the `footer.changed` and `theme.changed` notifications. The `event` param is the event object of the JavaScript API, without functions and without `signal`. When the event signal aborts, pi sends `$/cancelRequest`.
 
-pi sends each subscribed event with a ctx snapshot and waits for the reply, so every subscription adds work to each turn that emits the event. List in `initialize` only the events the extension always handles, and subscribe to the others with `register.events` once a config or the mode needs them. [pi-agent-bench](https://github.com/yannelli/pi-agent-bench) measures what each extension adds to a turn.
+pi sends each subscribed event with a ctx snapshot and waits for the reply, so every subscription adds work to each turn that emits the event. List in `initialize` only the events the extension always handles. Subscribe to the others with `register.events` once a config or the mode needs them. [pi-agent-bench](https://github.com/yannelli/pi-agent-bench) measures what each extension adds to a turn.
 
-The `context` of `turn_end` and `agent_before_settle` is a preview of the whole model context, so it is as large as the context. It has `contextEntries`, `contextMessages`, `llmMessages`, `pendingMessages`, and `canContinue`.
+The `context` of `turn_end` and `agent_before_settle` is a preview of the whole model context, as large as the context itself. It has `contextEntries`, `contextMessages`, `llmMessages`, `pendingMessages`, and `canContinue`.
 
 pi sends `context` only for the events in `contextEvents` (feature `contextEvents`). An extension that sends no `contextEvents` gets it with every `turn_end` and `agent_before_settle`. Older hosts always send it.
 
-When pi does not send `context`, a handler can ask for it with `event.context` and the `eventId` of the request. This way pi builds the context only for handlers that need it.
+When pi does not send `context`, a handler can ask for it with `event.context` and the `eventId` of the request, so pi builds the context only for handlers that need it.
 
 `result` is the handler return value:
 
@@ -262,7 +264,7 @@ When pi does not send `context`, a handler can ask for it with `event.context` a
 | `agent_before_settle` | `{ entries, continue }` |
 | Other events | the results of upstream pi |
 
-`patch` is an RFC 7386 JSON merge patch. pi applies it to the event object in place before the next handler runs. A `null` value removes the key. pi ignores a patch that is not a JSON object and logs a line.
+`patch` is an RFC 7386 JSON merge patch. pi applies it to the event object in place before the next handler runs. A `null` value removes the key. pi logs and ignores a patch that is not a JSON object.
 
 How each event uses a patch:
 
@@ -276,11 +278,11 @@ pi builds no result for `before_agent_start`: a built `systemPrompt` would repla
 
 In `before_agent_start`, use `systemPromptOptions.selectedTools` to add instructions only for active tools. For [ACP agents](../../crates/pi-coding-agent/docs/acp-providers.md#session-settings), the list includes only pi tools the agent can call.
 
-A `session_before_compact` result with `customInstructions` and no `compaction` sets the instructions of pi's summary for that compaction. See [Compaction](#compaction) for the user text pi retains alongside that summary. The text replaces `event.customInstructions` (the text of `/compact <text>`), so add to that text to keep it. When several handlers return a result, pi uses the last one. A result with `customInstructions` and no `compaction` keeps the `compaction` of an earlier result.
+A `session_before_compact` result with `customInstructions` and no `compaction` sets the instructions of pi's summary for that compaction. [Compaction](#compaction) describes the user text pi keeps with that summary. The text replaces `event.customInstructions` (the text of `/compact <text>`), so add to that text to keep it. When several handlers return a result, pi uses the last one. A result with `customInstructions` and no `compaction` keeps the `compaction` of an earlier result.
 
 A `resources_discover` result can also have `contextEntries` (pi-rust only): entries such as agent configs that pi lists in the system prompt or defers to `tool_search`. See [Deferred context](../../crates/pi-coding-agent/docs/deferred-context.md#extension-api-context-entries).
 
-`message_display` (pi-rust only) changes how the text of an assistant message shows in `tui` mode. pi sends it once for each complete assistant message that has text, and once for each such message when pi draws a saved session.
+`message_display` (pi-rust only) changes how the text of an assistant message shows in `tui` mode. pi sends it once for each complete assistant message with text, including each one it draws from a saved session.
 
 The event is `{ type, messageId, index, final, delta, text }`. `messageId` is the session entry id of the message, or `null` when pi has not saved it yet. pi sends the full text in one batch, so `index` is `0`, `final` is `true`, and `delta` and `text` are the same. `text` joins the text blocks of the message with a blank line.
 
@@ -289,7 +291,7 @@ The event is `{ type, messageId, index, final, delta, text }`. `messageId` is th
 - When several handlers listen, each one gets the `text` (and `delta`) that the handler before it returned. A JavaScript extension listens with `pi.on("message_display", handler)` and returns the same result.
 - pi stores the answer for each message, so redraws and width changes send no new event. In the `print`, `json`, and `rpc` modes, pi sends no `message_display` event.
 
-The `after_provider_response` event of a request reaches the extension, and pi waits for its answer, before pi passes on the first stream event of that response. So the `message_end` of the response always comes after the answer to its `after_provider_response`.
+pi waits for the answer to `after_provider_response` before it passes on the first stream event of that response, so the response's `message_end` always comes after that answer.
 
 The ctx snapshot is `{ cwd, mode, hasUI, model, scopedModels, thinkingLevel, sessionId, sessionName, sessionFile, isIdle, isProjectTrusted, contextUsage, terminalWidth, terminalHeight, flags, footer? }`:
 
@@ -297,23 +299,23 @@ The ctx snapshot is `{ cwd, mode, hasUI, model, scopedModels, thinkingLevel, ses
 - `scopedModels` is `[{ provider, id, thinkingLevel? }]`: the `--models` scope, or empty when there is none.
 - `contextUsage` is `{ tokens, contextWindow, percent }` or `null`.
 - `terminalWidth` is the terminal width in columns in `tui` mode, else `null`.
-- `terminalHeight` is the terminal height in rows in `tui` mode, else `null`. It is also `null` when the host does not know the height.
+- `terminalHeight` is the terminal height in rows in `tui` mode, else `null`. It is `null` when the host does not know the height.
 - `flags` maps each flag of this extension to its value.
-- `footer` is `{ gitBranch, sessionStats?, runState? }`, when the host supplies it.
+- `footer` is `{ gitBranch, extensionStatuses?, sessionStats?, runState? }`, when the host supplies it.
 
 #### Footer data
 
-In the TUI, `footer.extensionStatuses` is an object mapping each `setStatus` key to its current text, including the subscriber’s own statuses. Clearing a status removes the key. A change triggers `footer.changed` even if the branch and session statistics stay the same.
+In the TUI, `footer.extensionStatuses` maps each `setStatus` key to its current text, including the extension's own statuses. Clearing a status removes the key. A status change sends `footer.changed` even when the branch and session statistics stay the same.
 
-In the TUI, `footer.sessionStats` contains the same data as `getSessionStats()` in a JavaScript footer. Read it from the event snapshot and subscribe to `footer_changed` for updates between turns. Older hosts may omit fields.
+In the TUI, `footer.sessionStats` holds the data of `getSessionStats()` in a JavaScript footer. Read it from the event snapshot, and subscribe to `footer_changed` for updates between turns. Older hosts can omit fields.
 
 | Fields | Meaning |
 | --- | --- |
 | `input`, `output`, `cacheRead`, `cacheWrite`, `cost` | Session token counts and cost in USD. |
 | `contextTokens`, `contextWindow`, `contextPercent` | Current context size, capacity, and percentage. Unknown values are `null`. |
-| `fastModeAvailable`, `fastMode` | Whether the current model supports Fast Mode and whether it is active. Both are false on unsupported models, even if the saved preference is on. |
+| `fastModeAvailable`, `fastMode` | Whether the current model supports Fast Mode and whether it is active. Both are false on unsupported models, even when the saved preference is on. |
 | `routedModel` | The latest route of a virtual model as `{ id, thinkingLevel }`, or `null`. The level can be `null`. |
-| `authProvider` | The login of pi's latest request for the provider of the current model, or of the routed model: the account a `before_provider_auth` handler named, such as `anthropic-2`, else that provider. `null` before the first request for that provider. Read `usage.get` for this id to show the limits of the account in use. |
+| `authProvider` | The login of pi's latest request for the provider of the current model, or of the routed model: the account a `before_provider_auth` handler named, such as `anthropic-2`, else that provider. `null` before the first request for that provider. Call `usage.get` with this id to show the limits of the account in use. |
 | `subscription`, `autoCompact` | Whether the provider uses a subscription and whether automatic compaction is on. |
 | `cacheHitRate` | Percentage of prompt tokens read from cache for the latest assistant response, or `null`. |
 
@@ -321,15 +323,15 @@ Subscribe to `thinking_level_select` and read `ctx.thinkingLevel` to follow thin
 
 #### Compaction
 
-After automatic or manual compaction, pi sends the summary, earlier user text, then the recent messages that start at `firstKeptEntryId`. This also applies when an extension supplies the summary. The optional `retainedUserMessages` string on the projected `compactionSummary` message holds the earlier text. A `context` handler that replaces messages should preserve this field unless it also intends to remove or redact that text.
+After automatic or manual compaction, pi sends the summary, earlier user text, then the recent messages that start at `firstKeptEntryId`. This also applies when an extension supplies the summary. The optional `retainedUserMessages` string on the projected `compactionSummary` message holds the earlier text. A `context` handler that replaces messages drops that text unless it keeps this field.
 
 Pi reads user text from the active branch before the cut. It applies replacements and omissions from `context_edit`, skips images, and labels each request with its zero-based branch index. The session file keeps the original entries. Pi rebuilds this text on resume and after each compaction. It does not copy the text into the stored summary or `previousSummary`.
 
-The text budget is 10% of `tokensBefore`, up to 20,000 estimated tokens, separate from `keepRecentTokens`. Pi prioritizes the opening request and the latest corrections, in chronological order. When a request is too long, pi keeps both ends and marks the omission. If the budget cannot fit the labels and two short excerpts, pi sends only the summary and recent messages.
+The text budget is 10% of `tokensBefore`, up to 20,000 estimated tokens, separate from `keepRecentTokens`. Pi keeps the opening request and the latest corrections first, in chronological order. When a request is too long, pi keeps both ends and marks the omission. If the budget cannot fit the labels and two short excerpts, pi sends only the summary and recent messages.
 
 #### pi-rust events
 
-pi-rust adds these events for hook runners. Upstream pi has no such events. JavaScript extensions receive them with `pi.on(name)` too. Each event object also has `type`.
+pi-rust adds these events for hook runners. Upstream pi has none of them. JavaScript extensions receive them with `pi.on(name)` too. Each event object also has `type`.
 
 | Event | Payload | Result |
 | --- | --- | --- |
@@ -350,7 +352,7 @@ pi does not wait for the handlers of `instructions_loaded`, `notification`, `too
 - `tool_call_blocked`: pi sends it after a `tool_call` handler blocked a call (`source` is `extension`), or after the ACP permission policy denied it (`source` is `permission`). `extension` is the path of the extension that blocked the call.
 - `cwd_changed`: pi sends it after the session is replaced by a session in another directory. The extensions of the new session get it after their `session_start`.
 - `before_provider_auth`: pi sends it before each request of the session to a model: agent turns, retries, compaction, and summaries. `llm.complete` and the direct calls of other extensions do not send it. pi reads only `result`:
-  - `{ authProvider }` sends the request with the credential stored under `authProvider` instead of the model's provider. So one model can run on several logins (accounts) of the same subscription.
+  - `{ authProvider }` sends the request with the credential stored under `authProvider` instead of the model's provider, so one model can run on several logins (accounts) of one subscription.
   - `authProvider` must be a provider that an extension registered with `oauth: { builtin: <the model's provider> }`, for example `anthropic-2` for `anthropic` models. pi refreshes its token as for any login.
   - Any other id fails the request with `<id> is not an account of provider <provider>`.
   - The model, its settings, and its `models.json` headers stay those of the model's provider.
@@ -364,9 +366,9 @@ When the `session_start` handlers are done, pi switches to the session as a comm
 
 #### MCP elicitation events
 
-These events are pi-rust only. Upstream pi has no MCP elicitation. Native and JavaScript extensions get the same events. With them, an extension can implement hooks such as the `Elicitation` and `ElicitationResult` hooks of Claude Code.
+These events are pi-rust only: upstream pi has no MCP elicitation. Native and JavaScript extensions get the same events, and can implement hooks such as the `Elicitation` and `ElicitationResult` hooks of Claude Code with them.
 
-An MCP server sends `elicitation/create` to ask the user for data (form mode) or to open a URL (URL mode). pi announces the `elicitation` client capability with `form` and `url`. pi does these steps:
+An MCP server sends `elicitation/create` to ask the user for data (form mode) or to open a URL (URL mode). pi announces the `elicitation` client capability with `form` and `url`, and handles a request in these steps:
 
 1. pi sends `mcp_elicitation` to the extensions.
 2. If no handler answers, pi shows a dialog. Without a UI (`print` and `json` modes), pi answers `decline`.
@@ -417,10 +419,10 @@ A tool with `renderCall: true` or `renderResult: true` draws its own call or res
   - The lines come from the extension and never reach the model.
   - `register.toolResultExpander` takes the same object later and replaces the settings. `enabled: false` turns the expander off.
   - Hosts without the feature ignore the field.
-- `render.spinner`: pi replaces the zero-width token `\u001b_pi:spinner\u0007` (an APC string) in an answered line with the current frame of its spinner (`⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`, 80 ms) on each frame. So a row can animate without a request per frame. Styles around the token apply to the frame. Remove the token, for example when the tool finishes, to stop the animation.
+- `render.spinner`: pi replaces the zero-width token `\u001b_pi:spinner\u0007` (an APC string) in an answered line with the current frame of its spinner (`⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`, 80 ms) on each frame, so a row animates without a request per frame. Styles around the token apply to the frame. Remove the token, for example when the tool finishes, to stop the animation.
 - `render.refresh`: an answer `{ lines, refreshMs }` asks pi to send the request again after `refreshMs` milliseconds (at least 250) while the inputs of the row stay the same, for example for an elapsed time. pi keeps the old lines until the new answer arrives. An answer without `refreshMs` ends the refreshes.
 - pi logs a failed request. The row keeps its last lines until its inputs change.
-- Key hints: `keybindings.get` `{ ids? }` returns `{ "<keybinding id>": "<keys>" }`, for example `{ "app.tools.expand": "ctrl+o" }`, with the keys of the user's keybindings (upstream `keyText` of the render context, `9376c8d`). Without `ids`, it returns every app keybinding. An empty string means that the keybinding has no keys.
+- Key hints: `keybindings.get` `{ ids? }` returns `{ "<keybinding id>": "<keys>" }`, for example `{ "app.tools.expand": "ctrl+o" }`, with the keys of the user's keybindings (upstream `keyText` of the render context). Without `ids`, it returns every app keybinding. An empty string means the keybinding has no keys.
 
 ## Extension to host
 
@@ -462,7 +464,7 @@ Chat style (`ui.chatStyle`, pi-rust `ctx.ui.setChatStyle`): each call replaces t
 - `collapseThinking: true` shows finished thinking blocks as the hidden thinking label, and keeps the block being written open. A click opens one block. Showing thinking blocks with the thinking toggle (`app.thinking.toggle`) opens them all.
 - `roundedEditor: true` rounds the editor corners and draws side bars in the editor padding (`editorPaddingX`).
 
-`editorBorderColor` sets the editor border color in every prompt layout: a theme color token (a foreground name of a theme file, such as `accent`, `border`, `borderAccent`, `borderMuted`, `success`, or `warning`) or a `#rrggbb` color. While it is set, the border keeps this color in place of the thinking level and bash mode colors. Without it, or with an empty or unknown value, pi colors the border as before.
+`editorBorderColor` sets the editor border color in every prompt layout: a theme color token (a foreground name of a theme file, such as `accent`, `border`, `borderAccent`, `borderMuted`, `success`, or `warning`) or a `#rrggbb` color. While it is set, the border keeps this color in place of the thinking level and bash mode colors. Without it, or with an empty or unknown value, pi uses its default border colors.
 
 `promptLayout` sets the frame around the editor text. Without it, `roundedEditor` decides the corners.
 
@@ -508,7 +510,7 @@ When the render width or the terminal height changes, the host sends `ui.resize`
 
 - `width` is the render width in columns.
 - `height` is the number of terminal rows, a positive integer. The host omits it when it does not know the height. A panel can use `height` to keep its lines on the screen.
-- Hosts before this field send only `width`, and do not send `ui.resize` for a height change.
+- Older hosts send only `width`, and send no `ui.resize` for a height change.
 
 A panel gets each key as `ui.key`. `data` is the raw terminal input. `key` is the key id of pi-tui `parseKey` (for example `shift+enter`, `ctrl+c`, or `q`), or `null`.
 
@@ -543,18 +545,14 @@ The extension closes a panel with `ui.close`, and the `ui.custom` request then a
 | `settings.set` | `{ namespace, value, scope?: "global" \| "project" }` | `null` |
 | `keybindings.get` | `{ ids?: string[] }` | key text by keybinding id, see [Renderers](#renderers) |
 
-Call `session.findCustomMessageIds` only when `initialize.features` includes that method name.
-It matches `custom_message` entries by exact `customType` and string `details.id` across the current session, including entries off the current branch.
-It returns only requested IDs that match, once each, in no guaranteed order; an empty request returns `[]`.
-No entry bodies are returned or loaded into the JavaScript history cache by this call.
-Treat a missing feature or failed request as unknown, not as an empty result.
+Call `session.findCustomMessageIds` only when `initialize.features` includes that method name. It matches `custom_message` entries by exact `customType` and string `details.id` across the current session, including entries off the current branch. It returns each requested ID that matches once, in no set order. An empty `ids` returns `[]`. The call returns no entry bodies and does not load them into the JavaScript history cache. Treat a missing feature or a failed request as unknown, not as an empty result.
 
 ### Settings
 
 `settings.set` writes `value` as the top-level key `namespace` of the global settings (`<agentDir>/settings.json`, the default scope) or the project settings (`<cwd>/.pi/settings.json`). pi keeps the other keys of the file. `value: null` removes the key. `settings.get { namespace }` reads the merged value at once, with the project value over the global one.
 
 - The project scope needs a trusted project. If the project is not trusted, the error is `-32003` and pi writes nothing.
-- pi refuses a key of its own settings (for example `defaultModel`, `extensions`, or `packages`) with `-32602`. It also refuses an empty namespace and another scope with `-32602`.
+- pi refuses a key of its own settings (for example `defaultModel`, `extensions`, or `packages`), an empty namespace, and any other scope with `-32602`.
 - Upstream pi has no settings write for extensions. pi-rust 0.8.5 and older answer `-32601`.
 
 ### Context
@@ -568,7 +566,7 @@ Treat a missing feature or failed request as unknown, not as an empty result.
 | `ctx.getSystemPrompt` | `{}` | string |
 | `ctx.getContextBreakdown` | `{}` | `{ parts: [{ id, label, tokens }], total }` |
 
-`ctx.getContextBreakdown` is a pi-rust extension, also on the JavaScript `ctx`. It returns the estimated tokens of each part of the next request, in the order `/context` shows them. The parts are estimates, so their total can differ from the `tokens` of `ctx.getContextUsage`. Upstream pi and older pi-rust releases have no such method.
+`ctx.getContextBreakdown` (pi-rust only, also on the JavaScript `ctx`) returns the estimated tokens of each part of the next request, in the order `/context` shows them. Their total can differ from the `tokens` of `ctx.getContextUsage`. Upstream pi and older pi-rust releases lack this method.
 
 The part ids:
 
@@ -647,7 +645,7 @@ The part ids:
 `content` holds the MCP content blocks of the result. A result with `isError: true` is an answer, not an error.
 
 - The call does not go through the `tool_call` and `tool_result` events, and pi does not write it to the session. It works while the agent is idle or streaming.
-- When the server is still connecting, pi waits for it. `timeout` (milliseconds) limits the wait and the call together. Without it, pi waits until the connection try ends, and the call uses the `timeout` of the server config.
+- When the server is still connecting, pi waits for it. `timeout` (milliseconds) limits the wait and the call together. Without it, pi waits until the connection attempt ends, and the call uses the `timeout` of the server config.
 - pi never starts a sign-in. A server that needs a sign-in fails with `-32004`.
 - Errors:
   - `-32602` for an unknown server, an unknown tool, or invalid params
