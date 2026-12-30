@@ -2,6 +2,12 @@
 
 All notable changes to pi-rust are documented here. The major and minor version match the upstream pi release that pi-rust has parity with. The patch version counts pi-rust releases.
 
+## [1.4.2] - 2026-12-29
+
+### Fixed
+
+- **acp:** read terminal output before reporting exit ([7620707](https://github.com/yannelli/pi-rust/commit/7620707a89dcef65595931e031205f6449beaf4f))
+
 ## [1.4.1] - 2026-12-29
 
 ### Fixed
