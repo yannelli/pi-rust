@@ -15,6 +15,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::frame::{CANCEL, ERROR, EVENT, PING, REQUEST, RESULT, frame};
 use crate::session::{start_session, write_frame};
+use crate::stderr_tail::with_stderr;
 
 pub use crate::frame::Json;
 
@@ -211,6 +212,8 @@ pub(crate) struct Session {
     pub last_seen: Mutex<Instant>,
     /// The daemon answered `hello`; only then does silence count as a lost connection.
     pub ready: AtomicBool,
+    /// The end of the daemon's stderr until it is ready, for the error that ends its start.
+    pub stderr_tail: Mutex<String>,
 }
 
 #[derive(Clone)]
@@ -537,11 +540,16 @@ async fn start(inner: Arc<Inner>) -> Result<Ready, RemoteError> {
     match result {
         Ok(info) => {
             session.ready.store(true, Ordering::SeqCst);
+            lock(&session.stderr_tail).clear();
             Ok(Ready { info: Arc::new(info), session })
         }
         Err(error) => {
-            inner.teardown(&session, error.clone());
-            Err(error)
+            // A pre-ready exit reaches here only after stderr ended, so the tail is complete.
+            let mut fields = (*error.fields).clone();
+            fields.insert("message".into(), with_stderr(&error.message, &lock(&session.stderr_tail)).into());
+            let failure = RemoteError::new(fields);
+            inner.teardown(&session, failure.clone());
+            Err(failure)
         }
     }
 }
@@ -564,6 +572,7 @@ mod tests {
             kill: Mutex::new(None),
             last_seen: Mutex::new(Instant::now().checked_sub(silent).expect("uptime")),
             ready: AtomicBool::new(ready),
+            stderr_tail: Mutex::default(),
         })
     }
 

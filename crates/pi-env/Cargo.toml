@@ -19,6 +19,7 @@ base64.workspace = true
 futures.workspace = true
 pi-chord = { path = "../pi-chord" }
 pi-durable = { path = "../pi-durable" }
+regex = "1.11.1"
 ring.workspace = true
 serde.workspace = true
 serde_json.workspace = true

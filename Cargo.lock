@@ -2808,6 +2808,7 @@ dependencies = [
  "pi-ai",
  "pi-chord",
  "pi-durable",
+ "regex",
  "ring",
  "serde",
  "serde_json",

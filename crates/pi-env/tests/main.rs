@@ -8,4 +8,6 @@ mod remote;
 mod ssh;
 mod ssh_external;
 mod staged_writes;
+#[cfg(unix)]
+mod startup_errors;
 mod terminal;
