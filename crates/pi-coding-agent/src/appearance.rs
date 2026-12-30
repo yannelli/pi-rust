@@ -42,7 +42,7 @@ impl LogoAppearance {
     }
 }
 
-/// Text fallback shown in Apple Terminal and before first-time setup finishes.
+/// Text fallback for Apple Terminal and for first-time setup when the pixel logo is unsupported.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WordmarkAppearance {
     pub text: String,
@@ -207,6 +207,7 @@ fn parse_color_map(colors: Option<&BTreeMap<String, ColorValue>>) -> Result<BTre
 
 /// Parse the contents of `appearance.json`. Omitted fields keep their defaults.
 pub fn parse_appearance(text: &str) -> Result<Appearance, String> {
+    let text = text.trim_start_matches('\u{feff}');
     let raw: RawAppearance = serde_json::from_str(text).map_err(|error| error.to_string())?;
     let logo_colors = parse_color_map(raw.logo.as_ref().and_then(|logo| logo.colors.as_ref()))?;
     let pixels = match raw.logo.as_ref().and_then(|logo| logo.pixels.as_ref()) {
@@ -227,6 +228,9 @@ pub fn parse_appearance(text: &str) -> Result<Appearance, String> {
                 return Err(format!(
                     "wordmark.text has {length} characters; at most {MAX_WORDMARK_CHARS} are supported"
                 ));
+            }
+            if text.chars().any(char::is_control) {
+                return Err("wordmark.text must not contain control characters".into());
             }
             let colors = match wordmark.colors {
                 Some(values) => {
@@ -269,10 +273,11 @@ pub fn load_from_path(path: &Path) -> Result<Appearance, AppearanceError> {
             return Err(AppearanceError { path: path.to_path_buf(), message: error.to_string() });
         }
     };
+    let text = text.trim_start_matches('\u{feff}');
     if text.trim().is_empty() {
         return Ok(Appearance::default());
     }
-    parse_appearance(&text).map_err(|message| AppearanceError { path: path.to_path_buf(), message })
+    parse_appearance(text).map_err(|message| AppearanceError { path: path.to_path_buf(), message })
 }
 
 static CURRENT: LazyLock<RwLock<Arc<Appearance>>> = LazyLock::new(|| RwLock::new(Arc::new(Appearance::default())));
@@ -355,9 +360,14 @@ mod tests {
             (r#"{"logo":{"pixels":["ab","c"]}}"#, "logo.pixels row 2 has 1 columns, expected 2"),
             (r#"{"logo":{"pixels":["x"]}}"#, "logo.pixels uses 'x' at row 1, column 1"),
             (r##"{"logo":{"colors":{"xy":"#fff"}}}"##, "logo.colors key \"xy\" must be one character"),
+            (r##"{"logo":{"colors":{".":"#fff"}}}"##, "cannot be '.' or whitespace"),
+            (r##"{"logo":{"colors":{" ":"#fff"}}}"##, "cannot be '.' or whitespace"),
             (r##"{"logo":{"colors":{"t":"not a color"}}}"##, "logo.colors.t: Invalid color value"),
             (r#"{"logo":{"pixels":["a","b","c","d","e","f","g","h","i"]}}"#, "at most 8"),
+            (r#"{"logo":{"pixels":["aaaaaaaaaaaaaaaaa"]}}"#, "1 to 16 columns wide"),
             (r#"{"wordmark":{"text":""}}"#, "wordmark.text must not be empty"),
+            (r#"{"wordmark":{"text":"a\nb"}}"#, "wordmark.text must not contain control characters"),
+            (r#"{"wordmark":{"text":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}"#, "at most 32"),
             (r#"{"wordmark":{"colors":[]}}"#, "wordmark.colors must have one or two colors"),
             (r##"{"wordmark":{"colors":["#000","#fff","#f00"]}}"##, "wordmark.colors must have one or two colors"),
             (r#"{"header":{"unknown":true}}"#, "unknown field `unknown`"),
@@ -375,6 +385,10 @@ mod tests {
         assert_eq!(load_from_path(&path).unwrap(), Appearance::default());
         std::fs::write(&path, "  \n").unwrap();
         assert_eq!(load_from_path(&path).unwrap(), Appearance::default());
+        std::fs::write(&path, "\u{feff}").unwrap();
+        assert_eq!(load_from_path(&path).unwrap(), Appearance::default());
+        std::fs::write(&path, "\u{feff}{\"logo\":{\"pixels\":[\"a\"],\"colors\":{\"a\":\"#ff0000\"}}}").unwrap();
+        assert_eq!(load_from_path(&path).unwrap().logo.pixels, ["a"]);
         std::fs::write(&path, r#"{"logo":{"pixels":["x"]}}"#).unwrap();
         let error = load_from_path(&path).unwrap_err();
         assert_eq!(error.path, path);
@@ -393,5 +407,8 @@ mod tests {
         let error = init(dir.path()).unwrap_err();
         assert!(!error.message.is_empty());
         assert!(!current().header.show_version, "an invalid reload keeps the last good appearance");
+        std::fs::remove_file(dir.path().join("appearance.json")).unwrap();
+        init(dir.path()).unwrap();
+        assert_eq!(current().as_ref(), &Appearance::default(), "a missing file resets to the defaults");
     }
 }

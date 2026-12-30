@@ -143,6 +143,27 @@ mod tests {
         let _theme = global_state();
         let raw = pi_header_text("v1.2.3", "hints", true);
         assert_eq!(plain(&[raw]).join("\n"), "▀▀█  v1.2.3\n█▀ █ hints");
+
+        let without_logo = appearance::parse_appearance(r#"{"header":{"showLogo":false}}"#).unwrap();
+        appearance::set_current(without_logo);
+        assert_eq!(plain(&[pi_header_text("v1.2.3", "hints", true)]).join("\n"), "v1.2.3\nhints");
+
+        let without_hints = appearance::parse_appearance(r#"{"header":{"showHints":false}}"#).unwrap();
+        appearance::set_current(without_hints);
+        assert_eq!(plain(&[pi_header_text("v1.2.3", "hints", true)]).join("\n"), "▀▀█  v1.2.3\n█▀ █");
+
+        let without_version = appearance::parse_appearance(r#"{"header":{"showVersion":false}}"#).unwrap();
+        appearance::set_current(without_version);
+        assert_eq!(plain(&[pi_header_text("v1.2.3", "hints", true)]).join("\n"), "▀▀█ \n█▀ █ hints");
+
+        let without_wordmark_logo = appearance::parse_appearance(
+            r##"{"wordmark":{"text":"Hi","colors":["#112233"]},"header":{"showHints":false}}"##,
+        )
+        .unwrap();
+        appearance::set_current(without_wordmark_logo);
+        let wordmark_header = pi_header_text("v1.2.3", "hints", false);
+        assert!(wordmark_header.contains("H") && wordmark_header.contains("i") && wordmark_header.contains("v1.2.3"));
+
         let appearance =
             appearance::parse_appearance(r#"{"header":{"showLogo":false,"showVersion":false,"showHints":false}}"#)
                 .unwrap();

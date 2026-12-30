@@ -40,9 +40,11 @@ The logo, wordmark, and built-in startup header come from `<agent dir>/appearanc
 Every field is optional and omitted fields keep their defaults. The example above is the default look.
 
 - `logo.pixels`: rows of one-cell pixels, 1 to 8 rows and 1 to 16 columns of equal width. `.` and whitespace are transparent; any other character takes its color from `logo.colors`. Rows are drawn in pairs with half blocks, so an odd row count pads the last terminal line with transparent pixels. The built-in logo is `["ttt.", "l.t.", "ll.r", "l..r"]` (top bar `t`, left leg `l`, right leg `r`).
-- `logo.colors`: maps each pixel character in `logo.pixels` to a color. Partial updates merge with the default `t`, `l`, and `r` colors. Colors use the theme forms: `#rgb`, `#rrggbb`, `oklch(...)`, `okhsl(...)`, or an ANSI palette index from 0 to 255.
-- `wordmark.text` and `wordmark.colors`: the text fallback in Apple Terminal and first-time setup. `wordmark.colors` has one color for the whole text or two: the first character uses the first color and the rest use the second. Without `wordmark.colors`, the wordmark follows `logo.colors` `t` and `r`.
+- `logo.colors`: maps each pixel character in `logo.pixels` to a color. Each key must be one character other than `.` or whitespace; partial updates merge with the default `t`, `l`, and `r` colors. Colors use the theme forms: `#rgb`, `#rrggbb`, `oklch(...)`, `okhsl(...)`, or an ANSI palette index from 0 to 255.
+- `wordmark.text` and `wordmark.colors`: the text fallback for Apple Terminal and for first-time setup when the pixel logo is unsupported. `wordmark.text` has 1 to 32 characters; control characters such as newlines and tabs are rejected. `wordmark.colors` has one color for the whole text or two: the first character uses the first color and the rest use the second. Without `wordmark.colors`, the wordmark follows `logo.colors` `t` and `r`.
 - `header.showLogo`, `header.showVersion`, and `header.showHints`: turn the built-in startup header's logo (or wordmark), version, and key hints on or off. All default to `true`.
+
+Unknown fields make `appearance.json` invalid.
 
 For example, a grayscale logo:
 

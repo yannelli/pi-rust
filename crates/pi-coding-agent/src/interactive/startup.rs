@@ -202,10 +202,11 @@ impl InteractiveMode {
                     ThemeColor::Dim,
                     &format!("Press {} to show full startup help{resources}.", key_text("app.tools.expand")),
                 );
-                format!("{}\n{onboarding}\n\n{}", with_logo(compact), onboarding_line())
+                let body = format!("{onboarding}\n\n{}", onboarding_line());
+                join_startup_header(&with_logo(compact), &body, false)
             }
         };
-        let expanded = move || format!("{}\n\n{}", with_logo(expanded_instructions()), onboarding_line());
+        let expanded = move || join_startup_header(&with_logo(expanded_instructions()), &onboarding_line(), true);
         let header_text = Rc::new(std::cell::RefCell::new(ExpandableText::new(
             Box::new(collapsed),
             Box::new(expanded),
@@ -512,5 +513,28 @@ struct FooterDataWatch;
 impl FooterDataWatch {
     fn start(mode: &InteractiveMode, on_change: impl Fn() + 'static) {
         super::footer_data::FooterData::watch(&mode.footer_data, on_change);
+    }
+}
+
+fn join_startup_header(logo: &str, body: &str, blank_line: bool) -> String {
+    if logo.is_empty() {
+        body.to_string()
+    } else if blank_line {
+        format!("{logo}\n\n{body}")
+    } else {
+        format!("{logo}\n{body}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::join_startup_header;
+
+    #[test]
+    fn hidden_header_does_not_leave_leading_blank_lines() {
+        assert_eq!(join_startup_header("", "body", false), "body");
+        assert_eq!(join_startup_header("", "body", true), "body");
+        assert_eq!(join_startup_header("logo", "body", false), "logo\nbody");
+        assert_eq!(join_startup_header("logo", "body", true), "logo\n\nbody");
     }
 }
