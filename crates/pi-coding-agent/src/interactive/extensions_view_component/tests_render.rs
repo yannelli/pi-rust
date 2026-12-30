@@ -104,6 +104,22 @@ fn marketplace_details_link_the_author_repository_and_website() {
 }
 
 #[test]
+fn marketplace_details_print_no_control_characters() {
+    let _keys = setup();
+    let hostile = "Ada\x1b]8;;https://evil.test\x07\nLovelace\x1b[2J";
+    let field = |url: Option<&str>| AboutField {
+        label: "Author",
+        text: hostile.into(),
+        url: url.map(Into::into),
+        parity: None,
+    };
+    let mut browser = marketplace_details(vec![field(None), field(Some("https://github.com/ada"))]);
+    let raw = browser.render(120).join("\n");
+    assert!(!raw.contains("evil.test\x07") && !raw.contains("\x1b[2J"), "{raw:?}");
+    assert_eq!(render_text(&mut browser, 120).matches("Author: Ada ]8;;https://evil.test Lovelace [2J").count(), 2);
+}
+
+#[test]
 fn marketplace_details_color_the_parity_of_a_port() {
     let _keys = setup();
     let field = |version: &str, parity| AboutField {

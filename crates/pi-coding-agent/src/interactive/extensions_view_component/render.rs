@@ -2,7 +2,7 @@
 
 use pi_tui::Component;
 use pi_tui::list_overflow::ListRow;
-use pi_tui::utils::{truncate_to_width, wrap_text_with_ansi};
+use pi_tui::utils::{replace_control_characters, truncate_to_width, wrap_text_with_ansi};
 
 use super::input::space_toggles;
 use super::{AboutField, BrowserTab, ExtensionRow, ExtensionsBrowser, Mode, Parity};
@@ -148,7 +148,8 @@ fn markers(row: &ExtensionRow) -> String {
 fn about_lines(field: &AboutField, width: usize) -> Vec<String> {
     let t = theme();
     let label = t.fg(ThemeColor::Muted, &format!("{}:", field.label));
-    let text = field.url.as_ref().map_or_else(|| field.text.clone(), |url| web_link(&field.text, url));
+    let shown = replace_control_characters(&field.text);
+    let text = field.url.as_ref().map_or_else(|| shown.clone(), |url| web_link(&shown, url));
     let parity = match field.parity {
         Some(Parity::Full) => t.fg(ThemeColor::Success, " (full parity)"),
         Some(Parity::Partial) => t.fg(ThemeColor::Warning, " (partial parity)"),
