@@ -7,7 +7,6 @@ use std::rc::Rc;
 
 use pi_ai::auth::{AuthError, AuthInfoLink, AuthResult};
 use pi_tui::components::Input;
-use pi_tui::terminal_image::hyperlink;
 use pi_tui::{Component, ComponentRef, Container, Tui, component, get_keybindings, same_component};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -16,6 +15,7 @@ use super::auth_url::{AuthUrl, BrowserOpenFn, ClipboardCopyFn, click_hint, syste
 use crate::interactive_components::common::{bold, border, fg, spacer, text, truncated};
 use crate::interactive_components::extension_selector::{ExtensionSelector, ExtensionSelectorOptions};
 use crate::interactive_components::key_hint;
+use crate::interactive_components::links::{web_link, web_url};
 use crate::theme::ThemeColor;
 
 type Reply = oneshot::Sender<AuthResult<String>>;
@@ -394,14 +394,6 @@ impl LoginDialog {
     }
 }
 
-/// The normalized `http:` or `https:` URL `value` names. The shared launcher also opens files
-/// and custom protocols, so login only opens web URLs. Normalizing percent-encodes control
-/// characters, which would otherwise end a terminal hyperlink early.
-fn web_url(value: &str) -> Option<String> {
-    let url = url::Url::parse(value).ok()?;
-    matches!(url.scheme(), "http" | "https").then(|| url.to_string())
-}
-
 /// Replaces each run of C0 and C1 control characters (ESC, BEL, newlines, ...) with one space.
 fn replace_control_characters(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
@@ -422,11 +414,6 @@ fn replace_control_characters(value: &str) -> String {
 /// printed as is could end a hyperlink early or send its own escape sequences to the terminal.
 fn display_url(value: &str) -> String {
     web_url(value).unwrap_or_else(|| replace_control_characters(value))
-}
-
-/// `text` as a terminal hyperlink to `url` when that is a web URL, else plain `text`.
-fn web_link(text: &str, url: &str) -> String {
-    web_url(url).map_or_else(|| text.to_string(), |target| hyperlink(text, &target))
 }
 
 impl Component for LoginDialog {
