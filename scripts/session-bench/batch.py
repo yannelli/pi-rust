@@ -118,16 +118,18 @@ class Sampler(threading.Thread):
 
 def reap(sessions: dict[int, Session], done: threading.Event):
     """Records the exit time and status of every session as soon as it exits."""
-    remaining = set(sessions)
-    while remaining:
-        pid, status = os.waitpid(-1, 0)
-        session = sessions.get(pid)
-        if session is None:
-            continue
+    def wait_for(pid: int, session: Session):
+        # Wait on this PID only: waiting on any child would also take the status of a `check.py` run.
+        _, status = os.waitpid(pid, 0)
         session.ended = time.monotonic()
         session.status = os.waitstatus_to_exitcode(status)
         session.process.returncode = session.status
-        remaining.discard(pid)
+
+    waiters = [threading.Thread(target=wait_for, args=item, daemon=True) for item in sessions.items()]
+    for waiter in waiters:
+        waiter.start()
+    for waiter in waiters:
+        waiter.join()
     done.set()
 
 

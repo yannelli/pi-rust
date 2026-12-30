@@ -59,6 +59,21 @@ class BatchTests(unittest.TestCase):
         self.assertEqual([s.status for s in sessions.values()], [0, 1, 2])
         self.assertTrue(all(s.process.returncode == s.status for s in sessions.values()))
 
+    def test_reaping_leaves_other_children_their_exit_status(self):
+        session = batch.Session(1, 't', 'key', Path(), Path())
+        session.process = subprocess.Popen(['/bin/sh', '-c', 'read line || :'], stdin=subprocess.PIPE)
+        done = threading.Event()
+        reaper = threading.Thread(target=batch.reap, args=({session.process.pid: session}, done), daemon=True)
+        reaper.start()
+        try:
+            codes = [subprocess.run(['/bin/sh', '-c', 'exit 3']).returncode for _ in range(100)]
+        finally:
+            session.process.stdin.close()
+            reaper.join(10)
+        self.assertEqual(codes, [3] * 100)
+        self.assertTrue(done.is_set())
+        self.assertEqual(session.status, 0)
+
     def test_sync_requires_a_gated_first_reply_and_each_turn_once(self):
         session = batch.Session(1, 't', 'key', Path(), Path(), status=0)
         trace = {'turns': [{}, {}], 'final_text': 'answer'}
