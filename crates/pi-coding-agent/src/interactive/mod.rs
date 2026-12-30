@@ -12,6 +12,7 @@ mod background;
 pub mod bridge;
 mod bug;
 mod chat;
+mod command_arguments;
 mod commands;
 pub mod components;
 mod context_usage;

@@ -7,6 +7,7 @@ use pi_tui::autocomplete::CommandEntry;
 use pi_tui::fuzzy::fuzzy_filter;
 use pi_tui::{AutocompleteItem, CombinedAutocompleteProvider, SlashCommand};
 
+use super::command_arguments::{fixed_completions, provider_completions};
 use super::mode::InteractiveMode;
 use crate::interactive_components::model_selector::model_search_text;
 use crate::interactive_components::settings_selector::has_experimental_settings;
@@ -36,7 +37,7 @@ pub const BUILTIN_SLASH_COMMANDS: &[(&str, &str, Option<&str>)] = &[
     ("session", "Show session info and stats", None),
     ("changelog", "Show changelog entries", None),
     ("hotkeys", "Show all keyboard shortcuts", None),
-    ("widgets", "Show extension widgets in full, or collapse or expand them", Some("[collapse|expand|auto]")),
+    ("widgets", "Show extension widgets in full, or collapse or expand them", Some("[collapse|expand|auto|toggle]")),
     ("diff", "Show uncommitted git changes in the working directory", Some("[--stat] [path]")),
     ("review", "Ask the agent to review the uncommitted git changes", Some("<instructions>")),
     ("context", "Show how the model's context window is used", None),
@@ -116,11 +117,6 @@ fn model_completions(weak: &Weak<InteractiveMode>, prefix: &str) -> Option<Vec<A
     })
 }
 
-fn fast_completions(prefix: &str) -> Option<Vec<AutocompleteItem>> {
-    let filtered = fuzzy_filter(vec!["on", "off", "status"], prefix, |value: &&str| value);
-    (!filtered.is_empty()).then(|| filtered.into_iter().map(|value| AutocompleteItem::new(value, value)).collect())
-}
-
 fn thinking_completions(weak: &Weak<InteractiveMode>, prefix: &str) -> Option<Vec<AutocompleteItem>> {
     let levels: Vec<String> = weak
         .upgrade()?
@@ -156,7 +152,14 @@ impl InteractiveMode {
             command = match *name {
                 "model" => command.with_argument_completions(move |prefix| model_completions(&weak, prefix)),
                 "thinking" => command.with_argument_completions(move |prefix| thinking_completions(&weak, prefix)),
-                "fast" => command.with_argument_completions(fast_completions),
+                "acp" | "diff" | "fast" | "widgets" => {
+                    command.with_argument_completions(|prefix| fixed_completions(name, prefix))
+                }
+                "usage" => command.with_async_argument_completions(move |prefix| {
+                    let runtime = weak.upgrade().map(|mode| mode.session().model_runtime().clone());
+                    let prefix = prefix.to_string();
+                    Box::pin(async move { provider_completions(runtime?.usage().logged_in().await, &prefix) })
+                }),
                 "login" => command.with_argument_completions(move |prefix| {
                     weak.upgrade().and_then(|mode| mode.login_completions(prefix))
                 }),
