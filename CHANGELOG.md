@@ -2,6 +2,17 @@
 
 All notable changes to pi-rust are documented here. The major and minor version match the upstream pi release that pi-rust has parity with. The patch version counts pi-rust releases.
 
+## [1.4.3] - 2026-12-30
+
+### Added
+
+- **coding-agent:** add appearance config for logo and header ([f936a82](https://github.com/yannelli/pi-rust/commit/f936a825ef62e896e3f7989f6992fb069502ba13))
+
+### Fixed
+
+- **parity:** track agent config files and allowlist appearance.json ([1a6678d](https://github.com/yannelli/pi-rust/commit/1a6678d3cac67f461b7c81dabf3e96660ecb711e))
+- **coding-agent:** harden appearance config validation and header handling ([4ac8d58](https://github.com/yannelli/pi-rust/commit/4ac8d58fa221013d7548c283c00f6971e87fdd8a))
+
 ## [1.4.2] - 2026-12-29
 
 ### Fixed
