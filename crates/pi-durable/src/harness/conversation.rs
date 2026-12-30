@@ -11,14 +11,13 @@ use super::context::read_context;
 use super::host::{ConversationInit, Harness};
 use super::submissions::Submission;
 use super::types::{Agent, AgentChange, CompactionReason, ContextView, SubmissionDraft};
+use super::util::conversation_entries;
 use super::view::ConversationWatch;
 use crate::entries::RESET_ENTRY;
 use crate::errors::DurableResult;
 use crate::ids::{ConversationId, EntryId, TaskId};
 use crate::session::{DocumentState, TransactionScope, Tx};
-use crate::types::{
-    CommitOptions, ConversationOwnership, Cursor, DraftHead, EntryDraft, EntryQuery, EntryRecord, Page, ScanOrder,
-};
+use crate::types::{CommitOptions, ConversationOwnership, Cursor, DraftHead, EntryDraft, EntryRecord, Page, ScanOrder};
 
 /// What a create or fork makes.
 pub(crate) enum CreateTarget {
@@ -147,12 +146,7 @@ impl Conversation {
         cursor: Option<Cursor>,
         context: &Context,
     ) -> DurableResult<Page<EntryRecord>> {
-        let query = EntryQuery {
-            conversation_id: self.id,
-            min_entry_id: range.min_entry_id,
-            max_entry_id: range.max_entry_id,
-            order: range.order,
-        };
+        let query = conversation_entries(self.id, range);
         let (storage, read_context) = (self.harness.0.session.storage(), context.clone());
         let scan = async move { storage.scan_entries(&query, limit, cursor.as_ref(), &read_context).await };
         self.harness.0.session.read_on_line(scan).await

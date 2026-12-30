@@ -9,8 +9,10 @@ use pi_chord::{ChordError, Context};
 use tokio::sync::oneshot;
 
 use crate::errors::{DurableError, DurableResult};
+use crate::harness::conversation::EntryRange;
+use crate::ids::ConversationId;
 use crate::session::Session;
-use crate::types::{Cursor, Page};
+use crate::types::{Cursor, EntryQuery, Page};
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -141,5 +143,15 @@ pub(crate) mod json_map {
                 Some(_) => Err(serde::de::Error::custom("expected an object")),
             }
         }
+    }
+}
+
+/// The scan of conversation `conversation_id`'s history that `range` asks for.
+pub(crate) fn conversation_entries(conversation_id: ConversationId, range: EntryRange) -> EntryQuery {
+    EntryQuery {
+        conversation_id,
+        min_entry_id: range.min_entry_id,
+        max_entry_id: range.max_entry_id,
+        order: range.order,
     }
 }

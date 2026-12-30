@@ -18,19 +18,21 @@ use crate::env::SharedEnv;
 use crate::errors::{DurableError, DurableResult};
 use crate::harness::agent::agent_hooks;
 use crate::harness::context::read_context_from;
+use crate::harness::conversation::EntryRange;
 use crate::harness::define::ExtensionHooks;
 use crate::harness::registry::RegistrySnapshot;
 use crate::harness::settings::Settings;
 use crate::harness::submissions::Submission;
 use crate::harness::task::{NextTaskState, phase_of};
 use crate::harness::types::{AbortTaskResult, Agent, ContextView, SubmissionDraft};
-use crate::harness::util::{cancellation, lock, with_context};
+use crate::harness::util::{cancellation, conversation_entries, lock, with_context};
 use crate::ids::{ConversationId, EntryId, TaskId};
 use crate::models::Models;
 use crate::session::{DocumentWatch, TransactionScope, Tx};
 use crate::timers::Disarm;
 use crate::types::{
-    CommitOptions, EntryRecord, InterruptionReason, ReportFrom, ReportInfo, TaskOutcome, TaskRecord, TaskState,
+    CommitOptions, Cursor, EntryRecord, InterruptionReason, Page, ReportFrom, ReportInfo, TaskOutcome, TaskRecord,
+    TaskState,
 };
 
 type AgentFuture = Shared<BoxFuture<'static, DurableResult<Agent>>>;
@@ -60,7 +62,8 @@ pub struct TaskRuntime {
     phase: Arc<Phase>,
 }
 
-/// What a hook may use: committed reads and the asking task's memos.
+/// What a hook may use: committed reads and the asking task's memos, which hooks and the task share. Hooks run off the
+/// Session line, so reads see what is committed when they run; a hook rerun after a crash may see more.
 pub type HookApi = TaskRuntime;
 
 impl TaskRuntime {
@@ -409,6 +412,23 @@ impl TaskRuntime {
             Some(entry) => token.decode(entry),
             None => Ok(None),
         }
+    }
+
+    /// Committed raw history of the task's conversation, fork-aware, as `Conversation::entries`: every entry, also those
+    /// a compaction summary or reset left behind. Entries never change, so a range bounded by entry IDs reads the same
+    /// before and after a compaction, and in a rerun after a crash.
+    pub async fn entries(
+        &self,
+        range: EntryRange,
+        limit: usize,
+        cursor: Option<Cursor>,
+        context: &Context,
+    ) -> DurableResult<Page<EntryRecord>> {
+        self.invocation.check()?;
+        let query = conversation_entries(self.invocation.conversation_id, range);
+        let (storage, context) = (self.scheduler.core.session.storage(), context.clone());
+        let read = async move { storage.scan_entries(&query, limit, cursor.as_ref(), &context).await };
+        self.scheduler.core.session.read_on_line(read).await
     }
 
     /// Committed raw active transcript and model context, optionally cut off at the visible entry `at`.
