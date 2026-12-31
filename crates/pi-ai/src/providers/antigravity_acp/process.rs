@@ -14,6 +14,8 @@ const BINARY_NAMES: [&str; 2] = ["agy_acp_server.par", "agy_acp_server.exe"];
 const LOOPBACK: &str = "localhost,127.0.0.1,::1";
 /// The server prints this line, then the Google sign-in URL, to stderr.
 const SIGN_IN_PREFIX: &str = "Open the following link to authenticate the ACP server: ";
+/// The server logs a failed model request with this warning and retries it without telling the client.
+const STEP_ERROR_PREFIX: &str = "System step error (HTTP ";
 
 pub(crate) const NOT_INSTALLED: &str = "The Antigravity ACP server is not installed. Run /login google-antigravity to install it, or set PI_ANTIGRAVITY_ACP_SERVER to the path of agy_acp_server.";
 
@@ -55,10 +57,45 @@ pub(crate) fn locate(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
     candidates.into_iter().find(|candidate| executable(candidate))
 }
 
-/// Google's Linux build without a `#!` line takes `--uid=`.
+/// Google's Linux build without a `#!` line takes `--uid=`. It also logs warnings to stderr with
+/// `--stderrthreshold=warning`, where pi reads the model errors that the server retries.
 fn arguments(binary: &Path) -> Vec<String> {
     let script = std::fs::read(binary).map(|bytes| bytes.starts_with(b"#!")).unwrap_or(false);
-    if cfg!(target_os = "linux") && !script { vec!["--uid=".into()] } else { Vec::new() }
+    if cfg!(target_os = "linux") && !script {
+        vec!["--uid=".into(), "--stderrthreshold=warning".into()]
+    } else {
+        Vec::new()
+    }
+}
+
+/// A model request that failed inside the server, which retries it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct StepError {
+    /// 0 when the error had no HTTP status.
+    pub http: u16,
+    /// The API status, for example `RESOURCE_EXHAUSTED`.
+    pub status: Option<String>,
+}
+
+impl std::fmt::Display for StepError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match (self.http, &self.status) {
+            (0, Some(status)) => write!(f, "{status}"),
+            (0, None) => write!(f, "an unknown error"),
+            (http, Some(status)) => write!(f, "HTTP {http} {status}"),
+            (http, None) => write!(f, "HTTP {http}"),
+        }
+    }
+}
+
+/// The model error of a `System step error (HTTP <code>): <error>` warning line.
+pub(crate) fn step_error(line: &str) -> Option<StepError> {
+    let (code, detail) = line.split_once(STEP_ERROR_PREFIX)?.1.split_once(')')?;
+    let status = detail.split_once("Status: ").and_then(|(_, rest)| {
+        let status: String = rest.chars().take_while(|c| c.is_ascii_uppercase() || *c == '_').collect();
+        (!status.is_empty()).then_some(status)
+    });
+    Some(StepError { http: code.trim().parse().ok()?, status })
 }
 
 /// A running server; dropping it stops the process.
@@ -66,6 +103,8 @@ pub(crate) struct Server {
     pub connection: Arc<Connection>,
     /// The Google sign-in URLs that the server prints to stderr.
     pub sign_in: mpsc::UnboundedReceiver<String>,
+    /// The model errors that the server logs to stderr and retries.
+    pub step_errors: mpsc::UnboundedReceiver<StepError>,
     child: Child,
 }
 
@@ -111,15 +150,21 @@ pub(crate) fn spawn(binary: &Path, cwd: &Path) -> std::io::Result<Server> {
     let stdout = child.stdout.take().ok_or_else(|| std::io::Error::other("no stdout"))?;
     let stderr = child.stderr.take().ok_or_else(|| std::io::Error::other("no stderr"))?;
     let (urls, sign_in) = mpsc::unbounded_channel();
+    let (errors, step_errors) = mpsc::unbounded_channel();
     tokio::spawn(async move {
-        let mut lines = BufReader::new(stderr).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
+        let mut reader = BufReader::new(stderr);
+        let mut bytes = Vec::new();
+        while reader.read_until(b'\n', &mut bytes).await.is_ok_and(|read| read > 0) {
+            let line = String::from_utf8_lossy(&bytes).into_owned();
+            bytes.clear();
             if let Some(url) = sign_in_url(&line) {
                 let _ = urls.send(url);
+            } else if let Some(error) = step_error(&line) {
+                let _ = errors.send(error);
             }
         }
     });
-    Ok(Server { connection: Connection::new(super::LABEL, stdout, stdin), sign_in, child })
+    Ok(Server { connection: Connection::new(super::LABEL, stdout, stdin), sign_in, step_errors, child })
 }
 
 #[cfg(test)]
@@ -147,6 +192,14 @@ mod tests {
         assert_eq!(locate(&override_missing), Some(binary.clone()));
         assert!(arguments(&binary).is_empty());
         assert_eq!(locate(&|_: &str| None), None);
+        let built = dir.path().join("agy_acp_server.exe");
+        std::fs::write(&built, "\x7fELF").unwrap();
+        let expected: Vec<String> = if cfg!(target_os = "linux") {
+            vec!["--uid=".into(), "--stderrthreshold=warning".into()]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(arguments(&built), expected);
     }
 
     #[test]
@@ -154,6 +207,18 @@ mod tests {
         let line = format!("{SIGN_IN_PREFIX}https://accounts.google.com/o/oauth2/auth?client_id=x");
         assert_eq!(sign_in_url(&line).as_deref(), Some("https://accounts.google.com/o/oauth2/auth?client_id=x"));
         assert_eq!(sign_in_url("INFO Could not open a browser automatically"), None);
+    }
+
+    #[test]
+    fn reads_the_model_error_from_a_step_error_warning() {
+        let line = r#"W1231 04:46:12.943772 1068435 local_connection.py:526] System step error (HTTP 429): Encountered retryable error from model provider: Agent execution terminated due to error. ("Error 429, Message: Resource has been exhausted (e.g. check quota)., Status: RESOURCE_EXHAUSTED, Details: []")"#;
+        let error = step_error(line).unwrap();
+        assert_eq!(error, StepError { http: 429, status: Some("RESOURCE_EXHAUSTED".into()) });
+        assert_eq!(error.to_string(), "HTTP 429 RESOURCE_EXHAUSTED");
+        let bare = step_error("W local_connection.py:526] System step error (HTTP 503): overloaded").unwrap();
+        assert_eq!(bare.to_string(), "HTTP 503");
+        assert_eq!(step_error("System step error (HTTP 0): Agent stopped").unwrap().to_string(), "an unknown error");
+        assert_eq!(step_error("I1231 harness stderr: received model response error: Error 429"), None);
     }
 
     /// A server script that starts a child and writes its pid. A separate process writes it, so no

@@ -117,3 +117,30 @@ async fn a_session_of_the_previous_account_restarts_before_its_next_turn() {
     close_session("account").await;
     set_test_agent(None);
 }
+
+/// A server without a stored login starts a Google sign-in for its first request and waits for it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_sign_in_that_the_server_starts_fails_the_session_at_once() {
+    use std::time::{Duration, Instant};
+
+    use super::runtime::{NEEDS_LOGIN, new_session};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("agy_acp_server");
+    let lines = [
+        "#!/bin/sh",
+        "read line",
+        "echo 'Open the following link to authenticate the ACP server: https://accounts.google.com/o/oauth2/auth?x=1' >&2",
+        "sleep 300",
+    ];
+    let write = "printf '%s\\n' \"$@\" > \"$0\" && chmod 755 \"$0\"";
+    let status = std::process::Command::new("/bin/sh").args(["-c", write]).arg(&path).args(lines).status().unwrap();
+    assert!(status.success());
+    let mut server = super::process::spawn(&path, dir.path()).unwrap();
+    let connection = server.connection.clone();
+    let started = Instant::now();
+    let result = new_session(&connection, Some(&mut server), json!({"cwd": "/", "mcpServers": []})).await;
+    assert_eq!(result.unwrap_err(), NEEDS_LOGIN);
+    assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
+    server.shutdown().await;
+}

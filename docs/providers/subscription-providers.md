@@ -63,10 +63,10 @@ pi is an Agent Client Protocol (ACP) client of Google's Antigravity ACP server. 
   3. `~/.local/opt/agy-acp/current/`
   4. `~/.local/bin/`
   5. `PATH`
-- Process: pi starts the server in the working directory and sends JSON-RPC 2.0 messages as newline-delimited JSON on stdin and stdout. pi adds the loopback addresses to `NO_PROXY`. On Linux, pi passes `--uid=` to a server file that does not start with `#!`.
+- Process: pi starts the server in the working directory and sends JSON-RPC 2.0 messages as newline-delimited JSON on stdin and stdout. pi adds the loopback addresses to `NO_PROXY`. On Linux, pi passes `--uid=` and `--stderrthreshold=warning` to a server file that does not start with `#!`. The second flag copies the server's warnings to stderr; the server otherwise writes its log to `$TMPDIR/agy_acp_server.par.<host>.<user>.log.INFO.<time>.<pid>`.
 - Login: `/login google-antigravity` sends ACP `logout` when the server offers it (`agentCapabilities.auth.logout`), then `authenticate` with the server's Google method (`oauth-personal`). The `logout` deletes the server's stored credential (`~/.gemini/antigravity-acp/acp_token.json`, or the macOS Keychain) and the `auth.type` in `~/.gemini/antigravity-acp/settings.json`, so every login opens the Google sign-in and the user picks the account. The server keeps the new credential; pi stores only the marker `antigravity-acp` in `auth.json`.
   - Every client of the same server install shares that credential, including other pi processes.
-  - A cancelled or failed login leaves the server signed out, while pi keeps its earlier marker.
+  - A cancelled or failed login leaves the server signed out, while pi keeps its earlier marker. The next turn then fails with the login hint below.
   - If `GEMINI_API_KEY` is set, pi sends no `logout` and authenticates with the server's `gemini-api-key` method when the server offers it.
   - The server tries to open the browser and writes `Open the following link to authenticate the ACP server: <url>` to stderr. pi reads stderr and shows the URL as the login link.
   - After the sign-in, Google sends the browser to the server's loopback callback `http://127.0.0.1:<port>/`. The port is in the `redirect_uri` of the URL.
@@ -74,6 +74,8 @@ pi is an Agent Client Protocol (ACP) client of Google's Antigravity ACP server. 
   - The server waits 300 seconds for the callback, and pi waits 330 seconds for `authenticate`.
 - Logout: `/logout google-antigravity` sends ACP `logout` to the server, then removes pi's marker. The sign-out is best effort: pi removes the marker even when the server is missing, does not offer `logout`, or fails, because the next `/login` signs the server out again. With `GEMINI_API_KEY`, pi sends no `logout`, which would forget the API key method.
 - Account changes: each server sign-out, and each switch to the API key method, moves an account generation of the pi process. A session of that process that started before the change stops its server and starts a new session before its next turn; a running turn keeps its session. Other pi processes keep their sessions.
+- Missing login: a server whose `auth.type` is `oauth-personal` but has no usable token starts the Google sign-in on its own and waits 300 seconds for it. Outside `/login`, pi ends `session/new` or the turn as soon as the server prints the sign-in URL, with "Antigravity needs a login. Run /login google-antigravity.", and stops that server. A browser tab the server opened then points at a stopped server. A signed-out server without `auth.type` answers `session/new` with error -32000, which gives the same message and the server's text.
+- Model errors: the server retries a failed model request without a limit, for example HTTP 429 `RESOURCE_EXHAUSTED` when the account's quota is used up, and sends the client nothing. Its only trace is the warning `System step error (HTTP <code>): …`. pi shows each one in the turn as a thinking note and ends the turn at the fourth in a row, with the code and status in the error. Any text, thinking, or tool call from the agent resets the count. A 429 error starts with "Antigravity model quota exceeded", which pi's auto-retry skips because the server has already backed off. Other platforms do not get the flag, so there a turn waits until the user aborts it.
 - Session: interactive mode opens the selected Antigravity session before the first prompt, which reuses it. pi keeps one ACP session for each pi session. `session/new` gets:
   - pi's `pi-bridge` MCP server;
   - the user's MCP servers that the agent can reach itself;
@@ -92,5 +94,6 @@ pi is an Agent Client Protocol (ACP) client of Google's Antigravity ACP server. 
 
 ## Not done yet
 
+- Antigravity: on macOS and Windows, pi does not see the model errors that the server retries, because it does not pass `--stderrthreshold=warning` to a server build it could not test.
 - Antigravity: pi does not resume a server session after pi restarts (`session/load`). A new pi process starts a new ACP session with the conversation in the context resource.
 - Cursor: pi does not keep a run open between calls over HTTP/2, and does not switch to a new conversation ID after a `resource_exhausted` error.
