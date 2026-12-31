@@ -213,6 +213,25 @@ async fn uses_pis_document_by_default_with_an_empty_client_id() {
     assert_eq!(server.authorization_param(0, "client_id").as_deref(), Some(DOCUMENT));
 }
 
+#[tokio::test]
+async fn replaces_a_client_registered_on_another_redirect_uri_with_an_empty_client_id() {
+    let server =
+        start_oauth_mcp_server(OAuthServerOptions { cimd: true, iss_parameter: true, ..Default::default() }).await;
+    let store = store_for(&server);
+    let prompt = BrowserPrompt::new(Browser::Follow);
+    let old = McpOAuthSettings { callback_url: Some("http://127.0.0.1/old".into()), ..dcr() };
+    sign_in(&server, store.clone(), old, prompt.clone(), None).await.unwrap();
+    let write = OAuthChallenge {
+        error: Some("insufficient_scope".into()),
+        scope: Some("issues:write".into()),
+        ..OAuthChallenge::default()
+    };
+    let empty = McpOAuthSettings { client_id: Some(String::new()), ..McpOAuthSettings::default() };
+    sign_in(&server, store, empty, prompt, Some(write)).await.unwrap();
+    let client_ids = [server.authorization_param(0, "client_id"), server.authorization_param(1, "client_id")];
+    assert_eq!(client_ids, [Some("client-1".to_string()), Some(DOCUMENT.to_string())]);
+}
+
 // #11426
 #[tokio::test]
 async fn registers_dynamically_by_default_with_a_client_name() {
