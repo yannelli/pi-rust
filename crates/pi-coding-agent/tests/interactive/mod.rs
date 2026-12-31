@@ -23,6 +23,7 @@ mod message_patches;
 mod notify;
 mod prompt_history;
 mod quit;
+mod reload;
 mod retry;
 mod review;
 mod run_limits;
