@@ -354,7 +354,7 @@ pub struct AgentChange {
     pub model_tools: Change<ModelToolFilter>,
     pub instructions: Change<String>,
     pub cwd: Change<String>,
-    /// `configure()` fails with a type error unless it is `1` or more.
+    /// `configure()` fails with an error unless it is `1` to `MAX_SAFE_INTEGER`, which Chord's numbers hold exactly.
     pub max_turns: Change<u64>,
 }
 
