@@ -181,22 +181,32 @@ pub async fn run_startup_benchmark(
             let mode = InteractiveMode::new(runtime.clone(), options);
             mode.init().await;
             crate::diagnostics::time("interactiveMode.init");
-            let _ = tokio::time::timeout(Duration::from_millis(150), async {
-                loop {
-                    let _ = mode.run_once().await;
+            let shutdown = async {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                mode.stop(None);
+                runtime.dispose().await;
+            };
+            tokio::pin!(shutdown);
+            // Disposal waits for the UI to detach extension components after session_shutdown.
+            let mut result = Ok(());
+            loop {
+                tokio::select! {
+                    _ = &mut shutdown => break,
+                    event = mode.run_once() => {
+                        if let Err(error) = event {
+                            mode.stop(None);
+                            result = Err(error);
+                        }
+                    }
                 }
-            })
-            .await;
-            mode.stop(None);
-            // `session_shutdown` lets extensions stop timers that would keep the process alive.
-            runtime.dispose().await;
+            }
             crate::theme::stop_theme_watcher();
             crate::diagnostics::print_timings();
             std::io::stdout().flush()?;
-            std::io::stderr().flush()
+            std::io::stderr().flush()?;
+            result
         })
-        .await?;
-    Ok(())
+        .await
 }
 
 /// Upstream `autoTrustOnReloadCwd`: the session cwd, when no `-a`/`-na` flag decides trust and

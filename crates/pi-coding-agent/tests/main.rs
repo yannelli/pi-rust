@@ -21,6 +21,7 @@ mod cli_output_schema;
 mod cli_run_limits;
 mod cli_session;
 mod cli_sessions;
+mod cli_startup_benchmark;
 mod cli_stats;
 mod cli_update;
 mod compaction_cut;
