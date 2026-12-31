@@ -31,6 +31,9 @@ pub static AGENT_DOC: LazyLock<AgentDocToken> = LazyLock::new(|| {
 /// Apply one change to `pi.agent`: a set field replaces the stored one, a cleared field is removed.
 pub async fn configure(tx: &Tx, conversation_id: ConversationId, change: &AgentChange) -> DurableResult<()> {
     let state = tx.doc(&AGENT_DOC, conversation_id).await?;
+    if change.max_turns == Change::Set(0) {
+        return Err(DurableError::type_error("maxTurns must be an integer 1 or more, got 0"));
+    }
     state.edit(|state| apply_change(state, change))
 }
 
@@ -86,6 +89,7 @@ fn apply_change(state: &mut AgentState, change: &AgentChange) {
     set(&mut state.model_tools, &change.model_tools);
     set(&mut state.instructions, &change.instructions);
     set(&mut state.cwd, &change.cwd);
+    set(&mut state.max_turns, &change.max_turns);
 }
 
 /// Built-in part of every commit that creates or forks a conversation, for `pi.agent`: a fork keeps its as-of
@@ -182,6 +186,7 @@ pub fn resolve_agent(
         sections: agent_sections,
         instructions,
         cwd: state.and_then(|s| s.cwd.clone()),
+        max_turns: state.and_then(|s| s.max_turns),
     }
 }
 

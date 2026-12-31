@@ -16,6 +16,7 @@ use crate::harness::agent::add_tools;
 use crate::harness::inbox::{BoundaryAt, apply_boundary, prepare_boundary};
 use crate::harness::live::{LIVE_DOC, LiveState, RunEnd, RunFailureReason, SlotStatus, ToolSlot, end_run};
 use crate::harness::scheduler::TaskRuntime;
+use crate::harness::settings::AfterFailedRun;
 use crate::harness::tool::{ToolTaskInput, append_tool_result, harness_error, tool_task};
 use crate::harness::types::{ToolControl, ToolExecutionMode};
 use crate::ids::{ConversationId, EntryId, TaskId};
@@ -78,6 +79,10 @@ pub(super) async fn start_tool_round(
         live.edit(|live| {
             live.generation = None;
             live.tools = Some(slots);
+            // A tool round is one turn of the run (`AgentState::max_turns`).
+            if let Some(run) = live.run.as_mut().filter(|run| run.task_id == owner) {
+                run.turns += 1;
+            }
         })?;
         let checkpoint = GenerationCheckpoint::Tools { assistant: entry.id, tools: tasks.clone(), pending };
         waiting(&checkpoint, tasks)
@@ -117,8 +122,8 @@ pub(super) async fn tools_phase(task: TaskRecord, runtime: TaskRuntime, context:
 }
 
 /// The round's tools are terminal: apply their controls, append a `handoff`'s reset, and then end the run at the final
-/// boundary (`terminate`), end it at a queued reset, or hand it to the next generation at the post-tools boundary, in
-/// the handoff's new context when there is one.
+/// boundary (`terminate`), end it like a failure at the conversation's turn limit (`turn_limit`), end it at a queued
+/// reset, or hand it to the next generation at the post-tools boundary, in the handoff's new context when there is one.
 async fn finish_tool_round(
     runtime: &TaskRuntime,
     assistant: EntryId,
@@ -160,7 +165,9 @@ async fn finish_tool_round(
     let added: Vec<String> = ordered.iter().flatten().flat_map(|c| c.add_tools.clone().unwrap_or_default()).collect();
     // The last handoff in call order wins.
     let handoff = ordered.iter().rev().find_map(|c| c.as_ref().and_then(|c| c.handoff.clone()));
-    let (owner, core) = (runtime.task_id(), runtime.scheduler.core.clone());
+    // Read from the phase's agent, as every agent field; a `configure()` during the round applies at its end.
+    let max_turns = runtime.agent(context).await?.max_turns;
+    let (owner, core, runtime_) = (runtime.task_id(), runtime.scheduler.core.clone(), runtime.clone());
     let change = move |tx: Tx, _| async move {
         let mut boundary = prepare_boundary(&tx, conversation_id, &core.settings()).await?;
         if !added.is_empty() {
@@ -180,12 +187,21 @@ async fn finish_tool_round(
             let entry = tx.append_typed_entry(&RESET_ENTRY, conversation_id, draft).await?;
             boundary.head = Some(entry.record.id);
         }
+        let turns = live.get()?.run.filter(|run| run.task_id == owner).map_or(0, |run| run.turns);
         if terminate {
             let placed = apply_boundary(&tx, &mut boundary, BoundaryAt::Final, now).await?;
             end_live(&tx, &live, owner, done)?;
             if !placed.users.is_empty() {
                 super::start_run(&tx, conversation_id, &live, placed.users, false).await?;
             }
+        } else if max_turns.is_some_and(|max_turns| turns >= max_turns) {
+            // The turn limit ends the run like a failure: `after_failed_run` decides the queued items, and a continue
+            // resumes it on the round's results. The table was read for the boundary already, before any write.
+            let policy = core.settings().after_failed_run;
+            let boundary = (policy == AfterFailedRun::Continue).then_some(boundary);
+            let detail = if turns == 1 { "1 turn".to_owned() } else { format!("{turns} turns") };
+            let end = unanswered(RunFailureReason::TurnLimit, Some(&detail));
+            super::end_failed_run(&tx, &runtime_, super::Failure { policy, boundary }, end).await?;
         } else {
             let placed = apply_boundary(&tx, &mut boundary, BoundaryAt::PostTools, now).await?;
             if placed.reset {

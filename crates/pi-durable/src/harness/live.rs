@@ -165,6 +165,8 @@ pub enum RunFailureReason {
     RestartLimit,
     /// The context did not end in a user message or tool results (empty, or ending in an answer): no request was sent.
     NothingToAnswer,
+    /// A tool round reached the conversation's `max_turns`; a continue resumes on its results.
+    TurnLimit,
 }
 
 impl RunFailureReason {
@@ -179,6 +181,7 @@ impl RunFailureReason {
             Self::Interrupted => "interrupted",
             Self::RestartLimit => "restart_limit",
             Self::NothingToAnswer => "nothing_to_answer",
+            Self::TurnLimit => "turn_limit",
         }
     }
 }
@@ -193,7 +196,7 @@ pub struct RunFailure {
     pub inputs: Vec<SubmissionId>,
     pub reason: RunFailureReason,
     /// `model_error`: the error text; `no_model`: which model is missing; `faulted`: the error message; `orphaned`:
-    /// why the task could not run.
+    /// why the task could not run; `turn_limit`: the tool rounds the run took, `"1 turn"` or `"N turns"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
 }
@@ -224,6 +227,14 @@ impl RunEnd {
 pub struct LiveRun {
     pub task_id: TaskId,
     pub inputs: Vec<SubmissionId>,
+    /// The run's tool rounds so far, which `AgentState::max_turns` bounds; an `on_yield` continuation starts it over.
+    pub turns: u64,
+}
+
+impl LiveRun {
+    pub fn new(task_id: TaskId, inputs: Vec<SubmissionId>) -> Self {
+        Self { task_id, inputs, turns: 0 }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -255,7 +266,8 @@ impl LiveGeneration {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LiveState {
-    /// The task that settles the run's inputs, and those inputs; present exactly while busy.
+    /// The task that settles the run's inputs, those inputs, and the run's tool rounds so far; present exactly while
+    /// busy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<LiveRun>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -304,22 +316,32 @@ pub static LIVE_DOC: LazyLock<DocToken<LiveState, LatestConversation>> = LazyLoc
         Arc::new(checkpoint_when),
     )
     .unwrap_or_else(|_| unreachable!("pi.live is a valid definition"))
-    .with_migrate(|value, _| Ok(migrate_live_v1(value)));
+    .with_migrate(|value, _| Ok(migrate_live(value)));
     DocToken::from_definition(Arc::new(definition))
 });
 
-/// Version 1 named a compaction's trigger `reason`, in `compactions` and `compactionFailure`.
-fn migrate_live_v1(value: &Json) -> Json {
+/// Version 1 named a compaction's trigger `reason`, in `compactions` and `compactionFailure`, and had no `run.turns`:
+/// a run in flight across the upgrade counts its turns from 0.
+fn migrate_live(value: &Json) -> Json {
     let Some(live) = value.as_object() else { return value.clone() };
     let mut migrated = JsonMap::new();
     for (key, field) in live.iter() {
         let field = match (&**key, field.as_array()) {
+            ("run", _) => with_turns(field),
             ("compactions", Some(statuses)) => Json::array(statuses.iter().map(rename_reason).collect()),
             ("compactionFailure", _) => rename_reason(field),
             _ => field.clone(),
         };
         migrated.insert(&**key, field);
     }
+    Json::object(migrated)
+}
+
+/// A copy of a stored run with `turns` set to `0`, its keys in their order.
+fn with_turns(run: &Json) -> Json {
+    let Some(fields) = run.as_object() else { return run.clone() };
+    let mut migrated = fields.clone();
+    migrated.insert("turns", Json::from(0));
     Json::object(migrated)
 }
 

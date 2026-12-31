@@ -198,7 +198,7 @@ pub async fn create_hold(conversation: &Conversation, hold: &Task, name: &str) -
 pub async fn busy(conversation: &Conversation, task: TaskId) {
     let id = conversation.id;
     let mark = move |tx: Tx| async move {
-        tx.doc(&LIVE_DOC, id).await?.edit(|live| live.run = Some(LiveRun { task_id: task, inputs: Vec::new() }))
+        tx.doc(&LIVE_DOC, id).await?.edit(|live| live.run = Some(LiveRun::new(task, Vec::new())))
     };
     conversation.commit(mark, &context()).await.unwrap();
 }

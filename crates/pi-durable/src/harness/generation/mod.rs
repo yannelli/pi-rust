@@ -501,7 +501,7 @@ pub(crate) async fn start_run(
     }
     let task_id = tx.create_task(generation_task(), Json::empty_object(), options).await?;
     live.edit(|live| {
-        live.run = Some(super::live::LiveRun { task_id, inputs });
+        live.run = Some(super::live::LiveRun::new(task_id, inputs));
         if !keep_failure {
             live.run_failure = None;
         }

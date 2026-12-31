@@ -328,6 +328,10 @@ pub struct AgentState {
     pub instructions: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
+    /// Tool rounds one run takes at most (`pi.live.run.turns`): the round that reaches it runs its tools, then the run
+    /// ends `unanswered` with `turn_limit`. `1` or more; unset, no limit. Task-owned children and forks inherit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_turns: Option<u64>,
 }
 
 /// One field of an [`AgentChange`]: `Set` replaces the stored value and `Clear` removes it.
@@ -350,6 +354,8 @@ pub struct AgentChange {
     pub model_tools: Change<ModelToolFilter>,
     pub instructions: Change<String>,
     pub cwd: Change<String>,
+    /// `configure()` fails with a type error unless it is `1` or more.
+    pub max_turns: Change<u64>,
 }
 
 impl AgentChange {
@@ -374,6 +380,9 @@ pub struct Agent {
     pub sections: Vec<Arc<PromptSection>>,
     pub instructions: Option<String>,
     pub cwd: Option<String>,
+    /// Tool rounds one run takes at most (`pi.live.run.turns`): the round that reaches it runs its tools, then the run
+    /// ends `unanswered` with `turn_limit`. `1` or more; unset, no limit. Task-owned children and forks inherit it.
+    pub max_turns: Option<u64>,
 }
 
 impl Agent {
@@ -395,6 +404,7 @@ impl std::fmt::Debug for Agent {
             .field("sections", &self.sections.iter().map(|s| s.key.clone()).collect::<Vec<_>>())
             .field("instructions", &self.instructions)
             .field("cwd", &self.cwd)
+            .field("max_turns", &self.max_turns)
             .finish()
     }
 }

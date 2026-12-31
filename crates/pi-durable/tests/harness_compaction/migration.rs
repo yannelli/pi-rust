@@ -1,4 +1,5 @@
-//! Upstream `harness-compaction.test.ts`: `pi.live` version 2 names a compaction's trigger `trigger`.
+//! Upstream `harness-compaction.test.ts`: `pi.live` version 2 names a compaction's trigger `trigger` and gives a
+//! stored run a count of 0 turns.
 
 use std::sync::{Arc, LazyLock};
 
@@ -15,10 +16,12 @@ use serde_json::{Value, json};
 use super::support::context;
 
 /// `pi.live` as version 1 wrote it.
-static LIVE_V1: LazyLock<DocToken<Json, LatestConversation>> = LazyLock::new(|| {
+static LIVE_V1: LazyLock<DocToken<Json, LatestConversation>> = LazyLock::new(|| live_at(1));
+
+fn live_at(version: u32) -> DocToken<Json, LatestConversation> {
     let scope = LatestConversation(LatestFork::Initial);
-    define_doc(DocSpec::new("pi.live", 1, scope, Json::empty_object, |_, _, _| Ok(false))).unwrap()
-});
+    define_doc(DocSpec::new("pi.live", version, scope, Json::empty_object, |_, _, _| Ok(false))).unwrap()
+}
 
 async fn stored(storage: &MemoryStorage, conversation_id: ConversationId) -> StoredDocument {
     let scope = DocumentScope::Conversation { conversation_id };
@@ -37,13 +40,16 @@ async fn reads_a_version_1_value_with_each_compactions_reason_as_trigger_and_sto
         let compactions = json!([{ "taskId": 7, "reason": "threshold", "blocking": true, "attempt": 2 }]);
         let failure = json!({ "taskId": 5, "reason": "manual", "error": "no model" });
         let live = tx.doc(&LIVE_V1, conversation_id).await?;
+        live.update(|value| value.set("run", Json::from(json!({ "taskId": 9, "inputs": [4] }))))??;
         live.update(|value| value.set("compactions", Json::from(compactions)))??;
         live.update(|value| value.set("compactionFailure", Json::from(failure)))?.map_err(Into::into)
     };
     session.commit(write, &context()).await.unwrap();
-    // The version 2 token reloads the stored value and migrates it.
+    // The current token reloads the stored value and migrates it.
     let read = session.snapshot(&LIVE_DOC, conversation_id, &context()).await.unwrap().unwrap();
     let migrated = json!({
+        // A run in flight across the upgrade counts its turns from 0 (#11043).
+        "run": { "taskId": 9, "inputs": [4], "turns": 0 },
         "compactions": [{ "taskId": 7, "trigger": "threshold", "blocking": true, "attempt": 2 }],
         "compactionFailure": { "taskId": 5, "trigger": "manual", "error": "no model" },
     });

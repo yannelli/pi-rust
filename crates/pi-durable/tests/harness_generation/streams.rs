@@ -228,7 +228,7 @@ async fn orphans_a_blocked_run_task_with_full_run_cleanup() {
         };
         let submission = tx.create_submission(create).await?;
         let task_id = tx.create_task(newer, Json::Null, TaskOptions::conversation(id)).await?;
-        let run = LiveRun { task_id, inputs: vec![submission.id] };
+        let run = LiveRun::new(task_id, vec![submission.id]);
         tx.doc(&LIVE_DOC, id).await?.edit(|live| live.run = Some(run))?;
         Ok((task_id, submission.id))
     };

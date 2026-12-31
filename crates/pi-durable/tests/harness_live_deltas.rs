@@ -163,9 +163,12 @@ async fn hands_a_generation_over_to_its_tool_round_and_starts_a_tool_with_one_fi
         (json!("s"), json!(["run"]), json!(generations[0]))
     );
     assert!(run[2]["inputs"][0].is_u64());
+    assert_eq!(run[2]["turns"], json!(0));
     assert_eq!(commits[1], [json!(["s", ["generation"], { "attempt": 1 }])]);
     let pending = json!(["s", ["tools"], [{ "callId": "c1", "name": "noop", "taskId": tool, "status": "pending" }]]);
-    assert!(contains_all(&commits[2], &[json!(["d", ["generation"]]), pending]));
+    // The generation starts its tool round and keeps the run, counting the round as one turn (#11043).
+    let turn = json!(["s", ["run", "turns"], 1]);
+    assert!(contains_all(&commits[2], &[json!(["d", ["generation"]]), pending, turn]));
     assert_eq!(commits[3], [json!(["s", ["tools", 0, "status"], "running"])]);
     let done = [json!(["s", ["tools", 0, "status"], "done"]), json!(["s", ["tools", 0, "entry"], result])];
     assert!(contains_all(&commits[4], &done));
@@ -173,7 +176,7 @@ async fn hands_a_generation_over_to_its_tool_round_and_starts_a_tool_with_one_fi
     assert!(contains_all(&commits[5], &handed));
     assert_eq!(commits[6], [json!(["s", ["generation"], { "attempt": 1 }])]);
     assert!(contains_all(&commits[7], &[json!(["d", ["run"]]), json!(["d", ["generation"]])]));
-    assert_eq!((commits[2].len(), commits[4].len(), commits[5].len()), (2, 2, 2));
+    assert_eq!((commits[2].len(), commits[4].len(), commits[5].len()), (3, 2, 2));
     harness.close(&ctx()).await.unwrap();
 }
 
@@ -447,7 +450,7 @@ fn keeps_a_complete_base_exactly_while_nothing_runs() {
         LIVE_DOC.definition().checkpoint_when(&Json::from(value), &[], info).unwrap()
     };
     let slot = |status: &str| json!({ "callId": "c", "name": "n", "status": status });
-    let run = json!({ "taskId": 1, "inputs": [] });
+    let run = json!({ "taskId": 1, "inputs": [], "turns": 0 });
     assert!(base(json!({})));
     assert!(!base(json!({ "run": run, "generation": { "attempt": 1 } })));
     assert!(base(json!({ "run": run, "tools": [slot("pending"), slot("done")] })));

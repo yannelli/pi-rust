@@ -259,7 +259,7 @@ async fn resumes_a_retry_backoff_after_reopen() {
     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     assert_eq!(setup.faux.state().call_count, 1);
     let expected = json!({
-        "run": { "taskId": task_id, "inputs": [id] },
+        "run": { "taskId": task_id, "inputs": [id], "turns": 0 },
         "generation": { "attempt": 1, "retry": { "at": 61_000, "error": "503 Service Unavailable" } },
     });
     assert_eq!(live(&harness, &root).await, expected);
