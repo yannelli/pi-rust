@@ -499,6 +499,7 @@ impl InteractiveMode {
                             return mode.spawn(move |mode| async move { mode.sign_out_of_pi_rust(account).await });
                         }
                         let runtime = runtime.clone();
+                        mode.show_status(&format!("Logging out of {}…", provider.name));
                         mode.spawn(move |mode| async move {
                             let id = provider.id.clone();
                             match tokio::spawn(async move { runtime.logout(&id).await }).await {

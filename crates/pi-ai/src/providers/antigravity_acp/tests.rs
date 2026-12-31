@@ -5,9 +5,8 @@ use std::sync::{Arc, LazyLock, Mutex};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-use super::runtime::{
-    OfferedModel, PassthroughMcpServer, offered_models, redirect_target, set_passthrough_mcp_servers, set_test_agent,
-};
+use super::login::redirect_target;
+use super::runtime::{OfferedModel, PassthroughMcpServer, offered_models, set_passthrough_mcp_servers, set_test_agent};
 use super::{API, AntigravityAcp};
 use crate::providers::acp::connection::Connection;
 use crate::providers::mock_server::{collect, kinds, test_model};

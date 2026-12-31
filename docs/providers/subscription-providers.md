@@ -1,6 +1,6 @@
 # Subscription providers: Cursor and Google Antigravity
 
-Created: 2026-10-29. Last updated: 2026-11-24.
+Created: 2026-10-29. Last updated: 2026-12-31.
 
 These two providers are pi-rust extensions that upstream pi lacks. Their models are in `crates/pi-ai/models.extra.json`, which `cargo xtask models` does not change when it regenerates `models.json` from the upstream catalog.
 
@@ -64,11 +64,16 @@ pi is an Agent Client Protocol (ACP) client of Google's Antigravity ACP server. 
   4. `~/.local/bin/`
   5. `PATH`
 - Process: pi starts the server in the working directory and sends JSON-RPC 2.0 messages as newline-delimited JSON on stdin and stdout. pi adds the loopback addresses to `NO_PROXY`. On Linux, pi passes `--uid=` to a server file that does not start with `#!`.
-- Login: `/login google-antigravity` sends `authenticate` with the server's Google method (`oauth-personal`). The server keeps the credential; pi stores only the marker `antigravity-acp` in `auth.json`. If `GEMINI_API_KEY` is set, pi does not send `authenticate`.
+- Login: `/login google-antigravity` sends ACP `logout` when the server offers it (`agentCapabilities.auth.logout`), then `authenticate` with the server's Google method (`oauth-personal`). The `logout` deletes the server's stored credential (`~/.gemini/antigravity-acp/acp_token.json`, or the macOS Keychain) and the `auth.type` in `~/.gemini/antigravity-acp/settings.json`, so every login opens the Google sign-in and the user picks the account. The server keeps the new credential; pi stores only the marker `antigravity-acp` in `auth.json`.
+  - Every client of the same server install shares that credential, including other pi processes.
+  - A cancelled or failed login leaves the server signed out, while pi keeps its earlier marker.
+  - If `GEMINI_API_KEY` is set, pi sends no `logout` and authenticates with the server's `gemini-api-key` method when the server offers it.
   - The server tries to open the browser and writes `Open the following link to authenticate the ACP server: <url>` to stderr. pi reads stderr and shows the URL as the login link.
   - After the sign-in, Google sends the browser to the server's loopback callback `http://127.0.0.1:<port>/`. The port is in the `redirect_uri` of the URL.
   - On a remote machine, the browser cannot open that page. Copy the page address from the browser and paste it into pi, which sends its query to the callback on the machine that runs pi. Proxies do not apply to this request.
   - The server waits 300 seconds for the callback, and pi waits 330 seconds for `authenticate`.
+- Logout: `/logout google-antigravity` sends ACP `logout` to the server, then removes pi's marker. The sign-out is best effort: pi removes the marker even when the server is missing, does not offer `logout`, or fails, because the next `/login` signs the server out again. With `GEMINI_API_KEY`, pi sends no `logout`, which would forget the API key method.
+- Account changes: each server sign-out, and each switch to the API key method, moves an account generation of the pi process. A session of that process that started before the change stops its server and starts a new session before its next turn; a running turn keeps its session. Other pi processes keep their sessions.
 - Session: interactive mode opens the selected Antigravity session before the first prompt, which reuses it. pi keeps one ACP session for each pi session. `session/new` gets:
   - pi's `pi-bridge` MCP server;
   - the user's MCP servers that the agent can reach itself;
@@ -76,7 +81,7 @@ pi is an Agent Client Protocol (ACP) client of Google's Antigravity ACP server. 
 - Model and thinking: `/model`, model cycling, `/thinking`, and Shift+Tab apply the choice in the agent before pi saves it. The current session supplies its thinking levels, including changes since the catalog refresh. pi sets the `model` and `thought_level` selectors with `session/set_config_option`; an older server gets `session/set_model`. A rejected change leaves pi's selection unchanged.
 - Modes and settings: `/acp mode` lists the agent's permission settings and other selectors, including older `session/set_mode` modes. pi keeps a choice only after the agent accepts it. A changed system prompt or tool list starts a new session and reapplies the confirmed settings before the prompt. Changes are refused while a turn runs.
 - Shutdown: ending the pi session stops the server's process group and tool bridge and waits for the server to exit.
-- Model list: the account model list starts the server in the temporary directory and sends `session/new` with no MCP servers. Each option of the `model` selector becomes one model. pi selects each model with `session/set_config_option` and reads the `thought_level` values from the reply. The thinking level map sends each pi level to its server value, for example `xhigh` to `extra_high`. A server without config options gives `models.availableModels` without levels. The list has a time limit of 90 s.
+- Model list: the account model list starts the server in the temporary directory and sends `session/new` with no MCP servers. Each option of the `model` selector becomes one model. pi selects each model with `session/set_config_option` and reads the `thought_level` values from the reply. The thinking level map sends each pi level to its server value, for example `xhigh` to `extra_high`. A server without config options gives `models.availableModels` without levels. The list has a time limit of 90 s. The forced refresh after `/login` waits up to 120 s, so this list can finish.
 - Tools: the bridge is a streamable HTTP MCP server on `127.0.0.1` that accepts only `POST /mcp` with a random bearer token. It shows each pi tool as `pi_<name>`. A `tools/call` stays open while pi runs the tool, with an SSE keepalive every 15 s:
   1. The pi stream ends with stop reason `toolUse`.
   2. The next pi call sends the tool result to the open call.
