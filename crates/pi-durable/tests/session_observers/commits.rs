@@ -36,14 +36,15 @@ impl Commits {
 }
 
 #[tokio::test]
-async fn gets_every_stored_commit_then_ended_once_the_session_closed_after_its_last_publication() {
+async fn gets_every_stored_commit_then_failed_once_the_session_closed_after_its_last_publication() {
     let test = open();
     let commits = Arc::new(Commits::default());
     test.session.observe_commits(commits.clone()).unwrap();
     add(&test.session, 1).await;
     add(&test.session, 1).await;
     test.session.close(&context()).await.unwrap();
-    assert_eq!(commits.calls(), [CommitCall::Seq, CommitCall::Seq, CommitCall::End("ended", None)]);
+    let closed = CommitCall::End("failed", Some("session closed".into()));
+    assert_eq!(commits.calls(), [CommitCall::Seq, CommitCall::Seq, closed]);
 }
 
 #[tokio::test]
@@ -177,7 +178,7 @@ async fn ends_no_observer_that_an_earlier_observers_end_detached_at_close() {
     add(&test.session, 1).await;
     flush().await;
     test.session.close(&context()).await.unwrap();
-    assert_eq!(*first.ends.lock().unwrap(), [CommitCall::End("ended", None)]);
+    assert_eq!(*first.ends.lock().unwrap(), [CommitCall::End("failed", Some("session closed".into()))]);
     assert_eq!(second.calls(), [CommitCall::Seq]);
     assert!(test.reports.0.lock().unwrap().is_empty());
 }

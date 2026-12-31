@@ -238,13 +238,16 @@ async fn gets_nothing_after_detach_which_is_idempotent_and_unpins_the_document()
 }
 
 #[tokio::test]
-async fn ends_once_when_the_session_closes() {
+async fn ends_once_when_the_session_closes_failed_and_a_watch_ended() {
     let test = open();
     add(&test.session, 1).await;
     let recorder = recorder(&test.storage);
     observe(&test.session, recorder.clone()).await.unwrap();
+    let watch = test.session.watch_doc(&SESSION_COUNTER, (), &context()).await.unwrap().unwrap();
     test.session.close(&context()).await.unwrap();
-    assert_eq!(recorder.calls(), [Call::End("ended", None)]);
+    // S1: a Session close fails an observer (an adapter follows the next Session); a watch ends `ended`.
+    assert_eq!(recorder.calls(), [Call::End("failed", Some("session closed".into()))]);
+    assert!(matches!(watch.closed().await, WatchEnd::Ended));
 }
 
 #[tokio::test]

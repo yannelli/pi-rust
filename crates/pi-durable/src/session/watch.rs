@@ -3,7 +3,7 @@
 use pi_chord::{Context, Watch};
 
 use super::observation::CommittedObserver;
-use super::{WatchCall, WatchEnd};
+use super::{CloseEnds, WatchCall, WatchEnd};
 use crate::errors::DurableError;
 
 /// A watch of one document address (kind, scope, and key), from the incarnation found at acquisition on. A retirement
@@ -18,6 +18,10 @@ impl CommittedObserver for Watch<DurableError> {
 
     fn end(&self, end: WatchEnd) {
         Watch::end(self, end);
+    }
+
+    fn close_end(&self, ends: &CloseEnds) -> WatchEnd {
+        ends.watch.clone()
     }
 
     /// A task document's watch delivers the retirement that ends its task, then ends.

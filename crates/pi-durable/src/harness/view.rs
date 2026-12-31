@@ -19,8 +19,8 @@ use crate::documents::encode;
 use crate::errors::{DurableError, DurableResult};
 use crate::ids::ConversationId;
 use crate::session::{
-    CommittedObserver, CommittedStateSource, DocumentState, GuardedObserver, Observation, ObservedCommit, Observer,
-    Release, Session, WatchCall, WatchEnd, session_end,
+    CloseEnds, CommittedObserver, CommittedStateSource, DocumentState, GuardedObserver, Observation, ObservedCommit,
+    Observer, Release, Session, WatchCall, WatchEnd, close_ends,
 };
 
 /// The view `{ conversation, entries, before?, docs }` as JSON: a window over the fork-aware transcript in entry ID
@@ -33,8 +33,10 @@ pub type ConversationWatch = Watch<DurableError>;
 /// Receives each next revision of one observer's window, and the Session's close.
 pub(crate) trait ViewObserver: Send + Sync {
     fn advance(&self, call: &WatchCall, context: &Context);
-    /// The Session closed (`Ended`), or failed (`Failed`).
+    /// The Session closed or failed, with the end `close_end` picks.
     fn end(&self, end: WatchEnd);
+    /// The end a Session's close gives it: an observer's, unless it is a watch.
+    fn close_end(&self, ends: &CloseEnds) -> WatchEnd;
 }
 
 struct Committed(Arc<dyn CommittedObserver>);
@@ -46,6 +48,10 @@ impl ViewObserver for Committed {
 
     fn end(&self, end: WatchEnd) {
         self.0.end(end);
+    }
+
+    fn close_end(&self, ends: &CloseEnds) -> WatchEnd {
+        self.0.close_end(ends)
     }
 }
 
@@ -78,9 +84,9 @@ impl ConversationViews {
             let Some(views) = weak.upgrade() else { return };
             views.closed.store(true, Ordering::SeqCst);
             let mounts: Vec<Mount> = lock(&views.mounts).drain().map(|(_, mount)| mount).collect();
-            let end = session_end(views.session.failure());
+            let ends = close_ends(views.session.failure());
             for (_, windowed) in mounts.into_iter().flat_map(|mount| mount.observers) {
-                windowed.observer.end(end.clone());
+                windowed.observer.end(windowed.observer.close_end(&ends));
             }
         })?;
         Ok(views)

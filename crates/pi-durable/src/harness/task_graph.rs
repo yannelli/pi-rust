@@ -16,7 +16,7 @@ use crate::errors::{DurableError, DurableResult};
 use crate::ids::ConversationId;
 use crate::session::{
     CommittedObserver, CommittedStateSource, DocumentState, GuardedObserver, Observation, ObservedCommit, Observer,
-    Release, Session, WatchCall, session_end,
+    Release, Session, WatchCall, close_ends,
 };
 use crate::types::{CommitChange, ConversationQuery, TaskQuery, TaskRecord, TaskState, TaskStatus};
 
@@ -78,9 +78,9 @@ impl TaskGraphView {
             let Some(view) = weak.upgrade() else { return };
             view.closed.store(true, Ordering::SeqCst);
             let mount = lock(&view.mount).take();
-            let end = session_end(view.session.failure());
+            let ends = close_ends(view.session.failure());
             for (_, observer) in mount.into_iter().flat_map(|mount| mount.observers) {
-                observer.end(end.clone());
+                observer.end(observer.close_end(&ends));
             }
         })?;
         Ok(view)

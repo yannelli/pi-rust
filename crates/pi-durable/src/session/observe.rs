@@ -17,7 +17,7 @@ use super::observation::{CommittedObserver, CommittedStateSource, Release};
 use super::observer::{GuardedObserver, Observation, Observer};
 use super::reads::{Def, check_loaded};
 use super::watch::DocumentWatch;
-use super::{DocumentState, WatchCall, session_end};
+use super::{DocumentState, WatchCall, close_ends};
 use crate::documents::{DocFamilyToken, DocScope, DocToken, DocValue, ResolvedAddress};
 use crate::errors::{DurableError, DurableResult};
 use crate::ids::DocumentId;
@@ -127,7 +127,8 @@ impl SessionCore {
         let (weak, detach) = (Arc::downgrade(self), release.clone());
         let close = self.subscribe_close(Arc::new(move || {
             detach.run();
-            observer.end(session_end(weak.upgrade().and_then(|core| core.failure())));
+            let ends = close_ends(weak.upgrade().and_then(|core| core.failure()));
+            observer.end(observer.close_end(&ends));
         }));
         release.push(move || close.unsubscribe());
         Ok(())

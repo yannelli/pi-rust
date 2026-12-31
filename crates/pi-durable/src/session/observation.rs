@@ -11,7 +11,7 @@ use pi_chord::state::{
 use pi_chord::{ChordError, ChordResult, Context, Json};
 
 use super::line::lock;
-use super::{WatchCall, WatchEnd};
+use super::{CloseEnds, WatchCall, WatchEnd};
 
 /// The frame a document state publishes for a retirement: `null`.
 pub fn retirement_operations() -> Vec<Op> {
@@ -22,8 +22,12 @@ pub fn retirement_operations() -> Vec<Op> {
 /// its guard. Its source ends it explicitly.
 pub trait CommittedObserver: Send + Sync {
     fn advance(&self, call: WatchCall, context: Context);
-    /// The Session closed (`Ended`), or failed with its first error (`Failed`).
+    /// The Session closed or failed, with the end `close_end` picks.
     fn end(&self, end: WatchEnd);
+    /// The end a Session's close gives it: an observer's, unless it is a watch.
+    fn close_end(&self, ends: &CloseEnds) -> WatchEnd {
+        ends.observer.clone()
+    }
     /// The owner of the scope it follows ended (a task document's task): no later commit changes the address.
     fn owner_ended(&self);
     /// Whether frames carry the commit's cancellation; a document state's frames carry none.
