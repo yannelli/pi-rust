@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
 
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared};
@@ -16,7 +17,7 @@ use crate::catalog::{MODEL_REFRESH_TIMEOUT, RefreshOptions, RefreshResult};
 use crate::interactive_components::model_selector::{ModelRefreshFn, ModelsRefreshResult};
 use crate::model_resolver::find_exact_model_reference_match;
 
-/// How a refresh with the 15 s limit ended.
+/// How a refresh with a time limit ended.
 pub(super) enum RefreshOutcome {
     Done(RefreshResult),
     TimedOut,
@@ -132,8 +133,12 @@ pub(super) async fn refresh_catalogs(runtime: Arc<ModelRuntime>, cancel: Cancell
     }
 }
 
-/// Refresh one provider's catalog after `/login`, with the 15 s limit. Forced, so a new key's
-/// model list replaces the one saved for the previous key.
+/// The limit of the refresh after `/login`, which runs in the background. An account model list can
+/// start a local agent: Antigravity's list may take 90 s.
+const LOGIN_REFRESH_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Refresh one provider's catalog after `/login`. Forced, so a new key's model list replaces the
+/// one saved for the previous key.
 pub(super) async fn refresh_after_login(runtime: Arc<ModelRuntime>, provider: String) -> RefreshOutcome {
     let cancel = CancellationToken::new();
     let allow_network = !crate::config::offline();
@@ -145,7 +150,7 @@ pub(super) async fn refresh_after_login(runtime: Arc<ModelRuntime>, provider: St
             Ok(result) => RefreshOutcome::Done(result),
             Err(error) => RefreshOutcome::Failed(error.to_string()),
         },
-        () = tokio::time::sleep(MODEL_REFRESH_TIMEOUT) => {
+        () = tokio::time::sleep(LOGIN_REFRESH_TIMEOUT) => {
             cancel.cancel();
             RefreshOutcome::TimedOut
         }

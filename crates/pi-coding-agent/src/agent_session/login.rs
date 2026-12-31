@@ -236,8 +236,14 @@ impl ModelRuntime {
         Ok(credential)
     }
 
-    /// Remove the stored credential of `provider`.
+    /// Remove the stored credential of `provider`, after ending an OAuth login that the provider
+    /// keeps itself. When that fails, the credential stays.
     pub async fn logout(&self, provider: &str) -> AuthResult<()> {
+        if self.is_using_oauth(provider).await
+            && let Some(oauth) = self.resolver().oauth(provider)
+        {
+            oauth.logout(CancellationToken::new()).await?;
+        }
         self.credential_store().delete(provider).await?;
         self.refresh_configured_providers().await;
         Ok(())

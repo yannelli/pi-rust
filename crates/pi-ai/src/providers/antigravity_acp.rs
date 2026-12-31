@@ -6,9 +6,14 @@ mod controls;
 #[cfg(test)]
 mod controls_tests;
 mod install;
+mod login;
+#[cfg(test)]
+mod login_tests;
 mod process;
 pub(crate) mod prompt;
 mod runtime;
+#[cfg(all(test, unix))]
+mod stderr_tests;
 #[cfg(test)]
 mod tests;
 mod usage;
@@ -21,7 +26,7 @@ use tokio_util::sync::CancellationToken;
 
 pub(crate) use self::bridge::{BridgeTool, error_result, exposed_name};
 use self::controls::{ensure, is_current, slot};
-use self::runtime::{Runtime, rpc};
+use self::runtime::{Runtime, ServerEvent, rpc};
 use crate::providers::acp;
 use crate::providers::acp::connection::{Connection, Incoming};
 use crate::providers::common::short_hash;
@@ -32,8 +37,9 @@ use crate::types::{ContentBlock, Context, Message, Model, ModelCost, StopReason,
 
 pub(crate) use self::bridge::{Bridge, ParkedCall};
 pub(crate) use self::install::{install, release, root as install_root};
+pub(crate) use self::login::{login, logout};
 pub(crate) use self::process::NOT_INSTALLED;
-pub(crate) use self::runtime::{OfferedModel, login, offered_models, passthrough};
+pub(crate) use self::runtime::{OfferedModel, offered_models, passthrough};
 pub(crate) use self::usage::usage;
 
 /// Whether pi finds the Antigravity ACP server.
@@ -49,6 +55,9 @@ pub(crate) const LABEL: &str = "Antigravity ACP server";
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(6 * 3600);
 /// Tool calls that arrive this soon after another one join the same pi turn.
 const TOOL_BATCH: Duration = Duration::from_millis(100);
+/// Failed model requests in a row before pi ends the turn; the server itself retries without limit,
+/// with a backoff that puts the fourth failure about a minute after the first.
+const STEP_ERROR_LIMIT: usize = 4;
 const ABORTED: &str = "Request was aborted";
 
 pub struct AntigravityAcp;
@@ -56,7 +65,7 @@ pub struct AntigravityAcp;
 impl ApiProvider for AntigravityAcp {
     fn stream(&self, model: &Model, context: &Context, options: StreamOptions) -> AssistantMessageEventStream {
         if options.api_key.as_deref().is_none_or(str::is_empty) {
-            return error_stream(model, StopReason::Error, "Antigravity needs a login. Run /login google-antigravity.");
+            return error_stream(model, StopReason::Error, runtime::NEEDS_LOGIN);
         }
         let (sender, stream) = event_channel();
         let (model, context) = (model.clone(), context.clone());
@@ -206,6 +215,7 @@ async fn run(
             0 => prompt::fresh(messages, system.filter(|_| !runtime.system_in_meta), &runtime.capabilities),
             seen => prompt::delta(messages, seen, &runtime.capabilities),
         };
+        runtime.clear_step_errors();
         let (sender, receiver) = tokio::sync::oneshot::channel();
         let (connection, params) =
             (runtime.connection.clone(), json!({"sessionId": runtime.session_id, "prompt": blocks}));
@@ -236,6 +246,7 @@ async fn drive(
     let connection = runtime.connection.clone();
     let mut incoming = connection.incoming.lock().await;
     let mut batch_end: Option<Instant> = None;
+    let mut step_errors = 0;
     let Some(mut prompt) = runtime.prompt.take() else { return Err("Antigravity ACP has no prompt in flight".into()) };
     loop {
         let batch = async {
@@ -247,11 +258,27 @@ async fn drive(
         tokio::select! {
             biased;
             () = cancel.cancelled() => return Err(ABORTED.into()),
+            event = runtime::server_event(runtime.server.as_mut()) => match event {
+                ServerEvent::SignIn => return Err(runtime::NEEDS_LOGIN.into()),
+                ServerEvent::StepError(error) => {
+                    step_errors += 1;
+                    if step_errors >= STEP_ERROR_LIMIT {
+                        return Err(model_failure(&error, step_errors));
+                    }
+                    out.thinking_delta(&format!("\n[Antigravity model error {error}; the agent retries]\n"));
+                }
+            },
             event = incoming.recv() => match event {
-                Some(event) => handle(out, runtime, &connection, event),
+                Some(event) => {
+                    if is_progress(&event) {
+                        step_errors = 0;
+                    }
+                    handle(out, runtime, &connection, event);
+                }
                 None => return Err(connection.closed_reason().unwrap_or_else(|| "Antigravity ACP server exited".into())),
             },
             Some(call) = runtime.calls.recv() => {
+                step_errors = 0;
                 let handle = out.tool_call_start(call.id.clone(), call.tool.clone());
                 out.tool_call_arguments(handle, call.arguments.clone());
                 out.end_tool_call(handle);
@@ -272,6 +299,26 @@ async fn drive(
                 return finish(out, runtime, &reply, cost);
             }
         }
+    }
+}
+
+/// Whether an agent event shows a model answer, which ends a run of failed model requests.
+fn is_progress(event: &Incoming) -> bool {
+    event.method == "session/update"
+        && matches!(
+            event.params["update"]["sessionUpdate"].as_str(),
+            Some("agent_message_chunk" | "agent_thought_chunk" | "tool_call")
+        )
+}
+
+/// The turn error after the server retried a failing model request `attempts` times. A 429 reads as
+/// an exceeded quota, which pi does not retry: the server has already backed off.
+fn model_failure(error: &process::StepError, attempts: usize) -> String {
+    let failed =
+        format!("the request failed {attempts} times with {error} and the server keeps retrying, so pi ended the turn");
+    match error.http {
+        429 => format!("Antigravity model quota exceeded: {failed}. Pick another model or try later."),
+        _ => format!("Antigravity model error: {failed}."),
     }
 }
 

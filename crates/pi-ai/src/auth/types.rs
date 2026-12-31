@@ -261,6 +261,12 @@ pub trait OAuthAuth: Send + Sync {
         cancel: CancellationToken,
     ) -> AuthResult<OAuthCredential>;
 
+    /// End a login that the provider keeps outside pi's credential store. `/logout` calls it
+    /// before it deletes pi's credential, and keeps that credential when it fails.
+    async fn logout(&self, _cancel: CancellationToken) -> AuthResult<()> {
+        Ok(())
+    }
+
     /// Exchange the refresh token. Runs under the credential store lock.
     async fn refresh(&self, credential: &OAuthCredential, cancel: CancellationToken) -> AuthResult<OAuthCredential>;
 

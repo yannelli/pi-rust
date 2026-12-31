@@ -1,12 +1,13 @@
 //! `/login` and `/logout` orchestration over the model runtime.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use pi_ai::auth::{
-    AuthEvent, AuthInteraction, AuthPrompt, AuthResult, AuthType, Credential, InMemoryCredentialStore, LoginOptions,
-    ModelAuth, OAuthAuth, OAuthCredential,
+    AuthError, AuthEvent, AuthInteraction, AuthPrompt, AuthResult, AuthType, Credential, InMemoryCredentialStore,
+    LoginOptions, ModelAuth, OAuthAuth, OAuthCredential,
 };
 use pi_coding_agent::agent_session::login::logout_message;
 use pi_coding_agent::agent_session::{ModelRuntime, ModelRuntimeOptions};
@@ -38,7 +39,11 @@ fn interaction(answer: &str) -> ScriptedInteraction {
     ScriptedInteraction { answer: answer.into(), prompts: Mutex::default(), events: Mutex::default() }
 }
 
-struct FakeOAuth;
+/// An account login whose `logout` fails on its first call.
+#[derive(Default)]
+struct FakeOAuth {
+    logouts: Arc<AtomicUsize>,
+}
 
 #[async_trait]
 impl OAuthAuth for FakeOAuth {
@@ -59,6 +64,13 @@ impl OAuthAuth for FakeOAuth {
         interaction.notify(AuthEvent::Progress { message: "Waiting for the browser".into() });
         let extra = Default::default();
         Ok(OAuthCredential { refresh: "r".into(), access: "a".into(), expires: i64::MAX, extra })
+    }
+
+    async fn logout(&self, _cancel: CancellationToken) -> AuthResult<()> {
+        match self.logouts.fetch_add(1, Ordering::SeqCst) {
+            0 => Err(AuthError::other("account server offline")),
+            _ => Ok(()),
+        }
     }
 
     async fn refresh(&self, credential: &OAuthCredential, _cancel: CancellationToken) -> AuthResult<OAuthCredential> {
@@ -105,7 +117,7 @@ async fn logs_in_with_an_oauth_flow() {
     let runtime = ModelRuntime::create(ModelRuntimeOptions {
         models_path: models_path(&h.agent_dir),
         credentials: Arc::new(InMemoryCredentialStore::new(BTreeMap::new())),
-        oauth: Some(Arc::new(|id: &str| (id == "local").then(|| Arc::new(FakeOAuth) as Arc<dyn OAuthAuth>))),
+        oauth: Some(Arc::new(|id: &str| (id == "local").then(|| Arc::new(FakeOAuth::default()) as Arc<dyn OAuthAuth>))),
         credential_env: crate::offline_guard::credential_free_env(),
     })
     .await;
@@ -122,6 +134,33 @@ async fn logs_in_with_an_oauth_flow() {
     let options = LoginOptions::default();
     let empty = runtime.login("local", AuthType::ApiKey, &answers, &options, CancellationToken::new()).await;
     assert_eq!(empty.unwrap_err().to_string(), "API key cannot be empty");
+}
+
+#[tokio::test]
+async fn oauth_logout_ends_the_provider_login_before_it_removes_the_credential() {
+    let h = harness(Options::default()).await;
+    let logouts = Arc::new(AtomicUsize::new(0));
+    let counted = logouts.clone();
+    let runtime = ModelRuntime::create(ModelRuntimeOptions {
+        models_path: models_path(&h.agent_dir),
+        credentials: Arc::new(InMemoryCredentialStore::new(BTreeMap::new())),
+        oauth: Some(Arc::new(move |id: &str| {
+            (id == "local").then(|| Arc::new(FakeOAuth { logouts: counted.clone() }) as Arc<dyn OAuthAuth>)
+        })),
+        credential_env: crate::offline_guard::credential_free_env(),
+    })
+    .await;
+    let answers = interaction("");
+    runtime
+        .login("local", AuthType::OAuth, &answers, &LoginOptions::default(), CancellationToken::new())
+        .await
+        .unwrap();
+    let failed = runtime.logout("local").await.unwrap_err();
+    assert_eq!(failed.to_string(), "account server offline");
+    assert!(runtime.is_using_oauth("local").await, "a failed provider logout keeps the credential");
+    runtime.logout("local").await.unwrap();
+    assert!(!runtime.is_using_oauth("local").await);
+    assert_eq!(logouts.load(Ordering::SeqCst), 2);
 }
 
 struct OutsideAuth;

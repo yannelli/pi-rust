@@ -1,5 +1,6 @@
 //! Google Antigravity login through the installed Antigravity ACP server, which runs the Google
-//! sign-in and keeps the credential. pi stores only a marker that the login happened.
+//! sign-in and keeps the credential. pi stores only a marker that the login happened, and signs
+//! the server out on logout.
 
 use async_trait::async_trait;
 use serde_json::Map;
@@ -74,6 +75,15 @@ impl OAuthAuth for AntigravityAcpOAuth {
             Ok(()) => Ok(marker()),
             Err(_) if cancel.is_cancelled() => Err(AuthError::Cancelled),
             Err(error) => Err(AuthError::Other(error)),
+        }
+    }
+
+    /// Best effort: `/login` signs the server out again before it authenticates, so a server that
+    /// cannot start or sign out now does not keep pi's marker.
+    async fn logout(&self, cancel: CancellationToken) -> AuthResult<()> {
+        tokio::select! {
+            () = cancel.cancelled() => Err(AuthError::Cancelled),
+            _ = acp::logout() => Ok(()),
         }
     }
 

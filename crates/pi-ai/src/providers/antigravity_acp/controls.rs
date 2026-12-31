@@ -146,13 +146,14 @@ fn kept(selector: &Selector) -> bool {
     selector.category != "model" && !THOUGHT_LEVEL.contains(&selector.category.as_str())
 }
 
-/// Reuses the slot's session when it was built for `shape` (and has seen at most `seen` messages), else
-/// starts a new one and applies the confirmed choices to it. A running turn keeps its session.
+/// Reuses the slot's session when it was built for `shape` (and has seen at most `seen` messages) under the
+/// current login, else starts a new one and applies the confirmed choices to it. A running turn keeps its session.
 pub(super) async fn ensure(slot: &mut Slot, shape: Shape, seen: Option<usize>) -> Result<(), String> {
     let stale = slot.runtime.as_ref().is_some_and(|runtime| {
         runtime.prompt.is_none()
             && (runtime.fingerprint != shape.fingerprint
                 || seen.is_some_and(|seen| runtime.seen > seen)
+                || runtime.account != super::login::account()
                 || runtime.connection.closed_reason().is_some())
     });
     if stale && let Some(old) = slot.runtime.take() {

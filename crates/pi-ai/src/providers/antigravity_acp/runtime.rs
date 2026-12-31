@@ -7,22 +7,16 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
-use tokio_util::sync::CancellationToken;
 
 use super::bridge::{BRIDGE_NAME, Bridge, BridgeTool, ParkedCall};
-use super::process::{self, NOT_INSTALLED, Server};
+use super::login;
+use super::process::{self, NOT_INSTALLED, Server, StepError};
 use super::prompt::PromptCapabilities;
-use crate::auth::oauth::interact;
-use crate::auth::{AuthEvent, AuthInteraction, AuthPrompt};
 use crate::providers::acp::connection::{Connection, RpcError};
 
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(30);
 pub(super) const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
-/// The server waits 300 seconds for the Google redirect.
-const AUTHENTICATE_TIMEOUT: Duration = Duration::from_secs(330);
-const SIGN_IN_INSTRUCTIONS: &str = "Open this link to sign in with Google.";
-const PASTE_MESSAGE: &str =
-    "If the browser cannot open the 127.0.0.1 page after sign-in (a remote machine), paste that page's address here:";
+pub(crate) const NEEDS_LOGIN: &str = "Antigravity needs a login. Run /login google-antigravity.";
 pub(super) const THOUGHT_LEVEL: [&str; 3] = ["thought_level", "thinking_level", "reasoning_effort"];
 const ROUTING: &str = "Use the pi_ tools from the pi-bridge MCP server for files, shell commands, and edits. They run in the user's pi session.";
 
@@ -54,8 +48,59 @@ pub(crate) fn set_test_agent(factory: Option<AgentFactory>) {
     *TEST_AGENT.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = factory;
 }
 
+/// A server program that tests start in place of the installed one.
+static TEST_BINARY: LazyLock<RwLock<Option<PathBuf>>> = LazyLock::new(RwLock::default);
+
+#[cfg(all(test, unix))]
+pub(crate) fn set_test_binary(binary: Option<PathBuf>) {
+    *TEST_BINARY.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = binary;
+}
+
 pub(crate) fn rpc(error: RpcError) -> String {
     format!("Antigravity ACP: {error}")
+}
+
+/// Resolves when `server` starts a Google sign-in. Without a stored login the server does that
+/// on its own and waits 300 s for a browser that only `/login` shows, so the caller fails at once.
+pub(super) async fn sign_in_started(server: Option<&mut Server>) {
+    if let Some(server) = server
+        && server.sign_in.recv().await.is_some()
+    {
+        return;
+    }
+    std::future::pending::<()>().await
+}
+
+/// What the server reports only on stderr while a turn runs.
+pub(super) enum ServerEvent {
+    SignIn,
+    StepError(StepError),
+}
+
+/// The next [`ServerEvent`] of `server`; pending without a server, or after its stderr closes.
+pub(super) async fn server_event(server: Option<&mut Server>) -> ServerEvent {
+    let Some(server) = server else { return std::future::pending().await };
+    tokio::select! {
+        Some(_) = server.sign_in.recv() => ServerEvent::SignIn,
+        Some(error) = server.step_errors.recv() => ServerEvent::StepError(error),
+        else => std::future::pending().await,
+    }
+}
+
+/// Sends `session/new`, which fails when the server needs a login.
+pub(super) async fn new_session(
+    connection: &Connection,
+    server: Option<&mut Server>,
+    params: Value,
+) -> Result<Value, String> {
+    tokio::select! {
+        () = sign_in_started(server) => Err(NEEDS_LOGIN.into()),
+        result = connection.request("session/new", params, SESSION_TIMEOUT) => result.map_err(|error| match error.code {
+            -32000 if error.message.is_empty() => NEEDS_LOGIN.to_string(),
+            -32000 => format!("{NEEDS_LOGIN} The server said: {}", error.message),
+            _ => rpc(error),
+        }),
+    }
 }
 
 /// Starts the installed server (or the test agent) and runs `initialize`.
@@ -64,7 +109,9 @@ pub(crate) async fn connect(cwd: &std::path::Path) -> Result<(Arc<Connection>, O
     let (connection, server) = match factory {
         Some(factory) => (factory(), None),
         None => {
-            let binary = process::locate(&|name| std::env::var(name).ok()).ok_or(NOT_INSTALLED)?;
+            let test_binary = TEST_BINARY.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+            let binary =
+                test_binary.or_else(|| process::locate(&|name| std::env::var(name).ok())).ok_or(NOT_INSTALLED)?;
             let server =
                 process::spawn(&binary, cwd).map_err(|error| format!("Cannot start {}: {error}", binary.display()))?;
             (server.connection.clone(), Some(server))
@@ -82,7 +129,7 @@ pub(crate) async fn connect(cwd: &std::path::Path) -> Result<(Arc<Connection>, O
 
 pub(crate) struct Runtime {
     pub connection: Arc<Connection>,
-    server: Option<Server>,
+    pub(super) server: Option<Server>,
     _bridge: Bridge,
     pub calls: mpsc::UnboundedReceiver<ParkedCall>,
     pub session_id: String,
@@ -100,6 +147,8 @@ pub(crate) struct Runtime {
     pub prompt: Option<oneshot::Receiver<Result<Value, RpcError>>>,
     pub parked: Vec<ParkedCall>,
     pub context_tokens: Option<u64>,
+    /// The account generation the session started with.
+    pub(super) account: u64,
 }
 
 /// Selectors of `configOptions`: a `select` whose category or id is `kind`.
@@ -139,7 +188,8 @@ impl Runtime {
         tools: Vec<BridgeTool>,
         fingerprint: String,
     ) -> Result<Self, String> {
-        let (connection, server, initialize) = connect(&cwd).await?;
+        let account = login::account();
+        let (connection, mut server, initialize) = connect(&cwd).await?;
         let capabilities = &initialize["agentCapabilities"];
         let (sender, calls) = mpsc::unbounded_channel();
         let bridge =
@@ -158,11 +208,7 @@ impl Runtime {
             params["_meta"] = json!({"antigravity": {"systemPrompt": {"append": append},
                 "eagerMcpServers": [BRIDGE_NAME], "enabledTools": []}});
         }
-        let session =
-            connection.request("session/new", params, SESSION_TIMEOUT).await.map_err(|error| match error.code {
-                -32000 => "Antigravity needs a login. Run /login google-antigravity.".to_string(),
-                _ => rpc(error),
-            })?;
+        let session = new_session(&connection, server.as_mut(), params).await?;
         let session_id = session["sessionId"]
             .as_str()
             .filter(|id| !id.is_empty())
@@ -187,6 +233,7 @@ impl Runtime {
             prompt: None,
             parked: Vec::new(),
             context_tokens: None,
+            account,
         })
     }
 
@@ -232,6 +279,13 @@ impl Runtime {
         self.connection.request("session/set_model", params, SESSION_TIMEOUT).await.map(|_| ()).map_err(rpc)
     }
 
+    /// Forgets the model errors of earlier prompts, which the server retried until one succeeded.
+    pub(super) fn clear_step_errors(&mut self) {
+        if let Some(server) = self.server.as_mut() {
+            while server.step_errors.try_recv().is_ok() {}
+        }
+    }
+
     /// Absorbs a `config_option_update`.
     pub fn update_config(&mut self, config: &[Value]) {
         self.config = config.to_vec();
@@ -243,104 +297,6 @@ impl Runtime {
             server.shutdown().await;
         }
     }
-}
-
-/// Whether an `authMethods` entry is the Google account login.
-fn google_method(method: &Value) -> bool {
-    let text = format!("{} {}", method["id"].as_str().unwrap_or_default(), method["name"].as_str().unwrap_or_default())
-        .to_lowercase();
-    ["oauth-personal", "google account", "log in with google", "login with google"]
-        .iter()
-        .any(|needle| text.contains(needle))
-}
-
-/// Runs the server's own Google login, which keeps the credential, then checks that a session
-/// starts. `GEMINI_API_KEY` in the environment replaces the login.
-pub(crate) async fn login(interaction: &dyn AuthInteraction, cancel: &CancellationToken) -> Result<(), String> {
-    let cwd = std::env::current_dir().map_err(|error| format!("Cannot read the working directory: {error}"))?;
-    let (connection, mut server, initialize) = connect(&cwd).await?;
-    if std::env::var("GEMINI_API_KEY").map_or(true, |key| key.is_empty()) {
-        let methods = initialize["authMethods"].as_array().cloned().unwrap_or_default();
-        let method = methods
-            .iter()
-            .find(|method| google_method(method))
-            .ok_or("Antigravity ACP does not offer a Google login")?;
-        let request = connection.request("authenticate", json!({"methodId": method["id"]}), AUTHENTICATE_TIMEOUT);
-        let sign_in = server.as_mut().map(|server| &mut server.sign_in);
-        authenticate(interaction, request, sign_in, cancel).await?;
-    }
-    let params = json!({"cwd": cwd, "mcpServers": []});
-    connection.request("session/new", params, SESSION_TIMEOUT).await.map(|_| ()).map_err(|error| match error.code {
-        -32000 => "The Antigravity login did not complete".to_string(),
-        _ => rpc(error),
-    })
-}
-
-/// Waits for `authenticate` and shows the sign-in URL that the server prints. The user can paste the
-/// redirect address instead, for a browser on another machine.
-async fn authenticate(
-    interaction: &dyn AuthInteraction,
-    request: impl Future<Output = Result<Value, RpcError>>,
-    sign_in: Option<&mut mpsc::UnboundedReceiver<String>>,
-    cancel: &CancellationToken,
-) -> Result<(), String> {
-    let done = |result: Result<Value, RpcError>| result.map(drop).map_err(rpc);
-    let mut request = std::pin::pin!(request);
-    let url = match sign_in {
-        Some(sign_in) => tokio::select! {
-            () = cancel.cancelled() => return Err("Login cancelled".into()),
-            result = &mut request => return done(result),
-            url = sign_in.recv() => url,
-        },
-        None => None,
-    };
-    if let Some(url) = url {
-        interaction.notify(AuthEvent::AuthUrl { url: url.clone(), instructions: Some(SIGN_IN_INSTRUCTIONS.into()) });
-        let prompt = AuthPrompt::ManualCode {
-            message: PASTE_MESSAGE.into(),
-            placeholder: Some("http://127.0.0.1:<port>/?state=...&code=...".into()),
-        };
-        let pasted = tokio::select! {
-            () = cancel.cancelled() => return Err("Login cancelled".into()),
-            result = &mut request => return done(result),
-            input = interact::prompt(interaction, prompt, cancel) => input.map_err(|error| error.to_string())?,
-        };
-        deliver_redirect(&url, &pasted).await?;
-    }
-    tokio::select! {
-        () = cancel.cancelled() => Err("Login cancelled".into()),
-        result = request => done(result),
-    }
-}
-
-/// The server's loopback callback (the `redirect_uri` of `sign_in`) with the query of `pasted`.
-pub(super) fn redirect_target(sign_in: &str, pasted: &str) -> Result<reqwest::Url, String> {
-    let mut target = reqwest::Url::parse(sign_in)
-        .ok()
-        .and_then(|url| url.query_pairs().find(|(key, _)| key == "redirect_uri").map(|(_, value)| value.into_owned()))
-        .and_then(|redirect| reqwest::Url::parse(&redirect).ok())
-        .ok_or("The Google sign-in URL has no redirect address")?;
-    let pasted = pasted.trim();
-    let query = pasted.split_once('?').map_or(pasted, |(_, query)| query);
-    let query = query.split('#').next().unwrap_or_default();
-    if !query.split('&').any(|pair| pair.starts_with("code=") || pair.starts_with("error=")) {
-        return Err("Paste the full address of the 127.0.0.1 page, with its code parameter".into());
-    }
-    target.set_query(Some(query));
-    Ok(target)
-}
-
-/// Sends the pasted redirect to the server's loopback callback on this machine.
-async fn deliver_redirect(sign_in: &str, pasted: &str) -> Result<(), String> {
-    let target = redirect_target(sign_in, pasted)?;
-    let client = reqwest::Client::builder().no_proxy().build().map_err(|error| error.to_string())?;
-    client
-        .get(target)
-        .timeout(Duration::from_secs(30))
-        .send()
-        .await
-        .map_err(|error| format!("Cannot reach the Antigravity login callback: {error}"))?;
-    Ok(())
 }
 
 /// A model of the server's `model` selector, with the `thought_level` values it offers.
@@ -355,9 +311,9 @@ pub(crate) struct OfferedModel {
 /// `thought_level` values. A server without config options gives `models.availableModels`.
 pub(crate) async fn offered_models() -> Result<Vec<OfferedModel>, String> {
     let cwd = std::env::temp_dir();
-    let (connection, _server, _) = connect(&cwd).await?;
+    let (connection, mut server, _) = connect(&cwd).await?;
     let params = json!({"cwd": cwd, "mcpServers": []});
-    let session = connection.request("session/new", params, SESSION_TIMEOUT).await.map_err(rpc)?;
+    let session = new_session(&connection, server.as_mut(), params).await?;
     let session_id = session["sessionId"].as_str().ok_or("Antigravity ACP returned no session id")?;
     let mut config = session["configOptions"].as_array().cloned().unwrap_or_default();
     let Some(models) = selector(&config, &["model"]).cloned() else {

@@ -5,24 +5,19 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::runtime::{connect, rpc};
+use super::runtime::{connect, new_session, rpc};
 use crate::providers::acp::connection::Incoming;
 use crate::usage::{UsageWindow, iso_from_unix, unix_from_iso};
 
-const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
 const USAGE_TIMEOUT: Duration = Duration::from_secs(60);
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /// Starts the server, opens a session, and sends `/usage`.
 pub(crate) async fn usage() -> Result<Vec<UsageWindow>, String> {
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir());
-    let (connection, _server, _) = connect(&cwd).await?;
+    let (connection, mut server, _) = connect(&cwd).await?;
     let params = json!({"cwd": cwd, "mcpServers": []});
-    let session =
-        connection.request("session/new", params, SESSION_TIMEOUT).await.map_err(|error| match error.code {
-            -32000 => "Antigravity needs a login. Run /login google-antigravity.".to_string(),
-            _ => rpc(error),
-        })?;
+    let session = new_session(&connection, server.as_mut(), params).await?;
     let session_id = session["sessionId"].as_str().ok_or("Antigravity ACP returned no session id")?.to_string();
     let prompt = json!({"sessionId": session_id, "prompt": [{"type": "text", "text": "/usage"}]});
     let request = connection.request("session/prompt", prompt, USAGE_TIMEOUT);
