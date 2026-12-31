@@ -54,6 +54,21 @@ async fn reload_accepts_one_pending_reload() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pending_reload_preserves_the_existing_draft() {
+    use pi_coding_agent::interactive::components::CustomEditor;
+
+    local(async {
+        let ui = during_reload(&["!", "/reload", "\r"]).await;
+        assert_eq!(std::fs::read_to_string(ui.cwd().join("reloads")).unwrap(), "xx");
+        let focus = ui.mode.tui().get_focused_component().unwrap();
+        let editor = focus.borrow().as_any().downcast_ref::<CustomEditor>().unwrap().handle();
+        assert_eq!(editor.get_text(), "existing draft");
+        assert!(ui.provider.requests().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reload_keeps_a_command_split_across_editor_restoration() {
     local(async {
         let ui = during_reload(&["/rel"]).await;
