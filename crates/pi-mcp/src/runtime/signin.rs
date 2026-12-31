@@ -34,11 +34,10 @@ pub(crate) fn pi_client_metadata_documents() -> McpClientMetadataDocuments {
     }
 }
 
-/// `settings` for pi-mcp. pi registers dynamically unless a server's config asks for `cimd`, so `auto`
-/// becomes `dcr`; that also keeps a rebranded build from showing up as pi with pi's documents.
+/// `settings` for pi-mcp: a rebranded build would show up as pi with pi's documents, so `auto` registers.
 pub(crate) fn pi_settings(settings: &McpOAuthSettings) -> McpOAuthSettings {
     let auto = settings.client_registration.as_deref().is_none_or(|registration| registration == "auto");
-    if auto {
+    if auto && APP_NAME != "pi" {
         McpOAuthSettings { client_registration: Some("dcr".into()), ..settings.clone() }
     } else {
         settings.clone()

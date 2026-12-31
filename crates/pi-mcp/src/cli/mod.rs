@@ -54,6 +54,8 @@ Options for add:
                           Fixed OAuth callback port
   --oauth-client-name <name>
                           Client name sent when registering with the OAuth server
+  --oauth-client-registration <mode>
+                          auto (default), cimd, or dcr
   --exposure <mode>       codemode (default), deferred, direct, or hidden
   --lifecycle <when>      eager (default) connects when a session starts; lazy connects
                           on first use and registers the tools pi saved earlier
@@ -321,7 +323,7 @@ fn number_value(text: &str) -> Value {
     }
 }
 
-const ADD_OPTIONS: [(&str, Kind); 13] = [
+const ADD_OPTIONS: [(&str, Kind); 14] = [
     ("local", Kind::Flag),
     ("url", Kind::Value),
     ("env", Kind::List),
@@ -332,6 +334,7 @@ const ADD_OPTIONS: [(&str, Kind); 13] = [
     ("oauth-client-secret", Kind::Value),
     ("oauth-callback-port", Kind::Value),
     ("oauth-client-name", Kind::Value),
+    ("oauth-client-registration", Kind::Value),
     ("exposure", Kind::Value),
     ("lifecycle", Kind::Value),
     ("description", Kind::Value),
@@ -355,6 +358,9 @@ fn build_config(parsed: &Parsed, command: &[String], error: &LineFn) -> Option<M
         }
         if let Some(name) = parsed.value("oauth-client-name") {
             oauth.insert("clientName".into(), json!(name));
+        }
+        if let Some(registration) = parsed.value("oauth-client-registration") {
+            oauth.insert("clientRegistration".into(), json!(registration));
         }
         config.insert("url".into(), json!(url));
         if !headers.is_empty() {
@@ -405,6 +411,7 @@ fn add(args: &[String], project_config: &Path, options: &McpCommandOptions) -> i
         "oauth-client-secret",
         "oauth-callback-port",
         "oauth-client-name",
+        "oauth-client-registration",
     ];
     let (misplaced, applies) =
         if url.is_none() { (&http_only[..], "HTTP servers (--url)") } else { (&["env", "cwd"][..], "stdio servers") };
