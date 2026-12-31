@@ -211,3 +211,32 @@ fn long_errors_wrap_without_losing_the_reason() {
         render_text(&mut browser, 40).split_whitespace().collect::<Vec<_>>().join(" ").contains("invalid signature")
     );
 }
+
+#[test]
+fn package_text_prints_no_control_characters() {
+    let _keys = setup();
+    let hostile = "Lint\x1b]8;;https://evil.test\x07now\x1b[2J";
+    let package = ExtensionRow {
+        name: format!("npm:lint{hostile}"),
+        description: hostile.into(),
+        version: format!("1.0.0{hostile}"),
+        details: vec![format!("Tool: lint {hostile}")],
+        ..row("package:user:lint", "linter", Some(true), false)
+    };
+    let mut browser = ExtensionsBrowser::new(vec![package], |_| {});
+    let assert_inert = |browser: &mut ExtensionsBrowser| {
+        let raw = browser.render(200).join("\n");
+        assert!(!raw.contains("evil.test\x07") && !raw.contains("\x1b[2J"), "{raw:?}");
+    };
+    assert_inert(&mut browser);
+    assert!(render_text(&mut browser, 200).contains("Lint ]8;;https://evil.test now [2J"));
+    browser.handle_input(keys::ENTER);
+    assert_inert(&mut browser);
+    assert!(render_text(&mut browser, 200).contains("Tool: lint Lint ]8;;https://evil.test now [2J"));
+    browser.set_status(format!("Extension change failed: npm ERR!{hostile}\nsecond line"), false);
+    assert_inert(&mut browser);
+    browser.handle_input(keys::ESCAPE);
+    browser.set_catalog(Vec::new(), Some(format!("index rejected{hostile}")));
+    browser.handle_input(keys::TAB);
+    assert_inert(&mut browser);
+}
