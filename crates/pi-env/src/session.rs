@@ -13,6 +13,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::connection::{ConnectionOptions, Inner, PING_INTERVAL, RemoteError, Session, lock};
 use crate::frame::FrameReader;
+use crate::stderr_tail::{Utf8Stream, push_tail};
 
 pub(crate) fn write_frame(session: &Session, bytes: Vec<u8>) {
     if session.live.load(Ordering::SeqCst)
@@ -67,6 +68,8 @@ pub(crate) fn start_session(
         kill: Mutex::new(Some(kill)),
         last_seen: Mutex::new(Instant::now()),
         ready: AtomicBool::new(false),
+        stderr_tail: Mutex::default(),
+        ended: Mutex::default(),
     });
     let (mut stdin, mut stdout, mut stderr) =
         (child.stdin.take().expect("piped"), child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
@@ -78,21 +81,34 @@ pub(crate) fn start_session(
         }
         let _ = stdin.shutdown().await;
     });
-    if let Some(on_log) = options.on_log.clone() {
-        tokio::spawn(async move {
-            let mut buffer = vec![0u8; 16 * 1024];
-            while let Ok(read) = stderr.read(&mut buffer).await {
-                if read == 0 {
-                    break;
-                }
-                on_log(&String::from_utf8_lossy(&buffer[..read]));
+    let (stderr_session, stderr_log) = (session.clone(), options.on_log.clone());
+    let stderr_ended = tokio::spawn(async move {
+        let log = |text: String| {
+            if text.is_empty() {
+                return;
             }
-        });
-    } else {
-        tokio::spawn(async move { tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await });
-    }
+            // Under the tail's lock, as `start` sets `ready` and clears the tail: a ready session keeps no tail.
+            let mut tail = lock(&stderr_session.stderr_tail);
+            if !stderr_session.ready.load(Ordering::SeqCst) {
+                push_tail(&mut tail, &text);
+            }
+            drop(tail);
+            if let Some(on_log) = &stderr_log {
+                on_log(&text);
+            }
+        };
+        let mut decoder = Utf8Stream::default();
+        let mut buffer = vec![0u8; 16 * 1024];
+        while let Ok(read) = stderr.read(&mut buffer).await {
+            if read == 0 {
+                break;
+            }
+            log(decoder.push(&buffer[..read]));
+        }
+        log(decoder.finish());
+    });
     let (reader_inner, reader_session, on_log) = (inner.clone(), session.clone(), options.on_log.clone());
-    tokio::spawn(async move {
+    let stdout_ended = tokio::spawn(async move {
         let mut frames = FrameReader::new(&token);
         let mut buffer = vec![0u8; 256 * 1024];
         let mut synced = false;
@@ -129,7 +145,10 @@ pub(crate) fn start_session(
                 }
             }
         }
-        teardown(&reader_inner, &reader_session, RemoteError::lost("pi-env connection lost"));
+        // Before `hello`, the exit watch reports the end with the exit code and stderr.
+        if reader_session.ready.load(Ordering::SeqCst) {
+            teardown(&reader_inner, &reader_session, RemoteError::lost("pi-env connection lost"));
+        }
     });
     let (exit_inner, exit_session) = (inner.clone(), session.clone());
     tokio::spawn(async move {
@@ -140,8 +159,24 @@ pub(crate) fn start_session(
                 child.wait().await.ok()
             }
         };
+        // A ready session fails as soon as the daemon exits, even while a process it started keeps a pipe open.
+        if exit_session.ready.load(Ordering::SeqCst) || !exit_session.live.load(Ordering::SeqCst) {
+            teardown(&exit_inner, &exit_session, RemoteError::lost("pi-env connection lost"));
+            return;
+        }
+        // Before `hello`, both pipes end first, as upstream's `close`: an answer the daemon wrote is read, and the
+        // stderr tail is complete. A failure the reader found meanwhile stays the error.
+        let _ = tokio::join!(stdout_ended, stderr_ended);
         let code = status.and_then(|status| status.code()).map_or("null".to_string(), |code| code.to_string());
-        teardown(&exit_inner, &exit_session, RemoteError::lost(&format!("pi-env exited with code {code}")));
+        // `start` sets `ready` under the tail's lock, so a request sent after `hello` never gets the startup error.
+        let tail = lock(&exit_session.stderr_tail);
+        let error = if exit_session.ready.load(Ordering::SeqCst) {
+            RemoteError::lost("pi-env connection lost")
+        } else {
+            RemoteError::lost(&format!("pi-env exited with code {code} before it was ready"))
+        };
+        teardown(&exit_inner, &exit_session, error);
+        drop(tail);
     });
     let ping_session = session.clone();
     tokio::spawn(async move {

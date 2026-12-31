@@ -10,6 +10,7 @@ mod paths;
 mod remote_env;
 mod session;
 mod ssh;
+mod stderr_tail;
 mod terminal;
 mod watch;
 

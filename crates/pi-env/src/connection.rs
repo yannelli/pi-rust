@@ -15,6 +15,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::frame::{CANCEL, ERROR, EVENT, PING, REQUEST, RESULT, frame};
 use crate::session::{start_session, write_frame};
+use crate::stderr_tail::with_stderr;
 
 pub use crate::frame::Json;
 
@@ -211,6 +212,11 @@ pub(crate) struct Session {
     pub last_seen: Mutex<Instant>,
     /// The daemon answered `hello`; only then does silence count as a lost connection.
     pub ready: AtomicBool,
+    /// The end of the daemon's stderr until it is ready, for the error that ends its start.
+    pub stderr_tail: Mutex<String>,
+    /// The error that ended the session. The first teardown holds this lock across clearing `live` and recording
+    /// the error, so a caller that saw `live` false finds it here.
+    pub ended: Mutex<Option<RemoteError>>,
 }
 
 #[derive(Clone)]
@@ -248,9 +254,12 @@ impl Drop for Inner {
 impl Session {
     /// Mark the session dead, end its stdin, kill the daemon, and fail its pending requests.
     pub fn teardown(&self, error: RemoteError) -> bool {
+        let mut ended = lock(&self.ended);
         if !self.live.swap(false, Ordering::SeqCst) {
             return false;
         }
+        *ended = Some(error.clone());
+        drop(ended);
         lock(&self.writer).take();
         if let Some(kill) = lock(&self.kill).take() {
             let _ = kill.send(());
@@ -522,10 +531,13 @@ async fn start(inner: Arc<Inner>) -> Result<Ready, RemoteError> {
     lock(&inner.state).session = Some(session.clone());
     let mut hello = Json::new();
     hello.insert("protocol".into(), 1.into());
-    let reply =
-        tokio::time::timeout(START_TIMEOUT, send(&inner, session.clone(), "hello", &mut hello, Default::default()))
+    let reply = match begin(&inner, session.clone(), "hello", &mut hello, Default::default()) {
+        Ok(reply) => tokio::time::timeout(START_TIMEOUT, reply)
             .await
-            .unwrap_or_else(|_| Err(RemoteError::lost("pi-env did not answer within 60 s")));
+            .unwrap_or_else(|_| Err(RemoteError::lost("pi-env did not answer within 60 s"))),
+        // The session ended before `hello` was registered, as when the daemon exits at once: report what ended it.
+        Err(error) => Err(lock(&session.ended).clone().unwrap_or(error)),
+    };
     let result = reply.and_then(|reply| {
         let protocol = reply.json.get("protocol").cloned().unwrap_or(Value::Null);
         if protocol != 1 {
@@ -536,12 +548,19 @@ async fn start(inner: Arc<Inner>) -> Result<Ready, RemoteError> {
     });
     match result {
         Ok(info) => {
+            let mut tail = lock(&session.stderr_tail);
             session.ready.store(true, Ordering::SeqCst);
+            tail.clear();
+            drop(tail);
             Ok(Ready { info: Arc::new(info), session })
         }
         Err(error) => {
-            inner.teardown(&session, error.clone());
-            Err(error)
+            // A pre-ready exit reaches here only after stderr ended, so the tail is complete.
+            let mut fields = (*error.fields).clone();
+            fields.insert("message".into(), with_stderr(&error.message, &lock(&session.stderr_tail)).into());
+            let failure = RemoteError::new(fields);
+            inner.teardown(&session, failure.clone());
+            Err(failure)
         }
     }
 }
@@ -564,6 +583,8 @@ mod tests {
             kill: Mutex::new(None),
             last_seen: Mutex::new(Instant::now().checked_sub(silent).expect("uptime")),
             ready: AtomicBool::new(ready),
+            stderr_tail: Mutex::default(),
+            ended: Mutex::default(),
         })
     }
 
