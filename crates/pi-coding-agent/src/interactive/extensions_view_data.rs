@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use super::about::about_fields;
 use super::component::ExtensionRow;
 use crate::agent_session::AgentSession;
 use crate::packages::InstalledPackage;
@@ -90,6 +91,7 @@ impl BrowserBackend {
                 id: id.clone(),
                 name: package.source.clone(),
                 description: manifest["description"].as_str().unwrap_or_default().into(),
+                about: Vec::new(),
                 source: format!("{} ({:?})", package.source, package.scope),
                 version: manifest["version"].as_str().unwrap_or_default().into(),
                 path: package.installed_path.as_ref().map(|path| path.display().to_string()).unwrap_or_default(),
@@ -141,6 +143,7 @@ impl BrowserBackend {
             id: id.clone(),
             name: format!("  {}", item.display_name),
             description: manifest["description"].as_str().unwrap_or_default().into(),
+            about: Vec::new(),
             source: format!("{} ({:?})", item.metadata.source, item.metadata.scope),
             version: if item.metadata.source == "builtin" {
                 env!("CARGO_PKG_VERSION").into()
@@ -213,6 +216,7 @@ impl BrowserBackend {
                     id: format!("marketplace:{}", entry.name),
                     name: format!("{} ({})", entry.display_name, entry.name),
                     description: entry.description.clone(),
+                    about: about_fields(entry),
                     source: format!("marketplace:{}", entry.name),
                     version: entry.version.clone(),
                     path: package.map(|package| package.path.display().to_string()).unwrap_or_default(),
@@ -220,14 +224,10 @@ impl BrowserBackend {
                     enabled: None,
                     installed: package.is_some(),
                     update_available,
-                    details: [
-                        entry.source.as_ref().map(|source| format!("Repository: {source}")),
-                        Some(format!("Release: {}", index.tag)),
-                        Some(format!("Platforms: {}", entry.platforms.join(", "))),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .collect(),
+                    details: vec![
+                        format!("Release: {}", index.tag),
+                        format!("Platforms: {}", entry.platforms.join(", ")),
+                    ],
                 }
             })
             .collect();

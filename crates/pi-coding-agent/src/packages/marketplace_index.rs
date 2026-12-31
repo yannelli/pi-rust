@@ -57,6 +57,25 @@ impl std::fmt::Display for MarketplaceSource {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarketplaceAuthor {
+    pub name: String,
+    /// GitHub login without `@`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
+}
+
+/// A package that an extension was ported from or inspired by.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarketplaceOrigin {
+    pub package: String,
+    /// The version that a port follows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    pub author: MarketplaceAuthor,
+    pub url: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MarketplaceEntry {
     pub name: String,
@@ -80,6 +99,18 @@ pub struct MarketplaceEntry {
     /// Set for extensions whose code is not in the marketplace repository.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<MarketplaceSource>,
+    /// Web page with the code of the released version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
+    /// Who wrote this code. For a port, the authors of the originals are in `ported_from`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<MarketplaceAuthor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub website: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ported_from: Vec<MarketplaceOrigin>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inspired_by: Vec<MarketplaceOrigin>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

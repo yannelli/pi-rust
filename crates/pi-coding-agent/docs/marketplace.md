@@ -12,11 +12,26 @@ pi extensions info todo
 
 Search checks names, descriptions, and tags. Results show the release tag of each installed extension.
 
-For an extension from another repository, `pi extensions info` and the details in `/extensions` show a `Repository` line with the URL and the commit the binary was built from.
+For an extension from another repository, `pi extensions info` shows a `Repository` line with the URL and the commit the binary was built from.
 
 In interactive mode, `/extensions` shows the installed extensions and the marketplace. You can search, install, update, remove, enable, and disable extensions there. The [/extensions](commands.md#extensions) section lists the keys.
 
 The Installed tab shows **Native port** for a running npm extension when the signed marketplace index lists its exact installed version under `npmParity` and a compatible binary exists. pi does not suggest partial ports or ports you already installed. To switch, disable the npm package, install the suggested extension from Marketplace, and reload. pi never switches on its own.
+
+### Authors and parity
+
+The details on the Marketplace tab of `/extensions` show these lines when the index has them. Each one links to its web page.
+
+| Line | Meaning |
+| --- | --- |
+| `Author` | Who wrote the extension. For a port, who wrote the original. |
+| `Ported by` | Who wrote the Rust port, when that is someone else |
+| `Ported from` | The original package and the version that the port follows |
+| `Inspired by` | A package that gave the extension ideas. The extension is not a port of it and has no parity with it. |
+| `Repository` | The code of the released version |
+| `Website` | A page about the extension |
+
+`full parity` means that the port was checked against that version of the original. `partial parity` means that something differs or was not checked. The README of most ports lists the differences.
 
 ## Install an extension
 

@@ -2,10 +2,11 @@
 
 use pi_tui::Component;
 use pi_tui::list_overflow::ListRow;
-use pi_tui::utils::{truncate_to_width, wrap_text_with_ansi};
+use pi_tui::utils::{replace_control_characters, truncate_to_width, wrap_text_with_ansi};
 
 use super::input::space_toggles;
-use super::{BrowserTab, ExtensionRow, ExtensionsBrowser, Mode};
+use super::{AboutField, BrowserTab, ExtensionRow, ExtensionsBrowser, Mode, Parity};
+use crate::interactive_components::links::web_link;
 use crate::interactive_components::{key_hint, raw_key_hint};
 use crate::theme::{ThemeColor, theme};
 
@@ -143,6 +144,21 @@ fn markers(row: &ExtensionRow) -> String {
     out
 }
 
+/// Wrapped in full, so that a URL can be read and copied on a narrow screen.
+fn about_lines(field: &AboutField, width: usize) -> Vec<String> {
+    let t = theme();
+    let label = t.fg(ThemeColor::Muted, &format!("{}:", field.label));
+    let shown = replace_control_characters(&field.text);
+    let text = field.url.as_ref().map_or_else(|| shown.clone(), |url| web_link(&shown, url));
+    let parity = match field.parity {
+        Some(Parity::Full) => t.fg(ThemeColor::Success, " (full parity)"),
+        Some(Parity::Partial) => t.fg(ThemeColor::Warning, " (partial parity)"),
+        None => String::new(),
+    };
+    let lines = wrap_text_with_ansi(&format!("{label} {text}{parity}"), width.saturating_sub(1).max(1));
+    lines.into_iter().map(|line| format!(" {line}")).collect()
+}
+
 fn details_lines(browser: &ExtensionsBrowser, id: &str, action: usize, width: usize) -> Vec<String> {
     let t = theme();
     let Some(row) = browser.row_by_id(id) else {
@@ -152,6 +168,7 @@ fn details_lines(browser: &ExtensionsBrowser, id: &str, action: usize, width: us
     if !row.description.is_empty() {
         lines.extend(wrap_text_with_ansi(&format!(" {}", row.description), width));
     }
+    lines.extend(row.about.iter().flat_map(|field| about_lines(field, width)));
     let mut field = |label: &str, value: &str| {
         if !value.is_empty() {
             lines.push(format!(" {} {value}", t.fg(ThemeColor::Muted, &format!("{label}:"))));

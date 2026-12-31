@@ -8,8 +8,8 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
 pub use super::marketplace_index::{
-    BinaryAsset, MARKETPLACE_TARGETS, MarketplaceEntry, MarketplaceIndex, SUPPORTED_PROTOCOL_VERSION,
-    SUPPORTED_SCHEMA_VERSION, host_target, validate_name, validate_tag,
+    BinaryAsset, MARKETPLACE_TARGETS, MarketplaceAuthor, MarketplaceEntry, MarketplaceIndex, MarketplaceOrigin,
+    SUPPORTED_PROTOCOL_VERSION, SUPPORTED_SCHEMA_VERSION, host_target, validate_name, validate_tag,
 };
 use super::marketplace_index::{
     MAX_INDEX_BYTES, MAX_SIGNATURE_BYTES, download_limited, is_windows_target, parse_index, validate_target,

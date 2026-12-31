@@ -15,6 +15,7 @@ pub mod extension_selector;
 pub mod external_editor;
 pub mod first_time_setup;
 pub mod keybinding_hints;
+pub(crate) mod links;
 pub mod llama_view;
 pub mod login;
 pub mod mcp_view;
