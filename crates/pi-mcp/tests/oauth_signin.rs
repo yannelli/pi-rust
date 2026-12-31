@@ -203,6 +203,16 @@ async fn registers_dynamically_by_default_when_the_server_does_not_support_docum
     assert_eq!(server.authorization_param(0, "client_id").as_deref(), Some("client-1"));
 }
 
+#[tokio::test]
+async fn uses_pis_document_by_default_with_an_empty_client_id() {
+    let server =
+        start_oauth_mcp_server(OAuthServerOptions { cimd: true, iss_parameter: true, ..Default::default() }).await;
+    let settings = McpOAuthSettings { client_id: Some(String::new()), ..McpOAuthSettings::default() };
+    follow(&server, settings).await.0.unwrap();
+    assert!(server.state().registrations.is_empty());
+    assert_eq!(server.authorization_param(0, "client_id").as_deref(), Some(DOCUMENT));
+}
+
 // #11426
 #[tokio::test]
 async fn registers_dynamically_by_default_with_a_client_name() {

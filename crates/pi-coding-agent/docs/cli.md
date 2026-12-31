@@ -68,6 +68,8 @@ On a terminal, both commands ask before deleting. Elsewhere they need `--yes`.
 
 With `-l` or `--local`, the server must come from the trusted project's `.pi/mcp.json`; a server that only the global config defines is rejected. Without it, both commands use the configured server from either scope. For a misspelled server name, the error suggests a close match when one exists.
 
+Without `oauth.clientId`, sign-in uses pi's Client ID Metadata Document (`https://pi.dev/oauth/client.json`) when the authorization server supports it for public clients, and registers a client dynamically otherwise. A client registered before stays in use until you sign out. `oauth.clientRegistration` picks the method: `auto` (default), `cimd` to always use the document (sign-in fails without support), or `dcr` to always register. With `oauth.clientName` or a `callbackUrl` other than `/callback` on `localhost` or `127.0.0.1`, `auto` registers. If the authorization page reports an invalid client, set `dcr`. `pi mcp add <server> --url <url> --oauth-client-registration <mode>` sets it when adding a server.
+
 `pi mcp add <server> --lifecycle lazy ...` adds a server that connects on first use. See [MCP server lifecycle](mcp.md).
 
 ## Usage stats
