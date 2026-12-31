@@ -309,7 +309,7 @@ pub static LIVE_DOC: LazyLock<DocToken<LiveState, LatestConversation>> = LazyLoc
     };
     let definition = DocDefinition::from_shared(
         "pi.live",
-        2,
+        3,
         LatestConversation(LatestFork::Initial).semantics(),
         false,
         Arc::new(|_: Option<&Json>| encode(&LiveState::default())),
@@ -320,8 +320,9 @@ pub static LIVE_DOC: LazyLock<DocToken<LiveState, LatestConversation>> = LazyLoc
     DocToken::from_definition(Arc::new(definition))
 });
 
-/// Version 1 named a compaction's trigger `reason`, in `compactions` and `compactionFailure`, and had no `run.turns`:
-/// a run in flight across the upgrade counts its turns from 0.
+/// Version 1 named a compaction's trigger `reason`, in `compactions` and `compactionFailure`. Versions 1 and 2 (as
+/// builds before `run.turns` stored it) may lack `run.turns`: a run in flight across the upgrade counts its turns
+/// from 0. Version 2 already names the trigger `trigger`, so renaming leaves it alone.
 fn migrate_live(value: &Json) -> Json {
     let Some(live) = value.as_object() else { return value.clone() };
     let mut migrated = JsonMap::new();
@@ -337,11 +338,13 @@ fn migrate_live(value: &Json) -> Json {
     Json::object(migrated)
 }
 
-/// A copy of a stored run with `turns` set to `0`, its keys in their order.
+/// A copy of a stored run with `turns` set to `0` unless it holds a count, its keys in their order.
 fn with_turns(run: &Json) -> Json {
     let Some(fields) = run.as_object() else { return run.clone() };
     let mut migrated = fields.clone();
-    migrated.insert("turns", Json::from(0));
+    if fields.get("turns").and_then(Json::as_u64).is_none() {
+        migrated.insert("turns", Json::from(0));
+    }
     Json::object(migrated)
 }
 
