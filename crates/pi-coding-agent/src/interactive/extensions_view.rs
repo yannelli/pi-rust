@@ -33,7 +33,7 @@ impl InteractiveMode {
         let backend = Arc::new(BrowserBackend { manager, marketplace, session: self.session() });
         let (send, mut receive) = unbounded_channel();
         let weak = self.weak.clone();
-        let view = Rc::new(RefCell::new(ExtensionsBrowser::new(Vec::new(), move |action| {
+        let view = Rc::new(RefCell::new(ExtensionsBrowser::new(self.terminal.clone(), Vec::new(), move |action| {
             let _ = send.send(action);
             if let Some(mode) = weak.upgrade() {
                 mode.request_render();
@@ -132,7 +132,7 @@ impl InteractiveMode {
                                 if index.is_some() { view.borrow_mut().set_catalog(catalog.rows.clone(), None); }
                                 match changed {
                                     Ok(None) => {
-                                        view.borrow_mut().set_status(load_error.or(catalog_error).unwrap_or_else(|| "Extension change saved.".into()), false);
+                                        view.borrow_mut().set_status(load_error.or(catalog_error).unwrap_or_default(), false);
                                         view.borrow_mut().offer_reload();
                                     }
                                     Ok(Some(message)) => view.borrow_mut().set_status(load_error.or(catalog_error).unwrap_or(message), false),

@@ -102,7 +102,7 @@ impl BrowserBackend {
                 details: Vec::new(),
             };
             for item in &provided {
-                row.details.push(format!("Extension: {}", item.path.display()));
+                row.details.push(("Extension", item.path.display().to_string()));
                 row.details.extend(self.registrations(&item.path.to_string_lossy()));
             }
             let running_npm = manifest["name"]
@@ -170,17 +170,14 @@ impl BrowserBackend {
         );
     }
 
-    fn registrations(&self, path: &str) -> Vec<String> {
+    fn registrations(&self, path: &str) -> Vec<(&'static str, String)> {
         let mut details = Vec::new();
         if let Some(runner) = self.session.extension_runner() {
             details.extend(
                 runner.registry().commands.iter().filter(|command| command.source_info["path"] == path).map(
                     |command| {
-                        format!(
-                            "Command: /{} {}",
-                            command.invocation_name,
-                            command.description.as_deref().unwrap_or_default()
-                        )
+                        let description = command.description.as_deref().unwrap_or_default();
+                        ("Command", format!("/{} {description}", command.invocation_name))
                     },
                 ),
             );
@@ -190,7 +187,7 @@ impl BrowserBackend {
                 .all_tools()
                 .iter()
                 .filter(|tool| tool.source_path == path)
-                .map(|tool| format!("Tool: {} {}", tool.name, tool.description)),
+                .map(|tool| ("Tool", format!("{} {}", tool.name, tool.description))),
         );
         let command = match path {
             "builtin:mcp" => Some("mcp"),
@@ -198,7 +195,7 @@ impl BrowserBackend {
             _ => None,
         };
         if let Some(command) = command {
-            details.push(format!("Command: /{command}"));
+            details.push(("Command", format!("/{command}")));
         }
         details
     }
@@ -224,10 +221,7 @@ impl BrowserBackend {
                     enabled: None,
                     installed: package.is_some(),
                     update_available,
-                    details: vec![
-                        format!("Release: {}", index.tag),
-                        format!("Platforms: {}", entry.platforms.join(", ")),
-                    ],
+                    details: vec![("Release", index.tag.clone()), ("Platforms", entry.platforms.join(", "))],
                 }
             })
             .collect();
@@ -245,8 +239,10 @@ pub(super) fn mark_updates(snapshot: &mut Snapshot, catalog: &CatalogRows, index
                 && let Some(port) = native_port(index, &catalog.installed, &target.source, name, &row.version, platform)
             {
                 row.description.insert_str(0, &format!("Native port: marketplace:{}  ", port.name));
-                row.details
-                    .insert(0, format!("To switch, disable this package and install marketplace:{}.", port.name));
+                row.details.insert(
+                    0,
+                    ("Native port", format!("To switch, disable this package and install marketplace:{}.", port.name)),
+                );
             }
         }
     }

@@ -1,4 +1,5 @@
 use pi_tui::Component;
+use pi_tui::testing::VirtualTerminal;
 
 use super::{AboutField, BrowserAction, ExtensionRow, ExtensionsBrowser, Parity};
 use crate::interactive_components::test_support::{Calls, keys, render_text, setup};
@@ -17,7 +18,7 @@ pub(super) fn row(id: &str, name: &str, enabled: Option<bool>, update: bool) -> 
         enabled,
         installed: enabled.is_some(),
         update_available: update,
-        details: vec![format!("Commands: /{name}")],
+        details: vec![("Commands", format!("/{name}"))],
     }
 }
 
@@ -30,7 +31,7 @@ pub(super) fn installed() -> Vec<ExtensionRow> {
 
 pub(super) fn browser() -> (ExtensionsBrowser, Calls<BrowserAction>) {
     let calls = Calls::new();
-    (ExtensionsBrowser::new(installed(), calls.recorder()), calls)
+    (ExtensionsBrowser::new(VirtualTerminal::shared(120, 60), installed(), calls.recorder()), calls)
 }
 
 #[test]
@@ -56,8 +57,8 @@ fn renders_details_with_path_tags_details_and_actions() {
     browser.handle_input(keys::ENTER);
     let text = render_text(&mut browser, 120);
     assert!(text.contains("Path: /home/user/.pi/extensions/linter"), "{text}");
-    assert!(text.contains("Tags: tools"), "{text}");
-    assert!(text.contains("Status: installed, disabled"), "{text}");
+    assert!(text.contains("#tools"), "{text}");
+    assert!(text.contains("○ installed, disabled"), "{text}");
     assert!(text.contains("Commands: /linter"), "{text}");
     assert!(text.contains("→ Enable"), "{text}");
     assert!(!text.contains("Remove"), "{text}");
@@ -65,7 +66,14 @@ fn renders_details_with_path_tags_details_and_actions() {
 
 fn marketplace_details(about: Vec<AboutField>) -> ExtensionsBrowser {
     let (mut browser, _calls) = browser();
-    let entry = ExtensionRow { about, ..row("marketplace:telnyx", "Telnyx (telnyx)", None, false) };
+    let entry = ExtensionRow {
+        about,
+        source: "marketplace:telnyx".into(),
+        description: "A description".into(),
+        path: String::new(),
+        details: vec![("Release", "v1.2.0".into())],
+        ..row("marketplace:telnyx", "Telnyx (telnyx)", None, false)
+    };
     browser.set_catalog(vec![entry], None);
     browser.handle_input(keys::TAB);
     browser.handle_input(keys::ENTER);
@@ -92,7 +100,7 @@ fn marketplace_details_link_the_author_repository_and_website() {
     assert!(!raw.contains("file:"), "only web pages open: {raw:?}");
     let text = render_text(&mut browser, 120);
     let position = |needle: &str| text.find(needle).unwrap_or_else(|| panic!("no {needle:?} in {text}"));
-    let order = ["description", "Author: Ada Lovelace (@ada)", "Repository: https", "Website: https://ada.dev", "ID:"];
+    let order = ["description", "Author: Ada Lovelace (@ada)", "ID:", "Repository: https", "Website: https://ada.dev"];
     assert!(order.map(position).is_sorted(), "{text}");
 
     let narrow = render_text(&mut browser, 40);
@@ -116,7 +124,7 @@ fn marketplace_details_print_no_control_characters() {
     let mut browser = marketplace_details(vec![field(None), field(Some("https://github.com/ada"))]);
     let raw = browser.render(120).join("\n");
     assert!(!raw.contains("evil.test\x07") && !raw.contains("\x1b[2J"), "{raw:?}");
-    assert_eq!(render_text(&mut browser, 120).matches("Author: Ada ]8;;https://evil.test Lovelace [2J").count(), 2);
+    assert_eq!(render_text(&mut browser, 120).matches("Ada ]8;;https://evil.test Lovelace [2J").count(), 2);
 }
 
 #[test]
@@ -135,7 +143,27 @@ fn marketplace_details_color_the_parity_of_a_port() {
     assert!(raw.contains(&t.fg(ThemeColor::Warning, " (partial parity)")), "{raw:?}");
     let text = render_text(&mut browser, 120);
     assert!(text.contains("Ported from: pi-telnyx 0.2.1 (full parity)"), "{text}");
-    assert!(text.contains("Ported from: pi-telnyx 0.3.0 (partial parity)"), "{text}");
+    assert_eq!(text.matches("Ported from:").count(), 1);
+    assert!(text.contains("pi-telnyx 0.3.0 (partial parity)"), "{text}");
+}
+
+#[test]
+fn marketplace_details_stack_columns_and_group_credits() {
+    let _keys = setup();
+    let author = |name: &str| AboutField { label: "Author", text: name.into(), url: None, parity: None };
+    let mut browser = marketplace_details(vec![author("Alex"), author("李明")]);
+    let wide = render_text(&mut browser, 120);
+    assert!(wide.lines().any(|line| line.contains("Credits") && line.contains("Package")), "{wide}");
+    assert_eq!(wide.matches("marketplace:telnyx").count(), 1);
+    assert!(!wide.contains("Telnyx (telnyx)"));
+    for width in [32, 42, 80] {
+        let text = render_text(&mut browser, width);
+        assert!(text.lines().any(|line| line.contains("Credits") && !line.contains("Package")), "{text}");
+        assert_eq!(text.matches("Author:").count(), 1);
+        assert!(text.contains("Alex") && text.contains("李明"), "{text}");
+        assert!(text.contains("○ not installed"), "{text}");
+        assert!(text.lines().all(|line| pi_tui::utils::visible_width(line) <= width));
+    }
 }
 
 #[test]
@@ -154,8 +182,10 @@ fn package_details_offer_toggle_update_and_remove() {
     browser.handle_input(keys::ENTER);
     let text = render_text(&mut browser, 120);
     assert!(text.contains("→ Disable"), "{text}");
-    assert!(text.contains("   Update"), "{text}");
-    assert!(text.contains("   Remove"), "{text}");
+    assert!(
+        text.lines().any(|line| line.contains("→ Disable") && line.contains("Update") && line.contains("Remove")),
+        "{text}"
+    );
 }
 
 #[test]
@@ -220,10 +250,10 @@ fn package_text_prints_no_control_characters() {
         name: format!("npm:lint{hostile}"),
         description: hostile.into(),
         version: format!("1.0.0{hostile}"),
-        details: vec![format!("Tool: lint {hostile}")],
+        details: vec![("Tool", format!("lint {hostile}"))],
         ..row("package:user:lint", "linter", Some(true), false)
     };
-    let mut browser = ExtensionsBrowser::new(vec![package], |_| {});
+    let mut browser = ExtensionsBrowser::new(VirtualTerminal::shared(200, 60), vec![package], |_| {});
     let assert_inert = |browser: &mut ExtensionsBrowser| {
         let raw = browser.render(200).join("\n");
         assert!(!raw.contains("evil.test\x07") && !raw.contains("\x1b[2J"), "{raw:?}");

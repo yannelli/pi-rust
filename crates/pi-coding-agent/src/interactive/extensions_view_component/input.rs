@@ -8,6 +8,18 @@ use super::{BrowserAction, BrowserTab, ExtensionsBrowser, Mode, RowAction};
 const PAGE: usize = 10;
 
 pub(super) fn handle(browser: &mut ExtensionsBrowser, data: &str) {
+    if browser.mode != Mode::List
+        && let Some(page) = pi_tui::keybindings::get_select_page_index(
+            &get_keybindings(),
+            data,
+            browser.detail_page,
+            browser.detail_pages,
+            1,
+        )
+    {
+        browser.detail_page = page;
+        return;
+    }
     match browser.mode.clone() {
         Mode::ConfirmRemove { id, name } => handle_confirm(browser, data, id, name),
         Mode::Details { id, action } => handle_details(browser, data, id, action),
@@ -44,12 +56,12 @@ fn handle_details(browser: &mut ExtensionsBrowser, data: &str, id: String, actio
         handle_list(browser, data);
         return;
     }
-    if kb.matches(data, "tui.select.up") && !actions.is_empty() {
+    if (kb.matches(data, "tui.select.up") || matches_key(data, "left")) && !actions.is_empty() {
         let action = if action == 0 { actions.len() - 1 } else { action - 1 };
         browser.mode = Mode::Details { id, action };
         return;
     }
-    if kb.matches(data, "tui.select.down") && !actions.is_empty() {
+    if (kb.matches(data, "tui.select.down") || matches_key(data, "right")) && !actions.is_empty() {
         let action = if action + 1 >= actions.len() { 0 } else { action + 1 };
         browser.mode = Mode::Details { id, action };
         return;
@@ -106,6 +118,7 @@ fn handle_list(browser: &mut ExtensionsBrowser, data: &str) {
     if kb.matches(data, "tui.select.confirm") {
         if let Some(row) = browser.selected_row() {
             browser.mode = Mode::Details { id: row.id.clone(), action: 0 };
+            browser.detail_page = 0;
         }
         return;
     }

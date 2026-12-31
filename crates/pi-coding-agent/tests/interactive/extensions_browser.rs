@@ -107,6 +107,7 @@ async fn installs_and_removes_a_marketplace_extension() {
         ui.wait_for("Remove marketplace:todo? y confirm").await;
         ui.send("y").await;
         ui.wait_until("todo removed", |ui| !todo_dir(ui).exists() && !has_source(ui)).await;
+        ui.wait_for("No extensions installed").await;
         let target = host_target().unwrap();
         assert!(!ui.agent_dir.join(format!("marketplace/bin/v1.0.0/{target}/{BINARY}")).exists());
 
