@@ -214,7 +214,8 @@ pub(crate) struct Session {
     pub ready: AtomicBool,
     /// The end of the daemon's stderr until it is ready, for the error that ends its start.
     pub stderr_tail: Mutex<String>,
-    /// The error that ended the session, set before `live` turns false.
+    /// The error that ended the session. The first teardown holds this lock across clearing `live` and recording
+    /// the error, so a caller that saw `live` false finds it here.
     pub ended: Mutex<Option<RemoteError>>,
 }
 
