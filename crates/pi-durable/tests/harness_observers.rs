@@ -142,8 +142,11 @@ async fn observe_conversation_and_observe_task_graph_start_at_the_current_value_
     note(&root).await.unwrap();
     assert_eq!(view.calls().len(), 1);
     watch.stop().await;
+    let graph_watch = harness.watch_task_graph(&context()).await.unwrap();
     harness.close(&context()).await.unwrap();
-    assert_eq!(graph.calls(), [Call::End("ended", None, false)]);
+    // S1: a Session close fails an observer (it may follow the next Session); a watch ends `ended`.
+    assert_eq!(graph.calls(), [Call::End("failed", Some("session closed".into()), false)]);
+    assert!(matches!(graph_watch.closed().await, WatchEnd::Ended));
 }
 
 #[tokio::test]

@@ -67,11 +67,20 @@ pub type WatchEnd = pi_chord::WatchEnd<DurableError>;
 /// One call of a JSON watch or observer: Chord's `WatchCall` with the Session's error type.
 pub type WatchCall = pi_chord::WatchCall<pi_chord::Json, DurableError>;
 
-/// How the Session's close ends a watch or observer: `Failed` with the error that failed the Session, else `Ended`.
-pub(crate) fn session_end(failure: Option<DurableError>) -> WatchEnd {
+/// How a Session's close ends what follows it, made once per close: an app's watch `Ended`; a synchronous observer (an
+/// adapter following the Session, which may open it again) `Failed` with "session closed", so it follows the next
+/// Session; `Ended` stays for an observed owner that ended (a task document's task). A failed Session ends both
+/// `Failed` with its error.
+#[derive(Clone, Debug)]
+pub struct CloseEnds {
+    pub watch: WatchEnd,
+    pub observer: WatchEnd,
+}
+
+pub(crate) fn close_ends(failure: Option<DurableError>) -> CloseEnds {
     match failure {
-        Some(error) => WatchEnd::Failed(error),
-        None => WatchEnd::Ended,
+        Some(error) => CloseEnds { watch: WatchEnd::Failed(error.clone()), observer: WatchEnd::Failed(error) },
+        None => CloseEnds { watch: WatchEnd::Ended, observer: WatchEnd::Failed(DurableError::error("session closed")) },
     }
 }
 
@@ -80,7 +89,8 @@ pub(crate) fn session_end(failure: Option<DurableError>) -> WatchEnd {
 pub trait CommitObserver: Send + Sync {
     /// An error is reported as `ListenerError`, detaches the observer, and ends it `ListenerError`.
     fn advance(&self, publication: &CommitPublication, context: &Context) -> DurableResult<()>;
-    /// Called once: `Ended` after the last publication at close, `Failed` when the Session fails; never after detach.
+    /// Called once after the last publication at close: `Failed` with "session closed", or with the error that failed
+    /// the Session; never after detach.
     fn end(&self, end: WatchEnd);
 }
 

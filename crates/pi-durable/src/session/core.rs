@@ -596,10 +596,8 @@ async fn close_session(core: Arc<SessionCore>, cleanup: Context) -> DurableResul
                 None => job_core.store_all_holds(&cleanup).await.err(),
                 Some(_) => None,
             };
-            let end = match job_core.failure() {
-                Some(error) => WatchEnd::Failed(error),
-                None => WatchEnd::Ended,
-            };
+            // Commit observers are synchronous observers, all of them.
+            let end = super::close_ends(job_core.failure()).observer;
             // Each observer is released before its end, so one an earlier end detached gets none.
             for (id, observer) in job_core.host_listeners() {
                 if job_core.release_commit_listener(id) {
