@@ -1,4 +1,5 @@
 use pi_tui::Component;
+use pi_tui::testing::VirtualTerminal;
 
 use super::BrowserAction;
 use super::tests_render::{browser, row};
@@ -79,6 +80,60 @@ fn update_and_remove_shortcuts_apply_to_package_rows_only() {
     browser.handle_input(keys::UP);
     browser.handle_input(&keys::ctrl('u'));
     assert_eq!(calls.take(), vec![BrowserAction::Update("package:user:git".to_string())]);
+}
+
+#[test]
+fn horizontal_actions_keep_the_filter_and_confirm_removal() {
+    let _keys = setup();
+    let (mut browser, calls) = browser();
+    type_text(&mut browser, "git-helper");
+    browser.handle_input(keys::ENTER);
+    assert!(!render_text(&mut browser, 120).contains("> git-helper"));
+    browser.handle_input(keys::RIGHT);
+    assert!(render_text(&mut browser, 120).contains("→ Update"));
+    browser.handle_input(keys::LEFT);
+    assert!(render_text(&mut browser, 120).contains("→ Disable"));
+    browser.handle_input(keys::LEFT);
+    browser.handle_input(keys::ENTER);
+    let prompt = render_text(&mut browser, 120);
+    assert!(prompt.contains("Remove git-helper? y confirm") && !prompt.contains("Actions"), "{prompt}");
+    browser.handle_input("n");
+    assert!(calls.is_empty());
+    assert!(render_text(&mut browser, 120).contains("> git-helper"));
+}
+
+#[test]
+fn paging_keeps_actions_in_view_and_resets_on_resize_and_reentry() {
+    let _keys = setup();
+    let terminal = VirtualTerminal::shared(42, 20);
+    let mut package = row("package:user:git", "git-helper", Some(true), false);
+    package.details = (1..=18).map(|i| ("Command", format!("/command-{i}"))).collect();
+    let mut browser = super::ExtensionsBrowser::new(terminal.clone(), vec![package], |_| {});
+    browser.handle_input(keys::ENTER);
+    let first = render_text(&mut browser, 42);
+    assert!(first.contains("git-helper description") && first.contains("scroll"), "{first}");
+    assert!(!first.contains("/command-18"));
+    let last_page = |browser: &mut super::ExtensionsBrowser| {
+        for _ in 1..browser.detail_pages {
+            browser.handle_input(keys::PAGE_DOWN);
+        }
+        let last = render_text(browser, 42);
+        assert!(last.contains("/command-18") && last.contains("→ Disable"), "{last}");
+        assert!(last.lines().count() <= 17, "{last}");
+    };
+    last_page(&mut browser);
+    browser.handle_input(keys::PAGE_UP);
+    assert!(!render_text(&mut browser, 42).contains("/command-18"));
+    browser.handle_input(keys::ESCAPE);
+    browser.handle_input(keys::ENTER);
+    assert_eq!(render_text(&mut browser, 42), first);
+    last_page(&mut browser);
+    terminal.borrow_mut().resize(120, 60);
+    let full = render_text(&mut browser, 120);
+    assert!(
+        full.contains("git-helper description") && full.contains("/command-18") && !full.contains("scroll"),
+        "{full}"
+    );
 }
 
 #[test]

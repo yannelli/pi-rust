@@ -5,8 +5,7 @@ use pi_tui::list_overflow::ListRow;
 use pi_tui::utils::{replace_control_characters, truncate_to_width, wrap_text_with_ansi};
 
 use super::input::space_toggles;
-use super::{AboutField, BrowserTab, ExtensionRow, ExtensionsBrowser, Mode, Parity};
-use crate::interactive_components::links::web_link;
+use super::{BrowserTab, ExtensionRow, ExtensionsBrowser, Mode, details};
 use crate::interactive_components::{key_hint, raw_key_hint};
 use crate::theme::{ThemeColor, theme};
 
@@ -14,37 +13,45 @@ const MAX_VISIBLE: usize = 10;
 
 pub(super) fn render(browser: &mut ExtensionsBrowser, width: usize) -> Vec<String> {
     let t = theme();
-    let mut lines = vec![t.fg(ThemeColor::Border, &"─".repeat(width))];
-    lines.push(format!(" {}", t.fg(ThemeColor::Accent, &t.bold("Extensions"))));
-    lines.push(tabs_line(browser));
-    lines.extend(browser.search.render(width));
-    lines.push(String::new());
-    match browser.mode.clone() {
-        Mode::List => lines.extend(list_lines(browser, width)),
-        Mode::Details { id, action } => lines.extend(details_lines(browser, &id, action, width)),
-        Mode::ConfirmRemove { id, name } => {
-            if browser.row_by_id(&id).is_some() {
-                lines.extend(details_lines(browser, &id, usize::MAX, width));
-            }
-            let prompt = format!(" Remove {}? y confirm · n cancel", replace_control_characters(&name));
-            lines.push(t.fg(ThemeColor::Warning, &prompt));
-        }
-    }
-    lines.push(String::new());
+    let mut lines = if browser.mode == Mode::List {
+        let mut lines = vec![t.fg(ThemeColor::Border, &"─".repeat(width))];
+        lines.push(format!(" {}", t.fg(ThemeColor::Accent, &t.bold("Extensions"))));
+        lines.push(tabs_line(browser));
+        lines.extend(browser.search.render(width));
+        lines.push(String::new());
+        lines.extend(list_lines(browser, width));
+        lines.push(String::new());
+        lines.extend(status_lines(browser, width.saturating_sub(2).max(1)).into_iter().map(|line| format!(" {line}")));
+        let hints = hints(browser).join(&t.fg(ThemeColor::Dim, " · "));
+        lines.extend(wrap_text_with_ansi(&format!(" {hints}"), width.max(1)));
+        lines
+    } else {
+        details::render(browser, width, status_lines(browser, width.saturating_sub(4).max(1)))
+    };
+    lines.push(t.fg(ThemeColor::Border, &"─".repeat(width)));
+    lines.into_iter().map(|line| truncate_to_width(&line, width)).collect()
+}
+
+fn status_lines(browser: &ExtensionsBrowser, width: usize) -> Vec<String> {
+    let t = theme();
+    let mut lines = Vec::new();
     if browser.reload_offered {
-        lines.push(t.fg(ThemeColor::Warning, " Extensions changed. Ctrl+R to reload."));
+        let saved = if browser.status.is_some() {
+            ""
+        } else if width < 43 {
+            "✓ Saved. "
+        } else {
+            "✓ Extension change saved. "
+        };
+        let reload = t.fg(ThemeColor::Warning, "Ctrl+R to reload.");
+        lines.extend(wrap_text_with_ansi(&format!("{}{reload}", t.fg(ThemeColor::Success, saved)), width));
     }
     if let Some(status) = &browser.status {
         let color = if browser.busy { ThemeColor::Accent } else { ThemeColor::Muted };
         let prefix = if browser.busy { "⋯ " } else { "" };
-        lines.extend(wrap_text_with_ansi(&t.fg(color, &format!(" {prefix}{}", plain_lines(status))), width));
+        lines.extend(wrap_text_with_ansi(&t.fg(color, &format!("{prefix}{}", plain_lines(status))), width));
     }
-    lines.extend(wrap_text_with_ansi(
-        &format!(" {}", hints(browser).join(t.fg(ThemeColor::Dim, " · ").as_str())),
-        width,
-    ));
-    lines.push(t.fg(ThemeColor::Border, &"─".repeat(width)));
-    lines.into_iter().map(|line| truncate_to_width(&line, width)).collect()
+    lines
 }
 
 /// Status and error text can carry npm or loader output: each line loses its control characters,
@@ -154,85 +161,11 @@ fn markers(row: &ExtensionRow) -> String {
     out
 }
 
-/// Wrapped in full, so that a URL can be read and copied on a narrow screen.
-fn about_lines(field: &AboutField, width: usize) -> Vec<String> {
-    let t = theme();
-    let label = t.fg(ThemeColor::Muted, &format!("{}:", field.label));
-    let shown = replace_control_characters(&field.text);
-    let text = field.url.as_ref().map_or_else(|| shown.clone(), |url| web_link(&shown, url));
-    let parity = match field.parity {
-        Some(Parity::Full) => t.fg(ThemeColor::Success, " (full parity)"),
-        Some(Parity::Partial) => t.fg(ThemeColor::Warning, " (partial parity)"),
-        None => String::new(),
-    };
-    let lines = wrap_text_with_ansi(&format!("{label} {text}{parity}"), width.saturating_sub(1).max(1));
-    lines.into_iter().map(|line| format!(" {line}")).collect()
-}
-
-fn details_lines(browser: &ExtensionsBrowser, id: &str, action: usize, width: usize) -> Vec<String> {
-    let t = theme();
-    let Some(row) = browser.row_by_id(id) else {
-        return Vec::new();
-    };
-    let name = replace_control_characters(&row.name);
-    let mut lines = vec![format!(" {}{}", t.fg(ThemeColor::Accent, &t.bold(&name)), markers(row))];
-    if !row.description.is_empty() {
-        lines.extend(wrap_text_with_ansi(&format!(" {}", replace_control_characters(&row.description)), width));
-    }
-    lines.extend(row.about.iter().flat_map(|field| about_lines(field, width)));
-    let mut field = |label: &str, value: &str| {
-        if !value.is_empty() {
-            let value = replace_control_characters(value);
-            lines.push(format!(" {} {value}", t.fg(ThemeColor::Muted, &format!("{label}:"))));
-        }
-    };
-    field("ID", &row.id);
-    field("Source", &row.source);
-    field("Path", &row.path);
-    field("Tags", &row.tags.join(", "));
-    let state = match (row.installed, row.enabled) {
-        (_, Some(true)) => "installed, enabled",
-        (_, Some(false)) => "installed, disabled",
-        (true, None) => "installed",
-        (false, None) => "not installed",
-    };
-    field("Status", state);
-    for detail in &row.details {
-        let detail = replace_control_characters(detail);
-        lines.extend(wrap_text_with_ansi(&t.fg(ThemeColor::Dim, &format!(" {detail}")), width));
-    }
-    let actions = browser.row_actions(row);
-    if action != usize::MAX && !actions.is_empty() {
-        lines.push(String::new());
-        lines.push(t.fg(ThemeColor::Muted, " Actions"));
-        for (index, item) in actions.iter().enumerate() {
-            let label = if browser.busy { t.fg(ThemeColor::Dim, item.label()) } else { item.label().to_string() };
-            let line = if index == action {
-                format!(" {}{}", t.fg(ThemeColor::Accent, "→ "), t.fg(ThemeColor::Accent, &label))
-            } else {
-                format!("   {label}")
-            };
-            lines.push(line);
-        }
-    }
-    lines
-}
-
 fn hints(browser: &ExtensionsBrowser) -> Vec<String> {
     let t = theme();
     let mut hints = Vec::new();
     if browser.busy {
         hints.push(t.fg(ThemeColor::Warning, "busy: changes disabled"));
-    }
-    match browser.mode {
-        Mode::ConfirmRemove { .. } => return hints,
-        Mode::Details { .. } => {
-            hints.push(raw_key_hint("↑↓", "choose"));
-            hints.push(key_hint("tui.select.confirm", "run"));
-            hints.push(key_hint("tui.select.cancel", "back"));
-            return hints;
-        }
-        Mode::List => {}
     }
     hints.push(raw_key_hint("↑↓", "select"));
     hints.push(key_hint("tui.select.confirm", "details and actions"));

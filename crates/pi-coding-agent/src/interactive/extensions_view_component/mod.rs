@@ -1,7 +1,9 @@
 //! The `/extensions` browser: Installed and Marketplace tabs with search, details, and actions.
 //! Space toggles on the Installed tab while the search box is empty and types a space otherwise.
 
+mod details;
 mod input;
+mod metadata;
 mod render;
 #[cfg(test)]
 mod tests_input;
@@ -10,10 +12,10 @@ mod tests_render;
 
 use std::cell::RefCell;
 
-use pi_tui::Component;
 use pi_tui::components::{Input, InputOptions};
 use pi_tui::fuzzy::fuzzy_filter;
 use pi_tui::list_overflow::ListOverflowState;
+use pi_tui::{Component, TerminalRef};
 
 /// How much of the original package a port covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,8 +49,8 @@ pub struct ExtensionRow {
     pub enabled: Option<bool>,
     pub installed: bool,
     pub update_available: bool,
-    /// Extra detail lines, such as commands and tools, shown as given.
-    pub details: Vec<String>,
+    /// Package registrations or marketplace release fields.
+    pub details: Vec<(&'static str, String)>,
 }
 
 /// A request from the browser to the parent.
@@ -108,6 +110,9 @@ pub struct ExtensionsBrowser {
     selected: usize,
     overflow: RefCell<ListOverflowState>,
     mode: Mode,
+    terminal: TerminalRef,
+    detail_page: usize,
+    detail_pages: usize,
     status: Option<String>,
     busy: bool,
     reload_offered: bool,
@@ -115,7 +120,11 @@ pub struct ExtensionsBrowser {
 }
 
 impl ExtensionsBrowser {
-    pub fn new(installed: Vec<ExtensionRow>, on_action: impl FnMut(BrowserAction) + 'static) -> Self {
+    pub fn new(
+        terminal: TerminalRef,
+        installed: Vec<ExtensionRow>,
+        on_action: impl FnMut(BrowserAction) + 'static,
+    ) -> Self {
         let options = InputOptions { placeholder: Some("type to search".to_string()), ..InputOptions::default() };
         Self {
             tab: BrowserTab::Installed,
@@ -127,6 +136,9 @@ impl ExtensionsBrowser {
             selected: 0,
             overflow: RefCell::default(),
             mode: Mode::List,
+            terminal,
+            detail_page: 0,
+            detail_pages: 1,
             status: None,
             busy: false,
             reload_offered: false,
@@ -240,7 +252,10 @@ impl ExtensionsBrowser {
             RowAction::Update => self.emit_mutation(BrowserAction::Update(id), format!("Updating {name}…")),
             RowAction::Enable => self.emit_mutation(BrowserAction::Toggle(id), format!("Enabling {name}…")),
             RowAction::Disable => self.emit_mutation(BrowserAction::Toggle(id), format!("Disabling {name}…")),
-            RowAction::Remove => self.mode = Mode::ConfirmRemove { id, name },
+            RowAction::Remove => {
+                self.detail_page = 0;
+                self.mode = Mode::ConfirmRemove { id, name };
+            }
         }
     }
 }
@@ -259,6 +274,10 @@ impl Component for ExtensionsBrowser {
     }
 
     fn handles_input(&self) -> bool {
+        true
+    }
+
+    fn captures_viewport_input(&self) -> bool {
         true
     }
 

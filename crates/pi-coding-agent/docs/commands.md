@@ -173,7 +173,7 @@ A row can show the version, the source, `disabled`, and `update available`.
 | Tab, Shift+Tab | Go to the other tab. |
 | Typed text | Search the names, IDs, descriptions, sources, and tags. |
 | Up, Down, Page Up, Page Down | Select a row. |
-| Enter | Show the selected row's details and actions. There, Up and Down select an action and Enter runs it. On the Marketplace tab, the details also show [who made the extension](marketplace.md#authors-and-parity). |
+| Enter | Show the selected row's details and actions. Use the arrow keys to select an action and Enter to run it. Page Up and Page Down scroll long details. On the Marketplace tab, the details also show [who made the extension](marketplace.md#authors-and-parity). |
 | Space | On the Installed tab, enable or disable the selected extension, or all extensions of a package. With text in the search box, Space types a space. |
 | Ctrl+I | On the Marketplace tab, install the selected extension. |
 | Ctrl+U | Update the selected package. On the Marketplace tab, this applies to an installed extension. A row with `update available` has a newer release. |
@@ -190,7 +190,7 @@ Changes:
 - Enable and disable write the same extension entries in the settings as `pi config`.
 - Update moves a marketplace extension to the latest release. A source with a tag stays on its release. Other packages update as `pi update <source>` does.
 
-After a change, the browser shows `Extensions changed. Ctrl+R to reload.` The change loads on reload. While a change runs, the browser shows `busy: changes disabled`, and you cannot start another change or close the browser.
+After a change, the browser shows `Ctrl+R to reload.` Reload to apply the change. While a change runs, the browser shows `busy: changes disabled`, and you cannot start another change or close the browser.
 
 If the marketplace index does not load, for example because the signature is wrong or `PI_OFFLINE=1` is set, the Marketplace tab shows `Marketplace unavailable:` and the error. The Installed tab keeps working.
 
