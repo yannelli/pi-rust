@@ -151,6 +151,7 @@ pi-rust ports the upstream `pi` CLI and its libraries. These are the differences
   See [Extension module exports](docs/parity/GAPS.md#extension-module-exports) for the remaining differences.
 - `pi.registerProvider(provider)` with an upstream `Provider` object registers its models, auth, and stream. pi-rust reads the model list of the object at registration and after each `refreshModels` publish, not on every call, and calls only `streamSimple`. An object without `getModels()` registers as a provider config. See [Extension module exports](docs/parity/GAPS.md#extension-module-exports).
 - The providers that extensions get from `@earendil-works/pi-ai/providers/all` stream, classify, generate images, and resolve auth in Rust. Their API key login asks for one key, including for Amazon Bedrock, Google Vertex AI, and Cloudflare. See [Extension module exports](docs/parity/GAPS.md#extension-module-exports).
+- While the reload notice has focus, pi queues one more `/reload`. If you type only part of the command, pi restores it to an empty editor. Upstream pi ignores that input.
 - When you quit interactive mode, pi waits at most 3 seconds for the running turn and the `session_shutdown` handlers. Upstream pi waits until they finish.
 - An abort finishes in less than a second. Upstream pi waits for every tool and handler.
   - The running tools and the extension handlers of the run's last events share 400 ms. Slow handlers keep running without blocking.

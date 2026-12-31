@@ -1,7 +1,10 @@
 //! Built-in slash commands that need no selector (upstream `setupEditorSubmitHandler` dispatch and
 //! the `handle*Command` methods).
 
-use pi_tui::{ComponentRef, Container, Markdown, Spacer, component};
+mod reload_panel;
+
+use pi_tui::{ComponentRef, Markdown, component};
+use reload_panel::{RELOAD, ReloadInput, ReloadPanel};
 
 use super::mode::InteractiveMode;
 use super::selector::SelectorSpec;
@@ -144,7 +147,7 @@ impl InteractiveMode {
         } else if let Some(instructions) = argument(text, "review") {
             clear();
             self.handle_review_command(instructions);
-        } else if text == "/reload" {
+        } else if text == RELOAD {
             clear();
             self.handle_reload_command();
         } else if text == "/debug" {
@@ -392,17 +395,8 @@ impl InteractiveMode {
             return self.show_warning("Wait for compaction to finish before reloading.");
         }
         self.reset_extension_ui();
-        let mut reload_box = Container::new();
-        let border = || component(DynamicBorder::with_color(|text: &str| theme().fg(ThemeColor::Border, text)));
-        let message = "Reloading keybindings, extensions, skills, prompts, themes, and context files...";
-        reload_box.add_child(border());
-        reload_box.add_child(component(Spacer::new(1)));
-        let text = super::components::ThemedText::new(move || theme().fg(ThemeColor::Muted, message), 1, 0);
-        reload_box.add_child(component(text));
-        reload_box.add_child(component(Spacer::new(1)));
-        reload_box.add_child(border());
-        let reload_box: ComponentRef = component(reload_box);
-        self.show_in_editor_slot(reload_box.clone(), reload_box);
+        let panel = component(ReloadPanel::new());
+        self.show_in_editor_slot(panel.clone(), panel.clone());
         self.request_full_render();
         self.spawn(|mode| async move {
             let _done = done;
@@ -415,9 +409,10 @@ impl InteractiveMode {
                 Ok(Err(error)) => Some(format!("{error:#}")),
                 Err(error) => Some(error.to_string()),
             };
+            let input = panel.borrow().input;
             if let Some(error) = error {
-                mode.selector.restore_editor();
-                return mode.show_error(&format!("Reload failed: {error}"));
+                mode.show_error(&format!("Reload failed: {error}"));
+                return mode.finish_reload(input);
             }
             {
                 let settings = mode.settings();
@@ -465,8 +460,22 @@ impl InteractiveMode {
                     mode.show_status(crate::startup::reload_status(false));
                 }
             }
-            mode.selector.restore_editor();
+            mode.finish_reload(input);
         });
+    }
+
+    fn finish_reload(&self, input: ReloadInput) {
+        self.selector.restore_editor();
+        if self.state.borrow().shutting_down {
+            return;
+        }
+        match input {
+            ReloadInput::Submitted => self.handle_reload_command(),
+            ReloadInput::Prefix(text) if !text.is_empty() && self.current_editor_text().is_empty() => {
+                self.set_extension_editor_text(text);
+            }
+            _ => {}
+        }
     }
 }
 
