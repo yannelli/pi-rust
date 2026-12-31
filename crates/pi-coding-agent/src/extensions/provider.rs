@@ -110,12 +110,20 @@ impl OAuthAuth for BuiltinOAuth {
         self.inner.login(interaction, options, cancel).await
     }
 
+    async fn logout(&self, cancel: CancellationToken) -> AuthResult<()> {
+        self.inner.logout(cancel).await
+    }
+
     async fn refresh(&self, credential: &OAuthCredential, cancel: CancellationToken) -> AuthResult<OAuthCredential> {
         self.inner.refresh(credential, cancel).await
     }
 
     fn to_auth(&self, credential: &OAuthCredential) -> ModelAuth {
         self.inner.to_auth(credential)
+    }
+
+    async fn to_auth_async(&self, credential: &OAuthCredential) -> AuthResult<ModelAuth> {
+        self.inner.to_auth_async(credential).await
     }
 }
 
