@@ -1,7 +1,8 @@
 //! The daemon's stderr before `hello` (upstream `withStderr` in `connection.ts`): decoded as a UTF-8 stream, kept as
 //! a short tail, and added to the error that ends a start.
 
-/// How much stderr a startup error shows: short, because a tool error can reach the model.
+/// How much stderr a startup error shows, in UTF-16 units as upstream's `slice`: short, because a tool error can
+/// reach the model.
 pub(crate) const STDERR_TAIL_CHARS: usize = 2000;
 const STDERR_TAIL_LINES: usize = 20;
 
@@ -138,14 +139,21 @@ impl Utf8Stream {
     }
 }
 
-/// Append `text` to `tail`, keeping its last `STDERR_TAIL_CHARS` characters.
+/// Append `text` to `tail`, keeping at most its last `STDERR_TAIL_CHARS` UTF-16 units without splitting a character.
 pub(crate) fn push_tail(tail: &mut String, text: &str) {
     tail.push_str(text);
-    let excess = tail.chars().count().saturating_sub(STDERR_TAIL_CHARS);
-    if excess > 0 {
-        let cut = tail.char_indices().nth(excess).map_or(tail.len(), |(index, _)| index);
-        tail.drain(..cut);
-    }
+    let mut units = 0;
+    let kept = tail.char_indices().rev().take_while(|(_, char)| {
+        units += char.len_utf16();
+        units <= STDERR_TAIL_CHARS
+    });
+    let start = kept.last().map_or(tail.len(), |(index, _)| index);
+    tail.drain(..start);
+}
+
+/// JavaScript's `trimEnd`, which also removes U+FEFF.
+fn trim_end(line: &str) -> &str {
+    line.trim_end_matches(|char: char| char.is_whitespace() || char == '\u{feff}')
 }
 
 /// `message` plus the last lines of `stderr`. The remote machine wrote that text, so terminal escapes and control
@@ -159,7 +167,7 @@ pub(crate) fn with_stderr(message: &str, stderr: &str) -> String {
             char == '\n' || char == '\t' || (code >= 0x20 && !(0x7f..=0x9f).contains(&code))
         })
         .collect();
-    let lines: Vec<&str> = text.split('\n').map(str::trim_end).filter(|line| !line.is_empty()).collect();
+    let lines: Vec<&str> = text.split('\n').map(trim_end).filter(|line| !line.is_empty()).collect();
     if lines.is_empty() {
         return message.to_string();
     }
@@ -202,6 +210,17 @@ mod tests {
     }
 
     #[test]
+    fn counts_the_tail_in_utf16_units_without_splitting_a_character() {
+        let mut tail = String::new();
+        for _ in 0..3 {
+            push_tail(&mut tail, &"\u{1f600}".repeat(500));
+        }
+        assert_eq!(tail, "\u{1f600}".repeat(1000));
+        push_tail(&mut tail, "x");
+        assert_eq!(tail, format!("{}x", "\u{1f600}".repeat(999)));
+    }
+
+    #[test]
     fn strips_what_nodes_strip_vt_control_characters_strips() {
         // Expected values from Node 24's `util.stripVTControlCharacters`.
         for (input, expected) in [
@@ -240,6 +259,7 @@ mod tests {
     #[test]
     fn strips_escape_sequences_and_keeps_the_message_without_printable_stderr() {
         assert_eq!(with_stderr("failed", " \n\u{7}\u{1b}[0m\n"), "failed");
+        assert_eq!(with_stderr("failed", "\u{feff}\n"), "failed");
         assert_eq!(with_stderr("failed", "\u{1b}]0;title\u{7}ok\u{1b}[1;31m!\n"), "failed\nremote stderr:\nok!");
     }
 }
