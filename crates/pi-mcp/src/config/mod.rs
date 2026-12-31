@@ -101,7 +101,9 @@ pub struct McpOAuthConfig {
     pub scope: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_name: Option<String>,
-    /// `dcr` (default) or `cimd`.
+    /// `auto` (default): pi's Client ID Metadata Document when the authorization server supports it for
+    /// public clients, otherwise dynamic client registration. `cimd`: always the document. `dcr`: always
+    /// dynamic client registration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_registration: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -91,9 +91,11 @@ fn validate_oauth(value: Option<&Value>) -> Option<String> {
     {
         return Some("oauth.clientName must be a non-empty string".into());
     }
-    if let Some(registration) = oauth.get("clientRegistration").filter(|registration| *registration != "dcr") {
+    if let Some(registration) =
+        oauth.get("clientRegistration").filter(|registration| *registration != "auto" && *registration != "dcr")
+    {
         if registration != "cimd" {
-            return Some("oauth.clientRegistration must be \"dcr\" or \"cimd\"".into());
+            return Some("oauth.clientRegistration must be \"auto\", \"dcr\", or \"cimd\"".into());
         }
         if oauth.contains_key("clientId") || oauth.contains_key("clientName") {
             return Some(

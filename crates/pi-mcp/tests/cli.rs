@@ -322,11 +322,18 @@ async fn adds_http_servers_and_keeps_other_content_of_the_file() {
         *sentry,
         json!({ "url": "https://mcp.sentry.dev/mcp", "oauth": { "clientId": "pi", "clientName": "Claude Code" } })
     );
+
+    let args = ["add", "linear", "--url", "https://mcp.linear.app/mcp", "--oauth-client-registration", "dcr"];
+    assert_eq!(run(&args, None, dir.path()).await.code, 0);
+    assert_eq!(
+        read_config(&dir.path().join("mcp.json"))["mcpServers"]["linear"],
+        json!({ "url": "https://mcp.linear.app/mcp", "oauth": { "clientRegistration": "dcr" } })
+    );
 }
 
 #[tokio::test]
 async fn rejects_invalid_add_invocations_without_writing() {
-    let cases: [&[&str]; 9] = [
+    let cases: [&[&str]; 10] = [
         &["add", "x"],
         &["add", "x", "--url", "https://example.com", "--", "cmd"],
         &["add", "", "--", "cmd"],
@@ -336,6 +343,7 @@ async fn rejects_invalid_add_invocations_without_writing() {
         &["add", "x", "--env", "NOVALUE", "--", "cmd"],
         &["add", "x", "--exposure", "loud", "--", "cmd"],
         &["add", "x", "--lifecycle", "later", "--", "cmd"],
+        &["add", "x", "--url", "https://example.com", "--oauth-client-registration", "maybe"],
     ];
     for args in cases {
         let dir = tempfile::tempdir().unwrap();

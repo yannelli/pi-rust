@@ -133,8 +133,16 @@ pub fn create_oauth_client_provider(
     })
 }
 
-/// Whether the client may identify with a Client ID Metadata Document instead of registering. `auto`
-/// registers when the user asked for a client name or the documents do not list the redirect URI.
+impl McpOAuthSettings {
+    /// The pre-registered client ID, if one is set. An empty one counts as unset, like upstream.
+    pub fn configured_client_id(&self) -> Option<&str> {
+        self.client_id.as_deref().filter(|id| !id.is_empty())
+    }
+}
+
+/// Whether the client may identify with a Client ID Metadata Document instead of registering. A set
+/// client ID is used as is. Without one, `auto` registers when the user set a client name or the
+/// documents do not list the redirect URI. An empty name counts as unset, like upstream.
 pub fn offers_client_metadata_document(
     settings: &McpOAuthSettings,
     documents: Option<&McpClientMetadataDocuments>,
@@ -142,8 +150,8 @@ pub fn offers_client_metadata_document(
 ) -> bool {
     match settings.client_registration.as_deref().unwrap_or("auto") {
         "auto" => {
-            settings.client_id.is_none()
-                && settings.client_name.is_none()
+            settings.configured_client_id().is_none()
+                && settings.client_name.as_deref().is_none_or(str::is_empty)
                 && documents.is_some_and(|documents| (documents.lists_redirect_url)(redirect_url))
         }
         registration => registration == "cimd",

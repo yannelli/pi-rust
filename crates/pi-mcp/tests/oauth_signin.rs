@@ -50,8 +50,16 @@ async fn follow(server: &OAuthMcpServer, settings: McpOAuthSettings) -> (Result<
     (result, prompt)
 }
 
+fn registration(value: &str) -> McpOAuthSettings {
+    McpOAuthSettings { client_registration: Some(value.into()), ..McpOAuthSettings::default() }
+}
+
 fn cimd() -> McpOAuthSettings {
-    McpOAuthSettings { client_registration: Some("cimd".into()), ..McpOAuthSettings::default() }
+    registration("cimd")
+}
+
+fn dcr() -> McpOAuthSettings {
+    registration("dcr")
 }
 
 #[tokio::test]
@@ -148,23 +156,24 @@ async fn adds_the_listening_port_to_a_callback_url_without_one() {
 }
 
 #[tokio::test]
-async fn registers_dynamically_by_default_even_when_the_server_supports_documents() {
+async fn registers_dynamically_with_dcr_even_when_the_server_supports_documents() {
     let server =
         start_oauth_mcp_server(OAuthServerOptions { cimd: true, iss_parameter: true, ..Default::default() }).await;
-    follow(&server, McpOAuthSettings::default()).await.0.unwrap();
+    follow(&server, dcr()).await.0.unwrap();
     assert_eq!(server.state().registrations.len(), 1);
     assert_eq!(server.authorization_param(0, "client_id").as_deref(), Some("client-1"));
 }
 
 const DOCUMENT: &str = "https://pi.dev/oauth/client.json";
 
+// #11426
 #[tokio::test]
-async fn uses_pis_document_when_authorization_responses_name_their_issuer() {
+async fn uses_pis_document_by_default_when_authorization_responses_name_their_issuer() {
     let server =
         start_oauth_mcp_server(OAuthServerOptions { cimd: true, iss_parameter: true, ..Default::default() }).await;
     let store = store_for(&server);
     let prompt = BrowserPrompt::new(Browser::Follow);
-    sign_in(&server, store.clone(), cimd(), prompt.clone(), None).await.unwrap();
+    sign_in(&server, store.clone(), McpOAuthSettings::default(), prompt.clone(), None).await.unwrap();
     assert_eq!(server.authorization_param(0, "client_id").as_deref(), Some(DOCUMENT));
     let redirect_uri = server.authorization_param(0, "redirect_uri").unwrap();
     let redirect = Url::parse(&redirect_uri).unwrap();
@@ -178,11 +187,81 @@ async fn uses_pis_document_when_authorization_responses_name_their_issuer() {
     }
     // The document is not stored, so signing in again refreshes the tokens instead of discarding them.
     assert_eq!(store.load().await.unwrap().unwrap().client_information, None);
-    sign_in(&server, store, cimd(), prompt, None).await.unwrap();
+    sign_in(&server, store, McpOAuthSettings::default(), prompt, None).await.unwrap();
     let state = server.state();
     assert_eq!(state.authorizations.len(), 1);
     assert_eq!(state.token_requests[1]["grant_type"], "refresh_token");
     assert_eq!(state.token_requests[1]["client_id"], DOCUMENT);
+}
+
+// #11426
+#[tokio::test]
+async fn registers_dynamically_by_default_when_the_server_does_not_support_documents() {
+    let server = start_oauth_mcp_server(OAuthServerOptions { iss_parameter: true, ..Default::default() }).await;
+    follow(&server, McpOAuthSettings::default()).await.0.unwrap();
+    assert_eq!(server.state().registrations.len(), 1);
+    assert_eq!(server.authorization_param(0, "client_id").as_deref(), Some("client-1"));
+}
+
+#[tokio::test]
+async fn uses_pis_document_by_default_with_an_empty_client_id() {
+    let server =
+        start_oauth_mcp_server(OAuthServerOptions { cimd: true, iss_parameter: true, ..Default::default() }).await;
+    let settings = McpOAuthSettings { client_id: Some(String::new()), ..McpOAuthSettings::default() };
+    follow(&server, settings).await.0.unwrap();
+    assert!(server.state().registrations.is_empty());
+    assert_eq!(server.authorization_param(0, "client_id").as_deref(), Some(DOCUMENT));
+}
+
+#[tokio::test]
+async fn replaces_a_client_registered_on_another_redirect_uri_with_an_empty_client_id() {
+    let server =
+        start_oauth_mcp_server(OAuthServerOptions { cimd: true, iss_parameter: true, ..Default::default() }).await;
+    let store = store_for(&server);
+    let prompt = BrowserPrompt::new(Browser::Follow);
+    let old = McpOAuthSettings { callback_url: Some("http://127.0.0.1/old".into()), ..dcr() };
+    sign_in(&server, store.clone(), old, prompt.clone(), None).await.unwrap();
+    let write = OAuthChallenge {
+        error: Some("insufficient_scope".into()),
+        scope: Some("issues:write".into()),
+        ..OAuthChallenge::default()
+    };
+    let empty = McpOAuthSettings { client_id: Some(String::new()), ..McpOAuthSettings::default() };
+    sign_in(&server, store, empty, prompt, Some(write)).await.unwrap();
+    let client_ids = [server.authorization_param(0, "client_id"), server.authorization_param(1, "client_id")];
+    assert_eq!(client_ids, [Some("client-1".to_string()), Some(DOCUMENT.to_string())]);
+}
+
+// #11426
+#[tokio::test]
+async fn registers_dynamically_by_default_with_a_client_name() {
+    let server =
+        start_oauth_mcp_server(OAuthServerOptions { cimd: true, iss_parameter: true, ..Default::default() }).await;
+    let settings = McpOAuthSettings { client_name: Some("Claude Code".into()), ..McpOAuthSettings::default() };
+    follow(&server, settings).await.0.unwrap();
+    let registrations = server.state().registrations.clone();
+    assert_eq!(registrations.len(), 1);
+    assert_eq!(registrations[0]["client_name"], "Claude Code");
+}
+
+// #11426
+#[tokio::test]
+async fn keeps_a_registered_client_by_default() {
+    let server =
+        start_oauth_mcp_server(OAuthServerOptions { cimd: true, iss_parameter: true, ..Default::default() }).await;
+    let store = store_for(&server);
+    let prompt = BrowserPrompt::new(Browser::Follow);
+    sign_in(&server, store.clone(), dcr(), prompt.clone(), None).await.unwrap();
+    sign_in(&server, store.clone(), McpOAuthSettings::default(), prompt, None).await.unwrap();
+    // The registered client's tokens are refreshed instead of signing in with the document.
+    {
+        let state = server.state();
+        assert_eq!(state.authorizations.len(), 1);
+        assert_eq!(state.token_requests[1]["grant_type"], "refresh_token");
+        assert_eq!(state.token_requests[1]["client_id"], "client-1");
+    }
+    let client_id = store.load().await.unwrap().unwrap().client_information.map(|client| client.client_id);
+    assert_eq!(client_id.as_deref(), Some("client-1"));
 }
 
 #[tokio::test]
@@ -205,7 +284,7 @@ async fn replaces_a_registered_client_when_switching_to_the_document() {
         start_oauth_mcp_server(OAuthServerOptions { cimd: true, iss_parameter: true, ..Default::default() }).await;
     let store = store_for(&server);
     let prompt = BrowserPrompt::new(Browser::Follow);
-    sign_in(&server, store.clone(), McpOAuthSettings::default(), prompt.clone(), None).await.unwrap();
+    sign_in(&server, store.clone(), dcr(), prompt.clone(), None).await.unwrap();
     let client_id = store.load().await.unwrap().unwrap().client_information.map(|client| client.client_id);
     assert_eq!(client_id.as_deref(), Some("client-1"));
     sign_in(&server, store.clone(), cimd(), prompt, None).await.unwrap();

@@ -116,7 +116,7 @@ async fn refresh_under_lock(options: McpSignInOptions) -> Result<OAuthFlowResult
         return Ok(OAuthFlowResult::Redirect);
     };
     let cimd = settings.client_registration.as_deref() == Some("cimd");
-    if cimd && state.client_information.is_some() && settings.client_id.is_none() {
+    if cimd && state.client_information.is_some() && settings.configured_client_id().is_none() {
         return Ok(OAuthFlowResult::Redirect);
     }
     let (client, challenge) = (options.client.clone(), options.challenge.as_ref());
@@ -170,7 +170,7 @@ fn state_for_sign_in(stored: &McpOAuthState, options: &McpSignInOptions) -> McpO
     // A registered client cannot use another redirect URI, and its tokens belong to it. `cimd` replaces a
     // registered client; `auto` keeps it. A Client ID Metadata Document is not stored, so tokens without
     // a stored client belong to the document.
-    let keep_client = settings.client_id.is_some()
+    let keep_client = settings.configured_client_id().is_some()
         || match &stored.client_information {
             Some(client) => {
                 settings.client_registration.as_deref() != Some("cimd")
