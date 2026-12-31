@@ -26,7 +26,7 @@ pub(super) fn render(browser: &mut ExtensionsBrowser, width: usize) -> Vec<Strin
             if browser.row_by_id(&id).is_some() {
                 lines.extend(details_lines(browser, &id, usize::MAX, width));
             }
-            let prompt = format!(" Remove {name}? y confirm · n cancel");
+            let prompt = format!(" Remove {}? y confirm · n cancel", replace_control_characters(&name));
             lines.push(t.fg(ThemeColor::Warning, &prompt));
         }
     }
@@ -37,7 +37,7 @@ pub(super) fn render(browser: &mut ExtensionsBrowser, width: usize) -> Vec<Strin
     if let Some(status) = &browser.status {
         let color = if browser.busy { ThemeColor::Accent } else { ThemeColor::Muted };
         let prefix = if browser.busy { "⋯ " } else { "" };
-        lines.extend(wrap_text_with_ansi(&t.fg(color, &format!(" {prefix}{status}")), width));
+        lines.extend(wrap_text_with_ansi(&t.fg(color, &format!(" {prefix}{}", plain_lines(status))), width));
     }
     lines.extend(wrap_text_with_ansi(
         &format!(" {}", hints(browser).join(t.fg(ThemeColor::Dim, " · ").as_str())),
@@ -45,6 +45,12 @@ pub(super) fn render(browser: &mut ExtensionsBrowser, width: usize) -> Vec<Strin
     ));
     lines.push(t.fg(ThemeColor::Border, &"─".repeat(width)));
     lines.into_iter().map(|line| truncate_to_width(&line, width)).collect()
+}
+
+/// Status and error text can carry npm or loader output: each line loses its control characters,
+/// and the line breaks stay so a multi-line error still reads as one.
+fn plain_lines(text: &str) -> String {
+    text.split('\n').map(replace_control_characters).collect::<Vec<_>>().join("\n")
 }
 
 fn tabs_line(browser: &ExtensionsBrowser) -> String {
@@ -64,8 +70,10 @@ fn list_lines(browser: &ExtensionsBrowser, width: usize) -> Vec<String> {
     let t = theme();
     if browser.tab == BrowserTab::Marketplace {
         if let Some(error) = &browser.catalog_error {
-            let mut lines =
-                wrap_text_with_ansi(&t.fg(ThemeColor::Warning, &format!(" Marketplace unavailable: {error}")), width);
+            let mut lines = wrap_text_with_ansi(
+                &t.fg(ThemeColor::Warning, &format!(" Marketplace unavailable: {}", plain_lines(error))),
+                width,
+            );
             lines.push(t.fg(ThemeColor::Muted, " Installed extensions still work. Tab to return."));
             if browser.catalog.is_empty() {
                 return lines;
@@ -118,10 +126,11 @@ fn row_line(row: &ExtensionRow, selected: bool) -> ListRow {
         None if row.installed => t.fg(ThemeColor::Success, "✓ "),
         None => "  ".to_string(),
     };
-    let name = if selected { t.fg(ThemeColor::Accent, &row.name) } else { row.name.clone() };
+    let name = replace_control_characters(&row.name);
+    let name = if selected { t.fg(ThemeColor::Accent, &name) } else { name };
     let mut line = format!("{name}{}", markers(row));
     if !row.description.is_empty() {
-        line.push_str(&t.fg(ThemeColor::Dim, &format!("  {}", row.description)));
+        line.push_str(&t.fg(ThemeColor::Dim, &format!("  {}", replace_control_characters(&row.description))));
     }
     ListRow::new(format!(" {prefix}{state}"), line)
 }
@@ -130,10 +139,11 @@ fn markers(row: &ExtensionRow) -> String {
     let t = theme();
     let mut out = String::new();
     if !row.version.is_empty() {
-        out.push_str(&t.fg(ThemeColor::Muted, &format!(" v{}", row.version.trim_start_matches('v'))));
+        let version = replace_control_characters(row.version.trim_start_matches('v'));
+        out.push_str(&t.fg(ThemeColor::Muted, &format!(" v{version}")));
     }
     if !row.source.is_empty() {
-        out.push_str(&t.fg(ThemeColor::Dim, &format!(" [{}]", row.source)));
+        out.push_str(&t.fg(ThemeColor::Dim, &format!(" [{}]", replace_control_characters(&row.source))));
     }
     if row.enabled == Some(false) {
         out.push_str(&t.fg(ThemeColor::Muted, " disabled"));
@@ -164,13 +174,15 @@ fn details_lines(browser: &ExtensionsBrowser, id: &str, action: usize, width: us
     let Some(row) = browser.row_by_id(id) else {
         return Vec::new();
     };
-    let mut lines = vec![format!(" {}{}", t.fg(ThemeColor::Accent, &t.bold(&row.name)), markers(row))];
+    let name = replace_control_characters(&row.name);
+    let mut lines = vec![format!(" {}{}", t.fg(ThemeColor::Accent, &t.bold(&name)), markers(row))];
     if !row.description.is_empty() {
-        lines.extend(wrap_text_with_ansi(&format!(" {}", row.description), width));
+        lines.extend(wrap_text_with_ansi(&format!(" {}", replace_control_characters(&row.description)), width));
     }
     lines.extend(row.about.iter().flat_map(|field| about_lines(field, width)));
     let mut field = |label: &str, value: &str| {
         if !value.is_empty() {
+            let value = replace_control_characters(value);
             lines.push(format!(" {} {value}", t.fg(ThemeColor::Muted, &format!("{label}:"))));
         }
     };
@@ -186,6 +198,7 @@ fn details_lines(browser: &ExtensionsBrowser, id: &str, action: usize, width: us
     };
     field("Status", state);
     for detail in &row.details {
+        let detail = replace_control_characters(detail);
         lines.extend(wrap_text_with_ansi(&t.fg(ThemeColor::Dim, &format!(" {detail}")), width));
     }
     let actions = browser.row_actions(row);
