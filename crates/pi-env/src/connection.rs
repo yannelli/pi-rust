@@ -214,6 +214,9 @@ pub(crate) struct Session {
     pub ready: AtomicBool,
     /// The end of the daemon's stderr until it is ready, for the error that ends its start.
     pub stderr_tail: Mutex<String>,
+    /// Why the daemon exited before `hello`, stored before the teardown: `hello` may not be registered yet, and then
+    /// it fails with a bare lost connection.
+    pub exit_before_ready: Mutex<Option<RemoteError>>,
 }
 
 #[derive(Clone)]
@@ -529,6 +532,14 @@ async fn start(inner: Arc<Inner>) -> Result<Ready, RemoteError> {
         tokio::time::timeout(START_TIMEOUT, send(&inner, session.clone(), "hello", &mut hello, Default::default()))
             .await
             .unwrap_or_else(|_| Err(RemoteError::lost("pi-env did not answer within 60 s")));
+    // As upstream's `failed` race: a pre-ready exit names the lost connection, even when `hello` failed before it
+    // was registered. A refusal the daemon sent before exiting stays the error.
+    let reply = reply.map_err(|error| {
+        if !is_connection_lost(&error) {
+            return error;
+        }
+        lock(&session.exit_before_ready).take().unwrap_or(error)
+    });
     let result = reply.and_then(|reply| {
         let protocol = reply.json.get("protocol").cloned().unwrap_or(Value::Null);
         if protocol != 1 {
@@ -573,6 +584,7 @@ mod tests {
             last_seen: Mutex::new(Instant::now().checked_sub(silent).expect("uptime")),
             ready: AtomicBool::new(ready),
             stderr_tail: Mutex::default(),
+            exit_before_ready: Mutex::default(),
         })
     }
 

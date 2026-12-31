@@ -69,6 +69,7 @@ pub(crate) fn start_session(
         last_seen: Mutex::new(Instant::now()),
         ready: AtomicBool::new(false),
         stderr_tail: Mutex::default(),
+        exit_before_ready: Mutex::default(),
     });
     let (mut stdin, mut stdout, mut stderr) =
         (child.stdin.take().expect("piped"), child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
@@ -163,6 +164,7 @@ pub(crate) fn start_session(
         let _ = stderr_ended.await;
         let code = status.and_then(|status| status.code()).map_or("null".to_string(), |code| code.to_string());
         let error = RemoteError::lost(&format!("pi-env exited with code {code} before it was ready"));
+        *lock(&exit_session.exit_before_ready) = Some(error.clone());
         teardown(&exit_inner, &exit_session, error);
     });
     let ping_session = session.clone();
