@@ -1,6 +1,42 @@
 {
   "commits": [
     {
+      "item": "93029a0f1",
+      "reason": "Chord v2 only. It is out of scope for version alignment by the maintainer's decision on 2026-12-31: no published pi CLI package uses it. See GAPS.md \"Chord v2\"."
+    },
+    {
+      "item": "391e83fb1",
+      "reason": "Chord v2 only. It is out of scope for version alignment by the maintainer's decision on 2026-12-31: no published pi CLI package uses it. See GAPS.md \"Chord v2\"."
+    },
+    {
+      "item": "5ec241882",
+      "reason": "Chord v2 only. It is out of scope for version alignment by the maintainer's decision on 2026-12-31: no published pi CLI package uses it. See GAPS.md \"Chord v2\"."
+    },
+    {
+      "item": "339847eb1",
+      "reason": "Chord v2 only. It is out of scope for version alignment by the maintainer's decision on 2026-12-31: no published pi CLI package uses it. See GAPS.md \"Chord v2\"."
+    },
+    {
+      "item": "4b535d57e",
+      "reason": "Chord v2 only. It is out of scope for version alignment by the maintainer's decision on 2026-12-31: no published pi CLI package uses it. See GAPS.md \"Chord v2\"."
+    },
+    {
+      "item": "50af8c160",
+      "reason": "Chord v2 only. It is out of scope for version alignment by the maintainer's decision on 2026-12-31: no published pi CLI package uses it. See GAPS.md \"Chord v2\"."
+    },
+    {
+      "item": "a14cdf90f",
+      "reason": "Chord v2 only. It is out of scope for version alignment by the maintainer's decision on 2026-12-31: no published pi CLI package uses it. See GAPS.md \"Chord v2\"."
+    },
+    {
+      "item": "8959ad6e6",
+      "reason": "Chord v2 only. It is out of scope for version alignment by the maintainer's decision on 2026-12-31: no published pi CLI package uses it. See GAPS.md \"Chord v2\"."
+    },
+    {
+      "item": "cc08278a6",
+      "reason": "Chord v2 only. It is out of scope for version alignment by the maintainer's decision on 2026-12-31: no published pi CLI package uses it. See GAPS.md \"Chord v2\"."
+    },
+    {
       "item": "bb65e3e49",
       "reason": "Only changes which TypeScript module durable code mode imports toCodemodeIdentifier from, so loading it skips the WASM QuickJS runtime. pi-durable calls pi_codemode::to_codemode_identifier from a linked crate and loads no runtime for it."
     },
