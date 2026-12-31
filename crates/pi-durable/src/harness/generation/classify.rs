@@ -18,7 +18,9 @@ use super::{
 use crate::documents::encode;
 use crate::errors::{DurableError, DurableResult};
 use crate::harness::compaction::{CompactionInput, create_compaction, select_cut};
-use crate::harness::inbox::{BoundaryAt, append_user, apply_boundary, prepare_boundary};
+use crate::harness::inbox::{
+    Boundary, BoundaryAt, InboxItem, append_user, apply_boundary, has_queued_reset, prepare_boundary,
+};
 use crate::harness::live::{
     DeferredPoll, LIVE_DOC, LiveGeneration, PROGRESS_COMMIT, RetryState, RunEnd, RunFailureReason, end_run,
 };
@@ -441,7 +443,7 @@ impl Request {
 }
 
 /// A final answer; the final boundary places queued items. The first `on_yield` continuation hands the run to a
-/// successor generation, unless the boundary selected a user item or a reset.
+/// successor generation, unless the inbox holds a user item or a reset (`takes_continuation`).
 async fn answer(runtime: &TaskRuntime, message: AssistantMessage, context: &Context) -> DurableResult<()> {
     let mut continuation: Option<UserInput> = None;
     for hooks in runtime.hooks::<GenerationHooks>(context).await? {
@@ -463,14 +465,19 @@ async fn answer(runtime: &TaskRuntime, message: AssistantMessage, context: &Cont
         let mut result = pi_chord::JsonMap::new();
         result.insert("entryId", encode(&entry.id)?);
         let result = completed(Json::from(result));
+        let continues = match continuation {
+            Some(continuation) if takes_continuation(&boundary)? => Some(continuation),
+            _ => None,
+        };
         let placed = apply_boundary(&tx, &mut boundary, BoundaryAt::Final, core.now()).await?;
-        if let Some(continuation) = continuation
-            && placed.users.is_empty()
-            && !placed.reset
-        {
+        if let Some(continuation) = continues {
             append_user(&tx, conversation_id, continuation, core.now()).await?;
             let successor = create_generation(&tx, conversation_id).await?;
             live.edit(|live| {
+                // The continuation starts the run's turn count over: bounding `on_yield` loops is the extension's job.
+                if let Some(run) = live.run.as_mut().filter(|run| run.task_id == owner) {
+                    run.turns = 0;
+                }
                 hand_over(live, owner, successor);
                 live.generation = None;
             })?;
@@ -485,4 +492,13 @@ async fn answer(runtime: &TaskRuntime, message: AssistantMessage, context: &Cont
         Ok(result)
     };
     runtime.commit(change, context).await
+}
+
+/// Whether an answer's `on_yield` continuation is taken (spec section 8.3), decided from the inbox before the final
+/// boundary places anything: only when it holds no user item, of which the boundary would select one, and no reset,
+/// which would otherwise run first. A continuation starts the turn count over.
+fn takes_continuation(boundary: &Boundary) -> DurableResult<bool> {
+    let items = boundary.inbox.get()?.items;
+    let users = items.iter().any(|item| matches!(item, InboxItem::Steer { .. } | InboxItem::FollowUp { .. }));
+    Ok(!users && !has_queued_reset(&items))
 }

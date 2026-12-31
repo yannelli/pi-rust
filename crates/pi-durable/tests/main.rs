@@ -53,6 +53,7 @@ mod harness_telemetry;
 mod harness_tool_hooks;
 mod harness_tools;
 mod harness_tools_recovery;
+mod harness_turn_limit;
 mod harness_view;
 mod harness_view_run;
 mod images_wasm_module;

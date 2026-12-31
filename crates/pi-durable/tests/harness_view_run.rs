@@ -181,7 +181,7 @@ async fn streams_the_answer_as_operations_that_rebuild_every_committed_partial_t
     let started = states.iter().position(|state| state.get("run").is_some()).unwrap();
     let run = &states[started]["run"];
     assert!(run["taskId"].is_u64(), "{run}");
-    assert_eq!(run, &json!({ "taskId": run["taskId"], "inputs": [submission.id] }));
+    assert_eq!(run, &json!({ "taskId": run["taskId"], "inputs": [submission.id], "turns": 0 }));
     assert_eq!(last_entry(&views[started])["kind"], "pi.user");
     let ended = (started + 1..states.len()).find(|&index| states[index].get("run").is_none()).unwrap();
     assert!(states[ended].get("generation").is_none(), "{}", states[ended]);

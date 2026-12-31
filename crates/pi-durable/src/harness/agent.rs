@@ -12,6 +12,7 @@ use crate::documents::{DocSpec, DocToken, RewindableConversation, define_doc};
 use crate::errors::{DurableError, DurableResult};
 use crate::ids::ConversationId;
 use crate::session::Tx;
+use crate::storage::scan::MAX_SAFE_INTEGER;
 use crate::types::{ConversationRecord, DocumentFork};
 
 /// The reserved section key of the agent's `instructions`.
@@ -31,6 +32,12 @@ pub static AGENT_DOC: LazyLock<AgentDocToken> = LazyLock::new(|| {
 /// Apply one change to `pi.agent`: a set field replaces the stored one, a cleared field is removed.
 pub async fn configure(tx: &Tx, conversation_id: ConversationId, change: &AgentChange) -> DurableResult<()> {
     let state = tx.doc(&AGENT_DOC, conversation_id).await?;
+    // Chord stores numbers as f64, so a limit above MAX_SAFE_INTEGER would not read back as the one set.
+    if let Change::Set(max_turns) = change.max_turns
+        && !(1..=MAX_SAFE_INTEGER).contains(&max_turns)
+    {
+        return Err(DurableError::error(format!("maxTurns must be an integer 1 or more, got {max_turns}")));
+    }
     state.edit(|state| apply_change(state, change))
 }
 
@@ -86,6 +93,7 @@ fn apply_change(state: &mut AgentState, change: &AgentChange) {
     set(&mut state.model_tools, &change.model_tools);
     set(&mut state.instructions, &change.instructions);
     set(&mut state.cwd, &change.cwd);
+    set(&mut state.max_turns, &change.max_turns);
 }
 
 /// Built-in part of every commit that creates or forks a conversation, for `pi.agent`: a fork keeps its as-of
@@ -182,6 +190,7 @@ pub fn resolve_agent(
         sections: agent_sections,
         instructions,
         cwd: state.and_then(|s| s.cwd.clone()),
+        max_turns: state.and_then(|s| s.max_turns),
     }
 }
 

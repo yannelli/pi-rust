@@ -1,4 +1,5 @@
-//! Upstream `harness-compaction.test.ts`: `pi.live` version 2 names a compaction's trigger `trigger`.
+//! Upstream `harness-compaction.test.ts`: `pi.live` migrations. Version 2 names a compaction's trigger `trigger`;
+//! version 3 gives a stored run without `turns` a count of 0.
 
 use std::sync::{Arc, LazyLock};
 
@@ -15,10 +16,15 @@ use serde_json::{Value, json};
 use super::support::context;
 
 /// `pi.live` as version 1 wrote it.
-static LIVE_V1: LazyLock<DocToken<Json, LatestConversation>> = LazyLock::new(|| {
+static LIVE_V1: LazyLock<DocToken<Json, LatestConversation>> = LazyLock::new(|| live_at(1));
+
+/// `pi.live` as version 2 wrote it, in builds before `run.turns`.
+static LIVE_V2: LazyLock<DocToken<Json, LatestConversation>> = LazyLock::new(|| live_at(2));
+
+fn live_at(version: u32) -> DocToken<Json, LatestConversation> {
     let scope = LatestConversation(LatestFork::Initial);
-    define_doc(DocSpec::new("pi.live", 1, scope, Json::empty_object, |_, _, _| Ok(false))).unwrap()
-});
+    define_doc(DocSpec::new("pi.live", version, scope, Json::empty_object, |_, _, _| Ok(false))).unwrap()
+}
 
 async fn stored(storage: &MemoryStorage, conversation_id: ConversationId) -> StoredDocument {
     let scope = DocumentScope::Conversation { conversation_id };
@@ -37,13 +43,16 @@ async fn reads_a_version_1_value_with_each_compactions_reason_as_trigger_and_sto
         let compactions = json!([{ "taskId": 7, "reason": "threshold", "blocking": true, "attempt": 2 }]);
         let failure = json!({ "taskId": 5, "reason": "manual", "error": "no model" });
         let live = tx.doc(&LIVE_V1, conversation_id).await?;
+        live.update(|value| value.set("run", Json::from(json!({ "taskId": 9, "inputs": [4] }))))??;
         live.update(|value| value.set("compactions", Json::from(compactions)))??;
         live.update(|value| value.set("compactionFailure", Json::from(failure)))?.map_err(Into::into)
     };
     session.commit(write, &context()).await.unwrap();
-    // The version 2 token reloads the stored value and migrates it.
+    // The current token reloads the stored value and migrates it.
     let read = session.snapshot(&LIVE_DOC, conversation_id, &context()).await.unwrap().unwrap();
     let migrated = json!({
+        // A run in flight across the upgrade counts its turns from 0 (#11043).
+        "run": { "taskId": 9, "inputs": [4], "turns": 0 },
         "compactions": [{ "taskId": 7, "trigger": "threshold", "blocking": true, "attempt": 2 }],
         "compactionFailure": { "taskId": 5, "trigger": "manual", "error": "no model" },
     });
@@ -72,7 +81,7 @@ async fn reads_a_version_1_value_with_each_compactions_reason_as_trigger_and_sto
     };
     session.commit(bump, &context()).await.unwrap();
     let after = stored(&storage, conversation_id).await;
-    assert_eq!(after.version, 2);
+    assert_eq!(after.version, 3);
     let value: Value = after.value.to_serde();
     assert_eq!(
         (&value["compactions"][0]["trigger"], &value["compactions"][0]["attempt"]),
@@ -106,4 +115,31 @@ fn migrates_version_1_json_whole_renaming_only_reason_in_any_key_order_and_keepi
     assert_eq!(keys(&migrated["compactionFailure"]), ["error", "trigger", "taskId", "extra"]);
     let status = &migrated["compactions"].as_array().unwrap()[0];
     assert_eq!(keys(status), ["attempt", "trigger", "extra", "taskId", "blocking"]);
+}
+
+// #11043: an unreleased build stored version 2 without `run.turns`; a run in flight then counted no turns.
+#[tokio::test]
+async fn gives_a_version_2_run_without_turns_a_count_of_0() {
+    let session = create_session(Arc::new(MemoryStorage::new()), SessionOptions::default());
+    let create = |tx: Tx| async move { Ok(tx.create_conversation(ConversationOwnership::Ownerless).await?.id) };
+    let conversation_id = session.commit(create, &context()).await.unwrap();
+    let write = move |run: Value| {
+        move |tx: Tx| async move {
+            let live = tx.doc(&LIVE_V2, conversation_id).await?;
+            let compactions = json!([{ "taskId": 7, "trigger": "threshold", "blocking": true, "attempt": 2 }]);
+            live.update(|value| value.set("run", Json::from(run)))??;
+            live.update(|value| value.set("compactions", Json::from(compactions)))?.map_err(Into::into)
+        }
+    };
+    session.commit(write(json!({ "taskId": 9, "inputs": [4] })), &context()).await.unwrap();
+    let read = session.snapshot(&LIVE_DOC, conversation_id, &context()).await.unwrap().unwrap();
+    let expected = json!({
+        "run": { "taskId": 9, "inputs": [4], "turns": 0 },
+        "compactions": [{ "taskId": 7, "trigger": "threshold", "blocking": true, "attempt": 2 }],
+    });
+    assert_eq!(read.to_serde(), expected);
+    // A version 2 run that has a count keeps it.
+    session.commit(write(json!({ "taskId": 9, "inputs": [4], "turns": 3 })), &context()).await.unwrap();
+    let read = session.snapshot(&LIVE_DOC, conversation_id, &context()).await.unwrap().unwrap();
+    assert_eq!(read["run"]["turns"].as_u64(), Some(3));
 }
