@@ -214,8 +214,8 @@ pub(crate) struct Session {
     pub ready: AtomicBool,
     /// The end of the daemon's stderr until it is ready, for the error that ends its start.
     pub stderr_tail: Mutex<String>,
-    /// Why the daemon exited before `hello`, stored before the teardown: `hello` may not be registered yet, and then
-    /// it fails with a bare lost connection.
+    /// Why the daemon exited before `hello`, stored before the teardown. The teardown fails `hello` as a lost
+    /// connection, or `hello` finds the session dead before it is registered; `start` reports this instead.
     pub exit_before_ready: Mutex<Option<RemoteError>>,
 }
 
@@ -532,8 +532,8 @@ async fn start(inner: Arc<Inner>) -> Result<Ready, RemoteError> {
         tokio::time::timeout(START_TIMEOUT, send(&inner, session.clone(), "hello", &mut hello, Default::default()))
             .await
             .unwrap_or_else(|_| Err(RemoteError::lost("pi-env did not answer within 60 s")));
-    // As upstream's `failed` race: a pre-ready exit names the lost connection, even when `hello` failed before it
-    // was registered. A refusal the daemon sent before exiting stays the error.
+    // As upstream's `failed` race: a pre-ready exit names the lost connection. A refusal the daemon sent before
+    // exiting stays the error.
     let reply = reply.map_err(|error| {
         if !is_connection_lost(&error) {
             return error;
@@ -550,8 +550,10 @@ async fn start(inner: Arc<Inner>) -> Result<Ready, RemoteError> {
     });
     match result {
         Ok(info) => {
+            let mut tail = lock(&session.stderr_tail);
             session.ready.store(true, Ordering::SeqCst);
-            lock(&session.stderr_tail).clear();
+            tail.clear();
+            drop(tail);
             Ok(Ready { info: Arc::new(info), session })
         }
         Err(error) => {

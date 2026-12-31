@@ -37,19 +37,34 @@ fn hello_frame(dir: &std::path::Path, kind: u8, json: serde_json::Value) -> Stri
     file.to_string_lossy().into_owned()
 }
 
-/// Speaks the daemon's sync line, answers `hello` with `frame` under the request's id, and exits on the next request
-/// while a process it started keeps stdout and stderr open for 3 s. The client's `hello` frame is 27 bytes.
-fn fake_daemon(frame: &str) -> Connection {
-    let script = r#"printf 'PI-ENV %s\n' "$3"
-request=$(mktemp)
-dd bs=27 count=1 of="$request" 2>/dev/null
-head -c 5 "$0"; dd if="$request" bs=1 skip=5 count=4 2>/dev/null; tail -c +10 "$0"
+/// The command of a daemon that reads the client's 40-byte `hello` frame, writes `motd`, its sync line and `frame`
+/// under the request's id, then runs `then`.
+fn fake_daemon_command(frame: &str, then: &str) -> Vec<String> {
+    let script = format!(
+        r#"request=$(mktemp)
+head -c 40 >"$request"
+printf 'motd\nPI-ENV %s\n' "$3"; head -c 5 "$0"; dd if="$request" bs=1 skip=5 count=4 2>/dev/null; tail -c +10 "$0"
 rm -f "$request"
-dd bs=1 count=1 >/dev/null 2>&1
-sleep 3 &
-exit 0"#;
-    let command = vec!["sh".to_string(), "-c".into(), script.into(), frame.into()];
-    Connection::new(ConnectionOptions::new(command))
+{then}"#
+    );
+    vec!["sh".to_string(), "-c".into(), script, frame.into()]
+}
+
+/// Answers `hello` with `frame`, then exits on the next request while a process it started keeps stdout and stderr
+/// open for 3 s.
+fn fake_daemon(frame: &str) -> Connection {
+    Connection::new(ConnectionOptions::new(fake_daemon_command(frame, "head -c 1 >/dev/null\nsleep 3 &\nexit 0")))
+}
+
+/// Answers `hello` with `frame` and exits 5 at once, while the client's stdout reader is held for 300 ms on the
+/// `motd` before the sync line: the exit and the end of stderr come before the answer is read.
+fn daemon_exiting_before_its_answer_is_read(frame: &str) -> Connection {
+    let options = ConnectionOptions::new(fake_daemon_command(frame, "exit 5")).with_on_log(Arc::new(|text: &str| {
+        if text.contains("motd") {
+            tokio::task::block_in_place(|| std::thread::sleep(Duration::from_millis(300)));
+        }
+    }));
+    Connection::new(options)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -150,6 +165,22 @@ async fn keeps_the_fields_of_a_hello_the_daemon_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reads_an_answer_the_daemon_wrote_before_it_exited() {
+    let dir = tempfile::Builder::new().prefix("pi-env-hello-").tempdir().unwrap();
+    let refusal = serde_json::json!({"code": "EINVAL", "message": "hello refused"});
+    let refused = start_error(&daemon_exiting_before_its_answer_is_read(&hello_frame(dir.path(), 3, refusal))).await;
+    assert_eq!((refused.code.as_str(), refused.message.as_str()), ("EINVAL", "hello refused"));
+
+    let connection = daemon_exiting_before_its_answer_is_read(&hello_frame(dir.path(), 2, ready_info()));
+    connection.info().await.expect("the answer was read");
+    let mut json = Json::new();
+    json.insert("path".into(), "/".into());
+    let outcome = connection.request("lstat", json, RequestOptions::default()).await;
+    connection.close();
+    assert_eq!(outcome.expect_err("the daemon exited").message, "pi-env connection lost");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reports_a_daemon_that_cannot_be_started_as_a_spawn_error() {
     let error = start_error(&Connection::new(ConnectionOptions::new(vec!["/nonexistent/pi-env".into()]))).await;
     assert_eq!(error.code, "spawn_error");
@@ -159,20 +190,30 @@ async fn reports_a_daemon_that_cannot_be_started_as_a_spawn_error() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fails_pending_requests_as_soon_as_a_ready_daemon_exits_even_while_its_pipes_stay_open() {
     let dir = tempfile::Builder::new().prefix("pi-env-hello-").tempdir().unwrap();
-    let info = serde_json::json!({
-        "protocol": 1, "version": "test", "os": "linux", "arch": "x86_64", "home": "/", "tmpdir": "/tmp",
-        "separator": "/", "cwd": "/", "driveCwds": {}, "pid": 1,
-    });
-    let connection = fake_daemon(&hello_frame(dir.path(), 2, info));
+    let connection = fake_daemon(&hello_frame(dir.path(), 2, ready_info()));
     connection.info().await.expect("ready");
     let started = Instant::now();
     let mut json = Json::new();
     json.insert("path".into(), "/".into());
-    let outcome = connection.request("lstat", json, RequestOptions::default()).await;
+    let session = Arc::new(Mutex::new(None));
+    let started_on = session.clone();
+    let options = RequestOptions {
+        on_start: Some(Box::new(move |_, id| *started_on.lock().unwrap() = Some(id))),
+        ..RequestOptions::default()
+    };
+    let outcome = connection.request("lstat", json, options).await;
     connection.close();
+    assert_eq!(*session.lock().unwrap(), Some(1), "the request went to the session that answered hello");
     let error = outcome.expect_err("the daemon exited");
     assert!(is_connection_lost(&error));
     assert_eq!(error.message, "pi-env connection lost");
     // The process the daemon started holds its pipes for 3 s; the request must not wait for them.
     assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+}
+
+fn ready_info() -> serde_json::Value {
+    serde_json::json!({
+        "protocol": 1, "version": "test", "os": "linux", "arch": "x86_64", "home": "/", "tmpdir": "/tmp",
+        "separator": "/", "cwd": "/", "driveCwds": {}, "pid": 1,
+    })
 }
