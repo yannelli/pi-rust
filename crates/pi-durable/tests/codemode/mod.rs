@@ -71,6 +71,7 @@ pub fn script(code: &str) -> FauxResponseStep {
 #[derive(Default)]
 pub struct Vm {
     pub starts: AtomicUsize,
+    pub disable_wall_timer: AtomicBool,
     #[allow(clippy::type_complexity)]
     pub on_start: Mutex<Option<Box<dyn Fn(&mut CodemodeRun) + Send + Sync>>>,
 }
@@ -81,8 +82,11 @@ struct CountingSandbox {
 }
 
 impl CodemodeSandboxBase for CountingSandbox {
-    fn start(&self, code: &str, options: CodemodeRunOptions) -> Result<CodemodeRun, SandboxError> {
+    fn start(&self, code: &str, mut options: CodemodeRunOptions) -> Result<CodemodeRun, SandboxError> {
         self.vm.starts.fetch_add(1, Ordering::SeqCst);
+        if self.vm.disable_wall_timer.load(Ordering::SeqCst) {
+            options.timeout = pi_codemode::Timeout::Never;
+        }
         let mut run = self.inner.start(code, options)?;
         if let Some(hook) = &*self.vm.on_start.lock().unwrap() {
             hook(&mut run);
