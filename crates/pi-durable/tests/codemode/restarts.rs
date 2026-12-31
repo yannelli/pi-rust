@@ -233,12 +233,21 @@ async fn refuses_to_resume_when_the_sandbox_s_fingerprint_or_the_code_mode_versi
 #[tokio::test]
 async fn times_a_script_out_across_a_restart_without_admitting_new_calls() {
     let chat = codemode_chat(vec![]);
+    // Only the harness clock should expire the deadline, not the VM timer while waiting for hold.
+    *chat.setup.now.lock().unwrap() = Some(1_000.0);
+    chat.vm.disable_wall_timer.store(true, Ordering::SeqCst);
     let code = "// @options: {\"timeout_ms\": 300}\nawait tools.hold({}); await tools.echo({ text: \"late\" });";
-    let pause = async |_: Harness, _: TaskId| tokio::time::sleep(Duration::from_millis(400)).await;
-    let restarted = restart_with(&chat, code, pause, no_change).await;
+    let expire = async |harness: Harness, task: TaskId| {
+        let run = harness.snapshot(&CODEMODE_RUN_DOC, task, &ctx()).await.unwrap().unwrap();
+        let start = run.deserialize_into::<RunState>().unwrap().start.unwrap();
+        assert_eq!(start.deadline, Some(1_300.0));
+        *chat.setup.now.lock().unwrap() = Some(1_301.0);
+    };
+    let restarted = restart_with(&chat, code, expire, no_change).await;
     assert!(restarted.result.1);
     assert!(restarted.result.0.contains("deadline passed"), "{}", restarted.result.0);
     assert!(echoes(&chat).is_empty());
+    assert_eq!(nested_count(&restarted.harness).await, 1);
     assert_eq!(chat.vm.starts.load(Ordering::SeqCst), 1);
     restarted.harness.close(&ctx()).await.unwrap();
 }
