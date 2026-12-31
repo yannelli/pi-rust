@@ -12,6 +12,7 @@ use crate::documents::{DocSpec, DocToken, RewindableConversation, define_doc};
 use crate::errors::{DurableError, DurableResult};
 use crate::ids::ConversationId;
 use crate::session::Tx;
+use crate::storage::scan::MAX_SAFE_INTEGER;
 use crate::types::{ConversationRecord, DocumentFork};
 
 /// The reserved section key of the agent's `instructions`.
@@ -31,8 +32,11 @@ pub static AGENT_DOC: LazyLock<AgentDocToken> = LazyLock::new(|| {
 /// Apply one change to `pi.agent`: a set field replaces the stored one, a cleared field is removed.
 pub async fn configure(tx: &Tx, conversation_id: ConversationId, change: &AgentChange) -> DurableResult<()> {
     let state = tx.doc(&AGENT_DOC, conversation_id).await?;
-    if change.max_turns == Change::Set(0) {
-        return Err(DurableError::type_error("maxTurns must be an integer 1 or more, got 0"));
+    // Chord stores numbers as f64, so a limit above MAX_SAFE_INTEGER would not read back as the one set.
+    if let Change::Set(max_turns) = change.max_turns
+        && !(1..=MAX_SAFE_INTEGER).contains(&max_turns)
+    {
+        return Err(DurableError::error(format!("maxTurns must be an integer 1 or more, got {max_turns}")));
     }
     state.edit(|state| apply_change(state, change))
 }

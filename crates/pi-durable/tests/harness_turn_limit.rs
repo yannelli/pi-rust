@@ -246,9 +246,28 @@ async fn applies_a_changed_limit_at_the_end_of_the_round_and_clear_removes_it() 
 async fn rejects_a_limit_below_1() {
     let (_setup, harness, root) = limited(None, |_| {}).await;
     let error = root.configure(max_turns(Some(0)), &ctx()).await.unwrap_err();
-    assert!(matches!(&error, DurableError::Type(message) if message == "maxTurns must be an integer 1 or more, got 0"));
+    assert!(
+        matches!(&error, DurableError::Error(message) if message == "maxTurns must be an integer 1 or more, got 0")
+    );
     root.configure(max_turns(Some(3)), &ctx()).await.unwrap();
     assert_eq!(root.agent(&ctx()).await.unwrap().max_turns, Some(3));
+    harness.close(&ctx()).await.unwrap();
+}
+
+#[tokio::test]
+async fn rejects_a_limit_above_the_largest_safe_integer_and_keeps_the_previous_one() {
+    const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+    let (_setup, harness, root) = limited(Some(3), |_| {}).await;
+    for limit in [MAX_SAFE_INTEGER + 1, u64::MAX] {
+        let error = root.configure(max_turns(Some(limit)), &ctx()).await.unwrap_err();
+        let expected = format!("maxTurns must be an integer 1 or more, got {limit}");
+        assert!(matches!(&error, DurableError::Error(message) if *message == expected));
+        assert_eq!(root.agent(&ctx()).await.unwrap().max_turns, Some(3));
+    }
+    root.configure(max_turns(Some(MAX_SAFE_INTEGER)), &ctx()).await.unwrap();
+    assert_eq!(root.agent(&ctx()).await.unwrap().max_turns, Some(MAX_SAFE_INTEGER));
+    root.configure(max_turns(None), &ctx()).await.unwrap();
+    assert_eq!(root.agent(&ctx()).await.unwrap().max_turns, None);
     harness.close(&ctx()).await.unwrap();
 }
 
