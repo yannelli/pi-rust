@@ -181,6 +181,7 @@ pi-rust ports the upstream `pi` CLI and its libraries. These are the differences
 - Word movement in Chinese, Japanese, Korean (CJK), and Thai text uses ICU4X dictionaries, so some word boundaries differ from `Intl.Segmenter` in Node.
 - `pi-env` looks for remote daemons in a `pi-env-daemons` folder next to the `pi` program. Each release has a `pi-env-daemons-<tag>.tar.gz` archive with the daemons for Linux, Android (Termux), macOS, and Windows on x86-64 and arm64. Extract it in the folder that contains `pi`.
 - For staged remote writes over 512 KiB, `pi-env` checks for cancellation again before sending `commit`. If it sees a cancellation then, it leaves the file unchanged. Upstream pi checks only before sending each chunk.
+- pi-rust does not port Chord v2, upstream's framework for apps that run across servers, workers, and browsers. The `pi` CLI does not use it. The pi-rust version number does not cover it, or the parts of upstream `pi-durable` that need it: `StoreStorage` and `registryReader`.
 - `pi experimental` and its commands `server`, `client`, `durable`, and `vacation` need `PI_EXPERIMENTAL=1`, as in upstream pi. `server` and `client` use Unix sockets. On Windows, they exit with an error that they need Unix. Upstream pi also has no Windows transport.
 - When a local shell command exits, pi-durable stops waiting for output as upstream does: 100 ms after the exit, or 100 ms after the last chunk that follows the exit. Then:
   - It delivers the queued chunks and any chunk that the readers finish reading before they observe the stop signal.

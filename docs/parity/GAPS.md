@@ -38,7 +38,7 @@ The new data also drops the 573 `supportsDeveloperRole: false` flags, which need
 
 Upstream deleted the chord2 host runtime ("Chord v1") on 2026-11-03 (`ed4f48840`, `e9c0ff4d8`) and replaced it with Chord v2 (`93029a0f1`). pi-chord `host2` stays at the last release of the old runtime, chord@1.5.0 (`f9a263655`). It is ported through `9a3ca68bd` and the routed-host admission fix `c09c98d7d`, without the pi-schema part of `be039fb31`. No pi-rust crate uses host2.
 
-Most open chord commits cover Chord v2 storage, follows, lists, links, the codec, plugins, surfaces, and review changes. In `host2`, process pauses do not count toward the heartbeat timeout (`9f7d909f8`). Chord v2 and Durable's `StoreStorage` on the v2 store (`14b4c56e5`) are separate projects.
+Most open chord commits cover Chord v2 storage, follows, lists, links, the codec, plugins, surfaces, and review changes. In `host2`, process pauses do not count toward the heartbeat timeout (`9f7d909f8`). Chord v2 is out of scope for version alignment (decided 2026-12-31), because no published pi CLI package uses it. The same goes for the parts of Durable that need it: `StoreStorage` on the v2 store (`14b4c56e5`) and `registryReader` (`6eb99ad65`). Allowlist Chord v2 commits by SHA, not by path: some commits that touch only `packages/chord` also change code that pi-rust ports.
 
 These smaller upstream fixes apply to pi-rust code and are open:
 
