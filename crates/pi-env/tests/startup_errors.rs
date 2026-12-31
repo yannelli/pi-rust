@@ -167,9 +167,20 @@ async fn keeps_the_fields_of_a_hello_the_daemon_refused() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reads_an_answer_the_daemon_wrote_before_it_exited() {
     let dir = tempfile::Builder::new().prefix("pi-env-hello-").tempdir().unwrap();
-    let refusal = serde_json::json!({"code": "EINVAL", "message": "hello refused"});
-    let refused = start_error(&daemon_exiting_before_its_answer_is_read(&hello_frame(dir.path(), 3, refusal))).await;
-    assert_eq!((refused.code.as_str(), refused.message.as_str()), ("EINVAL", "hello refused"));
+    for refusal in [
+        serde_json::json!({"code": "EINVAL", "message": "hello refused"}),
+        serde_json::json!({"code": "EINVAL", "message": "hello refused", "lost": true}),
+    ] {
+        let refused =
+            start_error(&daemon_exiting_before_its_answer_is_read(&hello_frame(dir.path(), 3, refusal))).await;
+        assert_eq!((refused.code.as_str(), refused.message.as_str()), ("EINVAL", "hello refused"));
+    }
+
+    // A zero frame length is corrupt; the reader's error stays the error of the start.
+    let corrupt = dir.path().join("corrupt.frame");
+    std::fs::write(&corrupt, [0u8; 4]).expect("write the frame");
+    let error = start_error(&daemon_exiting_before_its_answer_is_read(&corrupt.to_string_lossy())).await;
+    assert_eq!(error.message, "Corrupt frame from pi-env");
 
     let connection = daemon_exiting_before_its_answer_is_read(&hello_frame(dir.path(), 2, ready_info()));
     connection.info().await.expect("the answer was read");

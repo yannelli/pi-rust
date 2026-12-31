@@ -214,9 +214,8 @@ pub(crate) struct Session {
     pub ready: AtomicBool,
     /// The end of the daemon's stderr until it is ready, for the error that ends its start.
     pub stderr_tail: Mutex<String>,
-    /// Why the daemon exited before `hello`, stored before the teardown. The teardown fails `hello` as a lost
-    /// connection, or `hello` finds the session dead before it is registered; `start` reports this instead.
-    pub exit_before_ready: Mutex<Option<RemoteError>>,
+    /// The error that ended the session, set before `live` turns false.
+    pub ended: Mutex<Option<RemoteError>>,
 }
 
 #[derive(Clone)]
@@ -254,9 +253,12 @@ impl Drop for Inner {
 impl Session {
     /// Mark the session dead, end its stdin, kill the daemon, and fail its pending requests.
     pub fn teardown(&self, error: RemoteError) -> bool {
+        let mut ended = lock(&self.ended);
         if !self.live.swap(false, Ordering::SeqCst) {
             return false;
         }
+        *ended = Some(error.clone());
+        drop(ended);
         lock(&self.writer).take();
         if let Some(kill) = lock(&self.kill).take() {
             let _ = kill.send(());
@@ -528,18 +530,13 @@ async fn start(inner: Arc<Inner>) -> Result<Ready, RemoteError> {
     lock(&inner.state).session = Some(session.clone());
     let mut hello = Json::new();
     hello.insert("protocol".into(), 1.into());
-    let reply =
-        tokio::time::timeout(START_TIMEOUT, send(&inner, session.clone(), "hello", &mut hello, Default::default()))
+    let reply = match begin(&inner, session.clone(), "hello", &mut hello, Default::default()) {
+        Ok(reply) => tokio::time::timeout(START_TIMEOUT, reply)
             .await
-            .unwrap_or_else(|_| Err(RemoteError::lost("pi-env did not answer within 60 s")));
-    // As upstream's `failed` race: a pre-ready exit names the lost connection. A refusal the daemon sent before
-    // exiting stays the error.
-    let reply = reply.map_err(|error| {
-        if !is_connection_lost(&error) {
-            return error;
-        }
-        lock(&session.exit_before_ready).take().unwrap_or(error)
-    });
+            .unwrap_or_else(|_| Err(RemoteError::lost("pi-env did not answer within 60 s"))),
+        // The session ended before `hello` was registered, as when the daemon exits at once: report what ended it.
+        Err(error) => Err(lock(&session.ended).clone().unwrap_or(error)),
+    };
     let result = reply.and_then(|reply| {
         let protocol = reply.json.get("protocol").cloned().unwrap_or(Value::Null);
         if protocol != 1 {
@@ -586,7 +583,7 @@ mod tests {
             last_seen: Mutex::new(Instant::now().checked_sub(silent).expect("uptime")),
             ready: AtomicBool::new(ready),
             stderr_tail: Mutex::default(),
-            exit_before_ready: Mutex::default(),
+            ended: Mutex::default(),
         })
     }
 
