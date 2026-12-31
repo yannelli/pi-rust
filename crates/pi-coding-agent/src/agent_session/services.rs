@@ -154,19 +154,15 @@ pub fn builtin_enabled(loader: &ResourceLoader, name: &str) -> bool {
     loader.resources().extensions.iter().any(|entry| entry.path.to_string_lossy() == path)
 }
 
-/// Resource problems as diagnostics: errors stay errors, everything else is a warning.
+/// Extension resource problems as diagnostics: errors stay errors, everything else is a warning.
+/// Skill, prompt and theme problems stay on the loader, as upstream: the interactive resource
+/// list shows them, and they neither print in RPC or print mode nor stop startup.
 pub fn resource_diagnostics(loader: &ResourceLoader) -> Vec<RuntimeDiagnostic> {
     let loaded = loader.resources();
-    let lists: [&[ResourceDiagnostic]; 4] = [
-        &loaded.extension_diagnostics,
-        &loaded.skill_diagnostics,
-        &loaded.prompt_diagnostics,
-        &loaded.theme_diagnostics,
-    ];
-    lists
-        .into_iter()
-        .flatten()
-        .map(|diagnostic| {
+    loaded
+        .extension_diagnostics
+        .iter()
+        .map(|diagnostic: &ResourceDiagnostic| {
             let message = match &diagnostic.path {
                 Some(path) if !diagnostic.message.contains(path.as_str()) => {
                     format!("{}: {path}", diagnostic.message)
