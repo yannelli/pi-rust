@@ -1,26 +1,98 @@
 //! The daemon's stderr before `hello` (upstream `withStderr` in `connection.ts`): decoded as a UTF-8 stream, kept as
 //! a short tail, and added to the error that ends a start.
 
-use std::sync::LazyLock;
-
-use regex::Regex;
-
 /// How much stderr a startup error shows: short, because a tool error can reach the model.
 pub(crate) const STDERR_TAIL_CHARS: usize = 2000;
 const STDERR_TAIL_LINES: usize = 20;
 
-/// Node's `stripVTControlCharacters` pattern, with ASCII digits as in JavaScript's `\d`.
-static VT_CONTROL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(concat!(
-        r"[\x1b\x{9b}][\[\]()#;?]*",
-        r"(?:(?:(?:(?:;[-a-zA-Z0-9/#&.:=?%@~_]+)*",
-        r"|[a-zA-Z0-9]+(?:;[-a-zA-Z0-9/#&.:=?%@~_]*)*)?",
-        r"(?:\x07|\x1b\x5c|\x{9c}))",
-        r"|(?:(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?",
-        r"[0-9A-PR-TZcf-nq-uy=><~]))",
-    ))
-    .expect("valid VT control pattern")
-});
+const ESC: char = '\u{1b}';
+const CSI: char = '\u{9b}';
+
+/// `text` without the escape sequences Node's `stripVTControlCharacters` removes. Its pattern, with `\d` as ASCII
+/// digits:
+///
+/// ```text
+/// [\x1b\x9b][\[\]()#;?]*(?:(?:(?:(?:;[-a-zA-Z\d/#&.:=?%@~_]+)*|[a-zA-Z\d]+(?:;[-a-zA-Z\d/#&.:=?%@~_]*)*)?
+///     (?:\x07|\x1b\\|\x9c))|(?:(?:\d{1,4}(?:;\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~]))
+/// ```
+fn strip_vt_control(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut kept = String::with_capacity(text.len());
+    let mut at = 0;
+    while at < chars.len() {
+        match sequence_end(&chars, at) {
+            Some(end) => at = end,
+            None => {
+                kept.push(chars[at]);
+                at += 1;
+            }
+        }
+    }
+    kept
+}
+
+/// Where the sequence that starts at `start` ends, in the order a backtracking regex tries the pattern: the longest
+/// `[\[\]()#;?]*` prefix first, a terminated string before a final character.
+fn sequence_end(chars: &[char], start: usize) -> Option<usize> {
+    if chars[start] != ESC && chars[start] != CSI {
+        return None;
+    }
+    let prefix_end = (start + 1..chars.len()).find(|&at| !"[]()#;?".contains(chars[at])).unwrap_or(chars.len());
+    (start + 1..=prefix_end).rev().find_map(|at| terminated_string_end(chars, at).or_else(|| final_char_end(chars, at)))
+}
+
+fn is_string_char(char: char) -> bool {
+    char.is_ascii_alphanumeric() || "-/#&.:=?%@~_".contains(char)
+}
+
+/// `(?:(?:;S+)*|[a-zA-Z\d]+(?:;S*)*)?` then BEL, `ESC \` or ST. Every way to read the body stops before the first
+/// character outside `S` and `;`, so the body is that whole run or nothing matches here.
+fn terminated_string_end(chars: &[char], at: usize) -> Option<usize> {
+    let end =
+        (at..chars.len()).find(|&index| !is_string_char(chars[index]) && chars[index] != ';').unwrap_or(chars.len());
+    let body = &chars[at..end];
+    let fields = body.split(|&char| char == ';').collect::<Vec<_>>();
+    let valid = body.is_empty()
+        || (body[0] == ';' && fields[1..].iter().all(|field| !field.is_empty()))
+        || (!fields[0].is_empty() && fields[0].iter().all(char::is_ascii_alphanumeric));
+    if !valid {
+        return None;
+    }
+    match &chars[end..] {
+        ['\u{7}' | '\u{9c}', ..] => Some(end + 1),
+        [ESC, '\\', ..] => Some(end + 2),
+        _ => None,
+    }
+}
+
+fn is_final_char(char: char) -> bool {
+    matches!(char, '0'..='9' | 'A'..='P' | 'R'..='T' | 'Z' | 'c' | 'f'..='n' | 'q'..='u' | 'y' | '=' | '>' | '<' | '~')
+}
+
+fn digits(chars: &[char], at: usize, count: usize) -> bool {
+    chars.get(at..at + count).is_some_and(|run| run.iter().all(char::is_ascii_digit))
+}
+
+/// `(?:\d{1,4}(?:;\d{0,4})*)?` then a final character, most digits first.
+fn final_char_end(chars: &[char], at: usize) -> Option<usize> {
+    (1..=4)
+        .rev()
+        .filter(|&count| digits(chars, at, count))
+        .find_map(|count| fields_then_final_end(chars, at + count))
+        .or_else(|| chars.get(at).copied().filter(|&char| is_final_char(char)).map(|_| at + 1))
+}
+
+/// `(?:;\d{0,4})*` then a final character, one more field first.
+fn fields_then_final_end(chars: &[char], at: usize) -> Option<usize> {
+    let more = match chars.get(at) {
+        Some(';') => (0..=4)
+            .rev()
+            .filter(|&count| digits(chars, at + 1, count))
+            .find_map(|count| fields_then_final_end(chars, at + 1 + count)),
+        _ => None,
+    };
+    more.or_else(|| chars.get(at).copied().filter(|&char| is_final_char(char)).map(|_| at + 1))
+}
 
 /// Decodes UTF-8 that arrives in chunks, as Node's `setEncoding("utf8")`: a character split across two chunks is
 /// decoded whole, and invalid bytes become U+FFFD.
@@ -80,8 +152,7 @@ pub(crate) fn push_tail(tail: &mut String, text: &str) {
 /// characters are removed.
 pub(crate) fn with_stderr(message: &str, stderr: &str) -> String {
     let normalized = stderr.replace("\r\n", "\n").replace('\r', "\n");
-    let text: String = VT_CONTROL
-        .replace_all(&normalized, "")
+    let text: String = strip_vt_control(&normalized)
         .chars()
         .filter(|&char| {
             let code = char as u32;
@@ -128,6 +199,42 @@ mod tests {
         push_tail(&mut tail, "\u{e9}\u{e9}");
         assert_eq!(tail.chars().count(), STDERR_TAIL_CHARS);
         assert!(tail.ends_with("a\u{e9}\u{e9}"));
+    }
+
+    #[test]
+    fn strips_what_nodes_strip_vt_control_characters_strips() {
+        // Expected values from Node 24's `util.stripVTControlCharacters`.
+        for (input, expected) in [
+            // CSI
+            ("\u{1b}[31mred\u{1b}[0m", "red"),
+            ("\u{1b}[1;31mbold\u{1b}[22m", "bold"),
+            ("\u{1b}[?25lhidden", "hidden"),
+            ("\u{1b}[2J\u{1b}[Hhome", "home"),
+            ("\u{1b}[12345", ""),
+            ("\u{1b}[1;2;3;4;5mx", "x"),
+            ("\u{1b}[;;H", ""),
+            // OSC ended by BEL and by ST
+            ("\u{1b}]0;title\u{7}ok", "ok"),
+            ("\u{1b}]0;;bad\u{7}kept", "kept"),
+            ("\u{1b}]8;;https://example.com/a?b=c\u{1b}\\link\u{1b}]8;;\u{1b}\\", "link"),
+            // The 8-bit CSI and ST
+            ("\u{9b}31mred\u{9b}0m", "red"),
+            ("\u{9b}?25h!", "!"),
+            ("\u{1b}]0;title\u{9c}ok", "ok"),
+            // Other escapes, and an unterminated OSC read as a CSI-like sequence
+            ("\u{1b}creset", "reset"),
+            ("\u{1b}(Bascii", "ascii"),
+            ("\u{1b}]0;no end", "o end"),
+            // Text that stays
+            ("plain text", "plain text"),
+            ("a;b [1m 100% ~/path_x", "a;b [1m 100% ~/path_x"),
+            ("\u{dc}berpr\u{fc}fung fehlgeschlagen \u{2717}", "\u{dc}berpr\u{fc}fung fehlgeschlagen \u{2717}"),
+            ("trailing\u{1b}", "trailing\u{1b}"),
+            ("\u{1b} mid", "\u{1b} mid"),
+            ("\u{9c} alone", "\u{9c} alone"),
+        ] {
+            assert_eq!(strip_vt_control(input), expected, "{input:?}");
+        }
     }
 
     #[test]
