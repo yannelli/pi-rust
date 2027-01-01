@@ -93,26 +93,55 @@ pub(crate) fn is_absolute_in(style: PathStyle, path: &str) -> bool {
     matches!(split_root(style, path).0, Root::Absolute(_))
 }
 
+/// The current directory of `drive` that Windows keeps in the `=C:` environment variable.
+fn drive_cwd_from_env(drive: char) -> Option<String> {
+    std::env::var(format!("={}:", drive.to_ascii_uppercase())).ok()
+}
+
 fn resolve(style: PathStyle, path: &str) -> Resolved {
-    let (root, rest) = split_root(style, path);
-    if let Root::Absolute(root) = root {
-        return Resolved { root, segments: resolve_segments(style, Vec::new(), rest) };
-    }
     let cwd = std::env::current_dir().map(|cwd| comparison_text(&cwd).into_owned()).unwrap_or_default();
-    let cwd = match split_root(style, &cwd) {
-        (Root::Absolute(root), cwd_rest) => {
-            Some(Resolved { root, segments: resolve_segments(style, Vec::new(), cwd_rest) })
-        }
+    resolve_from(style, path, &cwd, &drive_cwd_from_env)
+}
+
+/// An absolute path as it stands, `C:name` like Node from the current directory of drive `C`,
+/// and any other path from `cwd`.
+fn resolve_from(style: PathStyle, path: &str, cwd: &str, drive_cwd: &dyn Fn(char) -> Option<String>) -> Resolved {
+    let absolute = |text: &str| match split_root(style, text) {
+        (Root::Absolute(root), rest) => Some(Resolved { root, segments: resolve_segments(style, Vec::new(), rest) }),
         _ => None,
     };
-    let base = match (root, cwd) {
-        // Node uses the drive's own current directory, which only the process's current drive has here.
-        (Root::DriveRelative(drive), Some(cwd)) if cwd.root.eq_ignore_ascii_case(&format!("{drive}:\\")) => cwd,
-        (Root::DriveRelative(drive), _) => Resolved { root: format!("{drive}:\\"), segments: Vec::new() },
-        (_, Some(cwd)) => cwd,
-        (_, None) => Resolved { root: style.separator().to_string(), segments: Vec::new() },
+    let (root, rest) = split_root(style, path);
+    let base = match root {
+        Root::Absolute(root) => Resolved { root, segments: Vec::new() },
+        Root::DriveRelative(drive) => {
+            let drive_root = format!("{drive}:\\");
+            let on_drive = |dir: &Resolved| dir.root.eq_ignore_ascii_case(&drive_root);
+            absolute(cwd)
+                .filter(on_drive)
+                .or_else(|| drive_cwd(drive).as_deref().and_then(absolute).filter(on_drive))
+                .unwrap_or(Resolved { root: drive_root, segments: Vec::new() })
+        }
+        Root::Relative => {
+            absolute(cwd).unwrap_or(Resolved { root: style.separator().to_string(), segments: Vec::new() })
+        }
     };
     Resolved { segments: resolve_segments(style, base.segments, rest), root: base.root }
+}
+
+#[cfg(test)]
+pub(crate) fn resolved_text_from(
+    style: PathStyle,
+    path: &str,
+    cwd: &str,
+    drive_cwd: &dyn Fn(char) -> Option<String>,
+) -> String {
+    resolve_from(style, path, cwd, drive_cwd).text(style)
+}
+
+/// True when `path` is absolute with no `..` segment, so neither the cwd nor a symlink decides
+/// which folder it names.
+pub(crate) fn is_absolute_without_parent_in(style: PathStyle, path: &str) -> bool {
+    is_absolute_in(style, path) && !path.split(|c| style.is_separator(c)).any(|segment| segment == "..")
 }
 
 fn resolve_segments(style: PathStyle, mut segments: Vec<String>, rest: &str) -> Vec<String> {
@@ -128,22 +157,14 @@ fn resolve_segments(style: PathStyle, mut segments: Vec<String>, rest: &str) -> 
     segments
 }
 
-/// Windows folds case like NTFS's upcase table: one UTF-16 unit to one unit. A character whose
-/// uppercase is longer, such as `ß`, or lies outside the BMP keeps its case, so `İ` and `i̇` stay
-/// distinct where a full Unicode lowercase would merge them.
-fn fold_case(style: PathStyle, text: String) -> String {
-    if style == PathStyle::Posix {
-        return text;
+/// Windows folds ASCII letters only. NTFS's upcase table differs from Unicode case mapping (it
+/// keeps `ı` apart from `I`, `ſ` from `S`, and `K` from the Kelvin sign), and a trust lookup must
+/// never merge two folders, so other characters keep their case.
+fn fold_case(style: PathStyle, mut text: String) -> String {
+    if style == PathStyle::Windows {
+        text.make_ascii_uppercase();
     }
-    text.chars()
-        .map(|c| {
-            let mut upper = c.to_uppercase();
-            match (upper.next(), upper.next()) {
-                (Some(single), None) if c.len_utf16() == 1 && single.len_utf16() == 1 => single,
-                _ => c,
-            }
-        })
-        .collect()
+    text
 }
 
 /// Lossless text of `path` for comparison: bytes that are not UTF-8, which Unix allows in names,
@@ -191,7 +212,7 @@ fn text_after_home(style: PathStyle, path: &str, home: &str) -> Option<String> {
         let same = if style.is_separator(home_char) {
             style.is_separator(path_char)
         } else if style == PathStyle::Windows {
-            home_char.to_lowercase().eq(path_char.to_lowercase())
+            home_char.eq_ignore_ascii_case(&path_char)
         } else {
             home_char == path_char
         };

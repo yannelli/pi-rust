@@ -18,14 +18,18 @@ fn treats_drive_letters_and_path_components_case_insensitively_on_windows() {
     assert!(is_within_in(Windows, r"\\server\share", r"\\SERVER\Share\folder"));
 }
 
-// NTFS upcases one UTF-16 unit to one unit. A full Unicode lowercase would merge these.
+// NTFS's upcase table is not Unicode case mapping, so only ASCII letters fold.
 #[test]
-fn folds_case_one_character_at_a_time_on_windows() {
+fn folds_only_ascii_letters_on_windows() {
     let key = |path: &str| comparison_key_in(Windows, path);
-    assert_eq!(key(r"C:\Team\é"), key(r"c:\team\É"));
+    assert_eq!(key(r"c:\team\docs"), key(r"C:\Team\DOCS"));
+    for (left, right) in
+        [("\u{131}", "I"), ("\u{131}", "i"), ("\u{17F}", "S"), ("\u{3C2}", "\u{3A3}"), ("\u{212A}", "k")]
+    {
+        assert_ne!(key(&format!(r"C:\Team\{left}")), key(&format!(r"C:\Team\{right}")), "{left} {right}");
+    }
     assert_ne!(key("C:\\Team\\\u{130}"), key("C:\\Team\\i\u{307}"));
-    assert_ne!(key(r"C:\Team\ß"), key(r"C:\Team\SS"));
-    assert_ne!(key("C:\\Team\\\u{212A}"), key(r"C:\Team\k"));
+    assert_ne!(key(r"C:\Team\é"), key(r"C:\Team\É"));
 }
 
 #[test]
@@ -33,12 +37,29 @@ fn treats_drive_relative_paths_as_relative_and_keeps_unc_roots() {
     assert!(!is_absolute_in(Windows, r"C:work\src"));
     assert!(is_absolute_in(Windows, r"C:\work"));
     assert_eq!(shorten_home_in(Windows, r"C:work\src", r"C:\Work"), r"C:work\src");
-    // The test process's cwd is not on drive Q, so `Q:work` resolves from the drive's root.
-    if !std::env::current_dir().unwrap().to_string_lossy().to_ascii_uppercase().starts_with("Q:") {
-        assert_eq!(comparison_key_in(Windows, "Q:work"), comparison_key_in(Windows, r"q:\WORK"));
-    }
+    let there = |drive: char| (drive == 'Q').then(|| r"Q:\There".to_string());
+    let none = |_: char| None;
+    assert_eq!(resolved_text_from(Windows, r"Q:work", r"C:\Here", &there), r"Q:\There\work");
+    assert_eq!(resolved_text_from(Windows, r"Q:work", r"C:\Here", &none), r"Q:\work");
+    assert_eq!(resolved_text_from(Windows, r"q:work", r"Q:\Here", &there), r"Q:\Here\work");
     assert_eq!(comparison_key_in(Windows, r"\\server\\share\foo"), comparison_key_in(Windows, r"\\server\share\foo"));
     assert!(is_within_in(Windows, r"\\server\share", r"\\server\\share\foo"));
+}
+
+#[test]
+fn recognizes_absolute_paths_without_parent_segments() {
+    for path in ["/home/me", "/", "/home/me/", "/home/./me"] {
+        assert!(is_absolute_without_parent_in(Posix, path), "{path:?}");
+    }
+    for path in ["home/me", "", "/home/me/..", "/home/../me"] {
+        assert!(!is_absolute_without_parent_in(Posix, path), "{path:?}");
+    }
+    for path in [r"C:\Users\Me", "C:/Users/Me", r"\\server\share\dir"] {
+        assert!(is_absolute_without_parent_in(Windows, path), "{path:?}");
+    }
+    for path in [r"C:\Users\Me\..\You", "C:/Users/..", r"C:Users", r"Users\Me"] {
+        assert!(!is_absolute_without_parent_in(Windows, path), "{path:?}");
+    }
 }
 
 #[cfg(unix)]
