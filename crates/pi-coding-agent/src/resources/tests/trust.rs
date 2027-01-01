@@ -222,3 +222,26 @@ fn a_git_file_that_the_repository_does_not_confirm_borrows_no_trust() {
     }
     assert_eq!(store.get(&worktree).unwrap(), Some(true));
 }
+
+// Upstream #10488: on Windows a saved decision matches the folder in any casing, and saving it
+// again replaces the old key.
+#[test]
+fn matches_saved_decisions_regardless_of_casing_on_windows() {
+    use crate::resources::path_compare::PathStyle::Windows;
+    use crate::resources::trust::{ProjectTrustUpdate, apply_trust_updates, find_nearest_trust_entry};
+
+    let temp = tempfile::tempdir().unwrap();
+    let project = canonicalize(temp.path()).join("Project-Mixed");
+    std::fs::create_dir_all(&project).unwrap();
+    let lower = std::path::PathBuf::from(project.to_string_lossy().to_lowercase());
+    let update = |path: &Path, decision| ProjectTrustUpdate { path: path.to_path_buf(), decision: Some(decision) };
+    let mut data = std::collections::BTreeMap::new();
+    apply_trust_updates(&mut data, &[update(&project, true)], Windows);
+
+    let entry = find_nearest_trust_entry(&data, &lower, Windows).unwrap();
+    assert!(entry.decision);
+    assert_eq!(entry.path, project);
+    apply_trust_updates(&mut data, &[update(&lower, false)], Windows);
+    assert_eq!(data.values().collect::<Vec<_>>(), [&Some(false)]);
+    assert!(!find_nearest_trust_entry(&data, &project, Windows).unwrap().decision);
+}

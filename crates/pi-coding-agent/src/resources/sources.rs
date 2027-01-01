@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 
 use super::brand::project_config_path;
 use super::discovery::{ResourceAccumulator, ResourceType};
-use super::paths::{canonicalize, is_local_path, is_under_path, normalize, resolve_path};
+use super::paths::{is_local_path, is_under_path, normalize, resolve_path};
 use super::source_info::{
     BUILTIN_PATH_PREFIX, PathMetadata, ResolvedPaths, SourceInfo, SourceOrigin, SourceScope, create_source_info,
-    is_synthetic_path, synthetic_path_source,
+    is_synthetic_path, resource_path_key, synthetic_path_source,
 };
 
 /// Local `-e` files, directories and built-ins, together with managed package sources.
@@ -136,7 +136,7 @@ pub fn merge_paths(cwd: &Path, primary: &[PathBuf], additional: &[String]) -> Ve
     let mut seen = std::collections::HashSet::new();
     let resolved = primary.iter().map(|path| resolve_resource_path(cwd, &path.to_string_lossy()));
     let extra = additional.iter().map(|path| resolve_resource_path(cwd, path));
-    resolved.chain(extra).filter(|path| seen.insert(canonicalize(path))).collect()
+    resolved.chain(extra).filter(|path| seen.insert(resource_path_key(&path.to_string_lossy()))).collect()
 }
 
 pub fn resolve_resource_path(cwd: &Path, path: &str) -> PathBuf {

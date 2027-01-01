@@ -108,7 +108,7 @@ pub fn read_session_header_for_discovery(path: &Path) -> Option<SessionHeader> {
 }
 
 pub(crate) fn cwd_matches(cwd: &str, resolved: &Path) -> bool {
-    !cwd.is_empty() && resolve_path(Path::new(cwd)) == resolved
+    !cwd.is_empty() && crate::resources::path_compare::paths_equal(&resolve_path(Path::new(cwd)), resolved)
 }
 
 /// The session file in `dir` with the latest change time, optionally only for `cwd`.

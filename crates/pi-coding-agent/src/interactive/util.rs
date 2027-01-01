@@ -65,13 +65,9 @@ pub fn format_path_relative_to_cwd_or_absolute(file_path: &Path, cwd: &Path) -> 
     text.replace(std::path::MAIN_SEPARATOR, "/")
 }
 
-/// Replace the home directory prefix with `~`.
+/// Replace a leading home directory with `~`.
 pub fn format_display_path(path: &str) -> String {
-    let home = home_dir().display().to_string();
-    match path.strip_prefix(&home) {
-        Some(rest) if !home.is_empty() => format!("~{rest}"),
-        _ => path.to_string(),
-    }
+    crate::resources::path_compare::shorten_home_path(path, &home_dir().to_string_lossy())
 }
 
 /// Compact token counts for the footer: `999`, `1.2k`, `45k`, `1.5M`, `12M`.

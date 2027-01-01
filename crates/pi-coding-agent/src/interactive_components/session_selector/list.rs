@@ -15,13 +15,9 @@ use crate::interactive_components::key_text;
 use crate::session::SessionInfo;
 use crate::theme::{ThemeBg, ThemeColor, theme};
 
-/// `~` for the home directory prefix.
+/// `~` for a leading home directory.
 pub(super) fn shorten_path(path: &str) -> String {
-    let home = crate::config::home_dir().display().to_string();
-    match path.strip_prefix(home.as_str()) {
-        Some(rest) if !path.is_empty() && !home.is_empty() => format!("~{rest}"),
-        _ => path.to_string(),
-    }
+    crate::resources::path_compare::shorten_home_path(path, &crate::config::home_dir().to_string_lossy())
 }
 
 /// Age of a session's last activity (in milliseconds) at `now`: `now`, `5m`, `3h`, `2d`, `1w`, `4mo`, `1y`.

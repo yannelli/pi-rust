@@ -118,6 +118,20 @@ pub fn is_synthetic_path(path: &str) -> bool {
     path.starts_with(BUILTIN_PATH_PREFIX) || path.starts_with(NATIVE_PATH_PREFIX) || path.starts_with('<')
 }
 
+/// Key for deduplicating resource paths: synthetic paths as they are, file paths through the real
+/// path and the platform's casing (upstream `getResourcePathKey`).
+pub fn resource_path_key(path: &str) -> String {
+    resource_path_key_in(super::path_compare::PathStyle::CURRENT, path)
+}
+
+pub(crate) fn resource_path_key_in(style: super::path_compare::PathStyle, path: &str) -> String {
+    if is_synthetic_path(path) {
+        return path.to_string();
+    }
+    let real = super::paths::canonicalize(std::path::Path::new(path));
+    super::path_compare::comparison_key_in(style, &real.to_string_lossy())
+}
+
 pub fn create_source_info(path: &str, metadata: &PathMetadata) -> SourceInfo {
     SourceInfo {
         path: path.into(),
@@ -167,5 +181,16 @@ mod tests {
         let info = create_source_info("/p", &PathMetadata::new("auto", SourceScope::User, SourceOrigin::TopLevel));
         let json = serde_json::to_value(&info).unwrap();
         assert_eq!(json, serde_json::json!({"path": "/p", "source": "auto", "scope": "user", "origin": "top-level"}));
+    }
+
+    // Upstream #10488.
+    #[test]
+    fn resource_path_keys_fold_file_path_casing_on_windows_and_keep_synthetic_identifiers() {
+        use super::super::path_compare::PathStyle::Windows;
+        let key = |path: &str| resource_path_key_in(Windows, path);
+        assert_eq!(key(r"C:\Users\Me\ext.ts"), key(r"c:\users\me\ext.ts"));
+        assert_eq!(key("builtin:MCP"), "builtin:MCP");
+        assert_ne!(key("builtin:MCP"), key("builtin:mcp"));
+        assert_eq!(key("<inline:Name>"), "<inline:Name>");
     }
 }

@@ -66,13 +66,8 @@ pub fn type_label(kind: ResourceType) -> &'static str {
 
 /// A directory for display: `~` for the home directory, forward slashes, trailing `/`.
 pub fn format_base_dir(base: &Path, home: &Path) -> String {
-    let text = base.display().to_string();
-    let home_text = home.display().to_string();
-    let display = match text.strip_prefix(&home_text) {
-        Some("") => "~".to_string(),
-        Some(rest) => format!("~{}", rest.replace('\\', "/")),
-        None => text.replace('\\', "/"),
-    };
+    let display = crate::resources::path_compare::shorten_home_path(&base.to_string_lossy(), &home.to_string_lossy())
+        .replace('\\', "/");
     if display.ends_with('/') { display } else { format!("{display}/") }
 }
 

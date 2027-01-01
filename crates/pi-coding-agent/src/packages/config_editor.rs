@@ -11,7 +11,7 @@ use super::config::{
 };
 use super::settings_ops::{package_source_text, relative_or_absolute};
 use crate::resources::brand::project_settings_dir;
-use crate::resources::paths::{canonicalize, is_local_path, resolve_path};
+use crate::resources::paths::{is_local_path, resolve_path};
 use crate::resources::{ResourceType, SourceOrigin, SourceScope};
 use crate::settings::schema::{PackageFilter, PackageSource};
 use crate::settings::{ResourceKind, SettingsManager};
@@ -58,7 +58,7 @@ fn as_filter(package: PackageSource) -> PackageFilter {
 }
 
 fn item_key(item: &ConfigItem) -> String {
-    format!("{:?}:{}", item.kind, canonicalize(&item.path).display())
+    format!("{:?}:{}", item.kind, crate::resources::source_info::resource_path_key(&item.path.to_string_lossy()))
 }
 
 fn sign(load: bool) -> char {

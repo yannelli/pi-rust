@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::brand::{APP_NAME, CONFIG_DIR_NAME, project_config_path};
+use super::path_compare::{PathStyle, comparison_key_in, paths_equal};
 use super::paths::{absolute, canonicalize};
 
 /// Entries under `<cwd>/.pi` that require a trust decision. A bare `.pi` does not.
@@ -65,6 +66,39 @@ fn normalize_cwd(cwd: &Path) -> PathBuf {
 
 fn key(path: &Path) -> String {
     path.to_string_lossy().into_owned()
+}
+
+/// Trust file keys naming `path`. Usually one; several on Windows when saved with different casing.
+fn find_trust_file_keys(data: &TrustFile, path: &Path, style: PathStyle) -> Vec<String> {
+    let wanted = comparison_key_in(style, &path.to_string_lossy());
+    data.keys().filter(|key| comparison_key_in(style, key) == wanted).cloned().collect()
+}
+
+/// The saved decision closest to the canonical `cwd`, under the key it was saved as.
+pub(super) fn find_nearest_trust_entry(
+    data: &TrustFile,
+    cwd: &Path,
+    style: PathStyle,
+) -> Option<ProjectTrustStoreEntry> {
+    trust_lookup_dirs(cwd).into_iter().find_map(|dir| {
+        find_trust_file_keys(data, &dir, style).into_iter().find_map(|key| {
+            let decision = (*data.get(&key)?)?;
+            Some(ProjectTrustStoreEntry { path: PathBuf::from(key), decision })
+        })
+    })
+}
+
+/// Applies `updates` to `data`, replacing keys of the same folder saved with other casing.
+pub(super) fn apply_trust_updates(data: &mut TrustFile, updates: &[ProjectTrustUpdate], style: PathStyle) {
+    for update in updates {
+        let path = normalize_cwd(&update.path);
+        for existing in find_trust_file_keys(data, &path, style) {
+            data.remove(&existing);
+        }
+        if let Some(decision) = update.decision {
+            data.insert(key(&path), Some(decision));
+        }
+    }
 }
 
 /// The parent of the canonical `cwd`, or `None` at the filesystem root.
@@ -134,7 +168,7 @@ pub fn has_trust_requiring_project_resources(cwd: &Path, home: &Path) -> bool {
     }
     cwd.ancestors().any(|dir| {
         let agents_skills = dir.join(".agents").join("skills");
-        agents_skills != user_agents_skills && agents_skills.exists()
+        !paths_equal(&agents_skills, &user_agents_skills) && agents_skills.exists()
     })
 }
 
@@ -228,10 +262,7 @@ impl ProjectTrustStore {
     pub fn get_entry(&self, cwd: &Path) -> anyhow::Result<Option<ProjectTrustStoreEntry>> {
         let _lock = acquire_lock(&self.trust_path)?;
         let data = read_trust_file(&self.trust_path)?;
-        Ok(trust_lookup_dirs(&normalize_cwd(cwd)).into_iter().find_map(|dir| {
-            let decision = (*data.get(&key(&dir))?)?;
-            Some(ProjectTrustStoreEntry { path: dir, decision })
-        }))
+        Ok(find_nearest_trust_entry(&data, &normalize_cwd(cwd), PathStyle::CURRENT))
     }
 
     pub fn set(&self, cwd: &Path, decision: Option<bool>) -> anyhow::Result<()> {
@@ -241,13 +272,7 @@ impl ProjectTrustStore {
     pub fn set_many(&self, updates: &[ProjectTrustUpdate]) -> anyhow::Result<()> {
         let _lock = acquire_lock(&self.trust_path)?;
         let mut data = read_trust_file(&self.trust_path)?;
-        for update in updates {
-            let name = key(&normalize_cwd(&update.path));
-            match update.decision {
-                Some(decision) => data.insert(name, Some(decision)),
-                None => data.remove(&name),
-            };
-        }
+        apply_trust_updates(&mut data, updates, PathStyle::CURRENT);
         write_trust_file(&self.trust_path, &data)
     }
 }

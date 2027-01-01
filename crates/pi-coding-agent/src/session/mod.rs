@@ -213,7 +213,7 @@ impl SessionManager {
     /// or a new one.
     pub fn continue_recent(cwd: &Path, dir: &Path, agent_dir: &Path) -> anyhow::Result<Self> {
         let dir = resolve_path(dir);
-        let filter_cwd = dir != session_dir(agent_dir, cwd);
+        let filter_cwd = !crate::resources::path_compare::paths_equal(&dir, &session_dir(agent_dir, cwd));
         match find_most_recent_session(&dir, filter_cwd.then_some(cwd)) {
             Some(path) => Self::construct(cwd, dir, Some(&path), true, NewSessionOptions::default(), None),
             None => Self::construct(cwd, dir, None, true, NewSessionOptions::default(), None),
@@ -420,7 +420,7 @@ impl SessionManager {
 
     /// Whether this session lives in the default directory for its cwd.
     pub fn uses_default_session_dir(&self, agent_dir: &Path) -> bool {
-        self.session_dir == session_dir(agent_dir, &self.cwd)
+        crate::resources::path_compare::paths_equal(&self.session_dir, &session_dir(agent_dir, &self.cwd))
     }
 
     pub fn id(&self) -> &str {

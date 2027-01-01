@@ -151,7 +151,7 @@ pub fn list_project_sessions(cwd: &Path, session_dir_override: Option<&Path>, ag
     let default_dir = session_dir(agent_dir, cwd);
     let dir = session_dir_override.map(resolve_path).unwrap_or_else(|| default_dir.clone());
     let resolved_cwd = resolve_path(cwd);
-    let filter = dir != default_dir;
+    let filter = !crate::resources::path_compare::paths_equal(&dir, &default_dir);
     list_sessions(&dir).into_iter().filter(|info| !filter || cwd_matches(&info.cwd, &resolved_cwd)).collect()
 }
 
@@ -183,7 +183,7 @@ impl SessionManager {
     pub fn find_by_id(cwd: &Path, id: &str, session_dir_override: Option<&Path>, agent_dir: &Path) -> Option<PathBuf> {
         let default_dir = session_dir(agent_dir, cwd);
         let dir = session_dir_override.map(resolve_path).unwrap_or_else(|| default_dir.clone());
-        let filter = dir != default_dir;
+        let filter = !crate::resources::path_compare::paths_equal(&dir, &default_dir);
         let resolved_cwd = resolve_path(cwd);
         jsonl_files(&dir).into_iter().find(|path| {
             read_session_header_for_discovery(path)
