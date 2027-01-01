@@ -73,6 +73,7 @@ macro_rules! __for_each_storage_conformance_case {
             uses_bases_for_version_transitions => "uses bases for version transitions and rejects historical reads of current-only documents",
             indexes_addresses_and_scopes => "indexes logical addresses and exact-scope scans independently",
             keeps_document_lifecycle_atomic => "keeps document lifecycle failures atomic and gives create-plus-retire an empty lifetime",
+            refuses_two_content_commands_for_one_document => "refuses a creation and a change of one document in one commit, in either order",
             rolls_back_tables_on_document_failure => "rolls back record tables and secondary indexes when a document command fails",
             keeps_string_identities_lossless => "keeps indexed string identities lossless",
             keeps_one_global_id_namespace => "keeps one global record ID namespace and rejects exhausted ID minting",
