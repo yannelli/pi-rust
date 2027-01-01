@@ -102,12 +102,19 @@ pub fn resume_command(session: &crate::agent_session::AgentSession, agent_dir: &
     if !std::io::stdout().is_terminal() {
         return None;
     }
+    let args = resume_args(session, agent_dir)?;
+    Some(args.iter().map(|arg| quote_if_needed(arg)).collect::<Vec<_>>().join(" "))
+}
+
+/// The words of the command that opens the session in a new process, or `None` while the session
+/// has no file to open (upstream `getResumeArgs`).
+pub fn resume_args(session: &crate::agent_session::AgentSession, agent_dir: &Path) -> Option<Vec<String>> {
     let manager = session.session_manager();
     let file = manager.session_file()?;
     if !manager.is_persisted() || !file.exists() {
         return None;
     }
-    Some(resume_args(&manager, agent_dir).join(" "))
+    Some(resume_words(&manager, agent_dir))
 }
 
 /// What pi prints on exit to resume the session. The command is on its own line so it can be
@@ -117,17 +124,17 @@ pub fn resume_hint(command: &str) -> String {
     format!("{label}\n{command}\n")
 }
 
-/// The resume command's words. A resumed process may not get pi's environment, so a non-default
-/// agent directory goes in as `--agent-dir` (upstream `getResumeArgs`).
-fn resume_args(manager: &crate::session::SessionManager, agent_dir: &Path) -> Vec<String> {
+/// The resume command's words, unquoted. A resumed process may not get pi's environment, so a
+/// non-default agent directory goes in as `--agent-dir`.
+fn resume_words(manager: &crate::session::SessionManager, agent_dir: &Path) -> Vec<String> {
     let mut args = vec![crate::resources::brand::APP_NAME.to_string()];
     if !crate::config::uses_default_agent_dir(agent_dir) {
         args.push("--agent-dir".into());
-        args.push(quote_if_needed(&crate::resources::paths::absolute(agent_dir).display().to_string()));
+        args.push(crate::resources::paths::absolute(agent_dir).display().to_string());
     }
     if !manager.uses_default_session_dir(agent_dir) {
         args.push("--session-dir".into());
-        args.push(quote_if_needed(&manager.session_dir().display().to_string()));
+        args.push(manager.session_dir().display().to_string());
     }
     args.push("--session".into());
     args.push(manager.session_id().to_string());
@@ -147,8 +154,11 @@ mod tests {
         let options = || NewSessionOptions { id: Some("test-session".into()), parent_session: None };
         let custom = SessionManager::create_with(root.path(), Some(&sessions), options()).unwrap();
         let quoted = |path: &Path| quote_if_needed(&path.display().to_string());
+        let command = |agent_dir: &Path| {
+            resume_words(&custom, agent_dir).iter().map(|arg| quote_if_needed(arg)).collect::<Vec<_>>().join(" ")
+        };
         assert_eq!(
-            resume_args(&custom, &agent).join(" "),
+            command(&agent),
             format!(
                 "{} --agent-dir {} --session-dir {} --session test-session",
                 crate::resources::brand::APP_NAME,
@@ -159,7 +169,7 @@ mod tests {
 
         let home = crate::resources::brand::default_agent_dir(&crate::config::home_dir());
         assert_eq!(
-            resume_args(&custom, &home).join(" "),
+            command(&home),
             format!("{} --session-dir {} --session test-session", crate::resources::brand::APP_NAME, quoted(&sessions))
         );
     }

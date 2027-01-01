@@ -84,6 +84,7 @@ pub mod main_screen;
 pub mod native_platform;
 pub mod oklab;
 pub mod process_terminal;
+pub mod program_resume;
 pub mod program_status;
 pub mod stdin_buffer;
 pub mod terminal;

@@ -21,6 +21,7 @@ use super::components::{
 };
 use super::footer_data::FooterData;
 use super::layout::{Layout, ModeThemeHost, apply_capability_overrides, create_tui, renderer_mode};
+use super::program_resume::ProgramResumeReporter;
 use super::selector::SelectorSlot;
 use super::startup_editor::StartupEditor;
 use super::status::ProgramStatusReporter;
@@ -172,6 +173,8 @@ pub struct InteractiveMode {
     pub(super) footer_data: Rc<RefCell<FooterData>>,
     theme: RefCell<Option<InteractiveThemeController>>,
     pub(super) program_status: RefCell<ProgramStatusReporter>,
+    /// Reports how to resume the session to terminals that support OSC 7577. `None` without a token.
+    pub(super) program_resume: RefCell<Option<ProgramResumeReporter>>,
     pub(super) state: RefCell<ModeState>,
     prompts: UnboundedSender<PromptRequest>,
     prompt_receiver: RefCell<Option<UnboundedReceiver<PromptRequest>>>,
@@ -196,6 +199,7 @@ impl InteractiveMode {
         options.tui_mode = Some(tui_mode);
         let agent_dir = options.agent_dir.clone().unwrap_or_else(crate::config::agent_dir);
         let uses_process_terminal = options.terminal.is_none();
+        let program_resume = options.program_resume_token.clone().map(ProgramResumeReporter::new);
         let mut prompt = startup.unwrap_or_else(|| {
             let terminal = options.terminal.clone().unwrap_or_else(|| Rc::new(RefCell::new(ProcessTerminal::new())));
             StartupEditor::new(terminal, tui_mode, &settings, &agent_dir)
@@ -238,6 +242,7 @@ impl InteractiveMode {
                 footer_data,
                 theme: RefCell::new(None),
                 program_status: RefCell::new(ProgramStatusReporter::default()),
+                program_resume: RefCell::new(program_resume),
                 state: RefCell::new(state),
                 prompts,
                 prompt_receiver: RefCell::new(Some(prompt_receiver)),

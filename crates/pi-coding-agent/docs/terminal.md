@@ -80,6 +80,14 @@ Settings:
 - `terminal.notifyOnFinish`: `"auto"` (the default), `"osc"`, `"bell"`, or `"off"`.
 - `terminal.notifyMinSeconds`: the minimum run time for a notification, in seconds. The default is 10.
 
+## Program resume
+
+pi tells the terminal how to bring the session back after the terminal restarts, with the [Program Resume Protocol (OSC 7577)](https://www.superlogical.com/rex/docs/build/program-resume). Terminals that support it set `OSC7577_TOKEN` in the environment. pi reports only when it is set.
+
+The command is the one pi prints when you quit, such as `pi --session <id>`, run in the session's directory. pi updates it when you start, resume, or fork a session, and once a new session has its first message. A new session has nothing to resume until then, so pi removes the command. Quitting with `Ctrl+D`, `Ctrl+C` twice, or `/quit` removes it too. When the terminal itself closes or restarts, pi keeps it.
+
+pi removes `OSC7577_TOKEN` from the environment of every process it starts, so shells, editors, and extension processes cannot replace its command or register their own. Whether and when the terminal resumes a command is up to the terminal.
+
 ## iTerm2 integration
 
 The iTerm2 integration is the `marketplace:iterm2` extension; earlier pi-rust versions had it built in. It:

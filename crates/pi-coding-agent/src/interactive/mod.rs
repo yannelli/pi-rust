@@ -42,6 +42,7 @@ mod model_refresh;
 mod moved_features;
 mod navigation;
 mod notify;
+mod program_resume;
 pub mod prompt_history;
 mod prompts;
 pub mod renderers;
@@ -72,6 +73,7 @@ use pi_tui::TerminalRef;
 pub use autocomplete::BUILTIN_SLASH_COMMANDS;
 pub use hotkeys::hotkeys_markdown;
 pub use mode::InteractiveMode;
+pub use program_resume::take_program_resume_token;
 pub use shutdown::FatalErrorReported;
 pub use startup_editor::InteractiveStartup;
 
@@ -106,6 +108,9 @@ pub struct InteractiveOptions {
     pub skip_update_checks: bool,
     /// Upstream `autoTrustOnReloadCwd` ([`crate::startup::auto_trust_on_reload_cwd`]).
     pub auto_trust_on_reload_cwd: Option<PathBuf>,
+    /// The `OSC7577_TOKEN` the terminal set, from [`take_program_resume_token`]. When set, pi tells
+    /// the terminal how to resume the session after the terminal restarts.
+    pub program_resume_token: Option<String>,
 }
 
 /// Run the interactive mode for `runtime` until the user quits: installs the keybindings of

@@ -3004,6 +3004,7 @@ dependencies = [
  "pi-tui",
  "png",
  "regex",
+ "ring",
  "rustix",
  "serde",
  "serde_json",
