@@ -3,15 +3,16 @@
 use super::component::{AboutField, Parity};
 use crate::packages::MarketplaceEntry;
 use crate::packages::marketplace::{MarketplaceAuthor, MarketplaceOrigin};
+use crate::packages::source::is_exact_version;
 
 /// The details of `entry` that the index has. The author of a port is the author of the original.
 pub(super) fn about_fields(entry: &MarketplaceEntry) -> Vec<AboutField> {
     let mut fields = Vec::new();
     if entry.ported_from.is_empty() {
-        fields.extend(entry.author.as_ref().map(|author| author_field("Author", author)));
+        fields.extend(entry.author.as_ref().and_then(|author| author_field("Author", author)));
     } else {
         for origin in &entry.ported_from {
-            let field = author_field("Author", &origin.author);
+            let Some(field) = author_field("Author", &origin.author) else { continue };
             if !fields.contains(&field) {
                 fields.push(field);
             }
@@ -19,13 +20,22 @@ pub(super) fn about_fields(entry: &MarketplaceEntry) -> Vec<AboutField> {
         let is_original_author =
             |author: &&MarketplaceAuthor| entry.ported_from.iter().any(|origin| is_same_person(&origin.author, author));
         let porter = entry.author.as_ref().filter(|author| !is_original_author(author));
-        fields.extend(porter.map(|author| author_field("Ported by", author)));
+        fields.extend(porter.and_then(|author| author_field("Ported by", author)));
         fields.extend(entry.ported_from.iter().map(|origin| port_field(entry, origin)));
     }
     fields.extend(entry.inspired_by.iter().map(inspiration_field));
     fields.extend(repository_field(entry));
-    fields.extend(entry.website.as_ref().map(|website| field("Website", website.clone(), Some(website.clone()))));
+    let website = nonblank(entry.website.as_deref());
+    fields.extend(website.map(|website| field("Website", website.to_string(), Some(website.to_string()))));
     fields
+}
+
+fn nonblank(value: Option<&str>) -> Option<&str> {
+    value.filter(|value| !value.trim().is_empty())
+}
+
+fn handle(author: &MarketplaceAuthor) -> Option<&str> {
+    nonblank(author.handle.as_deref())
 }
 
 fn field(label: &'static str, text: String, url: Option<String>) -> AboutField {
@@ -33,30 +43,34 @@ fn field(label: &'static str, text: String, url: Option<String>) -> AboutField {
 }
 
 fn is_same_person(a: &MarketplaceAuthor, b: &MarketplaceAuthor) -> bool {
-    match (&a.handle, &b.handle) {
+    match (handle(a), handle(b)) {
         (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
         _ => a.name == b.name,
     }
 }
 
-/// `Ada Lovelace (@ada)`, or `@ada` when the name repeats the handle.
-fn author_text(author: &MarketplaceAuthor) -> String {
-    match &author.handle {
-        Some(handle) if author.name.eq_ignore_ascii_case(handle) => format!("@{handle}"),
-        Some(handle) => format!("{} (@{handle})", author.name),
-        None => author.name.clone(),
+/// `Ada Lovelace (@ada)`, or `@ada` when the name is blank or repeats the handle. `None` for an
+/// author with neither.
+fn author_text(author: &MarketplaceAuthor) -> Option<String> {
+    let name = nonblank(Some(&author.name));
+    match (name, handle(author)) {
+        (Some(name), Some(handle)) if !name.eq_ignore_ascii_case(handle) => Some(format!("{name} (@{handle})")),
+        (_, Some(handle)) => Some(format!("@{handle}")),
+        (name, None) => name.map(ToString::to_string),
     }
 }
 
-fn author_field(label: &'static str, author: &MarketplaceAuthor) -> AboutField {
-    let profile = author.handle.as_ref().map(|handle| format!("https://github.com/{handle}"));
-    field(label, author_text(author), profile)
+fn author_field(label: &'static str, author: &MarketplaceAuthor) -> Option<AboutField> {
+    let profile = handle(author).map(|handle| format!("https://github.com/{handle}"));
+    Some(field(label, author_text(author)?, profile))
 }
 
-/// Parity is full only for a release that the index lists as verified.
+/// Parity is full only for a release that the index lists as verified. A range names no release.
 fn port_field(entry: &MarketplaceEntry, origin: &MarketplaceOrigin) -> AboutField {
     let url = Some(origin.url.clone());
-    let Some(version) = &origin.version else { return field("Ported from", origin.package.clone(), url) };
+    let Some(version) = origin.version.as_deref().filter(|version| is_exact_version(version)) else {
+        return field("Ported from", origin.package.clone(), url);
+    };
     let is_verified = entry.npm_parity.contains(&format!("{}@{version}", origin.package));
     AboutField {
         parity: Some(if is_verified { Parity::Full } else { Parity::Partial }),
@@ -65,16 +79,19 @@ fn port_field(entry: &MarketplaceEntry, origin: &MarketplaceOrigin) -> AboutFiel
 }
 
 fn inspiration_field(origin: &MarketplaceOrigin) -> AboutField {
-    let text = format!("{} by {}", origin.package, author_text(&origin.author));
+    let text = match author_text(&origin.author) {
+        Some(author) => format!("{} by {author}", origin.package),
+        None => origin.package.clone(),
+    };
     field("Inspired by", text, Some(origin.url.clone()))
 }
 
 /// An external extension shows the repository and the commit. An older index has no `source_url`.
 fn repository_field(entry: &MarketplaceEntry) -> Option<AboutField> {
     let pinned = entry.source.as_ref();
-    let url = entry.source_url.as_ref().or(pinned.map(|source| &source.repository))?;
-    let text = pinned.map_or_else(|| url.clone(), ToString::to_string);
-    Some(field("Repository", text, Some(url.clone())))
+    let url = nonblank(entry.source_url.as_deref()).or(pinned.map(|source| source.repository.as_str()))?;
+    let text = pinned.map_or_else(|| url.to_string(), ToString::to_string);
+    Some(field("Repository", text, Some(url.to_string())))
 }
 
 #[cfg(test)]
@@ -116,6 +133,32 @@ mod tests {
         assert_eq!(lines(other_version), expected("Partial"));
         let verified = json!({ "portedFrom": [goal], "npmParity": ["pi-goal-x@0.34.1"] });
         assert_eq!(lines(verified), expected("Full"));
+    }
+
+    #[test]
+    fn a_range_or_empty_version_claims_no_parity() {
+        for version in ["^1", "", "1.x"] {
+            let from = origin("@scope/pkg", Some(version), "Ada Lovelace", "ada");
+            let entry = json!({ "portedFrom": [from], "npmParity": [format!("@scope/pkg@{version}")] });
+            assert_eq!(lines(entry)[2], "Ported from: @scope/pkg", "{version:?}");
+        }
+    }
+
+    #[test]
+    fn blank_values_are_left_out() {
+        let source = json!({ "repository": "https://github.com/acme/goal", "commit": "0123456789abcdef" });
+        let blank = json!({
+            "author": { "name": " ", "handle": "" },
+            "sourceUrl": "  ",
+            "website": "",
+            "source": source,
+        });
+        assert_eq!(lines(blank), ["Repository: https://github.com/acme/goal @ 012345678"]);
+        let handle_only = json!({ "author": { "name": "", "handle": "ada" } });
+        assert_eq!(lines(handle_only), ["Author: @ada"]);
+        let chrome = origin("pi-chrome", None, "", "");
+        let inspired = json!({ "author": { "name": "" }, "inspiredBy": [chrome] });
+        assert_eq!(lines(inspired), ["Inspired by: pi-chrome"]);
     }
 
     #[test]
