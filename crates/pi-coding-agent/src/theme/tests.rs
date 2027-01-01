@@ -1,6 +1,7 @@
 //! Theme tests, ported from upstream `coding-agent/test/*theme*.test.ts`.
 
 mod builtin;
+mod code_highlighter;
 mod controller;
 mod schema;
 mod style;
@@ -16,6 +17,20 @@ use serde_json::Value;
 use super::*;
 
 static LOCK: Mutex<()> = Mutex::new(());
+
+/// Runs `scenario` again until no other test switched the theme while it ran, and returns its
+/// result. Tests and code outside [`global_state`] can switch the theme, which makes a
+/// `CodeHighlighter` highlight again.
+pub(crate) fn with_stable_theme<T>(mut scenario: impl FnMut() -> T) -> T {
+    for _ in 0..10 {
+        let version = versioned_theme().0;
+        let result = scenario();
+        if versioned_theme().0 == version {
+            return result;
+        }
+    }
+    panic!("the theme changed during every run");
+}
 
 /// Serializes tests that touch the process-wide theme and terminal state, and resets that state.
 pub(crate) struct GlobalState {

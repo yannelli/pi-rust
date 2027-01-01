@@ -131,6 +131,17 @@ fn text_caches_until_text_or_padding_changes() {
 }
 
 #[test]
+fn text_keeps_its_wrapped_lines_when_the_same_text_is_set_again() {
+    let mut text = Text::new("hello world", 0, 0);
+    let mut first = Vec::new();
+    text.render_chunks(5, &mut first);
+    text.set_text("hello world");
+    let mut second = Vec::new();
+    text.render_chunks(5, &mut second);
+    assert!(Rc::ptr_eq(&first[0], &second[0]));
+}
+
+#[test]
 fn spacer_renders_empty_lines() {
     let mut spacer = Spacer::default();
     assert_eq!(spacer.render(10), [""]);

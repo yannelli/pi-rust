@@ -4,7 +4,7 @@
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use super::registry::theme;
+use super::registry::{theme, versioned_theme};
 use super::theme::Theme;
 use super::tokens::ThemeColor;
 use super::tui_themes::{EditorTheme, MarkdownTheme, SelectListTheme, SettingsListTheme, StyleFn};
@@ -105,9 +105,41 @@ fn code_block_lines(code: &str) -> Vec<String> {
 /// Highlight code for a language (upstream `highlightCode`); lines in the code block color otherwise.
 pub fn highlight_code(code: &str, lang: Option<&str>) -> Vec<String> {
     match highlight_with_active_theme(code, lang) {
-        None => code_block_lines(code),
         Some(Ok(lines)) => lines,
-        Some(Err(())) => code.split('\n').map(String::from).collect(),
+        None | Some(Err(())) => code_block_lines(code),
+    }
+}
+
+/// Highlights code for one owner, such as a tool row, and reuses the last result while the code,
+/// the language and the theme stay the same (upstream `CodeHighlighter`). Each owner keeps its own
+/// highlighter, so cached results live as long as the code they show. The grammars are built in,
+/// so unlike upstream they cannot change.
+#[derive(Default)]
+pub struct CodeHighlighter {
+    last: Option<LastHighlight>,
+}
+
+struct LastHighlight {
+    code: String,
+    lang: Option<String>,
+    theme_version: u64,
+    lines: Vec<String>,
+}
+
+impl CodeHighlighter {
+    /// Like [`highlight_code`].
+    pub fn highlight(&mut self, code: &str, lang: Option<&str>) -> &[String] {
+        // Renderers cannot tell a theme change from any other redraw, so the highlighter checks the theme.
+        let theme_version = versioned_theme().0;
+        let reuse = self.last.as_ref().is_some_and(|last| {
+            last.code == code && last.lang.as_deref() == lang && last.theme_version == theme_version
+        });
+        if !reuse {
+            let lines = highlight_code(code, lang);
+            self.last =
+                Some(LastHighlight { code: code.to_string(), lang: lang.map(String::from), theme_version, lines });
+        }
+        self.last.as_ref().map_or(&[], |last| &last.lines)
     }
 }
 
@@ -185,10 +217,7 @@ pub fn get_markdown_theme() -> MarkdownTheme {
         italic: Rc::new(|text: &str| theme().italic(text)),
         underline: Rc::new(|text: &str| theme().underline(text)),
         strikethrough: Rc::new(|text: &str| theme().strikethrough(text)),
-        highlight_code: Some(Rc::new(|code: &str, lang: Option<&str>| match highlight_with_active_theme(code, lang) {
-            Some(Ok(lines)) => lines,
-            _ => code_block_lines(code),
-        })),
+        highlight_code: Some(Rc::new(highlight_code)),
         code_block_indent: None,
         resolve_link: None,
         show_link_urls: false,

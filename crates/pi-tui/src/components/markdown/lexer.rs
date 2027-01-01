@@ -53,18 +53,28 @@ impl Lexer {
     }
 }
 
+/// Block tokens with their inline children.
+pub(crate) struct Lexed {
+    pub tokens: Vec<Token>,
+    /// A block can lex differently depending on the others: the text defines reference links, or
+    /// an HTML `<a>`, `<pre>` or `<script>` opened in one block stays open into the next.
+    pub blocks_share_context: bool,
+}
+
 /// Lexes Markdown into block tokens with their inline children.
-pub(crate) fn lex(source: &str) -> Vec<Token> {
+pub(crate) fn lex(source: &str) -> Lexed {
     let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
     let mut lexer = Lexer::new(LexMode::Render);
     let mut tokens = Vec::new();
     lexer.block_tokens(&normalized, &mut tokens, false);
     let queue = std::mem::take(&mut lexer.queue);
+    let mut inline_state_crosses_blocks = false;
     for job in &queue {
         let mut out = job.tokens.borrow_mut();
         lexer.inline_tokens(&job.src, &mut out);
+        inline_state_crosses_blocks |= lexer.state.in_link || lexer.state.in_raw_block;
     }
-    tokens
+    Lexed { tokens, blocks_share_context: inline_state_crosses_blocks || !lexer.links.is_empty() }
 }
 
 /// Top-level block tokens of plain GFM `marked` (no LaTeX, inline children left empty) with the

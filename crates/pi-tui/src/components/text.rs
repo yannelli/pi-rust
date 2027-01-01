@@ -51,6 +51,10 @@ impl Text {
     }
 
     pub fn set_text(&mut self, text: &str) {
+        // Renderers often set the same text on every update; keep the wrapped lines then.
+        if text == self.text {
+            return;
+        }
         self.text = text.to_string();
         self.cache = None;
     }

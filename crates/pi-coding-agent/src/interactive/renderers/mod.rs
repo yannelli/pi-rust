@@ -53,23 +53,28 @@ impl ToolResultView {
     }
 }
 
-/// Per-call state a renderer keeps between updates (upstream `context.state`).
+/// Per-call state a renderer keeps between updates (upstream `context.state`): one value per type,
+/// like the keys of upstream's state object.
 #[derive(Default)]
 pub struct RendererState {
-    value: Option<Box<dyn Any>>,
+    values: Vec<Box<dyn Any>>,
     redraw_from_worker: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl RendererState {
     pub(super) fn live(redraw: impl Fn() + Send + Sync + 'static) -> Self {
-        Self { value: None, redraw_from_worker: Some(Arc::new(redraw)) }
+        Self { values: Vec::new(), redraw_from_worker: Some(Arc::new(redraw)) }
     }
 
     pub fn get_or_default<T: Default + 'static>(&mut self) -> &mut T {
-        if !self.value.as_ref().is_some_and(|state| state.is::<T>()) {
-            self.value = Some(Box::new(T::default()));
-        }
-        self.value.as_mut().and_then(|state| state.downcast_mut::<T>()).expect("state was just set")
+        let index = match self.values.iter().position(|state| state.is::<T>()) {
+            Some(index) => index,
+            None => {
+                self.values.push(Box::new(T::default()));
+                self.values.len() - 1
+            }
+        };
+        self.values[index].downcast_mut::<T>().expect("state has this type")
     }
 }
 

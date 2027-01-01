@@ -1,7 +1,7 @@
 //! Chat message components: user messages and assistant messages with collapsible thinking
 //! (upstream `components/user-message.ts` and `components/assistant-message.ts`).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -75,7 +75,7 @@ fn prefix_lines(lines: Vec<String>, prefix: &str, pad: usize) -> Vec<String> {
 
 /// Renders `child` narrower by the prefix width and puts the prefix in front.
 struct Prefixed {
-    child: Markdown,
+    child: Rc<RefCell<Markdown>>,
     prefix: String,
     pad: usize,
     memo: ChunkMemo,
@@ -91,17 +91,17 @@ impl Component for Prefixed {
     fn render_chunks(&mut self, width: usize, out: &mut LineChunks) {
         let prefix_width = pi_tui::visible_width(&self.prefix);
         if width <= prefix_width + self.pad + 1 {
-            return self.child.render_chunks(width, out);
+            return self.child.borrow_mut().render_chunks(width, out);
         }
-        let mut child = Vec::with_capacity(1);
-        self.child.render_chunks(width - prefix_width, &mut child);
+        let mut child = Vec::new();
+        self.child.borrow_mut().render_chunks(width - prefix_width, &mut child);
         let (prefix, pad) = (&self.prefix, self.pad);
         out.push(self.memo.get(child, |chunks| prefix_lines(flatten_chunks(chunks.to_vec()), prefix, pad)));
     }
 
     fn invalidate(&mut self) {
         self.memo.clear();
-        self.child.invalidate();
+        self.child.borrow_mut().invalidate();
     }
 }
 
@@ -139,7 +139,7 @@ impl UserMessageComponent {
             preserve_backslash_escapes: true,
             transform: Some(create_markdown_transform(
                 MarkdownMessageType::User,
-                false,
+                || false,
                 options.transformers.clone(),
                 meta.clone(),
             )),
@@ -235,6 +235,14 @@ impl Component for UserMessageComponent {
     }
 }
 
+/// A Markdown block of the last update. The next update reuses it at the same position for the
+/// same kind of content, so a streamed answer keeps the blocks it already rendered, also once the
+/// stream ends.
+struct MarkdownSlot {
+    kind: MarkdownMessageType,
+    markdown: Rc<RefCell<Markdown>>,
+}
+
 /// A complete or streaming assistant message. Clicking a thinking block toggles it.
 pub struct AssistantMessageComponent {
     content: Container,
@@ -244,7 +252,9 @@ pub struct AssistantMessageComponent {
     hidden_thinking_label: String,
     last_message: Option<AssistantMessage>,
     has_tool_calls: bool,
-    is_streaming: bool,
+    /// Shared with the Markdown transforms, which read it on each render.
+    is_streaming: Rc<Cell<bool>>,
+    markdown_slots: Vec<MarkdownSlot>,
     meta: Option<MessageMeta>,
     /// What `message_display` handlers show in place of the text blocks.
     display_text: Option<String>,
@@ -283,7 +293,8 @@ impl AssistantMessageComponent {
             hidden_thinking_label: hidden_thinking_label.to_string(),
             last_message: None,
             has_tool_calls: false,
-            is_streaming: false,
+            is_streaming: Rc::default(),
+            markdown_slots: Vec::new(),
             meta,
             display_text: None,
             overrides: HashMap::new(),
@@ -326,12 +337,14 @@ impl AssistantMessageComponent {
 
     pub fn set_output_pad(&mut self, padding: usize) {
         self.options.output_pad = padding;
+        // Markdown takes its padding at construction.
+        self.markdown_slots.clear();
         self.rebuild();
     }
 
     pub(in crate::interactive) fn extension_row(&self) -> serde_json::Value {
         serde_json::json!({
-            "kind": "assistant", "displayText": self.display_text, "message": self.last_message, "streaming": self.is_streaming,
+            "kind": "assistant", "displayText": self.display_text, "message": self.last_message, "streaming": self.is_streaming.get(),
             "hide": self.hide_thinking_block, "label": self.hidden_thinking_label, "pad": self.options.output_pad,
             "messageId": self.meta.as_ref().map(|m| &m.id), "timestamp": self.meta.as_ref().map(|m| &m.timestamp)
         })
@@ -352,16 +365,39 @@ impl AssistantMessageComponent {
 
     fn rebuild(&mut self) {
         if let Some(message) = self.last_message.take() {
-            let streaming = self.is_streaming;
+            let streaming = self.is_streaming.get();
             self.update_content(&message, streaming);
         }
     }
 
-    fn markdown(&self, text: &str, kind: MarkdownMessageType, style: Option<DefaultTextStyle>) -> Markdown {
-        let transformers = self.options.transformers.clone();
-        let transform = create_markdown_transform(kind, self.is_streaming, transformers, self.meta.clone());
-        let options = MarkdownOptions { transform: Some(transform), ..MarkdownOptions::default() };
-        Markdown::new(text, self.options.output_pad, 0, self.options.markdown_theme.clone(), style, options)
+    /// The Markdown of the next block: the one at this position in the last update when it shows
+    /// the same kind of content, otherwise a new one.
+    fn markdown(
+        &mut self,
+        previous: &mut [Option<MarkdownSlot>],
+        text: &str,
+        kind: MarkdownMessageType,
+        style: Option<DefaultTextStyle>,
+    ) -> Rc<RefCell<Markdown>> {
+        let reused =
+            previous.get_mut(self.markdown_slots.len()).and_then(|slot| slot.take_if(|slot| slot.kind == kind));
+        let markdown = match reused {
+            Some(slot) => {
+                slot.markdown.borrow_mut().set_text(text);
+                slot.markdown
+            }
+            None => {
+                let streaming = self.is_streaming.clone();
+                let transformers = self.options.transformers.clone();
+                let transform =
+                    create_markdown_transform(kind, move || streaming.get(), transformers, self.meta.clone());
+                let options = MarkdownOptions { transform: Some(transform), ..MarkdownOptions::default() };
+                let theme = self.options.markdown_theme.clone();
+                component(Markdown::new(text, self.options.output_pad, 0, theme, style, options))
+            }
+        };
+        self.markdown_slots.push(MarkdownSlot { kind, markdown: markdown.clone() });
+        markdown
     }
 
     pub fn update_content(&mut self, message: &AssistantMessage, is_streaming: bool) {
@@ -369,8 +405,10 @@ impl AssistantMessageComponent {
         if let Some(patch) = &mut self.patch {
             patch.invalidate();
         }
-        self.is_streaming = is_streaming;
+        self.is_streaming.set(is_streaming);
         self.content.clear();
+        let mut previous: Vec<Option<MarkdownSlot>> =
+            std::mem::take(&mut self.markdown_slots).into_iter().map(Some).collect();
         // Spacers go in right before the next visible block: one before the first, and one after
         // each visible thinking run that more visible content follows (upstream #11402).
         let mut needs_spacer = true;
@@ -395,12 +433,12 @@ impl AssistantMessageComponent {
                         (Some(_), replacement) => replacement.filter(|text| !text.trim().is_empty()),
                     };
                     if let Some(shown) = shown {
-                        let markdown = self.markdown(shown.trim(), MarkdownMessageType::Assistant, None);
+                        let markdown = self.markdown(&mut previous, shown.trim(), MarkdownMessageType::Assistant, None);
                         let child: pi_tui::ComponentRef = match prefix.take() {
                             Some(prefix) => {
                                 component(Prefixed { child: markdown, prefix, pad, memo: ChunkMemo::default() })
                             }
-                            None => component(markdown),
+                            None => markdown,
                         };
                         add_visible(&mut self.content, &mut needs_spacer, child);
                     }
@@ -436,11 +474,12 @@ impl AssistantMessageComponent {
                             italic: true,
                             ..DefaultTextStyle::default()
                         };
-                        component(self.markdown(
+                        self.markdown(
+                            &mut previous,
                             &blocks.join("\n\n"),
                             MarkdownMessageType::AssistantThinking,
                             Some(style),
-                        ))
+                        )
                     };
                     let pending = self.pending_toggle.clone();
                     let region = MouseRegion::new(body, move |event| {
@@ -499,7 +538,7 @@ impl Component for AssistantMessageComponent {
             && let Some(message) = &self.last_message
             && let Some(lines) = patch.render(width, self.meta.as_ref(), || {
                 serde_json::json!({
-                    "message": message, "streaming": self.is_streaming,
+                    "message": message, "streaming": self.is_streaming.get(),
                     "label": self.hidden_thinking_label, "pad": self.options.output_pad,
                 })
             })
@@ -698,5 +737,47 @@ mod tests {
         check(&mut component, 80);
         component.invalidate();
         check(&mut component, 80);
+    }
+
+    // Upstream #10971.
+    #[test]
+    fn reuses_its_markdown_across_streaming_and_its_end_and_renders_like_a_new_component_after_a_theme_change() {
+        let _state = crate::theme::tests::global_state();
+        let streaming = Arc::new(Mutex::new(Vec::new()));
+        let seen = streaming.clone();
+        let record: MarkdownTransformer = Arc::new(move |_, context| {
+            seen.lock().unwrap().push(context.is_streaming);
+            None
+        });
+        let options = RenderOptions { transformers: vec![record], ..RenderOptions::default() };
+        let code = "```ts\nconst a = 1;\n```";
+        let message = |text: &str| AssistantMessage {
+            content: vec![
+                ContentBlock::Thinking {
+                    thinking: "Thinking with **bold** text".into(),
+                    thinking_signature: None,
+                    redacted: false,
+                },
+                ContentBlock::Text { text: text.into(), text_signature: None },
+            ],
+            ..AssistantMessage::default()
+        };
+        let mut component = AssistantMessageComponent::new(None, false, "Thinking...", options);
+        let calls = crate::highlight::highlight_calls();
+        component.update_content(&message(code), true);
+        component.render(80);
+        let done = message(&format!("{code}\n\nThe end."));
+        component.update_content(&done, false);
+        component.render(80);
+        assert_eq!(crate::highlight::highlight_calls() - calls, 1);
+        assert_eq!(streaming.lock().unwrap().last(), Some(&false));
+
+        crate::theme::init_theme(Some("light"), false);
+        let (reused, fresh) = crate::theme::tests::with_stable_theme(|| {
+            component.invalidate();
+            let mut fresh = AssistantMessageComponent::new(Some(&done), false, "Thinking...", RenderOptions::default());
+            (component.render(80), fresh.render(80))
+        });
+        assert_eq!(reused, fresh);
     }
 }

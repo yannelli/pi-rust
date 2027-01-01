@@ -12,7 +12,7 @@ use super::{
 };
 use crate::interactive::components::visual_truncate::{Keep, VisualLinePreview};
 use crate::interactive_components::key_hint;
-use crate::theme::{ThemeColor, highlight_code, theme};
+use crate::theme::{CodeHighlighter, ThemeColor, theme};
 
 const OUTPUT_PREVIEW_LINES: usize = 5;
 const CODE_PREVIEW_LINES: usize = 10;
@@ -142,6 +142,12 @@ fn is_script_header(text: &str) -> bool {
 /// The codemode tool: the script, its nested calls with status, and the script output.
 pub struct CodemodeRenderer;
 
+/// Renderer state of a codemode row.
+#[derive(Default)]
+struct CodemodeRenderState {
+    script_highlighter: CodeHighlighter,
+}
+
 impl ToolRenderer for CodemodeRenderer {
     fn render_call(&self, context: &mut ToolRenderContext<'_>) -> ComponentRef {
         start_tool_timer(context);
@@ -155,7 +161,9 @@ impl ToolRenderer for CodemodeRenderer {
         container.add_child(text(&title));
         if !code.is_empty() {
             let code = replace_tabs(code.replace('\r', "").trim_end());
-            let highlighted = highlight_code(&code, Some("javascript")).join("\n");
+            // Progress, timer ticks and expanding redraw the call, so the row keeps the script's highlighting.
+            let highlighter = &mut context.state.get_or_default::<CodemodeRenderState>().script_highlighter;
+            let highlighted = highlighter.highlight(&code, Some("javascript")).join("\n");
             if context.expanded {
                 container.add_child(text(&highlighted));
             } else {
