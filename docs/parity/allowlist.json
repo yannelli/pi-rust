@@ -539,6 +539,10 @@
     {
       "item": "a92283056",
       "reason": "A V8 fix: the Delta tracker holds its open change in a plain field instead of a WeakRef, with stale semantics unchanged. Rust has no WeakRef pretenuring. pi-rust 6c081921 ports its regression tests (crates/pi-chord/tests/tracker.rs, delta_retention.rs)."
+    },
+    {
+      "item": "96abe9a5a",
+      "reason": "pi-rust publishes its configuration schemas at https://pi-rust.com/schemas/ because they list the pi-rust keys. The built-in themes and the models schema use those URLs. pi ignores $schema, so files that point to pi.dev still load (README \"JSON schemas\")."
     }
   ],
   "cliFlags": [

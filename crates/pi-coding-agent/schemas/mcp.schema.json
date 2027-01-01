@@ -1,0 +1,244 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pi-rust.com/schemas/mcp.schema.json",
+  "$comment": "Kept in sync with the Rust types by the config_schemas test of pi-coding-agent.",
+  "title": "pi-rust MCP servers",
+  "description": "mcp.json: the MCP servers pi connects to. A project entry with only enabled, exposure, toolExposure, or lifecycle overrides the global server of that name.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "mcpServers": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/McpServer"
+      },
+      "description": "Servers by name."
+    },
+    "autoEnableCodemode": {
+      "type": "boolean",
+      "description": "Turn on the codemode tool when codemode servers connect.",
+      "default": true
+    },
+    "lifecycle": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "eager"
+        },
+        {
+          "type": "string",
+          "const": "lazy"
+        }
+      ],
+      "description": "When servers without their own lifecycle connect: \"eager\" when a session starts, \"lazy\" on first use.",
+      "default": "eager"
+    }
+  },
+  "$defs": {
+    "McpServer": {
+      "type": "object",
+      "description": "url makes a streamable HTTP server; otherwise command starts a stdio server.",
+      "properties": {
+        "type": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "stdio"
+            },
+            {
+              "type": "string",
+              "const": "http"
+            },
+            {
+              "type": "string",
+              "const": "streamable-http"
+            }
+          ]
+        },
+        "command": {
+          "type": "string"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "env": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "type": "string"
+            }
+          },
+          "description": "Environment variables for the server process."
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string",
+          "description": "Streamable HTTP endpoint. Use https, or http on localhost."
+        },
+        "headers": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "type": "string"
+            }
+          },
+          "description": "HTTP headers sent with each request."
+        },
+        "oauth": {
+          "type": "object",
+          "description": "OAuth client settings for servers without dynamic client registration.",
+          "properties": {
+            "clientId": {
+              "type": "string"
+            },
+            "clientSecret": {
+              "type": "string",
+              "description": "May reference environment variables (${NAME}) or commands (!cmd)."
+            },
+            "callbackPort": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "callbackUrl": {
+              "type": "string",
+              "description": "Loopback redirect URI registered for clientId, like http://localhost:8080/oauth/callback."
+            },
+            "scope": {
+              "type": "string"
+            },
+            "clientName": {
+              "type": "string"
+            },
+            "clientRegistration": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "auto"
+                },
+                {
+                  "type": "string",
+                  "const": "cimd"
+                },
+                {
+                  "type": "string",
+                  "const": "dcr"
+                }
+              ],
+              "description": "\"auto\" uses a Client ID Metadata Document when the server supports it, else dynamic client registration.",
+              "default": "auto"
+            },
+            "authServerMetadataUrl": {
+              "type": "string"
+            }
+          }
+        },
+        "auth": {
+          "type": "object",
+          "required": [
+            "provider"
+          ],
+          "properties": {
+            "provider": {
+              "type": "string",
+              "description": "A pi login provider (/login <provider>) whose token pi sends to the server."
+            }
+          }
+        },
+        "exposure": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "codemode"
+            },
+            {
+              "type": "string",
+              "const": "deferred"
+            },
+            {
+              "type": "string",
+              "const": "direct"
+            },
+            {
+              "type": "string",
+              "const": "hidden"
+            }
+          ],
+          "description": "How the tools reach the model: \"codemode\" scripts, \"deferred\" until tool_search loads them, \"direct\" declarations, or \"hidden\".",
+          "default": "codemode"
+        },
+        "description": {
+          "type": "string"
+        },
+        "toolExposure": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "codemode"
+              },
+              {
+                "type": "string",
+                "const": "deferred"
+              },
+              {
+                "type": "string",
+                "const": "direct"
+              },
+              {
+                "type": "string",
+                "const": "hidden"
+              }
+            ]
+          },
+          "description": "Exposure per tool name or pattern, in order."
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "timeout": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Per-request timeout in seconds. Progress notifications restart it.",
+          "default": 60
+        },
+        "protocol": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "auto"
+            },
+            {
+              "type": "string",
+              "const": "2026-07-28"
+            }
+          ],
+          "description": "\"auto\" starts with initialize and uses the stateless 2026-07-28 revision only for servers that reject it.",
+          "default": "auto"
+        },
+        "lifecycle": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "eager"
+            },
+            {
+              "type": "string",
+              "const": "lazy"
+            }
+          ],
+          "description": "Overrides the top-level lifecycle."
+        }
+      }
+    }
+  }
+}

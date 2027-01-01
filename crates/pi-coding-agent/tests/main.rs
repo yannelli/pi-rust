@@ -29,6 +29,7 @@ mod compaction_exports;
 mod compaction_recovery;
 mod compaction_summary;
 mod component_exports;
+mod config_schemas;
 mod deleted_cwd;
 mod experimental;
 mod export_html;

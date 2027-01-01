@@ -2,6 +2,8 @@
 
 Settings load from `<agent dir>/settings.json` (normally `~/.pi/agent/settings.json`). A trusted project's `.pi/settings.json` overrides global values. In a git worktree, see [Git worktrees](#git-worktrees).
 
+Add `"$schema": "https://pi-rust.com/schemas/settings.schema.json"` to `settings.json` for validation and completion in your editor. The schema lists every upstream and pi-rust key.
+
 ## List overflow
 
 `listOverflow` (pi-rust) sets how selectable TUI lists show long items. Set it in `settings.json`, or change **List overflow** in `/settings`. Menu changes save globally and apply at once; a trusted project's value wins.

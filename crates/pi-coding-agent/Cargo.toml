@@ -92,6 +92,7 @@ rustix = { version = "1.1.5", features = ["stdio", "process"] }
 mimalloc = { version = "0.1.52", default-features = false, features = ["no_thp"] }
 
 [dev-dependencies]
+pi-schema.workspace = true
 pi-tui = { path = "../pi-tui", features = ["testing"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

@@ -102,6 +102,27 @@ pi-rust reads the same files as upstream pi. To use a folder other than `~/.pi/a
 
 On first start, pi-rust moves files from older pi layouts as upstream pi does, for example `oauth.json` into `auth.json`.
 
+### JSON schemas
+
+For validation and completion in your editor, add `$schema` to a config file:
+
+```json
+{
+  "$schema": "https://pi-rust.com/schemas/settings.schema.json"
+}
+```
+
+| File | Schema |
+| --- | --- |
+| `settings.json` | `https://pi-rust.com/schemas/settings.schema.json` |
+| `models.json` | `https://pi-rust.com/schemas/models.schema.json` |
+| `keybindings.json` | `https://pi-rust.com/schemas/keybindings.schema.json` |
+| `themes/*.json` | `https://pi-rust.com/schemas/theme.schema.json` |
+| `appearance.json` | `https://pi-rust.com/schemas/appearance.schema.json` |
+| `mcp.json` | `https://pi-rust.com/schemas/mcp.schema.json` |
+
+The schemas list the pi-rust keys as well as the upstream ones. pi ignores `$schema`, so a file that points to `https://pi.dev/schemas/` still loads. The files are in [`crates/pi-coding-agent/schemas/`](crates/pi-coding-agent/schemas).
+
 ## Differences from upstream pi
 
 pi-rust ports the upstream `pi` CLI and its libraries. These are the differences and SDK limits.
@@ -170,6 +191,7 @@ pi-rust ports the upstream `pi` CLI and its libraries. These are the differences
 - `/share` can upload the session's HTML export to your pi-rust.com account. Set `sessionShareDestination` to `"pi-rust"`. If you are not signed in, the share signs you in first with a device code. `/logout` signs you out. With `sessionShareViewer` set to `"pi-rust"`, gist links open on `pi-rust.com/session/` and `"auto"` uses the account first when you are signed in. By default both work as upstream pi: Radius or a gist, with gist links on `pi.dev`. `PI_SHARE_URL` replaces the `pi-rust.com` service origin. See [Settings](crates/pi-coding-agent/docs/settings.md#session-sharing).
 - Shares on a pi-rust.com account can expire (`sessionShareExpiry`) and can be private to you (`sessionShareVisibility`). On pi-rust.com you can rename, download, and delete them, and see their view counts. Upstream pi has no such options.
 - The first interactive `/share` asks where it sends sessions: pi.dev, as upstream pi does (Radius, or gists viewed on pi.dev), or a pi-rust.com account. pi.dev is the default, and nothing asks at startup. Upstream pi has no such question. See [Session sharing](crates/pi-coding-agent/docs/settings.md#session-sharing).
+- Configuration schemas are published at `https://pi-rust.com/schemas/` with the pi-rust keys, and the built-in themes point to them. Upstream pi publishes its schemas at `https://pi.dev/schemas/`. pi-rust also has schemas for `appearance.json` and `mcp.json`. See [JSON schemas](#json-schemas).
 - The `providerIdentity` setting chooses how model provider requests identify pi-rust. With `"pi"` (the default), the `User-Agent` is `pi/<version>` with the upstream pi version that pi-rust has parity with, and attribution headers name pi and `pi.dev`. With `"pi-rust"`, the `User-Agent` is `pi-rust/<pi-rust version>`, and attribution headers name pi-rust and `pi-rust.com`. Attribution headers are sent only while install telemetry is on. Upstream pi always reports its own version. See [Settings](crates/pi-coding-agent/docs/settings.md#provider-identity).
 - The editor's completion list, including in an extension editor, differs from upstream pi:
   - An open or loading list stays when its commands or models change or when an extension replaces the editor, for example at the end of startup. Upstream pi closes it.

@@ -41,7 +41,7 @@ pub use identity::{
 pub use images::{
     AssistantImages, ImagesApi, ImagesContext, ImagesOptions, generate_images, images_api, register_images_api,
 };
-pub use models::ModelRegistry;
+pub use models::{MODELS_SCHEMA_JSON, ModelRegistry};
 pub use overflow::{is_context_overflow, is_recoverable_length};
 pub use provider_options::{
     AzureOptions, BedrockOptions, MfaCodeProvider, MfaPrompt, ReasoningSummary, ThinkingDisplay, VertexOptions,
