@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use pi_ai::env::ChildProcessEnv as _;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandTransport {
     /// The command is the argument after `args`.
@@ -86,7 +88,12 @@ impl ShellLookup for SystemShellLookup {
 
     fn git_shell_path(&self, git: &str) -> Option<String> {
         let mut command = Command::new(git);
-        command.args(["var", "GIT_SHELL_PATH"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+        command
+            .args(["var", "GIT_SHELL_PATH"])
+            .child_process_env()
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

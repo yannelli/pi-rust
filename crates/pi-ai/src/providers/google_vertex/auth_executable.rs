@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::external::option;
+use crate::env::ChildProcessEnv as _;
 use crate::simple_options::provider_env_value;
 use crate::types::now_ms;
 
@@ -179,7 +180,7 @@ async fn run(
     env: &BTreeMap<String, String>,
 ) -> Result<Response, String> {
     let mut command = tokio::process::Command::new(&components[0]);
-    command.args(&components[1..]).envs(env);
+    command.args(&components[1..]).child_process_env().envs(env);
     command.env("GOOGLE_EXTERNAL_ACCOUNT_AUDIENCE", context.audience);
     command.env("GOOGLE_EXTERNAL_ACCOUNT_TOKEN_TYPE", context.subject_token_type);
     command.env("GOOGLE_EXTERNAL_ACCOUNT_INTERACTIVE", "0");

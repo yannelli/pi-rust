@@ -4,6 +4,8 @@ use std::io::Write;
 use std::path::Path;
 use std::process::Stdio;
 
+use pi_ai::env::ChildProcessEnv as _;
+
 /// How an external edit ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExternalEditorResult {
@@ -126,7 +128,7 @@ async fn edit_in(base: &Path, command: &str, content: &str) -> ExternalEditorRes
         direct.args(parts).arg(&path);
         direct
     };
-    child.stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::inherit());
+    child.child_process_env().stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::inherit());
     match child.status().await {
         Ok(status) if status.success() => {}
         Ok(status) => return failed(format!("External editor exited with {}; prompt unchanged", exit_text(status))),

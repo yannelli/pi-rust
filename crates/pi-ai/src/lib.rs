@@ -1,6 +1,7 @@
 //! Unified streaming LLM API for the pi agent harness.
 
 pub mod auth;
+mod child_env;
 pub mod classify;
 pub mod env;
 pub mod estimate;

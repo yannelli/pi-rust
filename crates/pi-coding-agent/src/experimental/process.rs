@@ -6,6 +6,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 
+use pi_ai::env::ChildProcessEnv as _;
 use pi_chord::{ChordError, ChordResult};
 use tokio::sync::watch;
 
@@ -126,7 +127,7 @@ pub fn spawn_internal_process(
         None => program_for(role)?,
     };
     let mut command = tokio::process::Command::new(program);
-    command.args(args).envs(pi_ai::env::child_process_env()).envs(options.env).env(INTERNAL_PROCESS_ENV, role.as_str());
+    command.args(args).child_process_env().envs(options.env).env(INTERNAL_PROCESS_ENV, role.as_str());
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     if let Ok(cwd) = std::env::current_dir() {
         command.current_dir(cwd);

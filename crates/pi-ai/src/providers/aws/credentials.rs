@@ -13,6 +13,7 @@ use serde_json::Value;
 use super::profile::{Section, SharedConfig};
 use super::remote::{self, RoleRequest};
 use super::sigv4::{Credentials, hex, parse_rfc3339};
+use crate::env::ChildProcessEnv as _;
 use crate::providers::provider_env::{home_dir, provider_env_value};
 
 /// Temporary credentials are refreshed this long before they expire.
@@ -281,7 +282,11 @@ async fn process_credentials(profile: &str, command: &str) -> Result<Credentials
         process.arg("-c").arg(command);
         process
     };
-    let output = process.output().await.map_err(|error| format!("credential_process for {profile} failed: {error}"))?;
+    let output = process
+        .child_process_env()
+        .output()
+        .await
+        .map_err(|error| format!("credential_process for {profile} failed: {error}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(format!("credential_process for {profile} failed: {}", stderr.trim()));

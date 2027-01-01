@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::time::Duration;
 
+use pi_ai::env::ChildProcessEnv as _;
 use pi_tui::component;
 
 use super::mode::InteractiveMode;
@@ -73,7 +74,7 @@ fn first_line(bytes: &[u8]) -> String {
 /// `git <args>` in `cwd`, without a shell and without taking optional locks.
 async fn git(cwd: &Path, args: &[&str]) -> Result<Output, Collected> {
     let mut command = tokio::process::Command::new("git");
-    command.arg("--no-optional-locks").args(args).current_dir(cwd);
+    command.arg("--no-optional-locks").args(args).child_process_env().current_dir(cwd);
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     match tokio::time::timeout(GIT_TIMEOUT, command.output()).await {
         Err(_) => Err(Collected::Failed(format!("git {} timed out", args[0]))),

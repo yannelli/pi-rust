@@ -1,11 +1,14 @@
 //! API keys from environment variables, using the same names as the TypeScript pi
 //! (`ai/src/env-api-keys.ts`), plus the environment overlay applied to child processes.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::{LazyLock, RwLock};
 
 use crate::auth::ProviderEnv;
+pub use crate::child_env::{
+    ChildProcessEnv, child_process_env, process_env, process_env_value, remove_child_process_env,
+    removed_child_process_env, set_child_process_env,
+};
 
 pub const ANTHROPIC_AUTH_TOKEN_ENV: &str = "ANTHROPIC_AUTH_TOKEN";
 pub const ANTHROPIC_OAUTH_TOKEN_ENV: &str = "ANTHROPIC_OAUTH_TOKEN";
@@ -216,35 +219,10 @@ fn vertex_adc_credentials_exist(env: Option<&ProviderEnv>, base: &dyn EnvLookup)
     base.file_exists(path.as_deref().unwrap_or(VERTEX_ADC_PATH))
 }
 
-static CHILD_PROCESS_ENV: LazyLock<RwLock<BTreeMap<String, String>>> = LazyLock::new(Default::default);
-
-/// Set a variable passed to every child process this program starts (bash commands,
-/// `!command` config values). Used for process markers such as `AI_AGENT=pi`.
-pub fn set_child_process_env(name: impl Into<String>, value: impl Into<String>) {
-    CHILD_PROCESS_ENV.write().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(name.into(), value.into());
-}
-
-/// Variables set with [`set_child_process_env`].
-pub fn child_process_env() -> BTreeMap<String, String> {
-    CHILD_PROCESS_ENV.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
-}
-
-/// The whole environment as seen by this process: the real environment with the child overlay
-/// on top, as upstream's mutated `process.env`.
-pub fn process_env() -> BTreeMap<String, String> {
-    let mut env: BTreeMap<String, String> = std::env::vars().collect();
-    env.extend(child_process_env());
-    env
-}
-
-/// Value of `name` as seen by this process: the child overlay first, then the real environment.
-pub fn process_env_value(name: &str) -> Option<String> {
-    let overlay = CHILD_PROCESS_ENV.read().unwrap_or_else(|poisoned| poisoned.into_inner()).get(name).cloned();
-    overlay.or_else(|| std::env::var(name).ok())
-}
-
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
 
     struct Files(BTreeMap<String, String>, bool);

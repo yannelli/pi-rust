@@ -2,6 +2,8 @@
 
 use std::process::{Command, Stdio};
 
+use crate::env::ChildProcessEnv as _;
+
 /// The launcher command for this platform. Windows uses `rundll32` rather than
 /// `cmd /c start`: cmd.exe re-parses `&`, `|`, and `^` in the URL, which would make
 /// a crafted URL run commands. No shell is involved on any platform.
@@ -22,7 +24,13 @@ pub fn open_browser(target: &str) {
     let (program, args) = browser_command(target);
     let mut command = Command::new(program);
     // WSL cannot launch explorer.exe from a working directory longer than MAX_PATH.
-    command.args(args).current_dir("/").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    command
+        .args(args)
+        .child_process_env()
+        .current_dir("/")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     detach(&mut command);
     if let Ok(mut child) = command.spawn() {
         // Reap the launcher so it does not linger as a zombie process.
