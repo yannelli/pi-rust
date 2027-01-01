@@ -104,6 +104,37 @@ async fn personalizes_the_bundled_and_newer_pi_dev_catalog_and_saves_the_result(
 }
 
 #[tokio::test]
+async fn antigravity_only_starts_account_discovery_on_a_forced_refresh() {
+    let id = "google-antigravity";
+    let server = TestServer::start(|_| TestReply::status(404, "")).await;
+    let seen = Arc::default();
+    let provider = PersonalizedCatalog::new(id, vec![model(id, "bundled")], keep(&["bundled"], &seen))
+        .with_catalog(Some(&server.url), None)
+        .with_client(client())
+        .with_interval(Some(REMOTE_CATALOG_REFRESH_INTERVAL_MS));
+    let marker = key("antigravity-acp");
+    let saved = ModelsStoreEntry {
+        checked_at: Some(1),
+        pi_version: Some(VERSION.to_string()),
+        ..ModelsStoreEntry::with_models(vec![model(id, "saved")])
+    };
+    for entry in [None, Some(saved)] {
+        let expected = if entry.is_some() { "saved" } else { "bundled" };
+        let publisher = RecordingPublisher::new(entry.clone());
+        refresh_with(&provider, &publisher, Some(&marker), true, false).await.unwrap();
+        assert_eq!(ids(&provider.models()), [expected]);
+        assert_eq!(publisher.stored(), entry);
+    }
+    assert!(seen.lock().unwrap().is_empty());
+    assert!(server.requests().is_empty());
+
+    let publisher = RecordingPublisher::new(None);
+    refresh_with(&provider, &publisher, Some(&marker), true, true).await.unwrap();
+    assert_eq!(*seen.lock().unwrap(), ["key=antigravity-acp", "bundled"]);
+    assert_eq!(ids(&publisher.stored().unwrap().models), ["bundled"]);
+}
+
+#[tokio::test]
 async fn pi_rust_lists_wait_for_the_interval_unless_forced() {
     let server = TestServer::start(|_| TestReply::status(404, "")).await;
     let seen = Arc::default();
