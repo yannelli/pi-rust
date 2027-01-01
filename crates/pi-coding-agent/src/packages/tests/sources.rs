@@ -161,7 +161,8 @@ fn package_identity_ignores_versions_and_url_forms() {
     assert_eq!(identity("npm:@scope/pkg@1.0.0"), "npm:@scope/pkg");
     assert_eq!(identity("https://example.com/a/pkg.tgz"), "url:example.com/a/pkg");
     let local = manager.package_identity("./pkg", Some(SourceScope::User)).unwrap();
-    assert_eq!(local, format!("local:{}", fixture.agent_dir.join("pkg").display()));
+    let key = crate::resources::path_compare::path_comparison_key(&fixture.agent_dir.join("pkg"));
+    assert_eq!(local, format!("local:{key}"));
 }
 
 #[test]

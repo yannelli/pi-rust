@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use super::source::{ParsedSource, parse_source};
 use super::{ConfiguredPackage, PackageManager, settings_scope};
 use crate::resources::SourceScope;
+use crate::resources::path_compare::path_comparison_key;
 use crate::resources::paths::{relative_posix, resolve_path};
 use crate::settings::schema::PackageSource;
 
@@ -36,7 +37,7 @@ impl PackageManager {
             ParsedSource::Marketplace { name, .. } => format!("marketplace:{name}"),
             ParsedSource::Local(local) => {
                 let base = local_base.unwrap_or(&self.cwd);
-                format!("local:{}", resolve_path(&local.path, base).display())
+                format!("local:{}", path_comparison_key(&resolve_path(&local.path, base)))
             }
         }
     }

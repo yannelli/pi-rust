@@ -3,7 +3,7 @@
 
 use std::cell::OnceCell;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::Path;
 
 use regex::Regex;
 
@@ -241,20 +241,22 @@ pub struct ThreadedSession {
     pub ancestor_continues: Vec<bool>,
 }
 
-fn canonical(path: &str) -> PathBuf {
-    let path = resolve_path(std::path::Path::new(path));
-    std::fs::canonicalize(&path).unwrap_or(path)
+/// Key for comparing session file paths: follows symlinks and ignores case on Windows (upstream
+/// `getSessionPathKey`).
+pub fn session_path_key(path: &Path) -> String {
+    let path = resolve_path(path);
+    crate::resources::path_compare::path_comparison_key(&std::fs::canonicalize(&path).unwrap_or(path))
 }
 
 /// Sessions as a fork tree (children under `parent_session_path`), subtrees ordered by their
 /// latest activity, flattened in display order.
 pub fn threaded_sessions(sessions: &[SessionInfo]) -> Vec<ThreadedSession> {
-    let paths: Vec<PathBuf> = sessions.iter().map(|session| canonical(&session.path.display().to_string())).collect();
-    let by_path: HashMap<&PathBuf, usize> = paths.iter().enumerate().map(|(index, path)| (path, index)).collect();
+    let paths: Vec<String> = sessions.iter().map(|session| session_path_key(&session.path)).collect();
+    let by_path: HashMap<&String, usize> = paths.iter().enumerate().map(|(index, path)| (path, index)).collect();
     let mut children: Vec<Vec<usize>> = vec![Vec::new(); sessions.len()];
     let mut roots = Vec::new();
     for (index, session) in sessions.iter().enumerate() {
-        let parent = session.parent_session_path.as_deref().map(canonical);
+        let parent = session.parent_session_path.as_deref().map(|parent| session_path_key(Path::new(parent)));
         match parent.as_ref().and_then(|parent| by_path.get(parent)).filter(|parent| **parent != index) {
             Some(parent) => children[*parent].push(index),
             None => roots.push(index),

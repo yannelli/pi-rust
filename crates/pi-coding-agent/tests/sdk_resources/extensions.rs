@@ -392,3 +392,44 @@ async fn a_loader_with_file_extensions_has_a_runtime() {
     assert_eq!(data["fileModel"], "f1", "the child session still registered the file extension's provider");
     assert_eq!(h.provider.requests().len(), 1);
 }
+
+#[cfg(unix)]
+const ALIASED_PRELOAD: &str = r#"
+    const count = () => readFileSync(join(root, 'count'), 'utf8').length;
+    const loader = new DefaultResourceLoader({ cwd: ctx.cwd, agentDir });
+    await loader.reload({ resolveProjectTrust: async () => true });
+    const final = loader.getExtensions();
+    result.final = final.extensions.map((extension) => extension.path);
+    result.commands = final.extensions.map((extension) => [...extension.commands.keys()]);
+    result.errors = final.errors;
+    result.count = count();
+"#;
+
+// Upstream #10488: project settings reloaded after trust can name a user extension another way, here
+// through a symlink. The final pass reuses it and keeps the order the settings give.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn trust_preload_reuses_extensions_that_settings_name_through_an_alias() {
+    let (h, _root, data) = run(ALIASED_PRELOAD, |h, root| {
+        let count = json!(root.join("count"));
+        for name in ["first", "second"] {
+            let source = format!(
+                "import {{ appendFileSync }} from 'node:fs';\nappendFileSync({count}, 'x');\n\
+                 export default function (pi) {{\n  pi.registerCommand('{name}', {{ description: '{name}', handler: async () => {{}} }});\n}}\n"
+            );
+            write(&h.agent_dir.join("user-ext").join(format!("{name}.ts")), &source);
+        }
+        std::os::unix::fs::symlink(h.agent_dir.join("user-ext"), root.join("alias")).unwrap();
+        let user = |name: &str| h.agent_dir.join("user-ext").join(format!("{name}.ts"));
+        let alias = |name: &str| root.join("alias").join(format!("{name}.ts"));
+        write(&h.agent_dir.join("settings.json"), &json!({"extensions": [user("first"), user("second")]}).to_string());
+        write(&h.cwd.join(".pi/settings.json"), &json!({"extensions": [alias("second"), alias("first")]}).to_string());
+        write(&root.join("count"), "");
+    })
+    .await;
+    let user = |name: &str| h.agent_dir.join("user-ext").join(format!("{name}.ts"));
+    assert_eq!(data["final"], json!([user("second"), user("first")]));
+    assert_eq!(data["commands"], json!([["second"], ["first"]]));
+    assert_eq!(data["errors"], json!([]));
+    assert_eq!(data["count"], 2, "the trust pass loaded each file once and the final pass reused them");
+}

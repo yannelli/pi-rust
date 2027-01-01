@@ -108,7 +108,9 @@ pub async fn select_session_on(
     let done: Rc<RefCell<Option<SessionPick>>> = Rc::default();
     let (select, cancel, exit) = (done.clone(), done.clone(), done.clone());
     let render = tui.clone();
-    let custom = dir_override.filter(|dir| *dir != session_dir(agent_dir, cwd)).map(Path::to_path_buf);
+    let custom = dir_override
+        .filter(|dir| !crate::resources::path_compare::paths_equal(dir, &session_dir(agent_dir, cwd)))
+        .map(Path::to_path_buf);
     let selector = SessionSelector::new(
         project_sessions_loader(cwd.to_path_buf(), dir_override.map(Path::to_path_buf), agent_dir.to_path_buf()),
         all_sessions_loader(custom, agent_dir.to_path_buf()),

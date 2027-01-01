@@ -5,10 +5,11 @@ use std::path::{Path, PathBuf};
 
 use super::brand::project_config_path;
 use super::discovery::{ResourceAccumulator, ResourceType};
-use super::paths::{canonicalize, is_local_path, is_under_path, normalize, resolve_path};
+use super::path_compare::paths_equal;
+use super::paths::{is_local_path, is_under_path, normalize, resolve_path};
 use super::source_info::{
     BUILTIN_PATH_PREFIX, PathMetadata, ResolvedPaths, SourceInfo, SourceOrigin, SourceScope, create_source_info,
-    is_synthetic_path, synthetic_path_source,
+    is_synthetic_path, resource_path_key, synthetic_path_source,
 };
 
 /// Local `-e` files, directories and built-ins, together with managed package sources.
@@ -71,11 +72,17 @@ impl SourceLookup {
             return Some(self.default_for(path));
         }
         let normalized = normalize(path);
-        if let Some((_, info)) = extra.iter().find(|(root, _)| normalized.starts_with(normalize(root))) {
+        // `native:` identifiers are names, not files, so they match exactly in any casing rules.
+        let same =
+            |known: &Path| if native { known == normalized || known == path } else { paths_equal(known, &normalized) };
+        let within = |root: &Path| {
+            if native { normalized.starts_with(normalize(root)) } else { is_under_path(&normalized, root) }
+        };
+        if let Some((_, info)) = extra.iter().find(|(root, _)| within(root)) {
             return Some(SourceInfo { path: display, ..info.clone() });
         }
-        let exact = self.metadata.iter().find(|(known, _)| *known == normalized || known == path);
-        let containing = || self.metadata.iter().find(|(known, _)| normalized.starts_with(normalize(known)));
+        let exact = self.metadata.iter().find(|(known, _)| same(known));
+        let containing = || self.metadata.iter().find(|(known, _)| within(known));
         exact.or_else(containing).map(|(_, metadata)| create_source_info(&display, metadata))
     }
 
@@ -136,7 +143,7 @@ pub fn merge_paths(cwd: &Path, primary: &[PathBuf], additional: &[String]) -> Ve
     let mut seen = std::collections::HashSet::new();
     let resolved = primary.iter().map(|path| resolve_resource_path(cwd, &path.to_string_lossy()));
     let extra = additional.iter().map(|path| resolve_resource_path(cwd, path));
-    resolved.chain(extra).filter(|path| seen.insert(canonicalize(path))).collect()
+    resolved.chain(extra).filter(|path| seen.insert(resource_path_key(path))).collect()
 }
 
 pub fn resolve_resource_path(cwd: &Path, path: &str) -> PathBuf {

@@ -371,3 +371,30 @@ async fn partial_reloads_preserve_selection_after_deletes_and_renames() {
     })
     .await;
 }
+
+// Upstream #10488: session files match in any casing on Windows, also when they can't be resolved.
+#[cfg(windows)]
+#[test]
+fn threads_and_guards_sessions_across_windows_casing() {
+    let _kb = setup();
+    let parent_path = PathBuf::from(r"C:\pi-missing\Sessions\Parent.jsonl");
+    let parent = SessionInfo { path: parent_path.clone(), ..named("parent", "Parent", "2026-01-01T00:00:00Z") };
+    let child = SessionInfo {
+        path: PathBuf::from(r"C:\pi-missing\Sessions\Child.jsonl"),
+        parent_session_path: Some(r"c:\PI-MISSING\sessions\parent.jsonl".to_string()),
+        ..named("child", "Child", "2025-12-31T00:00:00Z")
+    };
+    let selector =
+        build(ready(vec![parent.clone(), child]), ready(Vec::new()), SessionSelectorOptions::default(), None);
+    let output = text(&selector, 120);
+    assert!(output.contains("└─ Child"), "{output}");
+
+    let current = PathBuf::from(r"c:\pi-missing\sessions\PARENT.jsonl");
+    let selector = build(ready(vec![parent]), ready(Vec::new()), SessionSelectorOptions::default(), Some(&current));
+    let changes = confirmation_recorder(&selector);
+    let errors = Calls::new();
+    selector.borrow().session_list().borrow_mut().on_error = Some(Box::new(errors.recorder()));
+    send(&selector, CTRL_D);
+    assert!(changes.is_empty());
+    assert_eq!(errors.get(), ["Cannot delete the currently active session"]);
+}

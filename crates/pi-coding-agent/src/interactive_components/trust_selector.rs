@@ -9,7 +9,8 @@ use pi_tui::{Component, Container, component, get_keybindings};
 use super::common::{bold, border, fg, spacer, text};
 use super::{key_hint, raw_key_hint};
 use crate::resources::trust::{
-    ProjectTrustOption, ProjectTrustStoreEntry, ProjectTrustUpdate, format_saved_decision, project_trust_options,
+    ProjectTrustOption, ProjectTrustStoreEntry, ProjectTrustUpdate, format_saved_decision, is_saved_option,
+    project_trust_options,
 };
 use crate::theme::ThemeColor;
 
@@ -103,13 +104,6 @@ impl TrustSelector {
 
 fn display(path: &Path) -> String {
     path.display().to_string()
-}
-
-fn is_saved_option(option: &ProjectTrustOption, saved: Option<&ProjectTrustStoreEntry>) -> bool {
-    match (&option.saved_path, saved) {
-        (Some(path), Some(saved)) => saved.decision == option.trusted && saved.path == *path,
-        _ => false,
-    }
 }
 
 impl Component for TrustSelector {

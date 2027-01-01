@@ -108,7 +108,7 @@ pub fn import_session_file(input: &Path, dir: &Path, cwd_override: Option<&Path>
     std::fs::create_dir_all(&dir)?;
     let file_name = input.file_name().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("session.jsonl"));
     let mut destination = dir.join(&file_name);
-    if destination != input {
+    if !crate::resources::path_compare::paths_equal(&destination, &input) {
         let stem = file_name.file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
         let extension = file_name.extension().map(|ext| format!(".{}", ext.to_string_lossy())).unwrap_or_default();
         let mut suffix = 1;

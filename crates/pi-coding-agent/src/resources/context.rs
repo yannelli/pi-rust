@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::path_compare::{is_path_within, paths_equal};
 use super::paths::{absolute, canonicalize};
 
 /// Candidate names in each directory; the first existing file wins.
@@ -103,10 +104,10 @@ fn find_shadowed_context_file(cwd: &Path) -> Option<PathBuf> {
     let common_git_dir = canonicalize(&git.common_git_dir);
     let worktree_root = canonicalize(&git.repo_dir);
     let main_root = common_git_dir.parent()?.to_path_buf();
-    if worktree_root == main_root || !worktree_root.starts_with(&main_root) {
+    if paths_equal(&worktree_root, &main_root) || !is_path_within(&main_root, &worktree_root) {
         return None;
     }
-    if canonicalize(&main_root.join(".git")) != common_git_dir {
+    if !paths_equal(&canonicalize(&main_root.join(".git")), &common_git_dir) {
         return None;
     }
     let worktree_file = context_file_in(&worktree_root)?;
@@ -130,7 +131,7 @@ pub(crate) fn load_context_files_up_to(cwd: &Path, agent_dir: &Path, ceiling: Op
     for dir in cwd.ancestors().take_while(below_ceiling) {
         let Some(file) = context_file_in(dir) else { continue };
         let is_shadowed = shadowed.as_ref().is_some_and(|shadowed| {
-            file.path.file_name().is_some_and(|name| canonicalize(dir).join(name) == *shadowed)
+            file.path.file_name().is_some_and(|name| paths_equal(&canonicalize(dir).join(name), shadowed))
         });
         let seen = files.iter().chain(&ancestors).any(|existing: &ContextFile| existing.path == file.path);
         if !is_shadowed && !seen {

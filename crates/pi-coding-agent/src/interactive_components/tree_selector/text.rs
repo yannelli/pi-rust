@@ -269,10 +269,7 @@ pub(super) fn entry_display_text(
 
 fn shorten_path(path: &str) -> String {
     let home = ["HOME", "USERPROFILE"].iter().filter_map(|key| std::env::var(key).ok()).find(|home| !home.is_empty());
-    match home {
-        Some(home) if path.starts_with(&home) => format!("~{}", &path[home.len()..]),
-        _ => path.to_string(),
-    }
+    crate::resources::path_compare::shorten_home_path(path, &home.unwrap_or_default())
 }
 
 /// A one-line summary of a tool call, such as `[read: ~/src/main.rs:1-20]`.

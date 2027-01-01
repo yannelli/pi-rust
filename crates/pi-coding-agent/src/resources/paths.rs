@@ -186,9 +186,9 @@ pub fn is_local_path(value: &str) -> bool {
         .any(|prefix| trimmed.starts_with(prefix))
 }
 
-/// True when `target` is `root` or inside it.
+/// True when `target` is `root` or inside it, ignoring case on Windows (upstream `isPathWithin`).
 pub fn is_under_path(target: &Path, root: &Path) -> bool {
-    normalize(target).starts_with(normalize(root))
+    super::path_compare::is_path_within(root, target)
 }
 
 /// `path` with forward slashes.

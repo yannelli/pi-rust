@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::brand::{APP_NAME, CONFIG_DIR_NAME, project_config_path};
+use super::path_compare::{PathStyle, comparison_key_in, is_absolute_without_parent_in, paths_equal};
 use super::paths::{absolute, canonicalize};
 
 /// Entries under `<cwd>/.pi` that require a trust decision. A bare `.pi` does not.
@@ -65,6 +66,47 @@ fn normalize_cwd(cwd: &Path) -> PathBuf {
 
 fn key(path: &Path) -> String {
     path.to_string_lossy().into_owned()
+}
+
+/// Trust file keys naming `path`. Usually one; several on Windows when saved with different casing.
+/// pi saves canonical keys. A relative key or one with `..` could name another folder than it
+/// reads, through the process's cwd or a symlink, so neither matches.
+fn find_trust_file_keys(data: &TrustFile, path: &Path, style: PathStyle) -> Vec<String> {
+    let wanted = comparison_key_in(style, &path.to_string_lossy());
+    data.keys()
+        .filter(|key| is_absolute_without_parent_in(style, key) && comparison_key_in(style, key) == wanted)
+        .cloned()
+        .collect()
+}
+
+/// The saved decision closest to the canonical `cwd`, under the key it was saved as.
+pub(super) fn find_nearest_trust_entry(
+    data: &TrustFile,
+    cwd: &Path,
+    style: PathStyle,
+) -> Option<ProjectTrustStoreEntry> {
+    trust_lookup_dirs(cwd).into_iter().find_map(|dir| {
+        let saved: Vec<ProjectTrustStoreEntry> = find_trust_file_keys(data, &dir, style)
+            .into_iter()
+            .filter_map(|key| Some(ProjectTrustStoreEntry { decision: (*data.get(&key)?)?, path: PathBuf::from(key) }))
+            .collect();
+        // Older files can hold one folder under several spellings that disagree; a denial wins.
+        let denied = saved.iter().position(|entry| !entry.decision);
+        saved.into_iter().nth(denied.unwrap_or(0))
+    })
+}
+
+/// Applies `updates` to `data`, replacing keys of the same folder saved with other casing.
+pub(super) fn apply_trust_updates(data: &mut TrustFile, updates: &[ProjectTrustUpdate], style: PathStyle) {
+    for update in updates {
+        let path = normalize_cwd(&update.path);
+        for existing in find_trust_file_keys(data, &path, style) {
+            data.remove(&existing);
+        }
+        if let Some(decision) = update.decision {
+            data.insert(key(&path), Some(decision));
+        }
+    }
 }
 
 /// The parent of the canonical `cwd`, or `None` at the filesystem root.
@@ -134,7 +176,7 @@ pub fn has_trust_requiring_project_resources(cwd: &Path, home: &Path) -> bool {
     }
     cwd.ancestors().any(|dir| {
         let agents_skills = dir.join(".agents").join("skills");
-        agents_skills != user_agents_skills && agents_skills.exists()
+        !paths_equal(&agents_skills, &user_agents_skills) && agents_skills.exists()
     })
 }
 
@@ -228,10 +270,7 @@ impl ProjectTrustStore {
     pub fn get_entry(&self, cwd: &Path) -> anyhow::Result<Option<ProjectTrustStoreEntry>> {
         let _lock = acquire_lock(&self.trust_path)?;
         let data = read_trust_file(&self.trust_path)?;
-        Ok(trust_lookup_dirs(&normalize_cwd(cwd)).into_iter().find_map(|dir| {
-            let decision = (*data.get(&key(&dir))?)?;
-            Some(ProjectTrustStoreEntry { path: dir, decision })
-        }))
+        Ok(find_nearest_trust_entry(&data, &normalize_cwd(cwd), PathStyle::CURRENT))
     }
 
     pub fn set(&self, cwd: &Path, decision: Option<bool>) -> anyhow::Result<()> {
@@ -241,13 +280,7 @@ impl ProjectTrustStore {
     pub fn set_many(&self, updates: &[ProjectTrustUpdate]) -> anyhow::Result<()> {
         let _lock = acquire_lock(&self.trust_path)?;
         let mut data = read_trust_file(&self.trust_path)?;
-        for update in updates {
-            let name = key(&normalize_cwd(&update.path));
-            match update.decision {
-                Some(decision) => data.insert(name, Some(decision)),
-                None => data.remove(&name),
-            };
-        }
+        apply_trust_updates(&mut data, updates, PathStyle::CURRENT);
         write_trust_file(&self.trust_path, &data)
     }
 }
@@ -342,15 +375,20 @@ pub fn format_saved_decision(trust_path: Option<&Path>, entry: Option<&ProjectTr
     let Some(entry) = entry else { return "none".into() };
     let label = if entry.decision { "trusted" } else { "untrusted" };
     match trust_path {
-        Some(path) if path != entry.path => format!("{label} (inherited from {})", entry.path.display()),
+        Some(path) if !paths_equal(path, &entry.path) => format!("{label} (inherited from {})", entry.path.display()),
         _ => format!("{label} ({})", entry.path.display()),
     }
 }
 
 /// The option matching the saved decision, which `/trust` marks and selects first.
 pub fn saved_option_index(options: &[ProjectTrustOption], saved: Option<&ProjectTrustStoreEntry>) -> Option<usize> {
-    let saved = saved?;
-    options.iter().position(|option| {
-        option.trusted == saved.decision && option.saved_path.as_deref() == Some(saved.path.as_path())
-    })
+    options.iter().position(|option| is_saved_option(option, saved))
+}
+
+/// Whether `option` saves the decision `saved` holds, for the folder in any spelling.
+pub fn is_saved_option(option: &ProjectTrustOption, saved: Option<&ProjectTrustStoreEntry>) -> bool {
+    match (&option.saved_path, saved) {
+        (Some(path), Some(saved)) => saved.decision == option.trusted && paths_equal(path, &saved.path),
+        _ => false,
+    }
 }

@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::brand::{project_config_path, project_settings_dir};
-use super::paths::{IgnoreRules, canonicalize, file_kind, relative_posix, resolve_path, sorted_entries};
+use super::paths::{IgnoreRules, file_kind, relative_posix, resolve_path, sorted_entries};
 use super::source_info::{
-    BUILTIN_PATH_PREFIX, PathMetadata, ResolvedPaths, ResolvedResource, SourceOrigin, SourceScope,
+    BUILTIN_PATH_PREFIX, PathMetadata, ResolvedPaths, ResolvedResource, SourceOrigin, SourceScope, resource_path_key,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -273,7 +273,7 @@ impl ResourceAccumulator {
         let [extensions, skills, prompts, themes] = self.lists.map(|mut list| {
             list.sort_by_key(|resource| resource.metadata.precedence_rank());
             let mut seen = HashSet::new();
-            list.retain(|resource| seen.insert(canonicalize(&resource.path)));
+            list.retain(|resource| seen.insert(resource_path_key(&resource.path)));
             list
         });
         ResolvedPaths { extensions, skills, prompts, themes }
@@ -356,7 +356,7 @@ pub fn resolve_local_resources(options: &LocalResourceOptions<'_>, packages: &Re
         let skills = collect_skill_entries(&dir(ResourceType::Skills), SkillDiscoveryMode::Pi);
         add(ResourceType::Skills, skills, project_meta.clone(), skills_overrides, &project_base);
         for agents_skills in ancestor_agents_skill_dirs(options.cwd) {
-            if super::paths::normalize(&agents_skills) == super::paths::normalize(&user_agents_skills) {
+            if super::path_compare::paths_equal(&agents_skills, &user_agents_skills) {
                 continue;
             }
             let agents_base = agents_skills.parent().map(Path::to_path_buf).unwrap_or_default();

@@ -9,6 +9,7 @@ pub mod discovery;
 pub mod filters;
 pub mod frontmatter;
 pub mod loader;
+pub mod path_compare;
 pub mod paths;
 pub mod prompts;
 pub mod skills;

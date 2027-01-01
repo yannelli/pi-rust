@@ -11,8 +11,8 @@ use serde_json::{Map, Value};
 use super::brand::project_config_path;
 use super::context_entries::ContextExposure;
 use super::frontmatter::parse_frontmatter;
-use super::paths::{IgnoreRules, absolute, canonicalize, file_kind, is_under_path, relative_posix, resolve_path};
-use super::source_info::{SourceInfo, SourceScope, create_synthetic_source_info};
+use super::paths::{IgnoreRules, absolute, file_kind, is_under_path, relative_posix, resolve_path};
+use super::source_info::{SourceInfo, SourceScope, create_synthetic_source_info, resource_path_key};
 use super::{CollisionResourceType, ResourceDiagnostic};
 
 pub const MAX_NAME_LENGTH: usize = 64;
@@ -264,7 +264,7 @@ pub struct LoadSkillsOptions {
 #[derive(Default)]
 struct SkillSet {
     result: LoadSkillsResult,
-    real_paths: HashSet<PathBuf>,
+    real_paths: HashSet<String>,
     collisions: Vec<ResourceDiagnostic>,
 }
 
@@ -272,7 +272,7 @@ impl SkillSet {
     fn add(&mut self, loaded: LoadSkillsResult) {
         self.result.diagnostics.extend(loaded.diagnostics);
         for skill in loaded.skills {
-            let real_path = canonicalize(&skill.file_path);
+            let real_path = resource_path_key(&skill.file_path);
             if self.real_paths.contains(&real_path) {
                 continue;
             }

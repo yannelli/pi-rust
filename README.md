@@ -132,6 +132,8 @@ pi-rust ports the upstream `pi` CLI and its libraries. These are the differences
 - Sessions, settings, and RPC can carry the thinking levels `ultra`, `ultracode`, and `persistent` (see Additions). Upstream pi does not read them. RPC [`get_available_models`](crates/pi-coding-agent/docs/rpc.md#thinking-levels) lists each model's supported levels in `thinkingLevels`.
 - Tool search (`tool_search`, `api()`, `searchTools()`) splits Han and Thai text into single characters, where upstream uses ICU dictionary segmentation.
 - If an extension adds a custom message after the reply, `pi -p` still prints the reply. Upstream pi prints nothing.
+- On Windows, a path shortened to `~` keeps the separators it was written with, so `C:/Users/me/src` shows as `~/src`. Upstream pi shows `~\src`.
+- On Windows, path comparisons ignore the case of ASCII letters only, so `ı` and `I` name different folders, as on NTFS. Upstream pi lowercases all of Unicode. When `trust.json` holds one folder in two spellings with different decisions, the denial wins. Keys that are relative or contain `..` never match.
 - In print mode (`pi -p`), Ctrl+C stops the run as SIGTERM does: pi aborts the agent, disposes the runtime, and exits with code 130. Before any exit, pi waits up to 15 seconds for the server to cancel a background persistent response. Upstream pi exits on Ctrl+C at once.
 - New Kimi Code OAuth logins use the global `.ai` endpoints.
   - For a mainland China login, set `KIMI_CODE_OAUTH_HOST=https://auth.kimi.com`.

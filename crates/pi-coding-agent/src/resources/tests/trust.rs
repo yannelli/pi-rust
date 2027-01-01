@@ -222,3 +222,124 @@ fn a_git_file_that_the_repository_does_not_confirm_borrows_no_trust() {
     }
     assert_eq!(store.get(&worktree).unwrap(), Some(true));
 }
+
+// Upstream #10488: on Windows a saved decision matches the folder in any casing, and saving it
+// again replaces the old key. Windows only: keys need a drive, and temp paths elsewhere have none.
+#[cfg(windows)]
+#[test]
+fn matches_saved_decisions_regardless_of_casing_on_windows() {
+    use crate::resources::path_compare::PathStyle::Windows;
+    use crate::resources::trust::{ProjectTrustUpdate, apply_trust_updates, find_nearest_trust_entry};
+
+    let temp = tempfile::tempdir().unwrap();
+    let project = canonicalize(temp.path()).join("Project-Mixed");
+    std::fs::create_dir_all(&project).unwrap();
+    let lower = std::path::PathBuf::from(project.to_string_lossy().to_lowercase());
+    let update = |path: &Path, decision| ProjectTrustUpdate { path: path.to_path_buf(), decision: Some(decision) };
+    let mut data = std::collections::BTreeMap::new();
+    apply_trust_updates(&mut data, &[update(&project, true)], Windows);
+
+    let entry = find_nearest_trust_entry(&data, &lower, Windows).unwrap();
+    assert!(entry.decision);
+    assert_eq!(entry.path, project);
+    apply_trust_updates(&mut data, &[update(&lower, false)], Windows);
+    assert_eq!(data.values().collect::<Vec<_>>(), [&Some(false)]);
+    assert!(!find_nearest_trust_entry(&data, &project, Windows).unwrap().decision);
+}
+
+// pi saves absolute keys only. A relative key must not match through the process's cwd.
+#[test]
+fn ignores_relative_saved_keys() {
+    use crate::resources::path_compare::PathStyle::{Posix, Windows};
+    use crate::resources::trust::find_nearest_trust_entry;
+
+    let cwd = std::env::current_dir().unwrap();
+    let data = std::collections::BTreeMap::from([("Project".to_string(), Some(true)), (String::new(), Some(true))]);
+    for style in [Posix, Windows] {
+        assert_eq!(find_nearest_trust_entry(&data, &cwd.join("Project"), style), None);
+        assert_eq!(find_nearest_trust_entry(&data, &cwd, style), None);
+    }
+}
+
+// Files saved before keys were compared by folder can hold one folder in two spellings that
+// disagree. The denial wins in either order, and a nearer folder still comes first.
+#[test]
+fn prefers_a_denial_among_spellings_of_one_folder() {
+    use crate::resources::path_compare::PathStyle::Windows;
+    use crate::resources::trust::find_nearest_trust_entry;
+
+    let project = std::path::PathBuf::from("C:/Project-Mixed");
+    let child = project.join("child");
+    let lower = project.to_string_lossy().to_lowercase();
+    let mixed = project.to_string_lossy().into_owned();
+    for (denied, trusted) in [(&lower, &mixed), (&mixed, &lower)] {
+        let mut data = std::collections::BTreeMap::from([(denied.clone(), Some(false)), (trusted.clone(), Some(true))]);
+        let entry = find_nearest_trust_entry(&data, &project, Windows).unwrap();
+        assert!(!entry.decision);
+        assert_eq!(entry.path, Path::new(denied));
+        data.insert(child.to_string_lossy().into_owned(), Some(true));
+        assert!(find_nearest_trust_entry(&data, &child, Windows).unwrap().decision);
+    }
+}
+
+// Upstream #10488: `/trust` marks and selects the saved decision for the folder in any casing.
+#[cfg(windows)]
+#[test]
+fn trust_options_match_a_saved_decision_in_other_casing() {
+    use crate::resources::trust::ProjectTrustStoreEntry;
+
+    let temp = tempfile::tempdir().unwrap();
+    let cwd = canonicalize(temp.path()).join("Project-Mixed");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let options = project_trust_options(&cwd, false);
+    let saved = ProjectTrustStoreEntry { path: cwd.to_string_lossy().to_lowercase().into(), decision: false };
+    let denied = options.iter().position(|option| !option.trusted).unwrap();
+    assert_eq!(saved_option_index(&options, Some(&saved)), Some(denied));
+    let label = format_saved_decision(options[0].saved_path.as_deref(), Some(&saved));
+    assert_eq!(label, format!("untrusted ({})", saved.path.display()));
+}
+
+// A key with `..` reads as one folder but can name another through a symlink, so it never matches.
+#[cfg(unix)]
+#[test]
+fn ignores_saved_keys_with_parent_segments() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = canonicalize(temp.path());
+    let (first, child) = (root.join("first"), root.join("second").join("child"));
+    std::fs::create_dir_all(&first).unwrap();
+    std::fs::create_dir_all(&child).unwrap();
+    std::os::unix::fs::symlink(&child, first.join("link")).unwrap();
+    let agent = root.join("agent");
+    let key = format!("{}/link/..", first.display());
+    write(&agent.join("trust.json"), &serde_json::json!({ &key: true }).to_string());
+    let store = ProjectTrustStore::new(&agent);
+    assert_eq!(store.get(&first).unwrap(), None);
+    store.set(&first, None).unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(agent.join("trust.json")).unwrap()).unwrap();
+    assert_eq!(saved, serde_json::json!({ &key: true }));
+}
+
+// NTFS keeps `ı` apart from `I` and `i`. Only ASCII case folds.
+#[cfg(windows)]
+#[test]
+fn keeps_decisions_for_names_that_differ_beyond_ascii_case() {
+    use crate::resources::path_compare::PathStyle::Windows;
+    use crate::resources::trust::{ProjectTrustUpdate, apply_trust_updates, find_nearest_trust_entry};
+
+    let temp = tempfile::tempdir().unwrap();
+    let team = canonicalize(temp.path()).join("Team");
+    let (upper, dotless, lower) = (team.join("I"), team.join("\u{131}"), team.join("i"));
+    std::fs::create_dir_all(&upper).unwrap();
+    std::fs::create_dir_all(&dotless).unwrap();
+    let update = |path: &Path, decision| ProjectTrustUpdate { path: path.to_path_buf(), decision };
+    let mut data = std::collections::BTreeMap::new();
+    apply_trust_updates(&mut data, &[update(&upper, Some(true))], Windows);
+    assert_eq!(find_nearest_trust_entry(&data, &dotless, Windows), None);
+    assert!(find_nearest_trust_entry(&data, &lower, Windows).unwrap().decision);
+    apply_trust_updates(&mut data, &[update(&dotless, None)], Windows);
+    assert_eq!(data.len(), 1);
+    apply_trust_updates(&mut data, &[update(&lower, Some(false))], Windows);
+    assert_eq!(data.len(), 1);
+    assert!(!find_nearest_trust_entry(&data, &upper, Windows).unwrap().decision);
+}

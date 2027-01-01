@@ -147,13 +147,9 @@ pub fn text(content: &str) -> ComponentRef {
     component(Text::new(content, 0, 0))
 }
 
-/// Replace the home directory with `~`.
+/// Replace a leading home directory with `~`.
 pub fn shorten_path(path: &str) -> String {
-    let home = home_dir().display().to_string();
-    match path.strip_prefix(&home) {
-        Some(rest) if !home.is_empty() => format!("~{rest}"),
-        _ => path.to_string(),
-    }
+    crate::resources::path_compare::shorten_home_path(path, &home_dir().to_string_lossy())
 }
 
 /// An OSC 8 link to the file when the terminal supports hyperlinks.
