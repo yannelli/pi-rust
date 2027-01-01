@@ -4,7 +4,10 @@
 use std::path::Path;
 
 fn main() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/parity/upstream.json");
+    // Read at run time: `env!` would bake in the checkout that compiled this script, and a shared
+    // target dir reuses that binary from other checkouts.
+    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+    let path = Path::new(&manifest_dir).join("../../docs/parity/upstream.json");
     println!("cargo:rerun-if-changed={}", path.display());
     println!("cargo:rerun-if-changed=build.rs");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
