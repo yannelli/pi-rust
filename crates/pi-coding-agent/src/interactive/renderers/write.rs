@@ -43,13 +43,15 @@ fn highlight_line(line: &str, lang: &str) -> String {
 fn rebuild_full(raw_path: Option<&str>, content: &str) -> Option<HighlightCache> {
     let lang = raw_path.and_then(get_language_from_path)?;
     let normalized = replace_tabs(&normalize_display_text(content));
+    // Read before highlighting: the theme watcher can switch themes while the lines are styled.
+    let theme_version = versioned_theme().0;
     Some(HighlightCache {
         raw_path: raw_path.map(String::from),
         lang,
         raw_content: content.to_string(),
         normalized_lines: normalized.split('\n').map(String::from).collect(),
         highlighted_lines: highlight_code(&normalized, Some(lang)),
-        theme_version: versioned_theme().0,
+        theme_version,
     })
 }
 
