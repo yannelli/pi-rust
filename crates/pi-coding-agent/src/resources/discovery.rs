@@ -273,7 +273,7 @@ impl ResourceAccumulator {
         let [extensions, skills, prompts, themes] = self.lists.map(|mut list| {
             list.sort_by_key(|resource| resource.metadata.precedence_rank());
             let mut seen = HashSet::new();
-            list.retain(|resource| seen.insert(resource_path_key(&resource.path.to_string_lossy())));
+            list.retain(|resource| seen.insert(resource_path_key(&resource.path)));
             list
         });
         ResolvedPaths { extensions, skills, prompts, themes }

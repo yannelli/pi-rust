@@ -120,16 +120,17 @@ pub fn is_synthetic_path(path: &str) -> bool {
 
 /// Key for deduplicating resource paths: synthetic paths as they are, file paths through the real
 /// path and the platform's casing (upstream `getResourcePathKey`).
-pub fn resource_path_key(path: &str) -> String {
+pub fn resource_path_key(path: &std::path::Path) -> String {
     resource_path_key_in(super::path_compare::PathStyle::CURRENT, path)
 }
 
-pub(crate) fn resource_path_key_in(style: super::path_compare::PathStyle, path: &str) -> String {
-    if is_synthetic_path(path) {
-        return path.to_string();
+pub(crate) fn resource_path_key_in(style: super::path_compare::PathStyle, path: &std::path::Path) -> String {
+    let text = path.to_string_lossy();
+    if is_synthetic_path(&text) {
+        return text.into_owned();
     }
-    let real = super::paths::canonicalize(std::path::Path::new(path));
-    super::path_compare::comparison_key_in(style, &real.to_string_lossy())
+    let real = super::paths::canonicalize(path);
+    super::path_compare::comparison_key_in(style, &super::path_compare::comparison_text(&real))
 }
 
 pub fn create_source_info(path: &str, metadata: &PathMetadata) -> SourceInfo {
@@ -187,7 +188,7 @@ mod tests {
     #[test]
     fn resource_path_keys_fold_file_path_casing_on_windows_and_keep_synthetic_identifiers() {
         use super::super::path_compare::PathStyle::Windows;
-        let key = |path: &str| resource_path_key_in(Windows, path);
+        let key = |path: &str| resource_path_key_in(Windows, std::path::Path::new(path));
         assert_eq!(key(r"C:\Users\Me\ext.ts"), key(r"c:\users\me\ext.ts"));
         assert_eq!(key("builtin:MCP"), "builtin:MCP");
         assert_ne!(key("builtin:MCP"), key("builtin:mcp"));

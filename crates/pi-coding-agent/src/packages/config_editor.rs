@@ -58,7 +58,7 @@ fn as_filter(package: PackageSource) -> PackageFilter {
 }
 
 fn item_key(item: &ConfigItem) -> String {
-    format!("{:?}:{}", item.kind, crate::resources::source_info::resource_path_key(&item.path.to_string_lossy()))
+    format!("{:?}:{}", item.kind, crate::resources::source_info::resource_path_key(&item.path))
 }
 
 fn sign(load: bool) -> char {

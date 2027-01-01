@@ -272,7 +272,7 @@ impl SkillSet {
     fn add(&mut self, loaded: LoadSkillsResult) {
         self.result.diagnostics.extend(loaded.diagnostics);
         for skill in loaded.skills {
-            let real_path = resource_path_key(&skill.file_path.to_string_lossy());
+            let real_path = resource_path_key(&skill.file_path);
             if self.real_paths.contains(&real_path) {
                 continue;
             }

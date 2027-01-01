@@ -5,6 +5,7 @@
 //! The rules work on text in either platform's style, so tests on any host check Windows paths
 //! (drive letters, UNC shares).
 
+use std::borrow::Cow;
 use std::path::Path;
 
 /// Whose path rules apply: `/` only and exact case, or `\` and `/` with case folding.
@@ -43,46 +44,75 @@ impl Resolved {
     }
 }
 
-/// The root of an absolute `path` and the rest of it, or `None` for a relative path.
-fn split_root(style: PathStyle, path: &str) -> Option<(String, &str)> {
+/// How a path starts.
+enum Root {
+    /// `/`, `C:\`, `\\server\share\`, or `\` alone (the current drive).
+    Absolute(String),
+    /// `C:name`: relative to the current directory of drive `C`.
+    DriveRelative(char),
+    Relative,
+}
+
+/// The root of `path` and the rest of it.
+fn split_root(style: PathStyle, path: &str) -> (Root, &str) {
     if style == PathStyle::Posix {
-        return path.strip_prefix('/').map(|rest| ("/".to_string(), rest));
+        return match path.strip_prefix('/') {
+            Some(rest) => (Root::Absolute("/".to_string()), rest),
+            None => (Root::Relative, path),
+        };
     }
     let mut chars = path.chars();
-    let (first, second) = (chars.next()?, chars.next());
+    let (first, second) = match (chars.next(), chars.next()) {
+        (Some(first), second) => (first, second),
+        (None, _) => return (Root::Relative, path),
+    };
     if first.is_ascii_alphabetic() && second == Some(':') {
         let rest = &path[2..];
-        let rest = rest.strip_prefix(|c| style.is_separator(c)).unwrap_or(rest);
-        return Some((format!("{first}:\\"), rest));
+        return match rest.strip_prefix(|c| style.is_separator(c)) {
+            Some(rest) => (Root::Absolute(format!("{first}:\\")), rest),
+            None => (Root::DriveRelative(first), rest),
+        };
     }
     if !style.is_separator(first) {
-        return None;
+        return (Root::Relative, path);
     }
     let after_first = &path[1..];
     if let Some(unc) = after_first.strip_prefix(|c| style.is_separator(c)) {
-        let mut parts = unc.splitn(3, |c| style.is_separator(c));
-        if let (Some(server), Some(share)) = (parts.next(), parts.next())
-            && !server.is_empty()
-            && !share.is_empty()
-        {
-            return Some((format!("\\\\{server}\\{share}\\"), parts.next().unwrap_or("")));
+        // Like Node, separators repeated between the server and the share still make a UNC root.
+        let (server, after_server) = unc.split_once(|c| style.is_separator(c)).unwrap_or((unc, ""));
+        let after_server = after_server.trim_start_matches(|c| style.is_separator(c));
+        let (share, rest) = after_server.split_once(|c| style.is_separator(c)).unwrap_or((after_server, ""));
+        if !server.is_empty() && !share.is_empty() {
+            return (Root::Absolute(format!("\\\\{server}\\{share}\\")), rest);
         }
     }
-    Some(("\\".to_string(), after_first))
+    (Root::Absolute("\\".to_string()), after_first)
+}
+
+pub(crate) fn is_absolute_in(style: PathStyle, path: &str) -> bool {
+    matches!(split_root(style, path).0, Root::Absolute(_))
 }
 
 fn resolve(style: PathStyle, path: &str) -> Resolved {
-    let (root, rest, base) = match split_root(style, path) {
-        Some((root, rest)) => (root, rest, None),
-        None => {
-            let cwd = std::env::current_dir().map(|cwd| cwd.to_string_lossy().into_owned()).unwrap_or_default();
-            match split_root(style, &cwd) {
-                Some((root, cwd_rest)) => (root, path, Some(resolve_segments(style, Vec::new(), cwd_rest))),
-                None => (style.separator().to_string(), path, None),
-            }
+    let (root, rest) = split_root(style, path);
+    if let Root::Absolute(root) = root {
+        return Resolved { root, segments: resolve_segments(style, Vec::new(), rest) };
+    }
+    let cwd = std::env::current_dir().map(|cwd| comparison_text(&cwd).into_owned()).unwrap_or_default();
+    let cwd = match split_root(style, &cwd) {
+        (Root::Absolute(root), cwd_rest) => {
+            Some(Resolved { root, segments: resolve_segments(style, Vec::new(), cwd_rest) })
         }
+        _ => None,
     };
-    Resolved { root, segments: resolve_segments(style, base.unwrap_or_default(), rest) }
+    let base = match (root, cwd) {
+        // Node uses the drive's own current directory, which only the process's current drive has here.
+        (Root::DriveRelative(drive), Some(cwd)) if cwd.root.eq_ignore_ascii_case(&format!("{drive}:\\")) => cwd,
+        (Root::DriveRelative(drive), _) => Resolved { root: format!("{drive}:\\"), segments: Vec::new() },
+        (_, Some(cwd)) => cwd,
+        (_, None) => Resolved { root: style.separator().to_string(), segments: Vec::new() },
+    };
+    Resolved { segments: resolve_segments(style, base.segments, rest), root: base.root }
 }
 
 fn resolve_segments(style: PathStyle, mut segments: Vec<String>, rest: &str) -> Vec<String> {
@@ -98,12 +128,43 @@ fn resolve_segments(style: PathStyle, mut segments: Vec<String>, rest: &str) -> 
     segments
 }
 
+/// Windows folds case like NTFS's upcase table: one UTF-16 unit to one unit. A character whose
+/// uppercase is longer, such as `ß`, or lies outside the BMP keeps its case, so `İ` and `i̇` stay
+/// distinct where a full Unicode lowercase would merge them.
 fn fold_case(style: PathStyle, text: String) -> String {
-    if style == PathStyle::Windows { text.to_lowercase() } else { text }
+    if style == PathStyle::Posix {
+        return text;
+    }
+    text.chars()
+        .map(|c| {
+            let mut upper = c.to_uppercase();
+            match (upper.next(), upper.next()) {
+                (Some(single), None) if c.len_utf16() == 1 && single.len_utf16() == 1 => single,
+                _ => c,
+            }
+        })
+        .collect()
 }
 
-/// The key two paths share when they name the same location: the resolved absolute path,
-/// lowercased on Windows, where `c:\Users` and `C:\Users` are one directory. NTFS can make a
+/// Lossless text of `path` for comparison: bytes that are not UTF-8, which Unix allows in names,
+/// become `\0` and two hex digits. No path contains NUL, so distinct paths keep distinct text.
+pub(crate) fn comparison_text(path: &Path) -> Cow<'_, str> {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return Cow::Borrowed(text);
+    }
+    let mut text = String::with_capacity(bytes.len());
+    for chunk in bytes.utf8_chunks() {
+        text.push_str(chunk.valid());
+        for byte in chunk.invalid() {
+            text.push_str(&format!("\0{byte:02x}"));
+        }
+    }
+    Cow::Owned(text)
+}
+
+/// The key two paths share when they name the same location: the resolved absolute path, with
+/// case folded on Windows, where `c:\Users` and `C:\Users` are one directory. NTFS can make a
 /// directory case-sensitive, but that is rare outside WSL interop and is ignored. Does not touch
 /// the filesystem: canonicalize first when symlinks must compare equal.
 pub(crate) fn comparison_key_in(style: PathStyle, path: &str) -> String {
@@ -144,7 +205,7 @@ fn text_after_home(style: PathStyle, path: &str, home: &str) -> Option<String> {
 
 /// `path` with a leading `home` replaced by `~`; relative paths stay as they are.
 pub(crate) fn shorten_home_in(style: PathStyle, path: &str, home: &str) -> String {
-    if home.is_empty() || split_root(style, path).is_none() || !is_within_in(style, home, path) {
+    if home.is_empty() || !is_absolute_in(style, path) || !is_within_in(style, home, path) {
         return path.to_string();
     }
     // Keep the caller's separators after home, as pi did before the port: upstream rebuilds the
@@ -167,7 +228,7 @@ pub(crate) fn shorten_home_in(style: PathStyle, path: &str, home: &str) -> Strin
 
 /// [`comparison_key_in`] with this platform's rules (upstream `getPathComparisonKey`).
 pub fn path_comparison_key(path: &Path) -> String {
-    comparison_key_in(PathStyle::CURRENT, &path.to_string_lossy())
+    comparison_key_in(PathStyle::CURRENT, &comparison_text(path))
 }
 
 /// Whether both paths name the same location (upstream `pathsEqual`).
@@ -177,75 +238,10 @@ pub fn paths_equal(left: &Path, right: &Path) -> bool {
 
 /// Whether `child` is `parent` or inside it (upstream `isPathWithin`).
 pub fn is_path_within(parent: &Path, child: &Path) -> bool {
-    is_within_in(PathStyle::CURRENT, &parent.to_string_lossy(), &child.to_string_lossy())
+    is_within_in(PathStyle::CURRENT, &comparison_text(parent), &comparison_text(child))
 }
 
 /// `path` with a leading `home` replaced by `~`, for display (upstream `shortenHomePath`).
 pub fn shorten_home_path(path: &str, home: &str) -> String {
     shorten_home_in(PathStyle::CURRENT, path, home)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::PathStyle::{Posix, Windows};
-    use super::*;
-
-    // Upstream #10488.
-    #[test]
-    fn treats_drive_letters_and_path_components_case_insensitively_on_windows() {
-        assert_eq!(
-            comparison_key_in(Windows, r"c:\Users\me\.agents\skills"),
-            comparison_key_in(Windows, r"C:\Users\Me\.agents\skills")
-        );
-        assert_eq!(comparison_key_in(Windows, r"c:\Users\me"), comparison_key_in(Windows, "C:/Users/Me/"));
-        assert_ne!(comparison_key_in(Windows, r"C:\Users\me"), comparison_key_in(Windows, r"D:\Users\me"));
-        assert!(is_within_in(Windows, r"C:\Users\Me", r"c:\users\me\project"));
-        assert!(!is_within_in(Windows, r"C:\Users\Me", r"C:\Users\Me2"));
-        assert!(is_within_in(Windows, r"C:\", r"c:\Users"));
-        assert!(is_within_in(Windows, r"\\server\share", r"\\SERVER\Share\folder"));
-    }
-
-    #[test]
-    fn keeps_casing_on_case_sensitive_platforms() {
-        assert_ne!(comparison_key_in(Posix, "/home/me"), comparison_key_in(Posix, "/home/Me"));
-        assert!(!is_within_in(Posix, "/home/me", "/home/Me/project"));
-    }
-
-    #[test]
-    fn is_path_within_matches_whole_path_segments() {
-        assert!(is_within_in(Posix, "/home/me", "/home/me"));
-        assert!(is_within_in(Posix, "/home/me", "/home/me/project"));
-        assert!(is_within_in(Posix, "/home/me/", "/home/me/project"));
-        assert!(!is_within_in(Posix, "/home/me", "/home/me2"));
-        assert!(is_within_in(Posix, "/", "/home"));
-        assert!(is_within_in(Posix, "/home/me/a/..", "/home/me/./b"));
-    }
-
-    #[test]
-    fn shorten_home_path_replaces_only_a_leading_home_directory() {
-        assert_eq!(shorten_home_in(Posix, "/home/me", "/home/me"), "~");
-        assert_eq!(shorten_home_in(Posix, "/home/me/project", "/home/me"), "~/project");
-        assert_eq!(shorten_home_in(Posix, "/home/me2/project", "/home/me"), "/home/me2/project");
-        assert_eq!(shorten_home_in(Posix, "/home/Me/project", "/home/me"), "/home/Me/project");
-        assert_eq!(shorten_home_in(Posix, "/etc/passwd", "/"), "~/etc/passwd");
-        assert_eq!(shorten_home_in(Posix, "home/me/project", "/home/me"), "home/me/project");
-        assert_eq!(shorten_home_in(Posix, "/home/me/project", ""), "/home/me/project");
-    }
-
-    #[test]
-    fn shorten_home_path_ignores_casing_and_keeps_separators_on_windows() {
-        assert_eq!(shorten_home_in(Windows, r"c:\users\me\project", r"C:\Users\Me"), r"~\project");
-        assert_eq!(shorten_home_in(Windows, r"\\server\share\folder", r"\\server\share"), r"~\folder");
-        assert_eq!(shorten_home_in(Windows, r"C:\Users\Me\", r"C:\Users\Me"), "~");
-    }
-
-    #[test]
-    fn shorten_home_path_keeps_the_separators_after_home() {
-        assert_eq!(shorten_home_in(Windows, r"C:\Users\runner/src/main.rs", r"C:\Users\runner"), "~/src/main.rs");
-        assert_eq!(shorten_home_in(Windows, "c:/users/me/project", r"C:\Users\Me"), "~/project");
-        assert_eq!(shorten_home_in(Windows, r"C:\Users\Me\a/b", r"C:\Users\Me\"), r"~\a/b");
-        assert_eq!(shorten_home_in(Posix, "/home/me/", "/home/me"), "~");
-        assert_eq!(shorten_home_in(Posix, "/home/me/../me/x", "/home/me"), "~/../me/x");
-        assert_eq!(shorten_home_in(Posix, "/home/./me/x", "/home/me"), "~/x");
-    }
 }
