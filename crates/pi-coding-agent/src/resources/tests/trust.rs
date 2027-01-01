@@ -299,3 +299,47 @@ fn trust_options_match_a_saved_decision_in_other_casing() {
     let label = format_saved_decision(options[0].saved_path.as_deref(), Some(&saved));
     assert_eq!(label, format!("untrusted ({})", saved.path.display()));
 }
+
+// A key with `..` reads as one folder but can name another through a symlink, so it never matches.
+#[cfg(unix)]
+#[test]
+fn ignores_saved_keys_with_parent_segments() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = canonicalize(temp.path());
+    let (first, child) = (root.join("first"), root.join("second").join("child"));
+    std::fs::create_dir_all(&first).unwrap();
+    std::fs::create_dir_all(&child).unwrap();
+    std::os::unix::fs::symlink(&child, first.join("link")).unwrap();
+    let agent = root.join("agent");
+    let key = format!("{}/link/..", first.display());
+    write(&agent.join("trust.json"), &serde_json::json!({ &key: true }).to_string());
+    let store = ProjectTrustStore::new(&agent);
+    assert_eq!(store.get(&first).unwrap(), None);
+    store.set(&first, None).unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(agent.join("trust.json")).unwrap()).unwrap();
+    assert_eq!(saved, serde_json::json!({ &key: true }));
+}
+
+// NTFS keeps `ı` apart from `I` and `i`. Only ASCII case folds.
+#[test]
+fn keeps_decisions_for_names_that_differ_beyond_ascii_case() {
+    use crate::resources::path_compare::PathStyle::Windows;
+    use crate::resources::trust::{ProjectTrustUpdate, apply_trust_updates, find_nearest_trust_entry};
+
+    let temp = tempfile::tempdir().unwrap();
+    let team = canonicalize(temp.path()).join("Team");
+    let (upper, dotless, lower) = (team.join("I"), team.join("\u{131}"), team.join("i"));
+    std::fs::create_dir_all(&upper).unwrap();
+    std::fs::create_dir_all(&dotless).unwrap();
+    let update = |path: &Path, decision| ProjectTrustUpdate { path: path.to_path_buf(), decision };
+    let mut data = std::collections::BTreeMap::new();
+    apply_trust_updates(&mut data, &[update(&upper, Some(true))], Windows);
+    assert_eq!(find_nearest_trust_entry(&data, &dotless, Windows), None);
+    assert!(find_nearest_trust_entry(&data, &lower, Windows).unwrap().decision);
+    apply_trust_updates(&mut data, &[update(&dotless, None)], Windows);
+    assert_eq!(data.len(), 1);
+    apply_trust_updates(&mut data, &[update(&lower, Some(false))], Windows);
+    assert_eq!(data.len(), 1);
+    assert!(!find_nearest_trust_entry(&data, &upper, Windows).unwrap().decision);
+}

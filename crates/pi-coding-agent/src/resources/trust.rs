@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::brand::{APP_NAME, CONFIG_DIR_NAME, project_config_path};
-use super::path_compare::{PathStyle, comparison_key_in, is_absolute_in, paths_equal};
+use super::path_compare::{PathStyle, comparison_key_in, is_absolute_without_parent_in, paths_equal};
 use super::paths::{absolute, canonicalize};
 
 /// Entries under `<cwd>/.pi` that require a trust decision. A bare `.pi` does not.
@@ -69,10 +69,14 @@ fn key(path: &Path) -> String {
 }
 
 /// Trust file keys naming `path`. Usually one; several on Windows when saved with different casing.
-/// pi saves only absolute keys, and a relative one must not match through the process's cwd.
+/// pi saves canonical keys. A relative key or one with `..` could name another folder than it
+/// reads, through the process's cwd or a symlink, so neither matches.
 fn find_trust_file_keys(data: &TrustFile, path: &Path, style: PathStyle) -> Vec<String> {
     let wanted = comparison_key_in(style, &path.to_string_lossy());
-    data.keys().filter(|key| is_absolute_in(style, key) && comparison_key_in(style, key) == wanted).cloned().collect()
+    data.keys()
+        .filter(|key| is_absolute_without_parent_in(style, key) && comparison_key_in(style, key) == wanted)
+        .cloned()
+        .collect()
 }
 
 /// The saved decision closest to the canonical `cwd`, under the key it was saved as.
