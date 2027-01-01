@@ -120,6 +120,9 @@ fn resolve(style: PathStyle, path: &str) -> Resolved {
 fn resolve_from(style: PathStyle, path: &str, cwd: &str, drive_cwd: &dyn Fn(char) -> Option<String>) -> Resolved {
     let absolute = |text: &str| match split_root(style, text) {
         (Root::Absolute(root), rest) => Some(Resolved { root, segments: resolve_segments(style, Vec::new(), rest) }),
+        (Root::CurrentDrive, rest) => {
+            Some(Resolved { root: style.separator().to_string(), segments: resolve_segments(style, Vec::new(), rest) })
+        }
         _ => None,
     };
     let (root, rest) = split_root(style, path);

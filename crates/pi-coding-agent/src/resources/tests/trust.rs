@@ -263,16 +263,13 @@ fn ignores_relative_saved_keys() {
 
 // Files saved before keys were compared by folder can hold one folder in two spellings that
 // disagree. The denial wins in either order, and a nearer folder still comes first.
-#[cfg(windows)]
 #[test]
 fn prefers_a_denial_among_spellings_of_one_folder() {
     use crate::resources::path_compare::PathStyle::Windows;
     use crate::resources::trust::find_nearest_trust_entry;
 
-    let temp = tempfile::tempdir().unwrap();
-    let project = canonicalize(temp.path()).join("Project-Mixed");
+    let project = std::path::PathBuf::from("C:/Project-Mixed");
     let child = project.join("child");
-    std::fs::create_dir_all(&child).unwrap();
     let lower = project.to_string_lossy().to_lowercase();
     let mixed = project.to_string_lossy().into_owned();
     for (denied, trusted) in [(&lower, &mixed), (&mixed, &lower)] {

@@ -56,6 +56,8 @@ fn roots_paths_without_a_drive_on_the_cwd_drive() {
     assert_eq!(resolved_text_from(Windows, r"\\foo", r"C:\Here", &none), r"C:\foo");
     assert_eq!(resolved_text_from(Windows, r"\foo", r"\\server\share\Here", &none), r"\\server\share\foo");
     assert_eq!(resolved_text_from(Windows, r"\foo", "", &none), r"\foo");
+    assert_eq!(resolved_text_from(Windows, "project", "/tmp/Here", &none), r"\tmp\Here\project");
+    assert_eq!(resolved_text_from(Windows, r"\foo", "/tmp/Here", &none), r"\foo");
 }
 
 #[test]
