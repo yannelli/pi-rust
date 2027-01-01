@@ -272,6 +272,7 @@ pub(super) fn socket_of(id: u64, mark_exported: bool) -> Option<std::io::Result<
 
 /// A copy of the socket behind a TCP or Unix stream, or a TCP listener, for a child's stdio. The stream is marked
 /// shared once the copy succeeds. IPC stays on `socket_of`, because the receiving side adopts TCP only.
+#[cfg(unix)]
 pub(super) fn stdio_socket_of(id: u64) -> Option<std::io::Result<socket2::Socket>> {
     copy_socket(id, true, false)
 }
