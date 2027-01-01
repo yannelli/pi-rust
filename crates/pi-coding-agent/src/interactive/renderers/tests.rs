@@ -431,3 +431,34 @@ fn write_highlights_unchanged_first_lines_and_a_complete_file_only_once() {
     assert_eq!(expanded.len(), 62, "{expanded:?}");
     assert_eq!(expanded[61], "const v59 = 59; // more");
 }
+
+// Rust-only: upstream keeps a streamed write's old colors after a theme switch.
+#[test]
+fn write_rehighlights_a_streamed_file_after_a_theme_switch() {
+    let _state = crate::theme::tests::global_state();
+    let cwd = Path::new("/work");
+    let content: Vec<String> = (0..60).map(|i| format!("const v{i} = {i};")).collect();
+    let content = content.join("\n");
+    let ansi_header = |call: &mut Call<'_>| {
+        let renderer = call.renderer.clone();
+        let component = renderer.render_call(&mut call.context(false, false));
+        component.borrow_mut().render(80)
+    };
+    let streamed = |args: &Value| {
+        let mut call = Call::new("write", args.clone(), cwd);
+        call.args_complete = false;
+        call.expanded = true;
+        call
+    };
+    let args = json!({"path": "a.ts", "content": content});
+    let mut call = streamed(&args);
+    let dark = ansi_header(&mut call);
+
+    crate::theme::init_theme(Some("light"), false);
+    let light = ansi_header(&mut call);
+    assert_ne!(light, dark);
+    assert_eq!(light, ansi_header(&mut streamed(&args)));
+    let longer = json!({"path": "a.ts", "content": format!("{content} //")});
+    call.args = longer.clone();
+    assert_eq!(ansi_header(&mut call), ansi_header(&mut streamed(&longer)));
+}

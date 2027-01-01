@@ -8,7 +8,7 @@ use super::{
     ToolRenderContext, ToolRenderer, ToolResultView, more_lines_hint, normalize_display_text, path_arg,
     render_tool_path, replace_tabs, str_arg, text, trim_trailing_empty_lines,
 };
-use crate::theme::{CodeHighlighter, ThemeColor, get_language_from_path, highlight_code, theme};
+use crate::theme::{CodeHighlighter, ThemeColor, get_language_from_path, highlight_code, theme, versioned_theme};
 
 /// Lines re-highlighted together while streaming, so multi-line constructs near the top settle.
 const PARTIAL_FULL_HIGHLIGHT_LINES: usize = 50;
@@ -22,6 +22,8 @@ struct HighlightCache {
     raw_content: String,
     normalized_lines: Vec<String>,
     highlighted_lines: Vec<String>,
+    /// The theme the lines were highlighted with; a theme switch rebuilds them all.
+    theme_version: u64,
 }
 
 #[derive(Default)]
@@ -47,6 +49,7 @@ fn rebuild_full(raw_path: Option<&str>, content: &str) -> Option<HighlightCache>
         raw_content: content.to_string(),
         normalized_lines: normalized.split('\n').map(String::from).collect(),
         highlighted_lines: highlight_code(&normalized, Some(lang)),
+        theme_version: versioned_theme().0,
     })
 }
 
@@ -72,7 +75,11 @@ fn update_incremental(
 ) -> Option<HighlightCache> {
     let lang = raw_path.and_then(get_language_from_path)?;
     let Some(mut cache) = cache else { return rebuild_full(raw_path, content) };
-    if cache.lang != lang || cache.raw_path.as_deref() != raw_path || !content.starts_with(&cache.raw_content) {
+    if cache.lang != lang
+        || cache.raw_path.as_deref() != raw_path
+        || cache.theme_version != versioned_theme().0
+        || !content.starts_with(&cache.raw_content)
+    {
         return rebuild_full(raw_path, content);
     }
     if content.len() == cache.raw_content.len() {
