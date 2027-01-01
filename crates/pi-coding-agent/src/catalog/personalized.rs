@@ -169,6 +169,11 @@ impl DynamicCatalog for PersonalizedCatalog {
             return Ok(());
         }
         self.set_personal(restored);
+        // Antigravity can open a Google sign-in tab on session/new before pi sees the login URL.
+        // Only start its account lookup after /login or an explicit `pi update --models`.
+        if self.provider_id == "google-antigravity" && !context.force {
+            return Ok(());
+        }
         if !context.allow_network || context.cancel.is_cancelled() || self.is_fresh(context) {
             return Ok(());
         }
