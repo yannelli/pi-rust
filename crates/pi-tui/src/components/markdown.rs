@@ -132,7 +132,7 @@ pub struct Markdown {
 struct CachedTokens {
     source: String,
     tokens: Rc<Vec<Token>>,
-    has_link_definitions: bool,
+    blocks_share_context: bool,
 }
 
 /// A top-level block of the last render, reused by the next render (upstream `RenderedBlock`).
@@ -255,20 +255,20 @@ impl Markdown {
         self.cache = None;
     }
 
-    /// The tokens of `source` and whether it defines reference links.
+    /// The tokens of `source` and whether its blocks share lexer context (see `Lexed`).
     fn tokens(&mut self, source: &str) -> (Rc<Vec<Token>>, bool) {
         if let Some(cached) = &self.cached_tokens
             && cached.source == source
         {
-            return (cached.tokens.clone(), cached.has_link_definitions);
+            return (cached.tokens.clone(), cached.blocks_share_context);
         }
-        let lexer::Lexed { mut tokens, has_link_definitions } = lexer::lex(source);
+        let lexer::Lexed { mut tokens, blocks_share_context } = lexer::lex(source);
         trim_partial_closing_fences(&mut tokens);
         remove_html_comment_blocks(&mut tokens);
         let tokens = Rc::new(tokens);
         self.cached_tokens =
-            Some(CachedTokens { source: source.to_string(), tokens: tokens.clone(), has_link_definitions });
-        (tokens, has_link_definitions)
+            Some(CachedTokens { source: source.to_string(), tokens: tokens.clone(), blocks_share_context });
+        (tokens, blocks_share_context)
     }
 
     /// The highlighted lines of a code block, reused from the block's last render.
@@ -364,10 +364,10 @@ impl Markdown {
         }
 
         let normalized = text.replace('\t', "   ");
-        let (tokens, has_link_definitions) = self.tokens(&normalized);
-        // A reference link resolves through a definition anywhere in the text, so blocks with the
-        // same source can render differently; such texts are rare and render without reuse.
-        let reuse_blocks = !has_link_definitions;
+        let (tokens, blocks_share_context) = self.tokens(&normalized);
+        // Blocks with the same source can render differently when they share lexer context, for
+        // example a reference link defined elsewhere. Such texts are rare and render without reuse.
+        let reuse_blocks = !blocks_share_context;
         let mut previous = std::mem::take(&mut self.blocks);
         let mut blocks = HashMap::new();
         let mut content = Vec::with_capacity(tokens.len());

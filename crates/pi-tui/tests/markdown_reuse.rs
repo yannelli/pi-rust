@@ -48,6 +48,26 @@ fn renders_a_block_again_when_the_block_after_it_changes_its_spacing() {
     assert_eq!(lines, ["Title", "", "foo"]);
 }
 
+fn fresh_render(text: &str, width: usize) -> Vec<String> {
+    markdown_with(text, default_theme()).render(width)
+}
+
+// Rust-only: an HTML anchor open across blocks stops bare URLs from becoming links in them.
+#[test]
+fn follows_an_html_anchor_that_stays_open_across_blocks() {
+    let _caps = Capabilities::set(true, false);
+    let url_then_close = "https://example.org\n\nend </a>";
+    let mut markdown = markdown_with(url_then_close, default_theme());
+    assert!(markdown.render(60).join("\n").contains("\x1b]8;;https://example.org"));
+    let opened_before = format!("See <a href='x'>\n\n{url_then_close}");
+    markdown.set_text(&opened_before);
+    assert_eq!(markdown.render(60), fresh_render(&opened_before, 60));
+
+    let inside_and_outside = "<a href='x'>\n\nhttps://example.org\n\n</a>\n\nhttps://example.org";
+    let mut markdown = markdown_with(inside_and_outside, default_theme());
+    assert_eq!(markdown.render(60), fresh_render(inside_and_outside, 60));
+}
+
 #[test]
 fn follows_changed_reference_link_definitions() {
     let _caps = Capabilities::plain();
