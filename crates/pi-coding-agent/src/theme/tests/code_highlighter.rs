@@ -20,9 +20,13 @@ fn reuses_its_last_result_until_the_code_or_the_theme_changes() {
     assert_ne!(other, first);
     assert_eq!(calls, 1);
 
+    highlighter.highlight(code, Some("javascript"));
     init_theme(Some("light"), false);
-    assert_eq!(highlighter.highlight(code, Some("javascript")), highlight_code(code, Some("javascript")));
-    assert_ne!(highlighter.highlight(code, Some("javascript")), first);
+    let calls = highlight_calls();
+    let light = highlighter.highlight(code, Some("javascript")).to_vec();
+    assert_eq!(highlight_calls() - calls, 1);
+    assert_eq!(light, highlight_code(code, Some("javascript")));
+    assert_ne!(light, first);
 }
 
 #[test]
