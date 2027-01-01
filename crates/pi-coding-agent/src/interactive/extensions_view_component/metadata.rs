@@ -1,10 +1,14 @@
 //! Aligned extension fields. Keep URLs and paths out of side-by-side columns for copying.
 
+use pi_tui::terminal_image::hyperlink;
 use pi_tui::utils::{replace_control_characters, visible_width, wrap_text_with_ansi};
 
 use super::{AboutField, BrowserTab, ExtensionRow, Parity};
-use crate::interactive_components::links::web_link;
+use crate::interactive_components::links::web_url;
 use crate::theme::{ThemeColor, theme};
+
+/// Each wrapped line reopens the link, so a long target grows the output with its square.
+const MAX_LINK_TARGET: usize = 512;
 
 struct Field {
     label: &'static str,
@@ -20,7 +24,9 @@ impl Field {
         let t = theme();
         let mut shown = Self::plain(field.label, &field.text);
         if let Some(url) = &field.url {
-            shown.value = t.fg(ThemeColor::MdLink, &web_link(&shown.value, url));
+            let target = web_url(url).filter(|target| target.len() <= MAX_LINK_TARGET);
+            let text = target.map_or_else(|| shown.value.clone(), |target| hyperlink(&shown.value, &target));
+            shown.value = t.fg(ThemeColor::MdLink, &text);
         }
         match field.parity {
             Some(Parity::Full) => shown.value.push_str(&t.fg(ThemeColor::Success, " (full parity)")),

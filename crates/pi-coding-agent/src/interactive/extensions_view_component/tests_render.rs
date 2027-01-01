@@ -1,8 +1,8 @@
 use pi_tui::Component;
 use pi_tui::testing::VirtualTerminal;
 
-use super::{AboutField, BrowserAction, ExtensionRow, ExtensionsBrowser, Parity};
-use crate::interactive_components::test_support::{Calls, keys, render_text, setup};
+use super::{AboutField, BrowserAction, BrowserTab, ExtensionRow, ExtensionsBrowser, Parity};
+use crate::interactive_components::test_support::{Calls, keys, plain, render_text, setup};
 use crate::theme::{ThemeColor, theme};
 
 pub(super) fn row(id: &str, name: &str, enabled: Option<bool>, update: bool) -> ExtensionRow {
@@ -109,6 +109,25 @@ fn marketplace_details_link_the_author_repository_and_website() {
     for line in browser.render(40) {
         assert!(pi_tui::utils::visible_width(&line) <= 40, "{line:?}");
     }
+}
+
+#[test]
+fn marketplace_details_show_an_oversized_link_as_plain_text() {
+    let _keys = setup();
+    let website = format!("https://example.com/{}", "a".repeat(2048));
+    let repository = format!("https://github.com/acme/telnyx/tree/{}", "b".repeat(400));
+    let field = |label, url: &str| AboutField { label, text: url.into(), url: Some(url.into()), parity: None };
+    let entry = ExtensionRow {
+        about: vec![field("Repository", &repository), field("Website", &website)],
+        ..row("marketplace:telnyx", "Telnyx", None, false)
+    };
+    let lines = super::metadata::render(&entry, BrowserTab::Marketplace, 40);
+    let raw = lines.join("\n");
+    assert!(raw.contains(&format!("\x1b]8;;{repository}\x1b\\")), "a normal link stays linked");
+    assert!(!raw.contains("\x1b]8;;https://example.com"), "the oversized website is plain text");
+    let text: String = plain(&lines).concat().split_whitespace().collect();
+    assert!(text.contains(&website), "the website keeps its text");
+    assert!(raw.len() < 8 * (website.len() + repository.len()), "{} bytes", raw.len());
 }
 
 #[test]

@@ -20,7 +20,7 @@ The Installed tab shows **Native port** for a running npm extension when the sig
 
 ### Authors and parity
 
-The details on the Marketplace tab of `/extensions` show these lines when the index has them. Each one links to its web page.
+The details on the Marketplace tab of `/extensions` show these lines when the index has them. `Author` and `Ported by` link to the GitHub profile when the index gives a handle. The other lines link to their web pages.
 
 | Line | Meaning |
 | --- | --- |
