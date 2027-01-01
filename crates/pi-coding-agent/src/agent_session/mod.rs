@@ -38,6 +38,7 @@ pub mod sdk;
 pub mod services;
 mod tool_api;
 mod tools;
+pub(crate) use tools::session_environment_fn;
 mod tree;
 
 use std::path::{Path, PathBuf};

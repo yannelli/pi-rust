@@ -218,6 +218,11 @@ function builtinDefinition(name, cwd, options = {}) {
 	const info = call("tools.builtinInfo", name);
 	const fileTool = name === "read" || name === "write" || name === "edit";
 	const toolOptions = { commandPrefix: options.commandPrefix, shellPath: options.shellPath };
+	if (name === "bash" || name === "powershell") {
+		toolOptions.exposeSessionEnvironment = options.exposeSessionEnvironment ?? true;
+		// The guidelines describe the PI_* variables, so they go when the variables do.
+		if (!toolOptions.exposeSessionEnvironment) info.promptGuidelines = undefined;
+	}
 	if (name === "read") {
 		toolOptions.autoResizeImages = options.autoResizeImages;
 		toolOptions.resizeOptions = options.resizeOptions;
