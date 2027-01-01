@@ -99,7 +99,11 @@ fn drive_cwd_from_env(drive: char) -> Option<String> {
 }
 
 fn resolve(style: PathStyle, path: &str) -> Resolved {
-    let cwd = std::env::current_dir().map(|cwd| comparison_text(&cwd).into_owned()).unwrap_or_default();
+    let cwd = if is_absolute_in(style, path) {
+        String::new()
+    } else {
+        std::env::current_dir().map(|cwd| comparison_text(&cwd).into_owned()).unwrap_or_default()
+    };
     resolve_from(style, path, &cwd, &drive_cwd_from_env)
 }
 
