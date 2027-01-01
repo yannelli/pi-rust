@@ -1,7 +1,5 @@
 //! The list tokenizer of the marked lexer, with GFM task items.
 
-use regex::Regex;
-
 use super::lexer::Lexer;
 use super::rules::{self, indent_rules};
 use super::token::{ListItem, ListToken, Token, children};
@@ -59,6 +57,44 @@ fn after_line<'a>(src: &'a str, line: &str) -> &'a str {
     src.get(line.len() + 1..).unwrap_or("")
 }
 
+/// The list marker of the first list item, which every later item of the list must repeat.
+enum ItemMarker {
+    /// `-`, `+`, or `*`.
+    Bullet(u8),
+    /// One to nine digits and then `.` or `)`.
+    Ordered(u8),
+}
+
+/// marked's list `itemRegex`, `^( {0,3}<marker>)((?:[\t ][^\n]*)?(?:\n|$))`, without building a regex for
+/// every list: the indent and marker, and the rest of the line with its newline.
+fn match_list_item<'a>(src: &'a str, marker: &ItemMarker) -> Option<(&'a str, &'a str)> {
+    let bytes = src.as_bytes();
+    let mut end = bytes.iter().take(3).take_while(|&&byte| byte == b' ').count();
+    match *marker {
+        ItemMarker::Bullet(bullet) => {
+            if bytes.get(end) != Some(&bullet) {
+                return None;
+            }
+            end += 1;
+        }
+        ItemMarker::Ordered(delimiter) => {
+            let digits = bytes[end..].iter().take_while(|byte| byte.is_ascii_digit()).count();
+            if !(1..=9).contains(&digits) || bytes.get(end + digits) != Some(&delimiter) {
+                return None;
+            }
+            end += digits + 1;
+        }
+    }
+    let rest = &src[end..];
+    let rest_len = match rest.as_bytes().first() {
+        None => 0,
+        Some(b'\n') => 1,
+        Some(b'\t' | b' ') => rest.find('\n').map_or(rest.len(), |newline| newline + 1),
+        Some(_) => return None,
+    };
+    Some((&src[..end], &rest[..rest_len]))
+}
+
 fn replace_task(text: &str) -> String {
     rules::LIST_REPLACE_TASK.replace(text, "").into_owned()
 }
@@ -70,21 +106,23 @@ impl Lexer {
         let ordered = bullet.len() > 1;
         let start = if ordered { bullet[..bullet.len() - 1].parse().ok() } else { None };
         let mut list = ListToken { raw: String::new(), ordered, start, loose: false, items: Vec::new() };
-        let marker =
-            if ordered { format!(r"[0-9]{{1,9}}\{}", &bullet[bullet.len() - 1..]) } else { format!(r"\{bullet}") };
-        let item_regex = Regex::new(&format!(r"^( {{0,3}}{marker})((?:[\t ][^\n]*)?(?:\n|$))")).ok()?;
+        let marker = match bullet.as_bytes() {
+            [bullet] => ItemMarker::Bullet(*bullet),
+            [.., delimiter] => ItemMarker::Ordered(*delimiter),
+            [] => return None,
+        };
         let mut ends_with_blank_line = false;
         let mut src = source;
 
         while !src.is_empty() {
-            let Some(item) = item_regex.captures(src) else { break };
+            let Some((item_bullet, item_rest)) = match_list_item(src, &marker) else { break };
             if rules::HR.is_match(src) {
                 break;
             }
-            let mut raw = item[0].to_string();
+            let mut raw = format!("{item_bullet}{item_rest}");
             src = &src[raw.len()..];
-            let bullet_width = item[1].len();
-            let mut line = expand_tabs(first_line(&item[2]), bullet_width);
+            let bullet_width = item_bullet.len();
+            let mut line = expand_tabs(first_line(item_rest), bullet_width);
             let mut next_line = first_line(src);
             let mut blank_line = js_trim(&line).is_empty();
             let mut item_contents = String::new();
@@ -241,3 +279,6 @@ impl Lexer {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
