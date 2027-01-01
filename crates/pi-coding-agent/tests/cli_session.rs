@@ -251,6 +251,41 @@ async fn loads_cli_skills_templates_and_context_files() {
     assert!(!third.contains("Context rule") && !third.contains("lint"), "{third}");
 }
 
+/// As upstream, skill, prompt and theme problems are listed by the interactive resource view only:
+/// print mode neither reports them nor stops on a missing path.
+#[tokio::test(flavor = "multi_thread")]
+async fn resource_problems_do_not_stop_print_mode() {
+    let root = tempfile::tempdir().unwrap();
+    let (url, _requests) = mock_server(vec![text_body("answer")]).await;
+    setup(root.path(), &url);
+    let broken = root.path().join("extra/broken");
+    std::fs::create_dir_all(&broken).unwrap();
+    std::fs::write(broken.join("SKILL.md"), "---\nname: broken\ndescription: See images. Trigger words: image\n---\nx")
+        .unwrap();
+    let missing = root.path().join("missing");
+    let missing_template = missing.join("greet.md");
+    let missing_theme = missing.join("theme.json");
+    let args = [
+        "--model",
+        "mock-model",
+        "--no-session",
+        "--skill",
+        broken.to_str().unwrap(),
+        "--skill",
+        missing.to_str().unwrap(),
+        "--prompt-template",
+        missing_template.to_str().unwrap(),
+        "--theme",
+        missing_theme.to_str().unwrap(),
+        "-p",
+        "hi",
+    ];
+    let output = pi_async(root.path(), &args).await;
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "answer");
+    assert_eq!(stderr(&output), "");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn project_settings_need_trust() {
     let root = tempfile::tempdir().unwrap();
