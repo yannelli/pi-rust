@@ -104,6 +104,20 @@ pub async fn keeps_document_lifecycle_atomic(storage: Arc<dyn Storage>) {
     assert_eq!(find(storage, &empty_address, DocumentPoint::At(empty_at)).await, None);
 }
 
+pub async fn refuses_two_content_commands_for_one_document(storage: Arc<dyn Storage>) {
+    let storage = &*storage;
+    let ctx = context();
+    create_root(storage).await;
+    for order in ["create first", "change first"] {
+        let id: DocumentId = mint(storage).await;
+        let create = create(&document(id, "twice", Some(order), DocumentScope::Session), 1, json(r#"{"x":1}"#));
+        let change = change_delta(id, 1, ops(r#"[["s",["x"],2]]"#));
+        let writes = if order == "create first" { [create, change] } else { [change, create] };
+        expect_err(storage.commit(&writes, &|_| {}, ctx).await, "more than one content command");
+        assert_eq!(read(storage, id, DocumentPoint::Current).await, None, "{order}");
+    }
+}
+
 pub async fn rolls_back_tables_on_document_failure(storage: Arc<dyn Storage>) {
     let storage = &*storage;
     let ctx = context();
