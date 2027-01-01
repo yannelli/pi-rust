@@ -1,7 +1,7 @@
 //! Files load in a child extension host; factories run in the caller host.
 //! The child host mirrors factory calls after loading the files (upstream `loadFinalExtensionSet`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -156,12 +156,14 @@ async fn start(
     Ok(child)
 }
 
-/// Resource keys of what `pretrust` loaded and what failed. `final` skips both, also when settings
-/// reloaded after trust spell a path with other casing (upstream `getResourcePathKey`).
-type Preloaded = (HashSet<String>, HashSet<String>);
+/// What `pretrust` loaded, by key with the path it loaded under, and the keys that failed. `final`
+/// skips both, also when settings reloaded after trust spell a path another way (upstream
+/// `getResourcePathKey`).
+type Preloaded = (HashMap<String, String>, HashSet<String>);
 
+/// A file by its real path. A native entry by its ID: several can share one program.
 fn loaded_key(entry: &LoadEntry) -> String {
-    resource_path_key(&entry.resolved_path)
+    if entry.native.is_some() { entry.path.clone() } else { resource_path_key(&entry.resolved_path) }
 }
 
 fn failed_key(entry: &LoadEntry) -> String {
@@ -188,7 +190,10 @@ pub(super) async fn load(
         }
     };
     drop(old);
-    let paths: Vec<String> = reload.entries.iter().map(|entry| entry.path.clone()).collect();
+    // A reused file keeps the path it loaded under, which orders the extensions in JS.
+    let loaded_path = |entry: &LoadEntry| reused.as_ref().and_then(|((loaded, _), ..)| loaded.get(&loaded_key(entry)));
+    let paths: Vec<String> =
+        reload.entries.iter().map(|entry| loaded_path(entry).unwrap_or(&entry.path).clone()).collect();
     let mut warnings = std::mem::take(&mut reload.warnings);
     let reusing = reused.is_some();
     let (to_load, mut child, mut group) = match reused {
@@ -196,7 +201,7 @@ pub(super) async fn load(
             let remaining = reload
                 .entries
                 .iter()
-                .filter(|entry| !loaded.contains(&loaded_key(entry)) && !failed.contains(&failed_key(entry)));
+                .filter(|entry| !loaded.contains_key(&loaded_key(entry)) && !failed.contains(&failed_key(entry)));
             (remaining.cloned().collect::<Vec<_>>(), child, group)
         }
         None => (reload.entries.clone(), None, 0),
@@ -223,7 +228,7 @@ pub(super) async fn load(
             let failed: HashSet<String> =
                 failed.iter().map(|failure| resource_path_key(Path::new(&failure.path))).collect();
             let loaded = to_load.iter().filter(|entry| !failed.contains(&failed_key(entry)));
-            preloaded = Some((loaded.map(loaded_key).collect(), failed));
+            preloaded = Some((loaded.map(|entry| (loaded_key(entry), entry.path.clone())).collect(), failed));
         }
     }
     let mut state = lock(&parent.resources);

@@ -72,11 +72,17 @@ impl SourceLookup {
             return Some(self.default_for(path));
         }
         let normalized = normalize(path);
-        if let Some((_, info)) = extra.iter().find(|(root, _)| is_under_path(&normalized, root)) {
+        // `native:` identifiers are names, not files, so they match exactly in any casing rules.
+        let same =
+            |known: &Path| if native { known == normalized || known == path } else { paths_equal(known, &normalized) };
+        let within = |root: &Path| {
+            if native { normalized.starts_with(normalize(root)) } else { is_under_path(&normalized, root) }
+        };
+        if let Some((_, info)) = extra.iter().find(|(root, _)| within(root)) {
             return Some(SourceInfo { path: display, ..info.clone() });
         }
-        let exact = self.metadata.iter().find(|(known, _)| paths_equal(known, &normalized));
-        let containing = || self.metadata.iter().find(|(known, _)| is_under_path(&normalized, known));
+        let exact = self.metadata.iter().find(|(known, _)| same(known));
+        let containing = || self.metadata.iter().find(|(known, _)| within(known));
         exact.or_else(containing).map(|(_, metadata)| create_source_info(&display, metadata))
     }
 
