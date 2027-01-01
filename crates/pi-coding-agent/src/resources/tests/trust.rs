@@ -245,3 +245,57 @@ fn matches_saved_decisions_regardless_of_casing_on_windows() {
     assert_eq!(data.values().collect::<Vec<_>>(), [&Some(false)]);
     assert!(!find_nearest_trust_entry(&data, &project, Windows).unwrap().decision);
 }
+
+// pi saves absolute keys only. A relative key must not match through the process's cwd.
+#[test]
+fn ignores_relative_saved_keys() {
+    use crate::resources::path_compare::PathStyle::{Posix, Windows};
+    use crate::resources::trust::find_nearest_trust_entry;
+
+    let cwd = std::env::current_dir().unwrap();
+    let data = std::collections::BTreeMap::from([("Project".to_string(), Some(true)), (String::new(), Some(true))]);
+    for style in [Posix, Windows] {
+        assert_eq!(find_nearest_trust_entry(&data, &cwd.join("Project"), style), None);
+        assert_eq!(find_nearest_trust_entry(&data, &cwd, style), None);
+    }
+}
+
+// Files saved before keys were compared by folder can hold one folder in two spellings that
+// disagree. The denial wins in either order, and a nearer folder still comes first.
+#[test]
+fn prefers_a_denial_among_spellings_of_one_folder() {
+    use crate::resources::path_compare::PathStyle::Windows;
+    use crate::resources::trust::find_nearest_trust_entry;
+
+    let temp = tempfile::tempdir().unwrap();
+    let project = canonicalize(temp.path()).join("Project-Mixed");
+    let child = project.join("child");
+    std::fs::create_dir_all(&child).unwrap();
+    let lower = project.to_string_lossy().to_lowercase();
+    let mixed = project.to_string_lossy().into_owned();
+    for (denied, trusted) in [(&lower, &mixed), (&mixed, &lower)] {
+        let mut data = std::collections::BTreeMap::from([(denied.clone(), Some(false)), (trusted.clone(), Some(true))]);
+        let entry = find_nearest_trust_entry(&data, &project, Windows).unwrap();
+        assert!(!entry.decision);
+        assert_eq!(entry.path, Path::new(denied));
+        data.insert(child.to_string_lossy().into_owned(), Some(true));
+        assert!(find_nearest_trust_entry(&data, &child, Windows).unwrap().decision);
+    }
+}
+
+// Upstream #10488: `/trust` marks and selects the saved decision for the folder in any casing.
+#[cfg(windows)]
+#[test]
+fn trust_options_match_a_saved_decision_in_other_casing() {
+    use crate::resources::trust::ProjectTrustStoreEntry;
+
+    let temp = tempfile::tempdir().unwrap();
+    let cwd = canonicalize(temp.path()).join("Project-Mixed");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let options = project_trust_options(&cwd, false);
+    let saved = ProjectTrustStoreEntry { path: cwd.to_string_lossy().to_lowercase().into(), decision: false };
+    let denied = options.iter().position(|option| !option.trusted).unwrap();
+    assert_eq!(saved_option_index(&options, Some(&saved)), Some(denied));
+    let label = format_saved_decision(options[0].saved_path.as_deref(), Some(&saved));
+    assert_eq!(label, format!("untrusted ({})", saved.path.display()));
+}
