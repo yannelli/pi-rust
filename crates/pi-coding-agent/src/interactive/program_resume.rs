@@ -49,6 +49,7 @@ impl ProgramResumeReporter {
 
     /// Report `command` even if unchanged. A program that ran while pi was suspended may have
     /// replaced pi's command in a terminal that keeps only the latest one.
+    #[cfg(any(unix, test))]
     pub fn report_again(&mut self, command: Option<ProgramResumeCommand>) -> Option<String> {
         (command.is_some() || self.reported.is_some()).then(|| self.send(command))
     }
@@ -104,6 +105,7 @@ impl InteractiveMode {
     }
 
     /// Back in the foreground after Ctrl+Z.
+    #[cfg(unix)]
     pub(super) fn report_program_resume_again(&self) {
         if self.program_resume.borrow().is_some() {
             let command = self.program_resume_command();
