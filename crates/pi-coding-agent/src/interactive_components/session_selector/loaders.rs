@@ -104,7 +104,8 @@ pub fn project_sessions_loader(
         let job = move |report: Report, cancel: &CancellationToken| {
             let default_dir = session_dir(&agent_dir, &cwd);
             let dir = override_dir.as_deref().map(resolve_path).unwrap_or_else(|| default_dir.clone());
-            let (filter, resolved_cwd) = (dir != default_dir, resolve_path(&cwd));
+            let filter = !crate::resources::path_compare::paths_equal(&dir, &default_dir);
+            let resolved_cwd = resolve_path(&cwd);
             let include = |session: &SessionInfo| !filter || cwd_matches(&session.cwd, &resolved_cwd);
             sessions_in_dir(&dir, &include, report, cancel)
         };

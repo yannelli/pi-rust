@@ -13,6 +13,7 @@ use pi_tui::{Component, get_keybindings};
 use super::search::{NameFilter, SortMode, ThreadedSession, filter_and_sort_sessions, threaded_sessions};
 use crate::interactive_components::key_text;
 use crate::session::SessionInfo;
+use crate::session::search::session_path_key;
 use crate::theme::{ThemeBg, ThemeColor, theme};
 
 /// `~` for a leading home directory.
@@ -37,11 +38,6 @@ pub fn format_session_age(activity: i64, now: i64) -> String {
 
 fn now_millis() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|duration| duration.as_millis() as i64).unwrap_or_default()
-}
-
-/// Upstream `canonicalizePath`: the real path, or the path itself when it cannot be resolved.
-pub(super) fn canonicalize(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn flat(session: SessionInfo) -> ThreadedSession {
@@ -75,7 +71,7 @@ pub struct SessionList {
     name_filter: NameFilter,
     show_path: bool,
     confirming_delete_path: Option<PathBuf>,
-    current_session_canonical_path: Option<PathBuf>,
+    current_session_key: Option<String>,
     max_visible: usize,
     overflow: ListOverflowState,
     pub on_select: Option<Box<dyn FnMut(PathBuf)>>,
@@ -116,7 +112,7 @@ impl SessionList {
             name_filter,
             show_path: false,
             confirming_delete_path: None,
-            current_session_canonical_path: current_session_file_path.map(canonicalize),
+            current_session_key: current_session_file_path.map(session_path_key),
             max_visible: 10,
             overflow: ListOverflowState::default(),
             on_select: None,
@@ -209,7 +205,7 @@ impl SessionList {
     }
 
     fn is_current_session_path(&self, path: &Path) -> bool {
-        self.current_session_canonical_path.as_deref().is_some_and(|current| canonicalize(path) == current)
+        self.current_session_key.as_ref().is_some_and(|current| session_path_key(path) == *current)
     }
 
     fn empty_message(&self) -> String {

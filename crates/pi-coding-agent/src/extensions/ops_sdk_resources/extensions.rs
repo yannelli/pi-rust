@@ -1,7 +1,8 @@
 //! Files load in a child extension host; factories run in the caller host.
 //! The child host mirrors factory calls after loading the files (upstream `loadFinalExtensionSet`).
 
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -15,6 +16,7 @@ use super::super::runner::{ExtensionLoadError, ExtensionRunner};
 use super::super::vendor::{specifier, vendor_root};
 use crate::agent_session::{AgentSessionServices, lock};
 use crate::resources::ResourceLoader;
+use crate::resources::source_info::resource_path_key;
 use crate::settings::SettingsManager;
 
 /// Host calls that run one at a time, in the order they were sent.
@@ -88,8 +90,7 @@ pub(super) struct Loaded {
     /// Mirror descriptors of the loaded factories, by index.
     pub(super) factories: Vec<Value>,
     pub(super) mirrored: usize,
-    /// Resolved paths that loaded and paths that failed in the pre-trust pass.
-    preloaded: Option<(Vec<PathBuf>, Vec<String>)>,
+    preloaded: Option<Preloaded>,
     taken: bool,
 }
 
@@ -155,6 +156,18 @@ async fn start(
     Ok(child)
 }
 
+/// Resource keys of what `pretrust` loaded and what failed. `final` skips both, also when settings
+/// reloaded after trust spell a path with other casing (upstream `getResourcePathKey`).
+type Preloaded = (HashSet<String>, HashSet<String>);
+
+fn loaded_key(entry: &LoadEntry) -> String {
+    resource_path_key(&entry.resolved_path)
+}
+
+fn failed_key(entry: &LoadEntry) -> String {
+    resource_path_key(Path::new(&entry.path))
+}
+
 /// Load the files of one reload phase: `pretrust`, `final` (reusing what `pretrust` loaded), or
 /// `full`. A child host starts when there are files or `factories`.
 pub(super) async fn load(
@@ -183,7 +196,7 @@ pub(super) async fn load(
             let remaining = reload
                 .entries
                 .iter()
-                .filter(|entry| !loaded.contains(&entry.resolved_path) && !failed.contains(&entry.path));
+                .filter(|entry| !loaded.contains(&loaded_key(entry)) && !failed.contains(&failed_key(entry)));
             (remaining.cloned().collect::<Vec<_>>(), child, group)
         }
         None => (reload.entries.clone(), None, 0),
@@ -207,9 +220,10 @@ pub(super) async fn load(
         let failed = load_new(child, &to_load).await;
         errors.extend(errors_json(&failed));
         if phase == "pretrust" {
-            let failed: Vec<String> = failed.into_iter().map(|failure| failure.path).collect();
-            let loaded = to_load.iter().filter(|entry| !failed.contains(&entry.path));
-            preloaded = Some((loaded.map(|entry| entry.resolved_path.clone()).collect(), failed));
+            let failed: HashSet<String> =
+                failed.iter().map(|failure| resource_path_key(Path::new(&failure.path))).collect();
+            let loaded = to_load.iter().filter(|entry| !failed.contains(&failed_key(entry)));
+            preloaded = Some((loaded.map(loaded_key).collect(), failed));
         }
     }
     let mut state = lock(&parent.resources);
