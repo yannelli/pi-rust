@@ -224,7 +224,8 @@ fn a_git_file_that_the_repository_does_not_confirm_borrows_no_trust() {
 }
 
 // Upstream #10488: on Windows a saved decision matches the folder in any casing, and saving it
-// again replaces the old key.
+// again replaces the old key. Windows only: keys need a drive, and temp paths elsewhere have none.
+#[cfg(windows)]
 #[test]
 fn matches_saved_decisions_regardless_of_casing_on_windows() {
     use crate::resources::path_compare::PathStyle::Windows;
@@ -262,6 +263,7 @@ fn ignores_relative_saved_keys() {
 
 // Files saved before keys were compared by folder can hold one folder in two spellings that
 // disagree. The denial wins in either order, and a nearer folder still comes first.
+#[cfg(windows)]
 #[test]
 fn prefers_a_denial_among_spellings_of_one_folder() {
     use crate::resources::path_compare::PathStyle::Windows;
@@ -322,6 +324,7 @@ fn ignores_saved_keys_with_parent_segments() {
 }
 
 // NTFS keeps `ı` apart from `I` and `i`. Only ASCII case folds.
+#[cfg(windows)]
 #[test]
 fn keeps_decisions_for_names_that_differ_beyond_ascii_case() {
     use crate::resources::path_compare::PathStyle::Windows;

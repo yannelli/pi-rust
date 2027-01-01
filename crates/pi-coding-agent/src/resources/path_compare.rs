@@ -46,8 +46,10 @@ impl Resolved {
 
 /// How a path starts.
 enum Root {
-    /// `/`, `C:\`, `\\server\share\`, or `\` alone (the current drive).
+    /// `/`, `C:\`, or `\\server\share\`.
     Absolute(String),
+    /// `\foo` or `\\foo` without a share: rooted on the drive or share of the current directory.
+    CurrentDrive,
     /// `C:name`: relative to the current directory of drive `C`.
     DriveRelative(char),
     Relative,
@@ -86,10 +88,16 @@ fn split_root(style: PathStyle, path: &str) -> (Root, &str) {
             return (Root::Absolute(format!("\\\\{server}\\{share}\\")), rest);
         }
     }
-    (Root::Absolute("\\".to_string()), after_first)
+    (Root::CurrentDrive, after_first)
 }
 
+/// Like Node `path.isAbsolute`, which counts `\foo` as absolute on Windows.
 pub(crate) fn is_absolute_in(style: PathStyle, path: &str) -> bool {
+    matches!(split_root(style, path).0, Root::Absolute(_) | Root::CurrentDrive)
+}
+
+/// Absolute without help from the current directory: `\foo` needs its drive.
+fn is_fully_qualified_in(style: PathStyle, path: &str) -> bool {
     matches!(split_root(style, path).0, Root::Absolute(_))
 }
 
@@ -99,7 +107,7 @@ fn drive_cwd_from_env(drive: char) -> Option<String> {
 }
 
 fn resolve(style: PathStyle, path: &str) -> Resolved {
-    let cwd = if is_absolute_in(style, path) {
+    let cwd = if is_fully_qualified_in(style, path) {
         String::new()
     } else {
         std::env::current_dir().map(|cwd| comparison_text(&cwd).into_owned()).unwrap_or_default()
@@ -108,7 +116,7 @@ fn resolve(style: PathStyle, path: &str) -> Resolved {
 }
 
 /// An absolute path as it stands, `C:name` like Node from the current directory of drive `C`,
-/// and any other path from `cwd`.
+/// `\foo` from the root of `cwd`, and any other path from `cwd`.
 fn resolve_from(style: PathStyle, path: &str, cwd: &str, drive_cwd: &dyn Fn(char) -> Option<String>) -> Resolved {
     let absolute = |text: &str| match split_root(style, text) {
         (Root::Absolute(root), rest) => Some(Resolved { root, segments: resolve_segments(style, Vec::new(), rest) }),
@@ -125,6 +133,9 @@ fn resolve_from(style: PathStyle, path: &str, cwd: &str, drive_cwd: &dyn Fn(char
                 .or_else(|| drive_cwd(drive).as_deref().and_then(absolute).filter(on_drive))
                 .unwrap_or(Resolved { root: drive_root, segments: Vec::new() })
         }
+        Root::CurrentDrive => absolute(cwd)
+            .map(|dir| Resolved { root: dir.root, segments: Vec::new() })
+            .unwrap_or(Resolved { root: style.separator().to_string(), segments: Vec::new() }),
         Root::Relative => {
             absolute(cwd).unwrap_or(Resolved { root: style.separator().to_string(), segments: Vec::new() })
         }
@@ -142,10 +153,10 @@ pub(crate) fn resolved_text_from(
     resolve_from(style, path, cwd, drive_cwd).text(style)
 }
 
-/// True when `path` is absolute with no `..` segment, so neither the cwd nor a symlink decides
-/// which folder it names.
+/// True when `path` is fully qualified with no `..` segment, so neither the cwd nor a symlink
+/// decides which folder it names.
 pub(crate) fn is_absolute_without_parent_in(style: PathStyle, path: &str) -> bool {
-    is_absolute_in(style, path) && !path.split(|c| style.is_separator(c)).any(|segment| segment == "..")
+    is_fully_qualified_in(style, path) && !path.split(|c| style.is_separator(c)).any(|segment| segment == "..")
 }
 
 fn resolve_segments(style: PathStyle, mut segments: Vec<String>, rest: &str) -> Vec<String> {

@@ -46,6 +46,18 @@ fn treats_drive_relative_paths_as_relative_and_keeps_unc_roots() {
     assert!(is_within_in(Windows, r"\\server\share", r"\\server\\share\foo"));
 }
 
+// Node `path.win32.resolve` takes the drive or share of the cwd for a path rooted without one.
+#[test]
+fn roots_paths_without_a_drive_on_the_cwd_drive() {
+    let none = |_: char| None;
+    assert!(is_absolute_in(Windows, r"\foo"));
+    assert_eq!(resolved_text_from(Windows, r"\foo", r"C:\Here", &none), r"C:\foo");
+    assert_eq!(resolved_text_from(Windows, "/foo/bar", r"C:\Here", &none), r"C:\foo\bar");
+    assert_eq!(resolved_text_from(Windows, r"\\foo", r"C:\Here", &none), r"C:\foo");
+    assert_eq!(resolved_text_from(Windows, r"\foo", r"\\server\share\Here", &none), r"\\server\share\foo");
+    assert_eq!(resolved_text_from(Windows, r"\foo", "", &none), r"\foo");
+}
+
 #[test]
 fn recognizes_absolute_paths_without_parent_segments() {
     for path in ["/home/me", "/", "/home/me/", "/home/./me"] {
@@ -57,7 +69,7 @@ fn recognizes_absolute_paths_without_parent_segments() {
     for path in [r"C:\Users\Me", "C:/Users/Me", r"\\server\share\dir"] {
         assert!(is_absolute_without_parent_in(Windows, path), "{path:?}");
     }
-    for path in [r"C:\Users\Me\..\You", "C:/Users/..", r"C:Users", r"Users\Me"] {
+    for path in [r"C:\Users\Me\..\You", "C:/Users/..", r"C:Users", r"Users\Me", r"\Users\Me", r"\\Users"] {
         assert!(!is_absolute_without_parent_in(Windows, path), "{path:?}");
     }
 }
