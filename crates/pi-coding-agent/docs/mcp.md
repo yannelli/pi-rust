@@ -20,6 +20,7 @@ By default pi connects every enabled MCP server of `mcp.json` in the background 
 - `/mcp` shows the lifecycle in the server menu: **Connect: at startup** or **Connect on first use**. Choose the item to switch. pi saves the change to the `mcp.json` that defines the server, or to its project override. pi writes `"lifecycle"` even for `"eager"`, because the top-level default can be `"lazy"`.
 - `pi mcp add <server> --lifecycle lazy ...` adds a lazy server.
 - Servers that extensions register and servers that an ACP client sends always connect when the session starts.
+- Add `"$schema": "https://pi-rust.com/schemas/mcp.schema.json"` to `mcp.json` for validation and completion in your editor.
 
 ## Tool cache
 

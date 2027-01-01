@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://pi.dev/schemas/models.schema.json",
-  "$comment": "This file is generated from TypeScript source. Do not edit it manually; run npm run generate:schemas.",
+  "$id": "https://pi-rust.com/schemas/models.schema.json",
+  "$comment": "The models.json schema of upstream pi with the pi-rust fields. pi-ai checks models.json against it.",
   "type": "object",
   "required": [
     "providers"

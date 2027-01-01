@@ -59,8 +59,11 @@ fn format_schema_errors(errors: &[String]) -> String {
     errors.iter().map(|error| format!("  - {error}")).collect::<Vec<_>>().join("\n")
 }
 
+/// The JSON Schema of `models.json`, published as `https://pi-rust.com/schemas/models.schema.json`.
+pub const MODELS_SCHEMA_JSON: &str = include_str!("models.schema.json");
+
 static MODELS_SCHEMA: LazyLock<serde_json::Value> =
-    LazyLock::new(|| serde_json::from_str(include_str!("models.schema.json")).expect("bundled models schema is valid"));
+    LazyLock::new(|| serde_json::from_str(MODELS_SCHEMA_JSON).expect("bundled models schema is valid"));
 
 /// Check `models.json` text the way upstream `ModelConfig.load` does: comments and a BOM are
 /// allowed, then the document must match the schema. `path` names the file in the error.

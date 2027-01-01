@@ -2725,6 +2725,7 @@ dependencies = [
  "pi-js",
  "pi-mcp",
  "pi-protocol",
+ "pi-schema",
  "pi-server",
  "pi-tui",
  "regex",

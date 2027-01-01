@@ -1,0 +1,181 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pi-rust.com/schemas/appearance.schema.json",
+  "$comment": "Kept in sync with the Rust types by the config_schemas test of pi-coding-agent.",
+  "title": "pi-rust appearance",
+  "description": "appearance.json: the logo, wordmark, and startup header of pi-rust. null is the same as an omitted field.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "logo": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "pixels": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 8,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 16
+                  },
+                  "description": "Rows of one-cell pixels of equal width. \".\" and whitespace are transparent; other characters take their color from logo.colors.",
+                  "default": [
+                    "ttt.",
+                    "l.t.",
+                    "ll.r",
+                    "l..r"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "colors": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "propertyNames": {
+                    "pattern": "^[^.\\s]$"
+                  },
+                  "additionalProperties": {
+                    "$ref": "#/$defs/ColorValue"
+                  },
+                  "description": "A color for each pixel character. Merges with the default t, l, and r colors.",
+                  "default": {
+                    "t": "#DE5E28",
+                    "l": "#A33B1A",
+                    "r": "#E6984F"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "wordmark": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "text": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 32,
+                  "description": "Text shown where the pixel logo is not supported. No control characters.",
+                  "default": "Pi"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "colors": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 2,
+                  "items": {
+                    "$ref": "#/$defs/ColorValue"
+                  },
+                  "description": "One color for the whole text, or the color of the first character and of the rest. Defaults to logo.colors t and r."
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "header": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "showLogo": {
+              "anyOf": [
+                {
+                  "type": "boolean",
+                  "description": "Show the logo or wordmark.",
+                  "default": true
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "showVersion": {
+              "anyOf": [
+                {
+                  "type": "boolean",
+                  "description": "Show the version.",
+                  "default": true
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "showHints": {
+              "anyOf": [
+                {
+                  "type": "boolean",
+                  "description": "Show the key hints.",
+                  "default": true
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "ColorValue": {
+      "anyOf": [
+        {
+          "type": "string",
+          "description": "Hex color (#RGB or #RRGGBB), OKLCH or OKHSL color"
+        },
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255,
+          "description": "256-color palette index (0-255)"
+        }
+      ]
+    }
+  }
+}

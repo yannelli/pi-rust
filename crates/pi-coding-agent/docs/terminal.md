@@ -44,7 +44,7 @@ Every field is optional; omitted fields keep their defaults. The example above i
 - `wordmark.text` and `wordmark.colors`: the text fallback for Apple Terminal and for first-time setup when the pixel logo is unsupported. `wordmark.text` has 1 to 32 characters; control characters such as newlines and tabs are rejected. `wordmark.colors` has one color for the whole text or two: the first character uses the first color and the rest use the second. Without `wordmark.colors`, the wordmark follows `logo.colors` `t` and `r`.
 - `header.showLogo`, `header.showVersion`, and `header.showHints`: turn the built-in startup header's logo (or wordmark), version, and key hints on or off. All default to `true`.
 
-Unknown fields make `appearance.json` invalid.
+Unknown fields make `appearance.json` invalid. `$schema` is allowed: set it to `https://pi-rust.com/schemas/appearance.schema.json` for validation and completion in your editor.
 
 For example, a grayscale logo:
 

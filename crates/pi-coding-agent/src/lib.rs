@@ -14,6 +14,7 @@ pub mod clipboard;
 pub mod compaction;
 pub mod completion;
 pub mod config;
+pub mod config_schemas;
 pub mod diagnostics;
 pub mod doctor;
 pub mod experimental;
