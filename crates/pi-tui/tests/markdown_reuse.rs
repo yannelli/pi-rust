@@ -63,9 +63,15 @@ fn follows_an_html_anchor_that_stays_open_across_blocks() {
     markdown.set_text(&opened_before);
     assert_eq!(markdown.render(60), fresh_render(&opened_before, 60));
 
-    let inside_and_outside = "<a href='x'>\n\nhttps://example.org\n\n</a>\n\nhttps://example.org";
-    let mut markdown = markdown_with(inside_and_outside, default_theme());
-    assert_eq!(markdown.render(60), fresh_render(inside_and_outside, 60));
+    // Both URL blocks have the same source and the same next block kind; only the first links.
+    let outside_then_inside = format!("{}\n\nSee <a href='x'>\n\n{url_then_close}", "https://example.org");
+    let lines = markdown_with(&outside_then_inside, default_theme()).render(60);
+    let url_lines: Vec<bool> = lines
+        .iter()
+        .filter(|line| line.contains("example.org"))
+        .map(|line| line.contains("\x1b]8;;https://example.org"))
+        .collect();
+    assert_eq!(url_lines, [true, false]);
 }
 
 #[test]
