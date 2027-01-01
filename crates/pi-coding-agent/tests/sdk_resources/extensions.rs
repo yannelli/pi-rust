@@ -393,6 +393,7 @@ async fn a_loader_with_file_extensions_has_a_runtime() {
     assert_eq!(h.provider.requests().len(), 1);
 }
 
+#[cfg(unix)]
 const ALIASED_PRELOAD: &str = r#"
     const count = () => readFileSync(join(root, 'count'), 'utf8').length;
     const loader = new DefaultResourceLoader({ cwd: ctx.cwd, agentDir });
