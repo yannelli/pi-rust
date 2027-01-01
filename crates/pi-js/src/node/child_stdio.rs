@@ -56,8 +56,8 @@ fn descriptor(entry: &Entry) -> Result<Option<Owned>, JsError> {
         }
         #[cfg(unix)]
         Entry::Socket { socket } => {
-            let socket = super::net::socket_of(*socket, true)
-                .ok_or_else(|| JsError::unsupported("child_process stdio pipe sockets"))?;
+            let socket = super::net::stdio_socket_of(*socket)
+                .ok_or_else(|| JsError::unsupported("child_process stdio pipe streams"))?;
             Ok(Some(socket.map_err(|error| JsError::from_io(&error, "spawn", None))?.into()))
         }
         #[cfg(windows)]
