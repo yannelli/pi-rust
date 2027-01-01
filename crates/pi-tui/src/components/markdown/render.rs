@@ -146,8 +146,10 @@ impl Markdown {
                 lines.push((self.theme.code_block_border)(&format!("```{lang}")));
                 match &self.theme.highlight_code {
                     Some(highlight) => {
+                        let highlight = highlight.clone();
                         let lang = (!lang.is_empty()).then_some(lang.as_str());
-                        lines.extend(highlight(text, lang).iter().map(|line| format!("{indent}{line}")));
+                        let highlighted = self.highlighted_code(&highlight, text, lang);
+                        lines.extend(highlighted.iter().map(|line| format!("{indent}{line}")));
                     }
                     None => {
                         lines.extend(text.split('\n').map(|line| format!("{indent}{}", (self.theme.code_block)(line))));

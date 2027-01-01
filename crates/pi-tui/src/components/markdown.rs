@@ -12,6 +12,7 @@ mod rules;
 mod table;
 mod token;
 
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
@@ -19,7 +20,7 @@ use regex::Regex;
 
 use crate::component::Component;
 use crate::components::scroll_view::StyleFn;
-use crate::line_chunks::LineChunks;
+use crate::line_chunks::{LineChunks, chunks_len, flatten_chunks};
 use crate::terminal_image::is_image_line;
 use crate::utils::{apply_background_to_line, flatten_lines, js_trim, visible_width, wrap_text_with_ansi};
 use token::Token;
@@ -59,7 +60,8 @@ pub struct MarkdownTheme {
     pub italic: StyleFn,
     pub strikethrough: StyleFn,
     pub underline: StyleFn,
-    /// Highlights code blocks. Without it, each line is styled with `code_block`.
+    /// Highlights code blocks. Without it, each line is styled with `code_block`. A [`Markdown`]
+    /// reuses the result for the same code until `invalidate`.
     pub highlight_code: Option<HighlightCodeFn>,
     /// Prefix of each rendered code block line (default two spaces).
     pub code_block_indent: Option<String>,
@@ -115,10 +117,33 @@ pub struct Markdown {
     theme: MarkdownTheme,
     options: MarkdownOptions,
     default_style_prefix: Option<String>,
-    /// Rendered lines and their width. `set_text` and `invalidate` clear it.
-    cache: Option<(usize, Rc<Vec<String>>)>,
+    /// Rendered chunks and their width. `set_text` and `invalidate` clear it.
+    cache: Option<(usize, LineChunks)>,
     /// Tokens depend only on the source, so they survive theme and width invalidation.
-    cached_tokens: Option<(String, Rc<Vec<Token>>)>,
+    cached_tokens: Option<CachedTokens>,
+    /// The last render's top-level blocks by source. While a message streams only its last block
+    /// changes, so a render styles and wraps only that block. Each render keeps only the blocks it
+    /// used, which drops a streamed block's earlier versions. The rendered chunks share the lines.
+    blocks: HashMap<String, RenderedBlock>,
+    /// Highlighted code of the block being rendered, only set while `render_block` runs.
+    block_highlighted_code: Option<HashMap<(String, String), Vec<String>>>,
+}
+
+struct CachedTokens {
+    source: String,
+    tokens: Rc<Vec<Token>>,
+    has_link_definitions: bool,
+}
+
+/// A top-level block of the last render, reused by the next render (upstream `RenderedBlock`).
+#[derive(Default)]
+struct RenderedBlock {
+    /// Width and kind of the following block (which decides the spacing) the lines were rendered for.
+    width: Option<usize>,
+    next_kind: Option<&'static str>,
+    lines: Rc<Vec<String>>,
+    /// Highlighted lines of the block's code by language and source; they survive a resize or new spacing.
+    highlighted_code: HashMap<(String, String), Vec<String>>,
 }
 
 /// Trims a streamed partial closing fence so code blocks do not shrink when it completes.
@@ -207,6 +232,8 @@ impl Markdown {
             default_style_prefix: None,
             cache: None,
             cached_tokens: None,
+            blocks: HashMap::new(),
+            block_highlighted_code: None,
         }
     }
 
@@ -219,6 +246,8 @@ impl Markdown {
         self.padding_x = horizontal;
         self.padding_y = vertical;
         self.cache = None;
+        // Block lines include the horizontal margins.
+        self.blocks.clear();
     }
 
     pub fn set_text(&mut self, text: &str) {
@@ -226,18 +255,67 @@ impl Markdown {
         self.cache = None;
     }
 
-    fn tokens(&mut self, source: &str) -> Rc<Vec<Token>> {
-        if let Some((cached_source, tokens)) = &self.cached_tokens
-            && cached_source == source
+    /// The tokens of `source` and whether it defines reference links.
+    fn tokens(&mut self, source: &str) -> (Rc<Vec<Token>>, bool) {
+        if let Some(cached) = &self.cached_tokens
+            && cached.source == source
         {
-            return tokens.clone();
+            return (cached.tokens.clone(), cached.has_link_definitions);
         }
-        let mut tokens = lexer::lex(source);
+        let lexer::Lexed { mut tokens, has_link_definitions } = lexer::lex(source);
         trim_partial_closing_fences(&mut tokens);
         remove_html_comment_blocks(&mut tokens);
         let tokens = Rc::new(tokens);
-        self.cached_tokens = Some((source.to_string(), tokens.clone()));
-        tokens
+        self.cached_tokens =
+            Some(CachedTokens { source: source.to_string(), tokens: tokens.clone(), has_link_definitions });
+        (tokens, has_link_definitions)
+    }
+
+    /// The highlighted lines of a code block, reused from the block's last render.
+    pub(super) fn highlighted_code(
+        &mut self,
+        highlight: &HighlightCodeFn,
+        code: &str,
+        lang: Option<&str>,
+    ) -> Vec<String> {
+        let key = (lang.unwrap_or_default().to_string(), code.to_string());
+        if let Some(lines) = self.block_highlighted_code.as_ref().and_then(|cache| cache.get(&key)) {
+            return lines.clone();
+        }
+        let lines = highlight(code, lang);
+        if let Some(cache) = &mut self.block_highlighted_code {
+            cache.insert(key, lines.clone());
+        }
+        lines
+    }
+
+    /// Renders one top-level block to output lines: wrapped, with margins, and padded or
+    /// backgrounded to the width.
+    fn render_block(
+        &mut self,
+        block: &mut RenderedBlock,
+        token: &Token,
+        next_kind: Option<&'static str>,
+        width: usize,
+        content_width: usize,
+    ) {
+        self.block_highlighted_code = Some(std::mem::take(&mut block.highlighted_code));
+        let margin = " ".repeat(self.padding_x);
+        let mut lines = Vec::new();
+        for line in self.render_token(token, content_width, next_kind, None) {
+            if is_image_line(&line) {
+                lines.push(line);
+                continue;
+            }
+            for wrapped in wrap_text_with_ansi(&line, content_width) {
+                lines.push(self.pad_line(&format!("{margin}{wrapped}{margin}"), width));
+            }
+        }
+        block.highlighted_code = self.block_highlighted_code.take().unwrap_or_default();
+        flatten_lines(&mut lines);
+        block.lines = Rc::new(lines);
+        block.width = Some(width);
+        block.next_kind = next_kind;
     }
 
     fn pad_line(&self, line: &str, width: usize) -> String {
@@ -250,25 +328,28 @@ impl Markdown {
 
 impl Component for Markdown {
     fn render(&mut self, width: usize) -> Vec<String> {
-        self.render_shared(width).as_ref().clone()
+        flatten_chunks(self.render_shared(width))
     }
 
     fn render_chunks(&mut self, width: usize, out: &mut LineChunks) {
-        out.push(self.render_shared(width));
+        out.extend(self.render_shared(width));
     }
 
     fn invalidate(&mut self) {
         self.cache = None;
+        // The theme may have changed, which changes every styled line and the default style's prefix.
+        self.blocks.clear();
+        self.default_style_prefix = None;
     }
 }
 
 impl Markdown {
-    /// The rendered lines, shared with the cache.
-    fn render_shared(&mut self, width: usize) -> Rc<Vec<String>> {
-        if let Some((cached_width, lines)) = &self.cache
+    /// The rendered chunks, shared with the cache: top padding, one chunk per block, bottom padding.
+    fn render_shared(&mut self, width: usize) -> LineChunks {
+        if let Some((cached_width, chunks)) = &self.cache
             && *cached_width == width
         {
-            return lines.clone();
+            return chunks.clone();
         }
 
         let content_width = width.saturating_sub(self.padding_x * 2).max(1);
@@ -277,44 +358,49 @@ impl Markdown {
             None => self.text.clone(),
         };
         if js_trim(&text).is_empty() {
-            let lines = Rc::new(Vec::new());
-            self.cache = Some((width, lines.clone()));
-            return lines;
+            self.blocks.clear();
+            self.cache = Some((width, Vec::new()));
+            return Vec::new();
         }
 
         let normalized = text.replace('\t', "   ");
-        let tokens = self.tokens(&normalized);
-        let mut rendered_lines = Vec::new();
+        let (tokens, has_link_definitions) = self.tokens(&normalized);
+        // A reference link resolves through a definition anywhere in the text, so blocks with the
+        // same source can render differently; such texts are rare and render without reuse.
+        let reuse_blocks = !has_link_definitions;
+        let mut previous = std::mem::take(&mut self.blocks);
+        let mut blocks = HashMap::new();
+        let mut content = Vec::with_capacity(tokens.len());
         for (index, token) in tokens.iter().enumerate() {
-            let next = tokens.get(index + 1).map(Token::kind);
-            rendered_lines.extend(self.render_token(token, content_width, next, None));
-        }
-
-        let mut wrapped_lines = Vec::new();
-        for line in rendered_lines {
-            if is_image_line(&line) {
-                wrapped_lines.push(line);
-            } else {
-                wrapped_lines.extend(wrap_text_with_ansi(&line, content_width));
+            let next_kind = tokens.get(index + 1).map(Token::kind);
+            let reused =
+                if reuse_blocks { blocks.remove(token.raw()).or_else(|| previous.remove(token.raw())) } else { None };
+            let mut block = reused.unwrap_or_default();
+            if block.width != Some(width) || block.next_kind != next_kind {
+                self.render_block(&mut block, token, next_kind, width, content_width);
+            }
+            if !block.lines.is_empty() {
+                content.push(block.lines.clone());
+            }
+            if reuse_blocks {
+                blocks.insert(token.raw().to_string(), block);
             }
         }
+        self.blocks = blocks;
 
-        let margin = " ".repeat(self.padding_x);
-        let content_lines: Vec<String> = wrapped_lines
-            .into_iter()
-            .map(
-                |line| {
-                    if is_image_line(&line) { line } else { self.pad_line(&format!("{margin}{line}{margin}"), width) }
-                },
-            )
-            .collect();
-        let empty_line = self.pad_line(&" ".repeat(width), width);
-        let mut result = vec![empty_line.clone(); self.padding_y];
-        result.extend(content_lines);
-        result.extend(std::iter::repeat_n(empty_line, self.padding_y));
-        flatten_lines(&mut result);
-        let lines = Rc::new(result);
-        self.cache = Some((width, lines.clone()));
-        if lines.is_empty() { Rc::new(vec![String::new()]) } else { lines }
+        let mut chunks = Vec::with_capacity(content.len() + 2);
+        if self.padding_y > 0 {
+            let empty_line = self.pad_line(&" ".repeat(width), width);
+            let mut padding = vec![empty_line; self.padding_y];
+            flatten_lines(&mut padding);
+            let padding = Rc::new(padding);
+            chunks.push(padding.clone());
+            chunks.extend(content);
+            chunks.push(padding);
+        } else {
+            chunks = content;
+        }
+        self.cache = Some((width, chunks.clone()));
+        if chunks_len(&chunks) == 0 { vec![Rc::new(vec![String::new()])] } else { chunks }
     }
 }

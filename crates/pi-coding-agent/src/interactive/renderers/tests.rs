@@ -19,6 +19,7 @@ struct Call<'a> {
     cwd: &'a Path,
     state: RendererState,
     expanded: bool,
+    args_complete: bool,
 }
 
 impl<'a> Call<'a> {
@@ -27,7 +28,7 @@ impl<'a> Call<'a> {
     }
 
     fn with(renderer: Rc<dyn ToolRenderer>, args: Value, cwd: &'a Path) -> Self {
-        Self { renderer, args, cwd, state: RendererState::default(), expanded: false }
+        Self { renderer, args, cwd, state: RendererState::default(), expanded: false, args_complete: true }
     }
 
     fn context(&mut self, partial: bool, is_error: bool) -> ToolRenderContext<'_> {
@@ -38,7 +39,7 @@ impl<'a> Call<'a> {
             state: &mut self.state,
             cwd: self.cwd,
             execution_started: true,
-            args_complete: true,
+            args_complete: self.args_complete,
             is_partial: partial,
             expanded: self.expanded,
             show_images: true,
@@ -373,4 +374,60 @@ fn codemode_rows_show_elapsed_while_running_and_took_when_finished() {
 
     let lines = call.result(&running);
     assert_eq!(lines, ["", "Took 1.5s"]);
+}
+
+// Upstream #10971: a running codemode row highlights its script once across progress, timer
+// ticks, expanding and completion.
+#[test]
+fn codemode_highlights_the_script_once_across_redraws() {
+    let _state = crate::theme::tests::global_state();
+    let cwd = Path::new("/work");
+    let calls = crate::theme::tests::with_stable_theme(|| {
+        let mut call = Call::new("codemode", json!({"code": "await tools.read({});"}), cwd);
+        let calls = crate::highlight::highlight_calls();
+        call.header();
+        let running = ToolResultView { details: Some(json!({"calls": []})), ..ToolResultView::default() };
+        call.partial(&running);
+        call.header();
+        call.expanded = true;
+        call.header();
+        call.result(&ToolResultView { details: Some(json!({"calls": []})), ..output("done") });
+        call.header();
+        crate::highlight::highlight_calls() - calls
+    });
+    assert_eq!(calls, 1);
+}
+
+// Upstream #10971: a streamed write highlights only its changed lines, and a complete one its
+// file once across updates and expand toggles.
+#[test]
+fn write_highlights_unchanged_first_lines_and_a_complete_file_only_once() {
+    let _state = crate::theme::tests::global_state();
+    let cwd = Path::new("/work");
+    let content: Vec<String> = (0..60).map(|i| format!("const v{i} = {i};")).collect();
+    let content = content.join("\n");
+    let (streamed, complete, expanded) = crate::theme::tests::with_stable_theme(|| {
+        let mut call = Call::new("write", json!({"path": "a.ts", "content": content}), cwd);
+        call.args_complete = false;
+        call.header();
+        call.args = json!({"path": "a.ts", "content": format!("{content} //")});
+        call.header();
+        let calls = crate::highlight::highlight_calls();
+        // Only the changed last line is highlighted again.
+        call.args = json!({"path": "a.ts", "content": format!("{content} // more")});
+        call.header();
+        let streamed = crate::highlight::highlight_calls() - calls;
+
+        call.args_complete = true;
+        call.header();
+        call.expanded = true;
+        let expanded = call.header();
+        call.expanded = false;
+        call.header();
+        (streamed, crate::highlight::highlight_calls() - calls, expanded)
+    });
+    assert_eq!(streamed, 1);
+    assert_eq!(complete, 2);
+    assert_eq!(expanded.len(), 62, "{expanded:?}");
+    assert_eq!(expanded[61], "const v59 = 59; // more");
 }

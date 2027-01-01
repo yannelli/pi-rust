@@ -168,9 +168,22 @@ pub fn render_tokens(tokens: &[HighlightToken], theme: &HighlightTheme) -> Strin
 
 /// Highlight code with a theme of highlight.js class formatters (upstream `highlight`).
 pub fn highlight(code: &str, options: &HighlightOptions<'_>) -> Result<String, HighlightError> {
+    #[cfg(test)]
+    HIGHLIGHT_CALLS.with(|calls| calls.set(calls.get() + 1));
     let tokens = tokenize(code, options.language)?;
     let empty = HighlightTheme::default();
     Ok(render_tokens(&tokens, options.theme.unwrap_or(&empty)))
+}
+
+#[cfg(test)]
+thread_local! {
+    static HIGHLIGHT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Calls of [`highlight`] on this thread, for tests that check highlighting is reused.
+#[cfg(test)]
+pub(crate) fn highlight_calls() -> usize {
+    HIGHLIGHT_CALLS.with(std::cell::Cell::get)
 }
 
 #[cfg(test)]

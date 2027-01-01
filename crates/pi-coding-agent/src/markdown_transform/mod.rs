@@ -69,17 +69,18 @@ pub fn apply_markdown_transformers(
 }
 
 /// The transform hook for one message (upstream `createMarkdownTransform`). `meta` names the
-/// session entry of a replayed message.
+/// session entry of a replayed message. `is_streaming` is read per transform, so a reused
+/// component sees a stream end.
 pub fn create_markdown_transform(
     message_type: MarkdownMessageType,
-    is_streaming: bool,
+    is_streaming: impl Fn() -> bool + 'static,
     transformers: Vec<MarkdownTransformer>,
     meta: Option<MessageMeta>,
 ) -> MarkdownTransformFn {
     Rc::new(move |markdown: &str, available_width: usize| {
         let context = MarkdownTransformContext {
             message_type,
-            is_streaming,
+            is_streaming: is_streaming(),
             available_width,
             message_id: meta.as_ref().map(|meta| meta.id.clone()),
             timestamp: meta.as_ref().map(|meta| meta.timestamp.clone()),

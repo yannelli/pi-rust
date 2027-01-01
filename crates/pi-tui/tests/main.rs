@@ -69,6 +69,7 @@ mod markdown_inline;
 mod markdown_links;
 mod markdown_lists;
 mod markdown_parity;
+mod markdown_reuse;
 mod markdown_tables;
 mod overlay_focus_basic;
 mod overlay_focus_guards;

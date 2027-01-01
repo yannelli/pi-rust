@@ -53,8 +53,14 @@ impl Lexer {
     }
 }
 
+/// Block tokens with their inline children, and whether the source defines reference links.
+pub(crate) struct Lexed {
+    pub tokens: Vec<Token>,
+    pub has_link_definitions: bool,
+}
+
 /// Lexes Markdown into block tokens with their inline children.
-pub(crate) fn lex(source: &str) -> Vec<Token> {
+pub(crate) fn lex(source: &str) -> Lexed {
     let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
     let mut lexer = Lexer::new(LexMode::Render);
     let mut tokens = Vec::new();
@@ -64,7 +70,7 @@ pub(crate) fn lex(source: &str) -> Vec<Token> {
         let mut out = job.tokens.borrow_mut();
         lexer.inline_tokens(&job.src, &mut out);
     }
-    tokens
+    Lexed { tokens, has_link_definitions: !lexer.links.is_empty() }
 }
 
 /// Top-level block tokens of plain GFM `marked` (no LaTeX, inline children left empty) with the

@@ -8,7 +8,7 @@ use super::{
     ToolRenderContext, ToolRenderer, ToolResultView, more_lines_hint, normalize_display_text, path_arg,
     render_tool_path, replace_tabs, str_arg, text, trim_trailing_empty_lines,
 };
-use crate::theme::{ThemeColor, get_language_from_path, highlight_code, theme};
+use crate::theme::{CodeHighlighter, ThemeColor, get_language_from_path, highlight_code, theme};
 
 /// Lines re-highlighted together while streaming, so multi-line constructs near the top settle.
 const PARTIAL_FULL_HIGHLIGHT_LINES: usize = 50;
@@ -26,7 +26,12 @@ struct HighlightCache {
 
 #[derive(Default)]
 struct WriteState {
+    /// Line by line highlighting of a call whose content is still streaming.
     cache: Option<HighlightCache>,
+    /// A streamed call highlights its first lines on every delta, which stop changing once the file
+    /// is longer, and a complete call highlights the whole file on every update and expand toggle.
+    /// Either way the row reuses the last highlighting.
+    highlighter: CodeHighlighter,
 }
 
 fn highlight_line(line: &str, lang: &str) -> String {
@@ -45,12 +50,12 @@ fn rebuild_full(raw_path: Option<&str>, content: &str) -> Option<HighlightCache>
     })
 }
 
-fn refresh_prefix(cache: &mut HighlightCache) {
+fn refresh_prefix(cache: &mut HighlightCache, highlighter: &mut CodeHighlighter) {
     let count = PARTIAL_FULL_HIGHLIGHT_LINES.min(cache.normalized_lines.len());
     if count == 0 {
         return;
     }
-    let highlighted = highlight_code(&cache.normalized_lines[..count].join("\n"), Some(cache.lang));
+    let highlighted = highlighter.highlight(&cache.normalized_lines[..count].join("\n"), Some(cache.lang));
     for index in 0..count {
         cache.highlighted_lines[index] = highlighted
             .get(index)
@@ -59,7 +64,12 @@ fn refresh_prefix(cache: &mut HighlightCache) {
     }
 }
 
-fn update_incremental(cache: Option<HighlightCache>, raw_path: Option<&str>, content: &str) -> Option<HighlightCache> {
+fn update_incremental(
+    cache: Option<HighlightCache>,
+    raw_path: Option<&str>,
+    content: &str,
+    highlighter: &mut CodeHighlighter,
+) -> Option<HighlightCache> {
     let lang = raw_path.and_then(get_language_from_path)?;
     let Some(mut cache) = cache else { return rebuild_full(raw_path, content) };
     if cache.lang != lang || cache.raw_path.as_deref() != raw_path || !content.starts_with(&cache.raw_content) {
@@ -83,7 +93,7 @@ fn update_incremental(cache: Option<HighlightCache>, raw_path: Option<&str>, con
         cache.normalized_lines.push(segment.to_string());
         cache.highlighted_lines.push(highlight_line(segment, lang));
     }
-    refresh_prefix(&mut cache);
+    refresh_prefix(&mut cache, highlighter);
     Some(cache)
 }
 
@@ -91,11 +101,12 @@ fn format_write_call(
     args: &Value,
     expanded: bool,
     cache: Option<&HighlightCache>,
-    context: &ToolRenderContext<'_>,
+    highlighter: &mut CodeHighlighter,
+    cwd: &std::path::Path,
 ) -> String {
     let theme = theme();
     let raw_path = path_arg(args);
-    let path = render_tool_path(raw_path.as_deref(), context.cwd, None);
+    let path = render_tool_path(raw_path.as_deref(), cwd, None);
     let mut text = format!("{} {path}", theme.fg(ThemeColor::ToolTitle, &theme.bold("write")));
     match str_arg(args, "content") {
         None => {
@@ -106,7 +117,9 @@ fn format_write_call(
             let lang = raw_path.as_deref().and_then(get_language_from_path);
             let rendered = match (lang, cache) {
                 (Some(_), Some(cache)) => cache.highlighted_lines.clone(),
-                (Some(lang), None) => highlight_code(&replace_tabs(&normalize_display_text(&content)), Some(lang)),
+                (Some(lang), None) => {
+                    highlighter.highlight(&replace_tabs(&normalize_display_text(&content)), Some(lang)).to_vec()
+                }
                 (None, _) => normalize_display_text(&content).split('\n').map(String::from).collect(),
             };
             let lines = trim_trailing_empty_lines(rendered);
@@ -141,12 +154,13 @@ impl ToolRenderer for WriteRenderer {
         let args_complete = context.args_complete;
         let state = context.state.get_or_default::<WriteState>();
         state.cache = match content {
-            Some(content) if args_complete => rebuild_full(raw_path.as_deref(), &content),
-            Some(content) => update_incremental(state.cache.take(), raw_path.as_deref(), &content),
-            None => None,
+            Some(content) if !args_complete => {
+                update_incremental(state.cache.take(), raw_path.as_deref(), &content, &mut state.highlighter)
+            }
+            _ => None,
         };
-        let cache = state.cache.clone();
-        text(&format_write_call(context.args, context.expanded, cache.as_ref(), context))
+        let WriteState { cache, highlighter } = state;
+        text(&format_write_call(context.args, context.expanded, cache.as_ref(), highlighter, context.cwd))
     }
 
     fn render_result(&self, result: &ToolResultView, context: &mut ToolRenderContext<'_>) -> Option<ComponentRef> {

@@ -188,7 +188,7 @@ fn renders_mermaid_between_latex_delimiters_like_plain_marked() {
 fn code_spans_choose_fences_longer_than_inner_backticks() {
     let transformer = create_markdown_transform(
         MarkdownMessageType::Assistant,
-        false,
+        || false,
         vec![create_mermaid_markdown_transformer(MermaidTransformerOptions {
             get_mode: Arc::new(|| MermaidRenderingMode::Streaming),
             theme: None,
@@ -208,7 +208,8 @@ fn transformers_run_in_order_and_failures_keep_the_markdown() {
         let streaming = if context.is_streaming { "streaming" } else { "final" };
         Some(format!("{markdown} {} {streaming} {:?}", context.available_width, context.message_type))
     });
-    let transform = create_markdown_transform(MarkdownMessageType::User, true, vec![upper, skip, failing, width], None);
+    let transform =
+        create_markdown_transform(MarkdownMessageType::User, || true, vec![upper, skip, failing, width], None);
     assert_eq!(transform("hi", 42), "HI 42 streaming User");
 }
 
