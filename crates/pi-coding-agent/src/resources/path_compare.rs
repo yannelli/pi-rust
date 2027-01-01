@@ -121,10 +121,40 @@ pub(crate) fn is_within_in(style: PathStyle, parent: &str, child: &str) -> bool 
     if parent.ends_with(sep) { child.starts_with(&parent) } else { child.starts_with(&format!("{parent}{sep}")) }
 }
 
+/// The text of `path` after a leading `home`, when `path` starts with it segment for segment.
+fn text_after_home(style: PathStyle, path: &str, home: &str) -> Option<String> {
+    let home = home.trim_end_matches(|c| style.is_separator(c));
+    let mut path_chars = path.chars();
+    for home_char in home.chars() {
+        let path_char = path_chars.next()?;
+        let same = if style.is_separator(home_char) {
+            style.is_separator(path_char)
+        } else if style == PathStyle::Windows {
+            home_char.to_lowercase().eq(path_char.to_lowercase())
+        } else {
+            home_char == path_char
+        };
+        if !same {
+            return None;
+        }
+    }
+    let rest = path_chars.as_str();
+    (rest.is_empty() || rest.starts_with(|c| style.is_separator(c))).then(|| rest.to_string())
+}
+
 /// `path` with a leading `home` replaced by `~`; relative paths stay as they are.
 pub(crate) fn shorten_home_in(style: PathStyle, path: &str, home: &str) -> String {
     if home.is_empty() || split_root(style, path).is_none() || !is_within_in(style, home, path) {
         return path.to_string();
+    }
+    // Keep the caller's separators after home, as pi did before the port: upstream rebuilds the
+    // rest with `\` on Windows, which rewrites a tool call's `C:/Users/me/src` to `~\src`.
+    if let Some(rest) = text_after_home(style, path, home) {
+        return if rest.trim_start_matches(|c| style.is_separator(c)).is_empty() {
+            "~".to_string()
+        } else {
+            format!("~{rest}")
+        };
     }
     let home_segments = resolve(style, home).segments.len();
     let rest = &resolve(style, path).segments[home_segments..];
@@ -206,5 +236,16 @@ mod tests {
     fn shorten_home_path_ignores_casing_and_keeps_separators_on_windows() {
         assert_eq!(shorten_home_in(Windows, r"c:\users\me\project", r"C:\Users\Me"), r"~\project");
         assert_eq!(shorten_home_in(Windows, r"\\server\share\folder", r"\\server\share"), r"~\folder");
+        assert_eq!(shorten_home_in(Windows, r"C:\Users\Me\", r"C:\Users\Me"), "~");
+    }
+
+    #[test]
+    fn shorten_home_path_keeps_the_separators_after_home() {
+        assert_eq!(shorten_home_in(Windows, r"C:\Users\runner/src/main.rs", r"C:\Users\runner"), "~/src/main.rs");
+        assert_eq!(shorten_home_in(Windows, "c:/users/me/project", r"C:\Users\Me"), "~/project");
+        assert_eq!(shorten_home_in(Windows, r"C:\Users\Me\a/b", r"C:\Users\Me\"), r"~\a/b");
+        assert_eq!(shorten_home_in(Posix, "/home/me/", "/home/me"), "~");
+        assert_eq!(shorten_home_in(Posix, "/home/me/../me/x", "/home/me"), "~/../me/x");
+        assert_eq!(shorten_home_in(Posix, "/home/./me/x", "/home/me"), "~/x");
     }
 }
