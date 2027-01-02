@@ -2,12 +2,11 @@
 
 use std::collections::BTreeMap;
 
+use pi_coding_agent::agent_session::model_runtime::{ModelRuntime, ModelRuntimeOptions};
 use pi_evals::evals::acme_server::{
     AcmeServer, OPENAI_MODEL_ID, OPENAI_PROBE_PROMPT, OPENAI_PROBE_RESPONSE, OPENAI_PROVIDER_ID, ServerMode,
 };
-use pi_evals::evals::configured_runtime::{
-    ProviderScenario, inspect_added_model, inspect_provider, load_configured_model_runtime,
-};
+use pi_evals::evals::configured_runtime::{ProviderScenario, inspect_added_model, inspect_provider};
 use pi_evals::fsutil::json_equal;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -18,6 +17,11 @@ fn model() -> Value {
         "input": ["text"], "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
         "contextWindow": 32768, "maxTokens": 4096,
     })
+}
+
+/// The runtime for `models.json` and `auth.json` in `agent_dir`.
+async fn load_configured_model_runtime(agent_dir: &std::path::Path) -> ModelRuntime {
+    ModelRuntime::create(ModelRuntimeOptions::for_agent_dir(agent_dir)).await
 }
 
 fn agent_dir_with(models: &str) -> TempDir {

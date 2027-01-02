@@ -6,13 +6,14 @@ use pi_evals::framework::{Project, list_cases, run_cases, select_cases};
 use pi_evals::harness::process_env;
 
 const USAGE: &str = "Usage:
-  pi-evals eval [docs options]        Host evals, then the documentation comparison
-  pi-evals host [files] [-t pattern]  Host evals on this machine
+  pi-evals eval [docs options]        Host smoke eval, then the documentation comparison
+  pi-evals host [files] [-t pattern]  Host smoke eval on this machine
+  pi-evals audit [-t pattern]         Documentation audit on this machine
   pi-evals docs [files] [--provider P --model M] [--runs-per-variant N] [-t pattern]
-  pi-evals run --project host|docs [files] [-t pattern] [--json out] [--list out]
+  pi-evals run --project host|audit|docs [files] [-t pattern] [--json out] [--list out]
   pi-evals container [--discover] ... Image entrypoint
 
-Host and documentation evals need PI_PROVIDER and PI_MODEL.";
+All evals need PI_PROVIDER and PI_MODEL.";
 
 struct RunArgs {
     project: Project,
@@ -73,6 +74,7 @@ async fn main_inner(args: Vec<String>) -> anyhow::Result<bool> {
     let (command, rest) = args.split_first().map_or(("", &[][..]), |(first, rest)| (first.as_str(), rest));
     match command {
         "host" => run_suites(rest, Project::Host).await,
+        "audit" => run_suites(rest, Project::Audit).await,
         "run" => run_suites(rest, Project::Host).await,
         "docs" => tokio::task::block_in_place(|| pi_evals::cli::run_docs_comparison(rest, &env)),
         "eval" => {

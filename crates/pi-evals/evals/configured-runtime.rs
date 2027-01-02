@@ -1,12 +1,11 @@
 //! Oracles that report the models and providers a configured pi installation exposes.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::sync::Arc;
 
 use pi_ai::auth::AuthOverrides;
 use pi_ai::{Context, Message, Model, ModelRegistry, StreamOptions, UserContent, UserMessage};
-use pi_coding_agent::agent_session::model_runtime::{ModelRuntime, ModelRuntimeOptions};
+use pi_coding_agent::agent_session::model_runtime::ModelRuntime;
 use serde_json::{Value, json};
 
 use crate::session::content_text;
@@ -35,11 +34,6 @@ pub fn model_fields(model: &Model) -> Value {
         },
         "contextWindow": full["contextWindow"], "maxTokens": full["maxTokens"],
     })
-}
-
-/// The runtime for `models.json` and `auth.json` in `agent_dir`.
-pub async fn load_configured_model_runtime(agent_dir: &Path) -> ModelRuntime {
-    ModelRuntime::create(ModelRuntimeOptions::for_agent_dir(agent_dir)).await
 }
 
 fn error(message: impl Into<String>) -> Value {

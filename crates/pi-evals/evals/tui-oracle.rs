@@ -95,6 +95,7 @@ pub async fn render_footer(
         model: Some(MODEL.into()),
         thinking: Some(ThinkingLevel::High),
         resources: ResourceOptions { no_extensions: !extensions, ..ResourceOptions::default() },
+        project_trust_override: Some(true),
         ..AppOptions::default()
     };
     let runtime = create_app_runtime(options, manager).await?;

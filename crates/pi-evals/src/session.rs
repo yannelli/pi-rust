@@ -17,7 +17,7 @@ pub fn content_text(content: &[ContentBlock]) -> String {
     content.iter().filter_map(ContentBlock::as_text).collect::<Vec<_>>().join("")
 }
 
-fn user_text(content: &UserContent) -> String {
+pub fn user_text(content: &UserContent) -> String {
     match content {
         UserContent::Text(text) => text.clone(),
         UserContent::Blocks(blocks) => content_text(blocks),

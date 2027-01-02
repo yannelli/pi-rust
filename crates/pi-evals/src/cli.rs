@@ -176,8 +176,10 @@ pub fn run_docs_comparison(args: &[String], env: &EnvMap) -> anyhow::Result<bool
     };
     let model_identity = format!("{provider}/{model}");
     let suites = crate::evals::all_suites();
-    let docs_files: Vec<&str> =
+    let mut docs_files: Vec<&str> =
         suites.iter().filter(|suite| suite.project == Project::Docs).map(|suite| suite.file).collect();
+    docs_files.sort_unstable();
+    docs_files.dedup();
     let requested: Vec<String> = if cli.requested_files.is_empty() {
         docs_files.iter().map(|file| file.to_string()).collect()
     } else {

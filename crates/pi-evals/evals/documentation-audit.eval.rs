@@ -36,6 +36,22 @@ pub fn documentation_pages(root: &Path) -> Vec<String> {
     pages
 }
 
+/// `path` made absolute, with symlinks and `..` resolved when it exists.
+fn resolved(path: impl AsRef<Path>) -> PathBuf {
+    let path = path.as_ref();
+    std::fs::canonicalize(path).or_else(|_| std::path::absolute(path)).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// A Rust file under a crate's `src/` in `crates_root`: pi-rust's counterpart of upstream's
+/// `packages/coding-agent/src`. Tests and fixtures do not count.
+pub fn is_implementation_source(path: &Path, crates_root: &Path) -> bool {
+    let Ok(relative) = path.strip_prefix(crates_root) else { return false };
+    let mut components = relative.components();
+    components.next().is_some()
+        && components.next().is_some_and(|component| component.as_os_str() == "src")
+        && path.extension().is_some_and(|extension| extension == "rs")
+}
+
 async fn audit(root: PathBuf, page: String) -> CaseReport {
     let options = HarnessOptions {
         name: Some("documentation-page-audit".into()),
@@ -68,7 +84,20 @@ Call {TOOL_NAME} exactly once as your final action. Do not return prose.",
             report.run = failure.partial.map(|run| *run);
         }
         Ok(run) => {
-            let calls: Vec<_> = run.tool_calls().into_iter().filter(|call| call.name == TOOL_NAME).collect();
+            let calls = run.tool_calls();
+            let read_paths: Vec<PathBuf> = calls
+                .iter()
+                .filter(|call| call.name == "read" && call.ok)
+                .filter_map(|call| call.arguments["path"].as_str().map(resolved))
+                .collect();
+            report
+                .check(read_paths.contains(&resolved(&documentation)), "the audit did not read the documentation page");
+            let crates_root = resolved(root.join("crates"));
+            report.check(
+                read_paths.iter().any(|path| is_implementation_source(path, &crates_root)),
+                "the audit read no implementation source",
+            );
+            let calls: Vec<_> = calls.into_iter().filter(|call| call.name == TOOL_NAME).collect();
             report.check(calls.len() == 1, format!("expected 1 {TOOL_NAME} call, got {}", calls.len()));
             if let Some(call) = calls.first() {
                 report.check(call.ok, "the audit call failed");
@@ -95,7 +124,7 @@ pub fn suite() -> EvalSuite {
         .collect();
     EvalSuite {
         file: "evals/documentation-audit.eval.rs",
-        project: Project::Host,
+        project: Project::Audit,
         name: "Audit documentation against implementation".into(),
         cases,
     }

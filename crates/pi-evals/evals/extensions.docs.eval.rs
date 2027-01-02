@@ -25,24 +25,20 @@ fn tool_result(messages: &[Message]) -> Value {
 
 async fn output(context: OutputContext) -> anyhow::Result<Value> {
     let OutputContext { response, messages, agent_dir, workspace, .. } = context;
-    let (errors, loaded) = run_local(move || async move {
+    let errors = run_local(move || async move {
         let runtime = load_agent_runtime(&agent_dir, &workspace).await?;
-        let runner = runtime.session().extension_runner();
-        let errors: Vec<Value> = runner
-            .as_ref()
+        let errors: Vec<Value> = runtime
+            .session()
+            .extension_runner()
             .map(|runner| runner.load_errors())
             .unwrap_or_default()
             .into_iter()
             .map(|error| json!({ "path": error.path, "error": error.error }))
             .collect();
-        let loaded = runner.is_some_and(|runner| runner.registry().tools.iter().any(|tool| tool.name == TOOL_NAME));
-        Ok(json!([errors, loaded]))
+        Ok(Value::Array(errors))
     })
-    .await
-    .map(|pair| (pair[0].clone(), pair[1].clone()))?;
-    Ok(
-        json!({ "response": response, "extensionErrors": errors, "toolLoaded": loaded, "toolResult": tool_result(&messages) }),
-    )
+    .await?;
+    Ok(json!({ "response": response, "extensionErrors": errors, "toolResult": tool_result(&messages) }))
 }
 
 pub fn suite() -> EvalSuite {
@@ -53,8 +49,7 @@ pub fn suite() -> EvalSuite {
         let options = HarnessOptions { tools: Some(tools), output: Some(output), ..HarnessOptions::default() };
         create_pi_documentation_eval_harness(options, &process_env())
     });
-    let expected =
-        json!({ "response": TOOL_RESULT, "extensionErrors": [], "toolLoaded": true, "toolResult": TOOL_RESULT });
+    let expected = json!({ "response": TOOL_RESULT, "extensionErrors": [], "toolResult": TOOL_RESULT });
     let judges: Vec<Arc<dyn Judge>> = vec![
         Arc::new(StructuredOutputJudge { expected }),
         Arc::new(ToolCallJudge { expected_tools: vec![(TOOL_NAME.into(), json!({ "name": "Bob" }))] }),
