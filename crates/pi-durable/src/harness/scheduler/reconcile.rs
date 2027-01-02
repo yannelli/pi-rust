@@ -1,5 +1,5 @@
-//! Reconciliation: cascade marks, `failFast` marks, withdrawn inputs, and final records of held outcomes. Also
-//! idle settlement, the kept-context expiry, and the reservation drain loop.
+//! Reconciliation: cascade marks, `failFast` marks, withdrawn inputs, and final records of held outcomes. Also the
+//! host wake and the reservation drain loop.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::ControlFlow;
@@ -57,7 +57,7 @@ impl Scheduler {
         }
         lock(&self.state).reconciling -= usize::from(work);
         self.schedule_wake();
-        self.settle_idle();
+        self.settle_idle_after_reconcile();
     }
 
     async fn reconcile_in(&self, tx: &Tx, cascade: bool, checks: Vec<TaskId>) -> DurableResult<()> {
@@ -192,78 +192,6 @@ impl Scheduler {
             round = next.into_iter().collect();
         }
         Ok(())
-    }
-
-    /// `context_retention_ms` of the settings.
-    fn context_retention_ms(&self) -> f64 {
-        self.core.settings().context_retention_ms
-    }
-
-    /// Resolve idle waiters, and drop each kept context whose conversation was idle for the retention period.
-    pub(crate) fn settle_idle(&self) {
-        let retention = self.context_retention_ms();
-        let now = self.core.now();
-        let idle_keys: Vec<_> = {
-            let mut state = lock(&self.state);
-            let keys: Vec<_> = self.idle_waiters.keys().into_iter().filter(|key| state.idle(*key)).collect();
-            let ids: Vec<_> = state.contexts.keys().copied().collect();
-            for id in ids {
-                let idle = state.idle(Some(id));
-                let Some(kept) = state.contexts.get_mut(&id) else { continue };
-                match kept.idle_since {
-                    Some(since) if now - since >= retention => {
-                        state.contexts.remove(&id);
-                    }
-                    _ if !idle => kept.idle_since = None,
-                    _ if retention > 0.0 => {
-                        kept.idle_since.get_or_insert(now);
-                    }
-                    _ => {
-                        state.contexts.remove(&id);
-                    }
-                }
-            }
-            keys
-        };
-        for key in idle_keys {
-            self.idle_waiters.resolve(&key, ());
-        }
-        self.schedule_expiry();
-    }
-
-    /// Run `settle_idle()` when the earliest idle context expires, on a background timer. Where the host declines it,
-    /// none is kept, and task changes alone check expiry.
-    pub(crate) fn schedule_expiry(&self) {
-        let retention = self.context_retention_ms();
-        let (at, replaced) = {
-            let mut state = lock(&self.state);
-            let at = state
-                .contexts
-                .values()
-                .filter_map(|kept| kept.idle_since)
-                .map(|since| since + retention)
-                .reduce(f64::min);
-            if at.is_some() && state.expiry.as_ref().map(|(at, _)| *at) == at {
-                return;
-            }
-            (at.filter(|_| !state.closing), state.expiry.take())
-        };
-        if let Some((_, disarm)) = replaced {
-            disarm();
-        }
-        let Some(at) = at else { return };
-        let weak = self.weak.clone();
-        let expire = Box::new(move || {
-            if let Some(scheduler) = weak.upgrade() {
-                lock(&scheduler.state).expiry = None;
-                scheduler.settle_idle();
-            }
-        });
-        let Some(disarm) = self.core.timers.background(expire, at - self.core.now()) else { return };
-        let stale = lock(&self.state).expiry.replace((at, disarm));
-        if let Some((_, disarm)) = stale {
-            disarm();
-        }
     }
 
     /// Notify the host off the Session line. Without a host hook the reservation pass owns the timer.

@@ -1,5 +1,7 @@
 //! The scheduler's commit and close listeners.
 
+use std::collections::HashSet;
+
 use super::{Mode, Node, Scheduler, cancellation_intent, failed_outcome};
 use crate::harness::util::{closed_error, lock};
 use crate::session::ObservedCommit;
@@ -16,10 +18,12 @@ impl Scheduler {
         let mut signal = Vec::new();
         let mut reconcile = false;
         let mut changed = false;
-        {
+        let dirty = {
             let mut state = lock(&self.state);
             let mut updated = Vec::new();
             let mut failed = Vec::new();
+            // The conversations whose idleness the commit's task changes can change; `None` when a chain is not known.
+            let mut dirty = Some(HashSet::new());
             // Edges first, so the tasks a commit creates in a new conversation hang from it.
             for change in publication.changes() {
                 if let CommitChange::Conversation(record) = change
@@ -45,6 +49,15 @@ impl Scheduler {
                     failed.push(record.id);
                 }
                 state.track(previous.as_ref(), record);
+                // Idleness counts live tasks, so only a task that became live or ended can change it. Collected before
+                // `sweep()`, which may forget the chain of a task that ended.
+                let liveness = previous.is_none() || record.is_terminal();
+                if liveness
+                    && let Some(scopes) = &mut dirty
+                    && !state.add_scopes_above(record, scopes)
+                {
+                    dirty = None;
+                }
                 if record.is_terminal() {
                     state.failed_migrations.remove(&record.id);
                     state.fail_fast_checks.remove(&record.id);
@@ -121,7 +134,8 @@ impl Scheduler {
                 reconcile = true;
             }
             state.sweep();
-        }
+            dirty
+        };
         for record in resolved {
             let id = record.id;
             self.task_waiters.resolve(&id, record);
@@ -141,7 +155,7 @@ impl Scheduler {
         if !changed {
             return;
         }
-        self.settle_idle();
+        self.settle_idle(dirty.as_ref());
         self.kick();
     }
 
@@ -157,6 +171,7 @@ impl Scheduler {
             state.resumed.clear();
             state.closing = true;
             state.contexts.clear();
+            state.idle_order.clear();
             let timers = [state.expiry.take(), state.timer.take()];
             (state.unsubscribe_registry.take(), timers)
         };

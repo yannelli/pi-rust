@@ -453,10 +453,14 @@ impl TaskRuntime {
                 if newer && !state.closing && !self.invocation.is_ended() {
                     let idle_since = kept.and_then(|kept| kept.idle_since);
                     if !state.idle(Some(conversation_id)) {
+                        state.mark_busy(conversation_id);
                         state.contexts.insert(conversation_id, KeptContext { range, idle_since: None });
                     } else if retention > 0.0 {
-                        let idle_since = Some(idle_since.unwrap_or(now));
+                        // An idle period that already started keeps its expiry and its place; a new one starts now.
                         state.contexts.insert(conversation_id, KeptContext { range, idle_since });
+                        if idle_since.is_none() {
+                            state.mark_idle(conversation_id, now);
+                        }
                         expire = true;
                     }
                 }

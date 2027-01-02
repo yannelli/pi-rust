@@ -42,7 +42,7 @@ pub use core::{
 pub use define::*;
 pub use host::{ConversationInit, Harness};
 pub use registry::{Registry, RegistryReader, RegistrySnapshot, builtin_tasks, create_registry};
-pub use scheduler::{ConversationHandle, HookApi, IndexSizes, TaskRuntime};
+pub use scheduler::{ConversationHandle, HookApi, IdleState, IndexSizes, TaskRuntime};
 pub use settings::*;
 pub use submissions::Submission;
 pub use task::{NextTaskState, Task, TaskDefinition, define_task, handler};
