@@ -88,6 +88,8 @@ impl DocumentEntry {
 pub(crate) struct TxState {
     pub sealed: bool,
     pub has_table_write: bool,
+    /// An in-commit admission (`submit_in`) is running; a second one fails like a table read after a write.
+    pub admitting: bool,
     /// Atomic batch; conversation and entry writes stage eagerly, task and document writes assemble later.
     pub writes: Vec<StorageWrite>,
     pub created_conversation_ids: HashSet<ConversationId>,
@@ -200,9 +202,30 @@ impl Tx {
         self.0.scope
     }
 
-    /// Whether a table write was staged, after which table reads fail with `ReadAfterWrite`.
-    pub(crate) fn has_table_write(&self) -> bool {
-        lock(&self.0.state).has_table_write
+    /// Run an in-commit admission as one tracked operation, so it completes even when its caller stops awaiting it and
+    /// a callback that settles first fails the commit instead of storing half an admission. It fails with
+    /// `ReadAfterWrite` naming `operation` after the commit's first table write or while another admission runs.
+    pub(crate) fn admission<T, F>(&self, operation: &str, admission: F) -> TxFuture<T>
+    where
+        T: Clone + Send + Sync + 'static,
+        F: Future<Output = DurableResult<T>> + Send + 'static,
+    {
+        {
+            let mut state = lock(&self.0.state);
+            if state.sealed {
+                return ready_shared(Err(settled()));
+            }
+            if state.has_table_write || state.admitting {
+                return ready_shared(Err(DurableError::ReadAfterWrite(operation.to_owned())));
+            }
+            state.admitting = true;
+        }
+        let inner = self.0.clone();
+        self.track(async move {
+            let result = admission.await;
+            lock(&inner.state).admitting = false;
+            result
+        })
     }
 
     /// Whether this is the transaction of a commit of the Session behind `core`.

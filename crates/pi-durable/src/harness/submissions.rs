@@ -106,16 +106,18 @@ impl Submissions {
         if !self.session.owns_transaction(tx) {
             return Err(DurableError::error("The transaction belongs to another Session"));
         }
+        let submissions = self.weak.upgrade().ok_or_else(|| closed_error(&self.session))?;
+        let (staging, context) = (tx.clone(), tx.context().clone());
         // Enforced on every path: admission reads tables only on some (request IDs, an idle boundary, a steer's trace).
-        if tx.has_table_write() {
-            return Err(DurableError::ReadAfterWrite("submit(tx, draft)".into()));
-        }
-        let core = self.scheduler.core.clone();
-        let kind = submission_type(&draft);
-        let admitted = self.traced(conversation_id, kind, tx.context(), |span| async move {
-            admit_submission(tx, conversation_id, draft, core.now(), &core.settings(), Some(&span)).await
+        let admitted = tx.admission("submit(tx, draft)", async move {
+            let core = submissions.scheduler.core.clone();
+            let kind = submission_type(&draft);
+            let admitted = submissions.traced(conversation_id, kind, &context, |span| async move {
+                admit_submission(&staging, conversation_id, draft, core.now(), &core.settings(), Some(&span)).await
+            });
+            Ok(admitted.await?.id)
         });
-        Ok(admitted.await?.id)
+        admitted.await
     }
 
     /// Run one admission in its `pi.durable.submit` span, asking for progress first, as the run it starts needs it.

@@ -55,7 +55,7 @@ pub static DURABLE_TELEMETRY_SCHEMA: LazyLock<TelemetrySchemaDefinition> = LazyL
         "version": 1,
         "spans": {
             "pi.durable.submit": {
-                "description": "Public submission admission and its commit. Inputs and continues start root traces linked to their callers; writes are children. Internal admissions emit phase events only.",
+                "description": "Public submission admission: with its commit for submit(draft, context); the admission only for submit(tx, draft), whose result is provisional (a later throw or storage failure of the caller's commit leaves no submission) and whose commit events go to the caller's commit context. Inputs and continues start root traces linked to their callers; writes are children. Internal admissions emit phase events only.",
                 "parents": {"kind": "any"},
                 "startAttributes": {
                     "submission.type": {"type": "string", "required": true, "values": ["input", "write", "continue"], "description": "Submission type."},

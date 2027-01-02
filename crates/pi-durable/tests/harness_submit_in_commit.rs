@@ -3,6 +3,7 @@
 
 use crate::support;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use pi_ai::{AssistantMessage, StopReason};
@@ -441,6 +442,84 @@ async fn fails_with_read_after_write_after_a_table_write_of_the_commit_on_every_
     let error = admit_after_append(&idle, &idle_root, SubmissionDraft::input("hi")).await;
     assert!(matches!(error, DurableError::ReadAfterWrite(_)), "{error:?}");
     idle.close(&ctx()).await.unwrap();
+    harness.close(&ctx()).await.unwrap();
+}
+
+#[tokio::test]
+async fn refuses_a_second_admission_while_one_runs_in_the_same_commit() {
+    let storage = Arc::new(ControlledStorage::default());
+    let setup = setup();
+    let (first, _) = open_chat(storage.clone(), &setup).await;
+    first.close(&ctx()).await.unwrap();
+    storage.reopen();
+    // A cold inbox: the first admission waits on its document read, before any table write.
+    let (harness, root) = open_chat(storage.clone(), &setup).await;
+    let (commits, gate) = (storage.commit_count(), storage.hold_find_document());
+    let target = root.clone();
+    let joined = move |tx: Tx| async move {
+        let one = SubmissionDraft::write(data_entry("app.one", json!({})));
+        let two = SubmissionDraft::write(data_entry("app.two", json!({})));
+        let release = async {
+            gate.entered().await;
+            gate.release();
+        };
+        let (one, two, ()) = tokio::join!(target.submit_in(&tx, one), target.submit_in(&tx, two), release);
+        Ok((one?, two?))
+    };
+    let error = harness.commit(joined, &ctx()).await.unwrap_err();
+    assert!(matches!(error, DurableError::ReadAfterWrite(_)), "{error:?}");
+    assert_eq!(error.to_string(), "submit(tx, draft) cannot read tables after the first table write");
+    assert_eq!(storage.commit_count(), commits);
+    harness.close(&ctx()).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_dropped_admission_never_stores_a_placed_input_without_its_run() {
+    let storage = Arc::new(ControlledStorage::default());
+    let (harness, root) = open_chat(storage.clone(), &setup()).await;
+    let (reached, release, mints) = (Deferred::default(), Deferred::default(), Arc::new(AtomicUsize::new(0)));
+    let (entered, held) = (reached.clone(), release.clone());
+    *storage.call_hook.lock().unwrap() = Some(Arc::new(move |call: support::StorageCall| {
+        // Hold the admission's second id, between placing its entry and starting its run.
+        let hold = call.method == "mint_id" && mints.fetch_add(1, Ordering::SeqCst) == 1;
+        let (entered, held) = (entered.clone(), held.clone());
+        Box::pin(async move {
+            if hold {
+                entered.resolve();
+                held.wait().await;
+            }
+            Ok(())
+        })
+    }));
+    let target = root.clone();
+    let dropping = move |tx: Tx| async move {
+        tokio::select! {
+            biased;
+            _ = reached.wait() => {}
+            admitted = target.submit_in(&tx, SubmissionDraft::input("hi").with_request_id("r1")) => {
+                panic!("the admission passed the held id: {admitted:?}");
+            }
+        }
+        release.resolve();
+        tokio::task::yield_now().await;
+        tokio::task::yield_now().await;
+        Ok(())
+    };
+    let committed = harness.commit(dropping, &ctx()).await;
+    *storage.call_hook.lock().unwrap() = None;
+    let id = root.id;
+    let found = harness.commit(move |tx: Tx| async move { tx.submission_by_request(id, "r1").await }, &ctx());
+    match (committed, found.await.unwrap()) {
+        (Err(error), found) => {
+            assert_eq!(error.to_string(), "Session commit callback settled before its pending Tx operations");
+            assert_eq!(found, None);
+        }
+        (Ok(()), Some(record)) => assert!(
+            record.status != SubmissionStatus::Placed || run_of(&harness, root.id).await.is_some(),
+            "placed input without a run: {record:?}"
+        ),
+        (Ok(()), None) => panic!("the commit stored no admission"),
+    }
     harness.close(&ctx()).await.unwrap();
 }
 
