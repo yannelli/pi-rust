@@ -577,6 +577,33 @@ async fn an_admission_that_fails_after_its_first_write_fails_the_commit_also_whe
 }
 
 #[tokio::test]
+async fn a_rejection_stays_catchable_when_the_callback_writes_while_the_admission_runs() {
+    let storage = Arc::new(ControlledStorage::default());
+    let setup = setup();
+    let (first, _) = open_chat(storage.clone(), &setup).await;
+    first.close(&ctx()).await.unwrap();
+    storage.reopen();
+    // A cold live document: the admission waits on its read while the callback appends an entry of its own.
+    let (harness, root) = open_chat(storage.clone(), &setup).await;
+    let gate = storage.hold_find_document();
+    let target = root.clone();
+    let change = move |tx: Tx| async move {
+        let append = async {
+            gate.entered().await;
+            let note = tx.append_entry(target.id, EntryDraft::new("app.note")).await;
+            gate.release();
+            note
+        };
+        let (admission, note) = tokio::join!(target.submit_in(&tx, steer_unless_idle("hi")), append);
+        assert!(matches!(admission, Err(DurableError::ConversationIdle(_))), "{admission:?}");
+        Ok(note?.id)
+    };
+    let note = harness.commit(change, &ctx()).await.unwrap();
+    assert_eq!(all_entries(&root).await.iter().map(|entry| entry.id).collect::<Vec<_>>(), [note]);
+    harness.close(&ctx()).await.unwrap();
+}
+
+#[tokio::test]
 async fn continues_a_failed_run_and_must_precede_the_commit_s_table_writes() {
     let setup = setup();
     setup.faux.set_responses([failure(), answer("recovered")]);

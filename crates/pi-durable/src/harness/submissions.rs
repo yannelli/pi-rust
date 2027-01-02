@@ -107,9 +107,9 @@ impl Submissions {
             return Err(DurableError::error("The transaction belongs to another Session"));
         }
         let submissions = self.weak.upgrade().ok_or_else(|| closed_error(&self.session))?;
-        let (staging, context) = (tx.clone(), tx.context().clone());
+        let context = tx.context().clone();
         // Enforced on every path: admission reads tables only on some (request IDs, an idle boundary, a steer's trace).
-        let admitted = tx.admission("submit(tx, draft)", async move {
+        let admitted = tx.admission("submit(tx, draft)", |staging| async move {
             let core = submissions.scheduler.core.clone();
             let kind = submission_type(&draft);
             let admitted = submissions.traced(conversation_id, kind, &context, |span| async move {
