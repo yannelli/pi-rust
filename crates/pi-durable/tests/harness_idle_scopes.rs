@@ -320,6 +320,31 @@ async fn idle_waiters_resolve_a_waiter_on_an_unrelated_conversation_without_sett
     opened.harness.close(&context()).await.unwrap();
 }
 
+#[tokio::test]
+async fn checks_every_scope_once_for_a_loaded_chain_not_at_every_later_reconcile() {
+    let gates = Arc::new(Gates::default());
+    let work = work_task(gates.clone());
+    // A paused Harness: nothing runs, so no later task change clears what the chain load left.
+    let harness = open_tasks(Arc::new(ControlledStorage::default()), vec![work.clone()]).await.harness;
+    let root = harness.root(&context(), CreateOptions::default()).await.unwrap();
+    // pi-rust loads the chain of a host-created task after its commit, which settles every scope once.
+    let id = root.id;
+    let create =
+        move |tx: Tx| async move { tx.create_task(work, input("held", None), TaskOptions::conversation(id)).await };
+    root.commit(create, &context()).await.unwrap();
+    quiet().await;
+    let mut checks = vec![harness.scheduler_idle_state().full_idle_checks];
+    for _ in 0..2 {
+        let wait = idle_wait(&root);
+        assert!(!settled(&wait).await);
+        wait.abort();
+        checks.push(harness.scheduler_idle_state().full_idle_checks);
+    }
+    assert_eq!(checks, [checks[0]; 3]);
+    gates.open_all();
+    harness.close(&context()).await.unwrap();
+}
+
 // ─── kept context ranges ────────────────────────────────────────────────────
 
 #[tokio::test]

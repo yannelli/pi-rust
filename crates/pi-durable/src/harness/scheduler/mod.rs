@@ -417,7 +417,9 @@ impl Scheduler {
         };
         if let RunsNow::Yes = candidates {
             active = true;
-        } else if let RunsNow::IfFit(candidates) = candidates {
+        } else if let RunsNow::IfFit(candidates) = candidates
+            && !candidates.is_empty()
+        {
             // A task no definition can take waits for a registry change, except an abort-marked one, which is orphaned.
             let snapshot = self.core.registry.snapshot();
             active = candidates

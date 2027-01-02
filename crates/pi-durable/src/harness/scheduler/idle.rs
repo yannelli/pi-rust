@@ -149,7 +149,7 @@ impl Scheduler {
         let now = self.core.now();
         let idle_keys = {
             let mut state = lock(&self.state);
-            let all = scopes.is_none() || std::mem::take(&mut state.unknowns_changed);
+            let all = std::mem::take(&mut state.unknowns_changed) || scopes.is_none();
             if all {
                 state.full_idle_checks += 1;
             }

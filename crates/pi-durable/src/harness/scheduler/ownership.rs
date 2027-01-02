@@ -106,33 +106,33 @@ impl SchedState {
             .or_else(|| self.settled.get(&id).copied())
     }
 
-    /// Walk up from `start`: owner tasks and conversations, ending at an ownerless root or an unloaded edge.
-    pub fn above(&self, start: Up, overlay: Option<&Overlay>) -> Vec<Step> {
-        let mut steps = Vec::new();
-        let mut at = Some(start);
-        while let Some(current) = at {
-            match current {
-                Up::Task(id) => {
-                    let Some(node) = self.node(id, overlay) else {
-                        steps.push(Step::Unknown);
-                        break;
-                    };
-                    steps.push(Step::Task(id, node));
-                    at = Some(Up::of_node(&node));
-                }
-                Up::Conversation(id) => {
-                    steps.push(Step::Conversation(id));
-                    match self.edge(id, overlay) {
-                        None => {
-                            steps.push(Step::Unknown);
-                            break;
-                        }
-                        Some(edge) => at = edge.map(Up::Task),
-                    }
-                }
-            }
+    /// Walk up from `start`: owner tasks and conversations, ending at an ownerless root or an unloaded edge. Lazy, so a
+    /// caller that stops early walks no further.
+    pub fn above<'a>(&'a self, start: Up, overlay: Option<&'a Overlay>) -> impl Iterator<Item = Step> + 'a {
+        enum Next {
+            At(Up),
+            Unknown,
+            Done,
         }
-        steps
+        let mut next = Next::At(start);
+        std::iter::from_fn(move || match std::mem::replace(&mut next, Next::Done) {
+            Next::Done => None,
+            Next::Unknown => Some(Step::Unknown),
+            Next::At(Up::Task(id)) => Some(match self.node(id, overlay) {
+                None => Step::Unknown,
+                Some(node) => {
+                    next = Next::At(Up::of_node(&node));
+                    Step::Task(id, node)
+                }
+            }),
+            Next::At(Up::Conversation(id)) => {
+                next = match self.edge(id, overlay) {
+                    None => Next::Unknown,
+                    Some(edge) => edge.map_or(Next::Done, |owner| Next::At(Up::Task(owner))),
+                };
+                Some(Step::Conversation(id))
+            }
+        })
     }
 
     /// Whether ordinary traversal from `scope` reaches `start`; `None` while an edge is not loaded.
