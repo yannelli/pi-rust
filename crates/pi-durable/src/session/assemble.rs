@@ -38,18 +38,22 @@ impl Tx {
 
     /// Seal after callback success, prepare every open change, and assemble the atomic batch.
     pub(crate) async fn settle_success(&self) -> DurableResult<Vec<StorageWrite>> {
-        let pending = {
+        let (pending, failed_admission) = {
             let mut state = lock(&self.0.state);
             state.sealed = true;
             let pending = self.0.pending.count() > 0;
-            if pending {
+            let failed_admission = state.failed_admission.take();
+            if pending || failed_admission.is_some() {
                 abort_changes(&state);
             }
-            pending
+            (pending, failed_admission)
         };
         if pending {
             self.0.pending.drained().await;
             return Err(DurableError::error("Session commit callback settled before its pending Tx operations"));
+        }
+        if let Some(error) = failed_admission {
+            return Err(error);
         }
         {
             let mut state = lock(&self.0.state);

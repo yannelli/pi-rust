@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use pi_ai::{AssistantMessage, StopReason};
-use pi_chord::{Json, with_telemetry};
+use pi_chord::{AbortController, ChordError, Json, with_abort_signal, with_telemetry};
 use pi_durable::documents::{DocSpec, DocToken, LatestConversation, LatestFork, define_doc};
 use pi_durable::harness::inbox::INBOX_DOC;
 use pi_durable::harness::live::LIVE_DOC;
@@ -520,6 +520,59 @@ async fn a_dropped_admission_never_stores_a_placed_input_without_its_run() {
         ),
         (Ok(()), None) => panic!("the commit stored no admission"),
     }
+    harness.close(&ctx()).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_admission_that_fails_after_its_first_write_fails_the_commit_also_when_the_callback_goes_on() {
+    let storage = Arc::new(ControlledStorage::default());
+    let (harness, root) = open_chat(storage.clone(), &setup()).await;
+    let commits = storage.commit_count();
+    let caller = AbortController::new();
+    let context = with_abort_signal(&caller.signal(), &ctx());
+    let (reached, release, failed) = (Deferred::default(), Deferred::default(), Deferred::default());
+    let (entered, held, reported, mints) = (reached.clone(), release.clone(), failed.clone(), AtomicUsize::new(0));
+    *storage.call_hook.lock().unwrap() = Some(Arc::new(move |call: support::StorageCall| {
+        // Hold the admission's second id, then fail its next conversation read, as a caller that gave up would.
+        let hold = call.method == "mint_id" && mints.fetch_add(1, Ordering::SeqCst) == 1;
+        let fail = call.method == "conversation" && mints.load(Ordering::SeqCst) == 2;
+        let (entered, held, reported, caller) = (entered.clone(), held.clone(), reported.clone(), caller.clone());
+        Box::pin(async move {
+            if hold {
+                entered.resolve();
+                held.wait().await;
+            }
+            if !fail {
+                return Ok(());
+            }
+            caller.abort(Some(ChordError::error("caller gave up")));
+            reported.resolve();
+            Err(DurableError::error("caller gave up"))
+        })
+    }));
+    let target = root.clone();
+    let dropping = move |tx: Tx| async move {
+        tokio::select! {
+            biased;
+            _ = reached.wait() => {}
+            admitted = target.submit_in(&tx, SubmissionDraft::input("hi").with_request_id("r1")) => {
+                panic!("the admission passed the held id: {admitted:?}");
+            }
+        }
+        release.resolve();
+        failed.wait().await;
+        tokio::task::yield_now().await;
+        tokio::task::yield_now().await;
+        Ok(())
+    };
+    let committed = harness.commit(dropping, &context).await;
+    *storage.call_hook.lock().unwrap() = None;
+    assert!(committed.is_err(), "{committed:?}");
+    assert_eq!(storage.commit_count(), commits);
+    let id = root.id;
+    let found = harness.commit(move |tx: Tx| async move { tx.submission_by_request(id, "r1").await }, &ctx());
+    assert_eq!(found.await.unwrap(), None);
+    assert_eq!(run_of(&harness, root.id).await, None);
     harness.close(&ctx()).await.unwrap();
 }
 

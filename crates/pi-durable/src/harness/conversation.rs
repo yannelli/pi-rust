@@ -97,7 +97,8 @@ impl Conversation {
     /// it. Do not call `Submission` or other Harness reads inside the callback: they wait for the commit holding the
     /// line. Its `pi.durable.submit` span covers the admission only, so its `result` is provisional. Fails for a
     /// transaction of another Session. Dropping the future does not cancel the admission; a callback that returns
-    /// before it ends fails the commit.
+    /// before it ends fails the commit. An admission that fails after its first write fails the commit, also when the
+    /// callback handles the error.
     pub async fn submit_in(&self, tx: &Tx, draft: SubmissionDraft) -> DurableResult<SubmissionId> {
         self.harness.0.submissions.admit(tx, self.id, draft).await
     }

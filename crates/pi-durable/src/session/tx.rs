@@ -90,6 +90,8 @@ pub(crate) struct TxState {
     pub has_table_write: bool,
     /// An in-commit admission (`submit_in`) is running; a second one fails like a table read after a write.
     pub admitting: bool,
+    /// An in-commit admission that failed after a table write: the commit fails with it, as the batch holds part of it.
+    pub failed_admission: Option<DurableError>,
     /// Atomic batch; conversation and entry writes stage eagerly, task and document writes assemble later.
     pub writes: Vec<StorageWrite>,
     pub created_conversation_ids: HashSet<ConversationId>,
@@ -203,7 +205,8 @@ impl Tx {
     }
 
     /// Run an in-commit admission as one tracked operation, so it completes even when its caller stops awaiting it and
-    /// a callback that settles first fails the commit instead of storing half an admission. It fails with
+    /// a callback that settles first fails the commit instead of storing half an admission. An admission that fails
+    /// after a table write fails the commit too, also when the callback handles the error. It fails with
     /// `ReadAfterWrite` naming `operation` after the commit's first table write or while another admission runs.
     pub(crate) fn admission<T, F>(&self, operation: &str, admission: F) -> TxFuture<T>
     where
@@ -223,7 +226,13 @@ impl Tx {
         let inner = self.0.clone();
         self.track(async move {
             let result = admission.await;
-            lock(&inner.state).admitting = false;
+            let mut state = lock(&inner.state);
+            state.admitting = false;
+            if let Err(error) = &result
+                && state.has_table_write
+            {
+                state.failed_admission.get_or_insert_with(|| error.clone());
+            }
             result
         })
     }
