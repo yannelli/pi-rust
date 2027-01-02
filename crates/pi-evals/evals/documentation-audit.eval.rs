@@ -42,10 +42,14 @@ fn resolved(path: impl AsRef<Path>) -> PathBuf {
     std::fs::canonicalize(path).or_else(|_| std::path::absolute(path)).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// A Rust source file under `source_root`, which is the crates directory: pi-rust's
-/// counterpart of upstream's `packages/coding-agent/src`.
-fn is_implementation_source(path: &Path, source_root: &Path) -> bool {
-    path.starts_with(source_root) && path.extension().is_some_and(|extension| extension == "rs")
+/// A Rust file under a crate's `src/` in `crates_root`: pi-rust's counterpart of upstream's
+/// `packages/coding-agent/src`. Tests and fixtures do not count.
+pub fn is_implementation_source(path: &Path, crates_root: &Path) -> bool {
+    let Ok(relative) = path.strip_prefix(crates_root) else { return false };
+    let mut components = relative.components();
+    components.next().is_some()
+        && components.next().is_some_and(|component| component.as_os_str() == "src")
+        && path.extension().is_some_and(|extension| extension == "rs")
 }
 
 async fn audit(root: PathBuf, page: String) -> CaseReport {
@@ -88,9 +92,9 @@ Call {TOOL_NAME} exactly once as your final action. Do not return prose.",
                 .collect();
             report
                 .check(read_paths.contains(&resolved(&documentation)), "the audit did not read the documentation page");
-            let source_root = resolved(root.join("crates"));
+            let crates_root = resolved(root.join("crates"));
             report.check(
-                read_paths.iter().any(|path| is_implementation_source(path, &source_root)),
+                read_paths.iter().any(|path| is_implementation_source(path, &crates_root)),
                 "the audit read no implementation source",
             );
             let calls: Vec<_> = calls.into_iter().filter(|call| call.name == TOOL_NAME).collect();
