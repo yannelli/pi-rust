@@ -194,7 +194,9 @@ async fn browser_login_accepts_the_loopback_callback_and_rejects_pasted_state_mi
         let target = format!("http://127.0.0.1:{port}/auth/callback?code=browser-code&state={state}");
         tokio::spawn(async move { super::support::get(&target).await });
     });
-    let credential = flow.login(&interaction, &LoginOptions::default(), CancellationToken::new()).await.unwrap();
+    let options = LoginOptions::default();
+    let credential =
+        super::support::bounded_login(flow.login(&interaction, &options, CancellationToken::new())).await.unwrap();
     assert_eq!(credential.refresh, "refresh");
     assert_eq!(param(&interaction.auth_url(), "originator").as_deref(), Some("pi"));
     assert_eq!(server.requests()[0].form("code").as_deref(), Some("browser-code"));
