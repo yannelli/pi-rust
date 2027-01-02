@@ -12,8 +12,10 @@ use crate::harness::{Harness, HarnessRun, Step};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Project {
-    /// `*.eval.rs` suites that run on this machine.
+    /// `*.eval.rs` suites that run on this machine, except the documentation audit.
     Host,
+    /// The documentation audit, which runs on this machine only when asked for.
+    Audit,
     /// `*.docs.eval.rs` suites that run inside a documentation-variant container.
     Docs,
 }
@@ -22,6 +24,7 @@ impl Project {
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "host" => Some(Self::Host),
+            "audit" => Some(Self::Audit),
             "docs" => Some(Self::Docs),
             _ => None,
         }

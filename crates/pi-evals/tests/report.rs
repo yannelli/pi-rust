@@ -4,8 +4,7 @@ use std::path::Path;
 
 use pi_evals::plan::{DocumentationVariant, EvalTask};
 use pi_evals::report::{
-    EvalMetrics, EvalObservation, EvalRunIdentity, Outcome, PI_SESSION_SNAPSHOT_ARTIFACT, classify_case_status,
-    read_task_observation,
+    EvalMetrics, EvalObservation, EvalRunIdentity, Outcome, PI_SESSION_SNAPSHOT_ARTIFACT, read_task_observation,
 };
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
@@ -24,20 +23,39 @@ fn task() -> EvalTask {
     }
 }
 
-fn write_task_report(status: &str, meta: Value) -> (TempDir, std::path::PathBuf) {
+/// One case of a report: its case ID, Vitest status, and `meta`.
+struct ReportAssertion {
+    case_id: String,
+    status: &'static str,
+    meta: Value,
+}
+
+fn assertion(status: &'static str, meta: Value) -> ReportAssertion {
+    ReportAssertion { case_id: task().case_id, status, meta }
+}
+
+fn write_task_report(assertions: &[ReportAssertion]) -> (TempDir, std::path::PathBuf) {
     let directory = tempfile::Builder::new().prefix("pi-eval-report-test-").tempdir().unwrap();
     let report_path = directory.path().join("vitest.json");
     let task = task();
-    let pending = u32::from(status == "pending" || status == "skipped");
+    let results: Vec<Value> = assertions
+        .iter()
+        .map(|assertion| {
+            json!({
+                "ancestorTitles": [task.eval_set], "fullName": format!("{} {}", task.eval_set, assertion.case_id),
+                "status": assertion.status, "title": assertion.case_id, "failureMessages": [], "meta": assertion.meta,
+            })
+        })
+        .collect();
+    let count = |status: &str| assertions.iter().filter(|assertion| assertion.status == status).count();
+    let failed = count("failed");
     let report = json!({
-        "numFailedTests": 0, "numPassedTests": u32::from(status == "passed"), "numPendingTests": pending,
-        "numTodoTests": 0, "numTotalTests": 1, "startTime": 0, "success": true,
+        "numFailedTests": failed, "numPassedTests": count("passed"),
+        "numPendingTests": count("pending") + count("skipped") + count("disabled"), "numTodoTests": count("todo"),
+        "numTotalTests": results.len(), "startTime": 0, "success": failed == 0,
         "testResults": [{
-            "message": "", "name": "/repo/crates/pi-evals/evals/example.docs.eval.rs", "status": "passed",
-            "assertionResults": [{
-                "ancestorTitles": [task.eval_set], "fullName": format!("{} {}", task.eval_set, task.case_id),
-                "status": status, "title": task.case_id, "failureMessages": [], "meta": meta,
-            }],
+            "message": "", "name": "/repo/crates/pi-evals/evals/example.docs.eval.rs",
+            "status": if failed == 0 { "passed" } else { "failed" }, "assertionResults": results,
         }],
     });
     std::fs::write(&report_path, report.to_string()).unwrap();
@@ -83,8 +101,8 @@ fn scored_meta(overrides: MetaOverrides) -> Value {
     })
 }
 
-fn read_observation(status: &str, meta: Value) -> (TempDir, EvalObservation) {
-    let (directory, report_path) = write_task_report(status, meta);
+fn read_observation(status: &'static str, meta: Value) -> (TempDir, EvalObservation) {
+    let (directory, report_path) = write_task_report(&[assertion(status, meta)]);
     let observation = read_task_observation(&task(), &report_path, directory.path());
     (directory, observation)
 }
@@ -109,20 +127,10 @@ fn persisted_sessions(directory: &Path) -> Vec<String> {
 }
 
 #[test]
-fn maps_skipped_todo_and_disabled_to_skipped() {
+fn preserves_a_skipped_outcome_for_skipped_todo_and_disabled_cases_without_harness_runs() {
     for status in ["skipped", "todo", "disabled"] {
-        assert_eq!(classify_case_status(status), Some(Outcome::Skipped), "{status}");
+        assert_eq!(read_observation(status, json!({})).1.outcome, Outcome::Skipped, "{status}");
     }
-}
-
-#[test]
-fn maps_failed_infrastructure_to_errored() {
-    assert_eq!(classify_case_status("failed"), Some(Outcome::Errored));
-}
-
-#[test]
-fn preserves_a_skipped_outcome_when_no_harness_run_exists() {
-    assert_eq!(read_observation("skipped", json!({})).1.outcome, Outcome::Skipped);
 }
 
 #[test]
@@ -132,9 +140,7 @@ fn preserves_a_pending_outcome_when_no_harness_run_exists() {
 
 #[test]
 fn preserves_metrics_from_a_failed_eval_with_a_partial_harness_run() {
-    let errors = json!([{ "message": "Prompt verification failed" }]);
-    let (directory, observation) =
-        read_observation("failed", scored_meta(MetaOverrides { errors: Some(errors), ..MetaOverrides::default() }));
+    let (directory, observation) = read_observation("failed", scored_meta(MetaOverrides::default()));
     let identity = EvalRunIdentity::from(&task());
     assert_eq!(observation, EvalObservation::new(identity, full_metrics(), Outcome::Errored));
     assert_eq!(persisted_sessions(directory.path()), vec![SESSION.to_string()]);
@@ -151,6 +157,18 @@ fn reads_a_scored_harness_run_and_persists_the_session_artifact() {
     let identity = EvalRunIdentity::from(&task());
     assert_eq!(observation, EvalObservation::scored(identity, full_metrics(), 0.5));
     assert_eq!(persisted_sessions(directory.path()), vec![SESSION.to_string()]);
+}
+
+#[test]
+fn selects_the_requested_case_when_a_sibling_case_is_skipped() {
+    let sibling = ReportAssertion { case_id: "sibling case".into(), status: "skipped", meta: json!({}) };
+    let (directory, report_path) =
+        write_task_report(&[sibling, assertion("passed", scored_meta(MetaOverrides::default()))]);
+    let observation = read_task_observation(&task(), &report_path, directory.path());
+    assert_eq!(
+        (observation.outcome, observation.score, observation.metrics.total_tokens),
+        (Outcome::Scored, Some(0.5), Some(15.0))
+    );
 }
 
 #[test]

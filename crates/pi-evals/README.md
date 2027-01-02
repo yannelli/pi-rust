@@ -7,11 +7,13 @@ Eval suites live in `evals/`:
 
 - `*.docs.eval.rs` files are documentation-lift evals. Each case runs in separate
   `without_docs` and `with_docs` containers, and the report shows the lift.
-- Other `*.eval.rs` files are host evals, which run on this machine.
+- Other `*.eval.rs` files are host evals, which run on this machine. `host` runs the smoke
+  suite; `audit` runs the documentation audit.
 
 The harness runs the Rust `pi` binary in print mode. Each run gets a new home, agent
 directory, workspace, and session. A reload step starts the next prompt in a new `pi`
-process. The harness looks for `pi` in `PI_EVAL_PI_BIN`, then next to `pi-evals`, then on
+process. Each `pi` process runs with `--approve`, so project resources load, as in upstream's
+SDK session. The harness looks for `pi` in `PI_EVAL_PI_BIN`, then next to `pi-evals`, then on
 `PATH`.
 
 ## Run evals
@@ -23,12 +25,14 @@ All evals need `PI_PROVIDER` and `PI_MODEL`, and a credential for that provider 
 cargo build -p pi-coding-agent -p pi-evals
 export PI_PROVIDER=openai-codex PI_MODEL=gpt-5.6-sol
 
-# Host evals, then the documentation comparison (the arguments go to `docs`)
+# Host smoke eval, then the documentation comparison (the arguments go to `docs`)
 target/debug/pi-evals eval
 
-# Host evals only, or one host suite
+# Host smoke eval only
 target/debug/pi-evals host
-target/debug/pi-evals host evals/smoke.eval.rs
+
+# Documentation audit
+target/debug/pi-evals audit
 
 # Documentation comparison (needs Docker)
 target/debug/pi-evals docs --provider openai-codex --model gpt-5.6-sol
@@ -36,7 +40,8 @@ target/debug/pi-evals docs evals/extensions.docs.eval.rs --runs-per-variant 5
 target/debug/pi-evals docs -t "adds the model"
 ```
 
-`PI_EVAL_RUNS_PER_VARIANT=5` is the same as `--runs-per-variant 5`.
+`PI_EVAL_RUNS_PER_VARIANT=5` is the same as `--runs-per-variant 5`. `eval` leaves out the
+documentation audit because it audits every documentation page.
 
 The comparison builds both images from `docker/Dockerfile` with the repository root as the
 build context. Both contain the same `pi` binary. Only `with_docs` contains the repository

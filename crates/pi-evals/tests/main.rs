@@ -7,4 +7,6 @@ mod comparison;
 mod configured_runtime;
 mod harness;
 mod plan;
+#[path = "prompt-templates.rs"]
+mod prompt_templates;
 mod report;

@@ -76,6 +76,8 @@ fn computes_paired_lift_and_efficiency_deltas() {
     };
     assert_eq!(comparison.total_tokens, summary(150.0, 150.0, 0.0));
     assert_eq!(comparison.tool_calls, summary(2.5, 2.0, -0.5));
+    assert_eq!(comparison.total_ms, summary(1000.0, 900.0, -100.0));
+    assert_eq!(comparison.estimated_cost_usd, summary(0.01, 0.01, 0.0));
 }
 
 #[test]

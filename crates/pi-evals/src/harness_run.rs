@@ -221,6 +221,8 @@ async fn run_steps(
         let mut command = Command::new(pi_binary(env));
         command.current_dir(&paths.workspace).stdin(Stdio::null()).stdout(Stdio::null());
         command.args(["--provider", &selection.provider, "--model", &selection.id, "--thinking", "off"]);
+        // Upstream's harness builds its session through the SDK, which trusts the project.
+        command.arg("--approve");
         match &state.session_file {
             Some(file) => command.arg("--session").arg(file),
             None => command.arg("--session-dir").arg(&paths.sessions),

@@ -126,7 +126,7 @@ fn validate_score(value: Option<&Value>) -> anyhow::Result<Option<f64>> {
 }
 
 /// Vitest case statuses that end an arm without a score.
-pub fn classify_case_status(status: &str) -> Option<Outcome> {
+fn classify_case_status(status: &str) -> Option<Outcome> {
     match status {
         "failed" => Some(Outcome::Errored),
         "skipped" | "todo" | "disabled" => Some(Outcome::Skipped),
@@ -167,8 +167,9 @@ fn read_metrics(run: &Value) -> anyhow::Result<EvalMetrics> {
     })
 }
 
-/// Read one arm's report into an observation. Any report that does not describe exactly
-/// this task, with a harness run for the task's model, is `errored`.
+/// Read one arm's report into an observation. Other cases in the report are ignored; a
+/// report without exactly one case for this task, with a harness run for the task's
+/// model, is `errored`.
 pub fn read_task_observation(task: &EvalTask, report_path: &Path, artifact_directory: &Path) -> EvalObservation {
     let identity = EvalRunIdentity::from(task);
     let errored = |metrics: EvalMetrics| EvalObservation::new(identity.clone(), metrics, Outcome::Errored);
@@ -177,13 +178,13 @@ pub fn read_task_observation(task: &EvalTask, report_path: &Path, artifact_direc
         return errored(EvalMetrics::default());
     };
     let Some(results) = report["testResults"].as_array() else { return errored(EvalMetrics::default()) };
-    let assertions: Vec<&Value> =
-        results.iter().flat_map(|result| result["assertionResults"].as_array().into_iter().flatten()).collect();
     let reported_full_name = format!("{} {}", task.eval_set, task.case_id);
+    let assertions: Vec<&Value> = results
+        .iter()
+        .flat_map(|result| result["assertionResults"].as_array().into_iter().flatten())
+        .filter(|assertion| assertion["fullName"].as_str() == Some(reported_full_name.as_str()))
+        .collect();
     let [assertion] = assertions.as_slice() else { return errored(EvalMetrics::default()) };
-    if assertion["fullName"].as_str() != Some(reported_full_name.as_str()) {
-        return errored(EvalMetrics::default());
-    }
     let Some(status) = assertion["status"].as_str() else { return errored(EvalMetrics::default()) };
     let status_outcome = classify_case_status(status);
     if let Some(outcome @ (Outcome::Skipped | Outcome::Pending)) = status_outcome {
