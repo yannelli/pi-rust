@@ -2,6 +2,7 @@
 //! task record, kept in step by the commit listener on the Session line. Every task change is decided and written
 //! by one callback on the line; handlers and joins run off it.
 
+mod idle;
 mod index;
 mod observe;
 mod ownership;
@@ -19,6 +20,7 @@ use pi_chord::{AbortController, Context};
 use pi_telemetry::{SpanAttributes, TelemetryCarrier};
 use tokio::sync::watch;
 
+pub use idle::IdleState;
 pub use runtime::{ConversationHandle, HookApi, TaskRuntime};
 
 pub(crate) use ownership::{Node, TaskNode, Up};
@@ -122,6 +124,13 @@ pub struct IndexSizes {
 pub(crate) struct SchedState {
     pub live: BTreeMap<TaskId, TaskRecord>,
     pub contexts: HashMap<ConversationId, KeptContext>,
+    /// The idle kept contexts by `idle_since`, oldest first: the expiry order.
+    pub idle_order: idle::IdleOrder,
+    /// A chain load resolved what `idle()` treats as unknown for a live task whose chain is not loaded, which can make
+    /// a scope idle without a task change below it; the next idle check then covers every scope.
+    pub unknowns_changed: bool,
+    /// Idle checks that covered every scope (`IdleState`, a test diagnostic).
+    pub full_idle_checks: usize,
     /// Background timer for the earliest expiry of an idle context, unless the host declined it.
     pub expiry: Option<(f64, Disarm)>,
     /// Timer for the earliest sleep, without `on_wake` while scheduling runs.
@@ -393,42 +402,23 @@ impl Scheduler {
             let state = lock(&self.state);
             // A reconcile pass with work finalizes held outcomes and marks cascades, at open as recovery: a process
             // that dies before it lands must be woken again.
-            let mut active = !state.invocations.is_empty() || state.reconciling > 0 || state.reconcile_work();
+            let active = !state.invocations.is_empty() || state.reconciling > 0 || state.reconcile_work();
+            // The earliest sleep not yet due: only `sleeping` holds sleeping tasks, so no pass visits every live task.
             let mut at: Option<f64> = None;
-            let mut candidates = Vec::new();
-            for record in state.live.values() {
-                match &record.state {
-                    TaskState::Completing { .. } => continue,
-                    TaskState::Waiting { on, .. }
-                        if !record.abort_requested && on.iter().any(|id| state.live.contains_key(id)) =>
-                    {
-                        continue;
-                    }
-                    TaskState::Sleeping { until, .. } if state.asleep(record, now) => {
-                        at = Some(at.map_or(*until, |at| at.min(*until)));
-                        continue;
-                    }
-                    _ => {}
+            for record in state.sleeping.iter().filter_map(|id| state.live.get(id)) {
+                if let TaskState::Sleeping { until, .. } = record.state
+                    && state.asleep(record, now)
+                {
+                    at = Some(at.map_or(until, |at| at.min(until)));
                 }
-                if active {
-                    continue;
-                }
-                if record.abort_requested {
-                    // An abort invocation waits for the live work below it, which counts itself.
-                    if state.has_owned_live(record.id, None, None) {
-                        continue;
-                    }
-                    if record.abort_reason.is_none() {
-                        active = true;
-                        continue;
-                    }
-                }
-                candidates.push(record.clone());
             }
+            let candidates = if active { RunsNow::Yes } else { runs_now(&state, now) };
             (active, at, candidates)
         };
-        // A task no definition can take waits for a registry change, except an abort-marked one, which is orphaned.
-        if !active && !candidates.is_empty() {
+        if let RunsNow::Yes = candidates {
+            active = true;
+        } else if let RunsNow::IfFit(candidates) = candidates {
+            // A task no definition can take waits for a registry change, except an abort-marked one, which is orphaned.
             let snapshot = self.core.registry.snapshot();
             active = candidates
                 .iter()
@@ -666,4 +656,39 @@ pub(crate) fn with_state(record: &TaskRecord, state: TaskState) -> TaskRecord {
         return TaskRecord { memos: None, restarts: None, state, ..record.clone() };
     }
     TaskRecord { state, ..record.clone() }
+}
+
+/// Whether a live task can run now, as far as the state alone decides.
+enum RunsNow {
+    Yes,
+    /// When one of these fits its definition.
+    IfFit(Vec<TaskRecord>),
+}
+
+/// Whether a live task can run now: the scan `wake()` needs only while no invocation runs.
+fn runs_now(state: &SchedState, now: f64) -> RunsNow {
+    let mut candidates = Vec::new();
+    for record in state.live.values() {
+        match &record.state {
+            TaskState::Completing { .. } => continue,
+            TaskState::Waiting { on, .. }
+                if !record.abort_requested && on.iter().any(|id| state.live.contains_key(id)) =>
+            {
+                continue;
+            }
+            TaskState::Sleeping { .. } if state.asleep(record, now) => continue,
+            _ => {}
+        }
+        if record.abort_requested {
+            // An abort invocation waits for the live work below it, which counts itself.
+            if state.has_owned_live(record.id, None, None) {
+                continue;
+            }
+            if record.abort_reason.is_none() {
+                return RunsNow::Yes;
+            }
+        }
+        candidates.push(record.clone());
+    }
+    RunsNow::IfFit(candidates)
 }

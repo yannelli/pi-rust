@@ -254,8 +254,39 @@ impl Scheduler {
     }
 
     async fn load_chain_nodes(&self, start: Up, overlay: Option<&Overlay>) -> DurableResult<()> {
+        let (mut passed, mut installed) = (Vec::new(), false);
+        let walked = self.walk_chain(start, overlay, &mut passed, &mut installed).await;
+        {
+            let mut state = lock(&self.state);
+            // `idle()` counts a live task whose chain is not loaded as inside every scope it may be in: what this load
+            // resolved, also when it stopped early, can make such a scope idle without a task change below it.
+            if passed.iter().any(|id| state.live.contains_key(id)) || (installed && state.live_unloaded()) {
+                state.unknowns_changed = true;
+                drop(state);
+                // A waiter such a task held is checked again at the pass's end, also when this load was not a
+                // reconcile's.
+                self.schedule_reconcile();
+            }
+        }
+        if walked? {
+            let mut state = lock(&self.state);
+            for id in passed {
+                state.unloaded.remove(&id);
+            }
+        }
+        Ok(())
+    }
+
+    /// Walk up from `start`, loading the nodes not known yet; `passed` gets the tasks walked through and `installed`
+    /// whether a node was loaded. False when a task record is missing, which ends the walk early.
+    async fn walk_chain(
+        &self,
+        start: Up,
+        overlay: Option<&Overlay>,
+        passed: &mut Vec<TaskId>,
+        installed: &mut bool,
+    ) -> DurableResult<bool> {
         let storage = self.core.session.storage();
-        let mut passed = Vec::new();
         let mut at = Some(start);
         while let Some(current) = at {
             match current {
@@ -275,10 +306,11 @@ impl Scheduler {
                     let node = match known {
                         Some(node) => node,
                         None => {
-                            let Some(record) = storage.task(id, &self.context).await? else { return Ok(()) };
+                            let Some(record) = storage.task(id, &self.context).await? else { return Ok(false) };
                             let node = TaskNode::of(&record);
                             if record.is_terminal() {
                                 lock(&self.state).settle(id, node);
+                                *installed = true;
                             }
                             self.schedule_reconcile();
                             node
@@ -295,6 +327,7 @@ impl Scheduler {
                             let record = storage.conversation(id, &self.context).await?;
                             let edge = record.and_then(|record| record.owner).map(|owner| owner.task_id);
                             lock(&self.state).set_edge(id, edge);
+                            *installed = true;
                             self.schedule_reconcile();
                             edge
                         }
@@ -303,10 +336,6 @@ impl Scheduler {
                 }
             }
         }
-        let mut state = lock(&self.state);
-        for id in passed {
-            state.unloaded.remove(&id);
-        }
-        Ok(())
+        Ok(true)
     }
 }

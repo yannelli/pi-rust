@@ -14,7 +14,7 @@ use super::core::{HarnessCore, HarnessOptions};
 use super::inbox::INBOX_DOC;
 use super::live::LIVE_DOC;
 use super::registry::builtin_tasks;
-use super::scheduler::{IndexSizes, Scheduler};
+use super::scheduler::{IdleState, IndexSizes, Scheduler};
 use super::submissions::{Submission, Submissions};
 use super::task_graph::{TaskGraphView, TaskGraphWatch};
 use super::telemetry::DurableTelemetry;
@@ -254,6 +254,12 @@ impl Harness {
     #[doc(hidden)]
     pub fn scheduler_index_sizes(&self) -> IndexSizes {
         self.0.scheduler.index_sizes()
+    }
+
+    /// Internal, for tests: the kept contexts' idle state and its disagreements with a full recompute.
+    #[doc(hidden)]
+    pub fn scheduler_idle_state(&self) -> IdleState {
+        self.0.scheduler.idle_state()
     }
 
     /// The root conversation, created on first use.
