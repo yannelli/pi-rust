@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
+use pi_ai::env::ChildProcessEnv as _;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -196,6 +197,7 @@ impl ShareCommandRunner for SystemCommandRunner {
     async fn run(&self, program: &str, args: &[String]) -> std::io::Result<CommandOutput> {
         let output = tokio::process::Command::new(program)
             .args(args)
+            .child_process_env()
             .stdin(std::process::Stdio::null())
             .kill_on_drop(true)
             .output()

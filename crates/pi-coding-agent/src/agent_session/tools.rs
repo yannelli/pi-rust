@@ -337,7 +337,7 @@ pub(crate) fn builtin_tools(
 
 /// The `PI_*` variables of the session, read when each command starts (upstream reads them
 /// from the tool call's context).
-fn session_environment_fn(session: Weak<AgentSession>) -> SessionEnvironmentFn {
+pub(crate) fn session_environment_fn(session: Weak<AgentSession>) -> SessionEnvironmentFn {
     Arc::new(move || session.upgrade().map(|session| session.environment_variables()).unwrap_or_default())
 }
 

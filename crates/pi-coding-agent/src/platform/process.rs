@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 use std::process::Command;
 use std::sync::Mutex;
 
+use pi_ai::env::ChildProcessEnv as _;
+
 /// The program that takes the terminal after pi exits (`ctx.shutdown({ then })`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
 pub struct NextProgram {
@@ -30,7 +32,7 @@ impl NextProgram {
     /// Runs the program as [`replace`] does; the exit code is 1 when it does not start.
     pub fn run(&self) -> i32 {
         let mut command = Command::new(&self.command);
-        command.args(&self.args).envs(pi_ai::env::child_process_env()).envs(&self.env);
+        command.args(&self.args).child_process_env().envs(&self.env);
         replace(&mut command).unwrap_or_else(|error| {
             eprintln!("Error: cannot start {}: {error}", self.command);
             1

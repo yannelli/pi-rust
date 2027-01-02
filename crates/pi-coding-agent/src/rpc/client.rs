@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use pi_ai::env::ChildProcessEnv as _;
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, ChildStdin, Command};
@@ -203,7 +204,10 @@ impl RpcClient {
         if let Some(model) = &self.options.model {
             command.args(["--model", model]);
         }
-        command.args(&self.options.args).envs(self.options.env.iter().map(|(key, value)| (key, value)));
+        command
+            .args(&self.options.args)
+            .child_process_env()
+            .envs(self.options.env.iter().map(|(key, value)| (key, value)));
         if let Some(cwd) = &self.options.cwd {
             command.current_dir(cwd);
         }

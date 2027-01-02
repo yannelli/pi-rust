@@ -29,6 +29,8 @@ mod provider_compose;
 mod provider_hooks;
 mod reaches_tools;
 mod runtime;
+#[cfg(unix)]
+mod shell_session_env;
 mod theme;
 mod tree_overlap;
 

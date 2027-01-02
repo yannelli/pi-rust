@@ -4,6 +4,8 @@ use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use pi_ai::env::ChildProcessEnv as _;
+
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_millis(3000);
 const MAX_BUFFER_BYTES: u64 = 50 * 1024 * 1024;
 
@@ -31,6 +33,7 @@ pub fn run_clipboard_command(
 ) -> Option<Vec<u8>> {
     let mut cmd = Command::new(command);
     cmd.args(args)
+        .child_process_env()
         // Avoid long WSL paths and keep clipboard daemons from holding the project directory open.
         .current_dir("/")
         .stdin(Stdio::piped())

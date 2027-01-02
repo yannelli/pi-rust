@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
+use pi_ai::env::ChildProcessEnv as _;
+
 use super::manifest::{CliEntry, cli_entries, native_entries, native_program, read_package_json};
 use super::marketplace::package_path_in;
 use super::resolve::collect_package_resources;
@@ -213,7 +215,7 @@ impl ExtensionCommand {
     /// returns its exit code.
     fn run(&self, args: &[String]) -> i32 {
         let mut command = Command::new(&self.program);
-        command.args(&self.args).args(args).envs(pi_ai::env::child_process_env()).envs(&self.env);
+        command.args(&self.args).args(args).child_process_env().envs(&self.env);
         if let Ok(pi) = std::env::current_exe() {
             command.env(CLI_PROGRAM_ENV, pi);
         }

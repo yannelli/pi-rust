@@ -13,6 +13,8 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+use crate::env::ChildProcessEnv as _;
+
 const DEFAULT_LIMIT: usize = 1024 * 1024;
 /// How long the exit status waits for output still in the pipes. A background process started by
 /// the command can hold them open long after the command exits.
@@ -120,7 +122,12 @@ impl Terminals {
             process.args(params["args"].as_array().into_iter().flatten().filter_map(Value::as_str));
             process
         };
-        process.current_dir(directory).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        process
+            .child_process_env()
+            .current_dir(directory)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         for variable in params["env"].as_array().into_iter().flatten() {
             if let (Some(name), Some(value)) = (variable["name"].as_str(), variable["value"].as_str()) {
                 process.env(name, value);

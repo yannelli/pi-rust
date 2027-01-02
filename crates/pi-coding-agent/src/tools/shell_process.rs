@@ -199,11 +199,7 @@ pub fn powershell_shell_config() -> anyhow::Result<ShellConfig> {
 
 /// This process's environment with the child-process overlay (upstream `getShellEnv`).
 pub fn shell_env() -> BTreeMap<String, String> {
-    let mut env: BTreeMap<String, String> = std::env::vars_os()
-        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
-        .collect();
-    env.extend(pi_ai::env::child_process_env());
-    env
+    pi_ai::env::process_env()
 }
 
 fn spawn_reader(mut stream: impl AsyncRead + Unpin + Send + 'static, tx: mpsc::UnboundedSender<Vec<u8>>) {

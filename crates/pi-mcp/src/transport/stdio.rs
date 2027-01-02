@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use pi_ai::env::ChildProcessEnv as _;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{ChildStdin, Command};
 use tokio::sync::watch;
@@ -151,7 +152,7 @@ impl McpTransport for StdioTransport {
         command.args(&options.args).stdin(Stdio::piped()).stdout(Stdio::piped());
         command.stderr(if options.stderr == StderrMode::Inherit { Stdio::inherit() } else { Stdio::piped() });
         if options.inherit_env {
-            command.envs(pi_ai::env::child_process_env());
+            command.child_process_env();
         } else {
             command.env_clear();
         }

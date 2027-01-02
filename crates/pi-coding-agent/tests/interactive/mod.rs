@@ -21,6 +21,7 @@ mod interrupt;
 mod keys;
 mod message_patches;
 mod notify;
+mod program_resume;
 mod prompt_history;
 mod quit;
 mod reload;

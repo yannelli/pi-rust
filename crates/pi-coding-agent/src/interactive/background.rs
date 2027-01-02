@@ -34,6 +34,7 @@ impl InteractiveMode {
                 mode.show_error(&format!("Could not suspend: {error}"));
             }
             tui.start();
+            mode.report_program_resume_again();
             tui.request_render(true);
         });
     }

@@ -58,6 +58,7 @@ impl InteractiveMode {
         }
         self.state.borrow_mut().initialized = true;
         self.report_program_status();
+        self.report_program_resume();
         pi_tui::components::image::set_image_transcoder(Some(std::sync::Arc::new(|data: &str, mime: &str| {
             crate::images::convert_to_png(data, mime).map(|(png, _)| png)
         })));
@@ -366,6 +367,7 @@ impl InteractiveMode {
         self.update_editor_border_color();
         self.update_terminal_title();
         self.report_program_status();
+        self.report_program_resume();
         if first_bind {
             self.bind_current_extensions();
             self.check_moved_features();
@@ -396,6 +398,8 @@ impl InteractiveMode {
                 controller.disable_auto_sync();
             }
             mode.terminal.borrow_mut().drain_input(Duration::from_millis(1000), Duration::from_millis(50));
+            // Signal shutdowns keep the command: the terminal needs it when it closes or restarts.
+            mode.clear_program_resume();
             mode.stop(None);
             mode.dispose_runtime_bounded().await;
             let next = mode.extensions_state().shutdown_next.take();

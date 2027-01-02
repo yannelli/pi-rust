@@ -8,6 +8,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::mpsc;
 
+use crate::env::ChildProcessEnv as _;
 use crate::providers::acp::connection::Connection;
 
 const BINARY_NAMES: [&str; 2] = ["agy_acp_server.par", "agy_acp_server.exe"];
@@ -136,6 +137,7 @@ pub(crate) fn spawn(binary: &Path, cwd: &Path) -> std::io::Result<Server> {
     let mut command = Command::new(binary);
     command
         .args(arguments(binary))
+        .child_process_env()
         .current_dir(cwd)
         .env("NO_PROXY", no_proxy("NO_PROXY"))
         .env("no_proxy", no_proxy("no_proxy"))

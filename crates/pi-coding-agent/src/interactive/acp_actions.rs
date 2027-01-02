@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use pi_ai::env::ChildProcessEnv as _;
 use pi_ai::providers::acp::{self, AuthMethod, DEFAULT_MODEL, TerminalLogin};
 use pi_tui::SlashCommand;
 use pi_tui::autocomplete::CommandEntry;
@@ -272,7 +273,12 @@ async fn run_in_terminal(mode: &Rc<InteractiveMode>, login: &TerminalLogin) -> R
     let tui = mode.tui();
     tui.stop(pi_tui::TuiStopOptions::default());
     println!("\nRunning {} {}\n", login.command, login.args.join(" "));
-    let status = tokio::process::Command::new(&login.command).args(&login.args).envs(&login.env).status().await;
+    let status = tokio::process::Command::new(&login.command)
+        .args(&login.args)
+        .child_process_env()
+        .envs(&login.env)
+        .status()
+        .await;
     tui.start();
     mode.request_full_render();
     match status {

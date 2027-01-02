@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
+use pi_ai::env::ChildProcessEnv as _;
 use pi_tui::ui_loop::{self, TimerId};
 
 use crate::extensions::ComponentFactory;
@@ -52,6 +53,7 @@ pub fn find_git_paths(cwd: &Path) -> Option<GitPaths> {
 fn branch_from_git(repo_dir: &Path) -> Option<String> {
     let output = Command::new("git")
         .args(["--no-optional-locks", "symbolic-ref", "--quiet", "--short", "HEAD"])
+        .child_process_env()
         .current_dir(repo_dir)
         .stdin(Stdio::null())
         .stderr(Stdio::null())

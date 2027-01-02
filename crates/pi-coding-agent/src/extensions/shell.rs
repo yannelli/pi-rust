@@ -110,6 +110,13 @@ pub(crate) async fn builtin_execute(runner: &Arc<ExtensionRunner>, args: &Args) 
         tools_options = ToolsOptions::from_settings(session.settings());
         tools_options.write.recorder = Some(session.file_change_recorder());
         tools_options.edit.recorder = Some(session.file_change_recorder());
+        let environment = crate::agent_session::session_environment_fn(Arc::downgrade(&session));
+        tools_options.bash.session_environment = Some(environment.clone());
+        tools_options.powershell.session_environment = Some(environment);
+    }
+    if let Some(expose) = options["exposeSessionEnvironment"].as_bool() {
+        tools_options.bash.expose_session_environment = expose;
+        tools_options.powershell.expose_session_environment = expose;
     }
     let mut bash = BashToolOptions { ..tools_options.bash.clone() };
     if let Some(prefix) = options["commandPrefix"].as_str() {

@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use anyhow::{Context, anyhow, bail};
 use async_trait::async_trait;
+use pi_ai::env::ChildProcessEnv as _;
 
 use crate::settings::SettingsManager;
 
@@ -93,7 +94,7 @@ pub(crate) fn resolve_program(program: &str) -> PathBuf {
 impl ProcessRunner {
     fn command(&self, spec: &CommandSpec) -> tokio::process::Command {
         let mut command = tokio::process::Command::new(resolve_program(&spec.program));
-        command.args(&spec.args).envs(pi_ai::env::child_process_env()).kill_on_drop(true);
+        command.args(&spec.args).child_process_env().kill_on_drop(true);
         command.envs(spec.env.iter().map(|(name, value)| (name.as_str(), value.as_str())));
         if let Some(cwd) = &spec.cwd {
             command.current_dir(cwd);

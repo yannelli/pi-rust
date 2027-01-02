@@ -8,6 +8,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::Stdio;
 
+use pi_ai::env::ChildProcessEnv as _;
 use tokio_util::sync::CancellationToken;
 
 use super::release::UpdateError;
@@ -111,7 +112,7 @@ pub async fn run_self_update_command(
     let _ = writeln!(out, "Updating {APP_NAME} with {}...", command.display);
     let _ = out.flush();
     let mut child = tokio::process::Command::new(crate::packages::runner::resolve_program(&command.command));
-    child.args(&command.args).envs(pi_ai::env::child_process_env()).kill_on_drop(true);
+    child.args(&command.args).child_process_env().kill_on_drop(true);
     child.stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::inherit());
     let status = tokio::select! {
         status = child.status() => status.map_err(|error| UpdateError::Io(error.to_string()))?,
@@ -132,7 +133,7 @@ pub async fn run_self_update_command(
 /// report something other than its own version.
 async fn reported_version(program: &Path, path: Option<&OsString>) -> Option<String> {
     let mut command = tokio::process::Command::new(program);
-    command.arg("--version").envs(pi_ai::env::child_process_env()).kill_on_drop(true);
+    command.arg("--version").child_process_env().kill_on_drop(true);
     command.env_remove("PI_PACKAGE_DIR").env_remove("PI_REPORT_UPSTREAM_VERSION");
     if let Some(path) = path {
         command.env("PATH", path);

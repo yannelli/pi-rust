@@ -42,6 +42,8 @@ pub struct Options {
     pub run_limits: pi_coding_agent::agent_session::RunLimits,
     /// The core OAuth flows by provider id in place of pi's.
     pub oauth: Option<pi_ai::auth::OAuthLookup>,
+    /// The `OSC7577_TOKEN` a terminal would set.
+    pub program_resume_token: Option<String>,
 }
 
 impl Default for Options {
@@ -55,6 +57,7 @@ impl Default for Options {
             chunk_delay: Duration::ZERO,
             run_limits: Default::default(),
             oauth: None,
+            program_resume_token: None,
         }
     }
 }
@@ -122,6 +125,7 @@ pub async fn start_before_ready(options: Options) -> Ui {
         agent_dir: Some(agent_dir.clone()),
         tui_mode: Some(options.tui_mode),
         skip_update_checks: true,
+        program_resume_token: options.program_resume_token.clone(),
         ..InteractiveOptions::default()
     };
     let mode = InteractiveMode::new(Arc::new(runtime), interactive);

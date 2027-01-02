@@ -25,6 +25,9 @@ impl InteractiveMode {
         if self.program_status.borrow_mut().handle_event(&event) {
             self.report_program_status();
         }
+        if matches!(event, UiEvent::MessageStart(_) | UiEvent::AgentSettled { .. }) {
+            self.report_program_resume_if_none();
+        }
         match event {
             UiEvent::AgentStart => {
                 self.update_prompt_layout(true);

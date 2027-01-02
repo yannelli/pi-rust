@@ -33,8 +33,12 @@ struct Proc {
 
 impl Proc {
     fn spawn(root: &Path, args: &[&str]) -> Self {
+        Self::spawn_with_env(root, args, &[])
+    }
+
+    fn spawn_with_env(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Self {
         let mut command = pi_command(root, &[&["--mode", "rpc"], args].concat());
-        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        command.envs(env.iter().copied()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command.spawn().unwrap();
         let stdin = child.stdin.take();
         let stdout = JsonlReader::new(child.stdout.take().unwrap());
@@ -219,6 +223,19 @@ async fn runs_and_aborts_bash_through_the_binary() {
     pi.send(json!({"id": "ab", "type": "abort_bash"})).await;
     let cancelled = pi.response("long").await;
     assert_eq!(cancelled["data"]["cancelled"], true);
+    let (code, _, _) = pi.close().await;
+    assert_eq!(code, Some(0));
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn bash_gets_the_process_markers_without_the_program_resume_token() {
+    let root = tempfile::tempdir().unwrap();
+    setup(root.path(), "http://127.0.0.1:9/v1");
+    let mut pi = Proc::spawn_with_env(root.path(), &["--model", "mock-model"], &[("OSC7577_TOKEN", "secret")]);
+    let command = r#"printf '%s:%s:%s' "${OSC7577_TOKEN-unset}" "$AI_AGENT" "$PI_CODING_AGENT""#;
+    pi.send(json!({"id": "b", "type": "bash", "command": command})).await;
+    assert_eq!(pi.response("b").await["data"]["output"], "unset:pi:true");
     let (code, _, _) = pi.close().await;
     assert_eq!(code, Some(0));
 }

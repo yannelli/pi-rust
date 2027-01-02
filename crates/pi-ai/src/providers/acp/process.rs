@@ -11,6 +11,7 @@ use tokio::process::{Child, Command};
 
 use super::connection::Connection;
 use super::host::AgentLaunch;
+use crate::env::ChildProcessEnv as _;
 
 const STDERR_LINES: usize = 20;
 
@@ -72,6 +73,7 @@ pub(crate) fn spawn(agent: &AgentLaunch, cwd: &Path) -> Result<Process, String> 
     let mut command = Command::new(&agent.command);
     command
         .args(&agent.args)
+        .child_process_env()
         .envs(&agent.env)
         .current_dir(cwd)
         .stdin(Stdio::piped())

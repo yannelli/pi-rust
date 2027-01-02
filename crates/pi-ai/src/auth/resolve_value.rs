@@ -8,7 +8,7 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::auth::ProviderEnv;
-use crate::env::{EnvLookup, ProcessEnv};
+use crate::env::{ChildProcessEnv as _, EnvLookup, ProcessEnv};
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 static COMMAND_CACHE: LazyLock<Mutex<HashMap<String, Option<String>>>> = LazyLock::new(Default::default);
@@ -155,7 +155,7 @@ fn shell_command(command: &str) -> Command {
         process.arg("-c").arg(command);
         process
     };
-    process.envs(crate::env::child_process_env());
+    process.child_process_env();
     process
 }
 

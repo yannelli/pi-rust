@@ -327,6 +327,8 @@ fn report(diagnostics: &[RuntimeDiagnostic]) {
 }
 
 async fn run(raw: Vec<String>) -> anyhow::Result<i32> {
+    // Every mode, before anything starts a child process (upstream `takeProgramResumeToken`).
+    let program_resume_token = pi_coding_agent::interactive::take_program_resume_token();
     if pi_coding_agent::experimental::process::run_internal_process_from_env(&raw).await? {
         return Ok(0);
     }
@@ -341,7 +343,7 @@ async fn run(raw: Vec<String>) -> anyhow::Result<i32> {
     if let Some(code) = pi_coding_agent::experimental::entry::run_experimental_entry(&raw).await {
         return Ok(code);
     }
-    start(raw).await.or_else(|error| error.downcast::<Exit>().map(|exit| exit.0))
+    start(raw, program_resume_token).await.or_else(|error| error.downcast::<Exit>().map(|exit| exit.0))
 }
 
 fn resolve_startup_cwd(result: std::io::Result<PathBuf>) -> anyhow::Result<PathBuf> {
@@ -356,7 +358,7 @@ fn resolve_startup_cwd(result: std::io::Result<PathBuf>) -> anyhow::Result<PathB
     })
 }
 
-async fn start(raw: Vec<String>) -> anyhow::Result<i32> {
+async fn start(raw: Vec<String>, program_resume_token: Option<String>) -> anyhow::Result<i32> {
     reset_timings(pi_coding_agent::diagnostics::timings::MAIN);
     set_child_process_env("PI_CODING_AGENT", "true");
     set_child_process_env("AI_AGENT", "pi");
@@ -665,6 +667,7 @@ async fn start(raw: Vec<String>) -> anyhow::Result<i32> {
                 changelog_markdown: changelog.markdown,
                 agent_dir: Some(agent_dir.clone()),
                 auto_trust_on_reload_cwd: auto_trust_cwd,
+                program_resume_token,
                 ..InteractiveOptions::default()
             };
             if startup_benchmark_enabled() {

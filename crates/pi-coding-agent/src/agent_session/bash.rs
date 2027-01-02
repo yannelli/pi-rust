@@ -187,7 +187,7 @@ pub async fn execute_bash_command(
 ) -> anyhow::Result<BashResult> {
     let config = crate::tools::bash_shell_config(shell_path)?;
     let mut process = SessionCommand::new(&config.shell);
-    for name in SESSION_VARIABLES {
+    for name in SESSION_VARIABLES.map(String::from).into_iter().chain(pi_ai::env::removed_child_process_env()) {
         process.env_remove(name);
     }
     process.current_dir(cwd).envs(pi_ai::env::child_process_env()).kill_on_drop(true);
