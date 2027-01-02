@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::support::{
-    MockServer, Recorded, Reply, TestInteraction, answer, expect_err, free_port, get, param, sequence,
+    MockServer, Recorded, Reply, TestInteraction, answer, bounded_login, expect_err, free_port, get, param, sequence,
 };
 use crate::auth::oauth::{RadiusOAuth, builtin_oauth, load_radius_gateway_config};
 use crate::auth::{AuthEvent, AuthPrompt, LoginOptions, OAuthAuth, OAuthCredential};
@@ -174,8 +174,8 @@ async fn browser_login_requires_discovery_and_exchanges_before_the_page() {
     })
     .await;
     *base.lock().unwrap() = server.base.clone();
-    let oauth = flow(&server).await;
     let login = || async {
+        let oauth = flow(&server).await;
         let (sender, page) = tokio::sync::oneshot::channel();
         let sender = Mutex::new(Some(sender));
         let interaction = select("browser").on_notify(move |event| {
@@ -191,18 +191,22 @@ async fn browser_login_requires_discovery_and_exchanges_before_the_page() {
             let sender = sender.lock().unwrap().take().unwrap();
             tokio::spawn(async move { sender.send(get(&target).await.unwrap()) });
         });
-        let result = oauth.login(&interaction, &LoginOptions::default(), CancellationToken::new()).await;
-        (result, page.await.unwrap(), interaction.events())
+        let result = bounded_login(oauth.login(&interaction, &LoginOptions::default(), CancellationToken::new())).await;
+        let events = interaction.events();
+        // The notify hook owns the page sender, so a login that fails before the redirect ends `page`.
+        drop(interaction);
+        let page = page.await.unwrap_or_else(|_| panic!("no callback page, login returned {result:?}"));
+        (result, page, events, oauth.callback_port)
     };
-    let (failed, (status, page), _) = login().await;
+    let (failed, (status, page), _, _) = login().await;
     assert!(expect_err(failed).contains("invalid_grant: code expired"));
     assert_eq!((status, page.contains("code expired")), (502, true));
 
     *token_status.lock().unwrap() = 200;
-    let (succeeded, (status, page), events) = login().await;
+    let (succeeded, (status, page), events, port) = login().await;
     assert_eq!(succeeded.unwrap().access, "access");
     assert_eq!((status, page.contains("Signed in to Radius.")), (200, true));
-    let redirect = format!("http://127.0.0.1:{}/oauth/callback", oauth.callback_port);
+    let redirect = format!("http://127.0.0.1:{port}/oauth/callback");
     assert_eq!(events[0], AuthEvent::Progress { message: format!("Listening for OAuth callback on {redirect}") });
 }
 

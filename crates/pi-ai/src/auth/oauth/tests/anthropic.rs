@@ -1,7 +1,9 @@
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
-use super::support::{MockServer, Recorded, Reply, TestInteraction, answer, auth_url, expect_err, get, param, pending};
+use super::support::{
+    MockServer, Recorded, Reply, TestInteraction, answer, auth_url, bounded_login, expect_err, get, param, pending,
+};
 use crate::auth::oauth::AnthropicOAuth;
 use crate::auth::{AuthError, AuthEvent, AuthPrompt, LoginOptions, OAuthAuth, OAuthCredential};
 
@@ -123,7 +125,8 @@ async fn login_through_browser(port: u16) -> (OAuthCredential, String, (u16, Str
         let sender = page_sender.lock().unwrap().take().unwrap();
         tokio::spawn(async move { sender.send(get(&target).await.unwrap()) });
     });
-    let credential = flow(&server, port).login(&interaction, &LoginOptions::default(), CancellationToken::new()).await;
+    let flow = flow(&server, port);
+    let credential = bounded_login(flow.login(&interaction, &LoginOptions::default(), CancellationToken::new())).await;
     let redirect = param(&interaction.auth_url(), "redirect_uri").unwrap();
     (credential.unwrap(), redirect, page.await.unwrap(), server)
 }

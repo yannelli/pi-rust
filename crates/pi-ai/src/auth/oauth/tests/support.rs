@@ -250,6 +250,12 @@ pub fn answer(text: impl Into<String>) -> BoxFuture<'static, AuthResult<String>>
     Box::pin(async move { Ok(text) })
 }
 
+/// Fails the test when a browser login still waits after 30 seconds, for example on a manual
+/// prompt it fell back to because its callback port was taken. Not for paused-clock tests.
+pub async fn bounded_login<T>(login: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(std::time::Duration::from_secs(30), login).await.expect("login still waiting after 30 s")
+}
+
 /// A port that was free a moment ago.
 pub async fn free_port() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
