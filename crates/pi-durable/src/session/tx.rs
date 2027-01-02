@@ -200,6 +200,16 @@ impl Tx {
         self.0.scope
     }
 
+    /// Whether a table write was staged, after which table reads fail with `ReadAfterWrite`.
+    pub(crate) fn has_table_write(&self) -> bool {
+        lock(&self.0.state).has_table_write
+    }
+
+    /// Whether this is the transaction of a commit of the Session behind `core`.
+    pub(crate) fn is_owned_by(&self, core: &Arc<SessionCore>) -> bool {
+        Arc::ptr_eq(&self.0.core, core)
+    }
+
     /// Register an operation so callback settlement can reject and drain it.
     pub(crate) fn track<T, F>(&self, operation: F) -> TxFuture<T>
     where
@@ -225,7 +235,7 @@ impl Tx {
                 return ready_shared(Err(settled()));
             }
             if state.has_table_write {
-                return ready_shared(Err(DurableError::ReadAfterWrite(method.to_owned())));
+                return ready_shared(Err(DurableError::ReadAfterWrite(format!("Tx.{method}()"))));
             }
         }
         self.track(read(self.0.clone()))

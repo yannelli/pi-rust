@@ -15,7 +15,7 @@ use super::util::conversation_entries;
 use super::view::ConversationWatch;
 use crate::entries::RESET_ENTRY;
 use crate::errors::DurableResult;
-use crate::ids::{ConversationId, EntryId, TaskId};
+use crate::ids::{ConversationId, EntryId, SubmissionId, TaskId};
 use crate::session::{DocumentState, TransactionScope, Tx};
 use crate::types::{CommitOptions, ConversationOwnership, Cursor, DraftHead, EntryDraft, EntryRecord, Page, ScanOrder};
 
@@ -86,6 +86,19 @@ impl Conversation {
 
     pub async fn submit(&self, draft: SubmissionDraft, context: &Context) -> DurableResult<Submission> {
         self.harness.0.submissions.submit(self.id, draft, context).await
+    }
+
+    /// Admit a submission inside the caller's commit `tx` (`Harness::commit()`, `Conversation::commit()`, a task's
+    /// `runtime.commit()`), with the rules of [`Conversation::submit`], and return its ID (upstream `submit(tx, draft)`).
+    /// The admission is stored with that commit, or not at all when the callback fails later or the commit fails. Call
+    /// it before the commit's first table write (`append_entry()`, `create_task()`, `create_submission()`, another
+    /// admission): otherwise it fails with `ReadAfterWrite`, on every path. Documents may be read and written before and
+    /// after it. A rejection (`ConversationBusy`, `ConversationIdle`) fails before any write, so the callback may handle
+    /// it. Do not call `Submission` or other Harness reads inside the callback: they wait for the commit holding the
+    /// line. Its `pi.durable.submit` span covers the admission only, so its `result` is provisional. Fails for a
+    /// transaction of another Session.
+    pub async fn submit_in(&self, tx: &Tx, draft: SubmissionDraft) -> DurableResult<SubmissionId> {
+        self.harness.0.submissions.admit(tx, self.id, draft).await
     }
 
     /// Start a manual compaction; `instructions` steer the summary.
