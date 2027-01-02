@@ -135,3 +135,46 @@ async fn child_process_stdio_entries_match_node() {
     let actual = run_cjs_within(&runtime, &root, STDIO_SCRIPT, 60).await;
     assert_same_keys(&actual, &serde_json::from_str(STDIO_EXPECTED).unwrap());
 }
+
+// Expected values come from running the same script under Node 22 and Node 24. The accepted end of a Unix
+// socket goes to the child as descriptor 3, and the parent closes its copy before the client reads to the end.
+const UNIX_STDIO_SCRIPT: &str = r##"
+const cp = require("node:child_process");
+const fs = require("fs");
+const net = require("net");
+const os = require("os");
+const path = require("path");
+const out = {};
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "u-"));
+const server = net.createServer();
+await new Promise((resolve) => server.listen(path.join(dir, "s"), resolve));
+const accepted = new Promise((resolve) => server.once("connection", resolve));
+const client = net.connect(path.join(dir, "s"));
+await new Promise((resolve) => client.once("connect", resolve));
+const peer = await accepted;
+server.close();
+let reply = "";
+client.setEncoding("utf8");
+const closed = new Promise((resolve) => client.on("close", resolve));
+client.on("data", (chunk) => (reply += chunk));
+fs.appendFileSync("stage", "spawn\n");
+const child = cp.spawn("sh", ["-c", "echo from-child >&3; echo done >&3"], { stdio: ["ignore", "ignore", "ignore", peer] });
+out.shape = [child.stdio.length, child.stdio[3], peer.destroyed];
+out.code = await new Promise((resolve) => child.on("close", resolve));
+fs.appendFileSync("stage", "child closed\n");
+peer.destroy();
+await closed;
+out.reply = reply;
+fs.rmSync(dir, { recursive: true, force: true });
+return out;
+"##;
+
+const UNIX_STDIO_EXPECTED: &str = r##"{"shape":[4,null,false],"code":0,"reply":"from-child\ndone\n"}"##;
+
+#[tokio::test]
+async fn child_process_stdio_unix_socket_matches_node() {
+    let (_dir, root) = tempdir();
+    let (runtime, _capture) = runtime(&root);
+    let actual = run_cjs_within(&runtime, &root, UNIX_STDIO_SCRIPT, 60).await;
+    assert_eq!(actual, serde_json::from_str::<serde_json::Value>(UNIX_STDIO_EXPECTED).unwrap());
+}

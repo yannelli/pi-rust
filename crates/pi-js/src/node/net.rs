@@ -267,8 +267,19 @@ fn deliver(ctx: &Ctx<'_>, id: u64, event: Event) {
 /// A copy of the socket behind a TCP stream or listener, for handle passing. With `mark_exported`, a stream whose
 /// copy succeeded is marked shared, so its close leaves the FIN and unread bytes to the other owner.
 pub(super) fn socket_of(id: u64, mark_exported: bool) -> Option<std::io::Result<socket2::Socket>> {
+    copy_socket(id, mark_exported, true)
+}
+
+/// A copy of the socket behind a TCP or Unix stream, or a TCP listener, for a child's stdio. The stream is marked
+/// shared once the copy succeeds. IPC stays on `socket_of`, because the receiving side adopts TCP only.
+#[cfg(unix)]
+pub(super) fn stdio_socket_of(id: u64) -> Option<std::io::Result<socket2::Socket>> {
+    copy_socket(id, true, false)
+}
+
+fn copy_socket(id: u64, mark_exported: bool, tcp_only: bool) -> Option<std::io::Result<socket2::Socket>> {
     let result = state().with_resource(id, |entry: &mut Entry| match &mut entry.kind {
-        Kind::Stream { socket: Some(socket), tcp: true, exported, .. } => {
+        Kind::Stream { socket: Some(socket), tcp, exported, .. } if *tcp || !tcp_only => {
             let copy = private_copy(socket);
             if mark_exported && copy.is_ok() {
                 *exported = true;

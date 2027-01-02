@@ -25,9 +25,9 @@ pub const UNSUPPORTED_APIS: &[&str] = &[
      ERR_OSSL_UNSUPPORTED, DSA sizes other than 1024/160, 2048/224, 2048/256, and 3072/256, private key \
      encryption with ciphers other than AES-CBC and 3DES-CBC (or PBES1), structuredClone and postMessage of \
      a CryptoKey (DataCloneError) or a KeyObject (a plain object), and setFips",
-    "child_process: stdio entries that are Unix socket or pipe streams, descriptors 0 to 2 at an index above \
-     2, and on Windows sockets and anything but 'ignore' above index 2; sending handles other than TCP \
-     net.Socket and net.Server objects over IPC (ERR_INVALID_HANDLE_TYPE), such as Unix socket or pipe \
+    "child_process: stdio entries that are pipe streams, such as another child's pipes, descriptors 0 to 2 at \
+     an index above 2, and on Windows sockets and anything but 'ignore' above index 2; sending handles other \
+     than TCP net.Socket and net.Server objects over IPC (ERR_INVALID_HANDLE_TYPE), such as Unix socket or pipe \
      servers, TLS sockets, and dgram sockets",
     "cluster: workers sharing Unix socket or named pipe servers, and TLS servers (each worker listens on its own)",
     "net: sockets and servers from a file descriptor or an existing handle, and reusePort outside Linux \
