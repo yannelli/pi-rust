@@ -1,7 +1,8 @@
 // perf_hooks histograms. Values are integers; percentiles keep three significant digits, as
 // Node's HDR histogram does.
 const errors = require("internal/errors");
-const kEmptyMin = 9223372036854776000;
+const kEmptyMinBigInt = 9223372036854775807n;
+const kEmptyMin = Number(kEmptyMinBigInt);
 
 function bucket(value) {
   if (value < 1000) return value;
@@ -28,7 +29,7 @@ class Histogram {
     return this.#min;
   }
   get minBigInt() {
-    return BigInt(this.#min);
+    return this.#count === 0 ? kEmptyMinBigInt : BigInt(this.#min);
   }
   get max() {
     return this.#max;
@@ -53,8 +54,9 @@ class Histogram {
   percentile(percentile) {
     if (typeof percentile !== "number") throw errors.invalidArgType("percentile", "of type number", percentile);
     if (!(percentile > 0 && percentile <= 100)) throw errors.outOfRange("percentile", "> 0 && <= 100", percentile);
-    if (this.#count === 0) return 0;
-    const target = Math.max(1, Math.ceil((percentile / 100) * this.#count));
+    return this.#valueAtRank(Math.max(1, Math.round((percentile / 100) * this.#count)));
+  }
+  #valueAtRank(target) {
     if (target >= this.#count) return this.#max;
     let seen = 0;
     for (const value of [...this.#counts.keys()].sort((a, b) => a - b)) {
@@ -70,9 +72,11 @@ class Histogram {
     const result = new Map();
     if (this.#count === 0) return result.set(100, 0);
     result.set(0, this.#min);
+    if (this.#min === this.#max) return result.set(100, this.#max);
+    // The map advances by cumulative coverage, unlike the rounded rank of percentile().
     for (let step = 50; ; step /= 2) {
       const percentile = 100 - step;
-      const value = this.percentile(percentile);
+      const value = this.#valueAtRank(Math.ceil((percentile / 100) * this.#count));
       result.set(percentile, value);
       if (value >= this.#max || step < 1e-6) break;
     }
@@ -165,8 +169,11 @@ class IntervalHistogram extends Histogram {
 function createHistogram(options = {}) {
   errors.validate.object(options, "options");
   const { lowest = 1, highest = Number.MAX_SAFE_INTEGER, figures = 3 } = options;
-  for (const [name, value] of [["options.lowest", lowest], ["options.highest", highest]]) {
-    if (typeof value !== "number" && typeof value !== "bigint") throw errors.invalidArgType(name, "of type number or bigint", value);
+  if (typeof lowest !== "bigint") errors.validate.integer(lowest, "options.lowest", 1);
+  if (typeof highest !== "bigint") {
+    errors.validate.integer(highest, "options.highest", 2 * lowest);
+  } else if (highest < 2n * lowest) {
+    throw errors.codeError(RangeError, "ERR_INVALID_ARG_VALUE", `The property 'options.highest' is invalid. Received ${highest}n`);
   }
   errors.validate.integer(figures, "options.figures", 1, 5);
   return new RecordableHistogram();

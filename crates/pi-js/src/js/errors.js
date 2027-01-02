@@ -35,6 +35,16 @@ function missingArgs(...names) {
   return codeError(TypeError, "ERR_MISSING_ARGS", `The ${list} argument${names.length > 1 ? "s" : ""} must be specified`);
 }
 
+// Node's AbortError, which has no coded heading; `cause` is an own property when options name one.
+class AbortError extends Error {
+  constructor(message = "The operation was aborted", options = undefined) {
+    if (options !== undefined && typeof options !== "object") throw invalidArgType("options", "of type object", options);
+    super(message, options);
+    this.code = "ABORT_ERR";
+    this.name = "AbortError";
+  }
+}
+
 const validate = {
   string(value, name) {
     if (typeof value !== "string") throw invalidArgType(name, "of type string", value);
@@ -142,6 +152,7 @@ function errnoOf(name) {
 }
 
 module.exports = {
+  AbortError,
   codeError,
   describe,
   invalidArgType,

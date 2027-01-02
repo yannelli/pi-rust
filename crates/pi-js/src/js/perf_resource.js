@@ -1,6 +1,6 @@
 // PerformanceResourceTiming, as Node's internal/perf/resource_timing: the entries fetch makes
 // through performance.markResourceTiming.
-const { kSkipThrow, checkThis, tag, illegalConstructor, PerformanceEntry, enqueue, lazyTimeline } =
+const { kSkipThrow, checkThis, tag, illegalConstructor, PerformanceEntry, enqueue, lazyTimeline, lazyErrors } =
   require("internal/perf_timing");
 
 const kRequestedUrl = Symbol("kRequestedUrl");
@@ -36,7 +36,6 @@ function read(entry, name, source) {
   if (name === "deliveryType") return entry[kDeliveryType];
   if (name === "responseStatus") return entry[kResponseStatus];
   if (entry[kCacheMode] === "local") return 0;
-  if (entry[kCacheMode] === "validated") return 300;
   return info.encodedBodySize + 300;
 }
 for (const [name, source] of Object.entries(GETTERS)) {
@@ -66,11 +65,16 @@ tag(PerformanceResourceTiming.prototype, "PerformanceResourceTiming");
 
 function markResourceTiming(timingInfo, requestedUrl, initiatorType, global, cacheMode, bodyInfo, responseStatus,
   deliveryType = "") {
+  if (cacheMode !== "" && cacheMode !== "local") {
+    throw lazyErrors().codeError(Error, "ERR_INTERNAL_ASSERTION", "cache must be an empty string or 'local'\n" +
+      "This is caused by either a bug in Node.js or incorrect usage of Node.js internals.\n" +
+      "Please open an issue with this stack trace at https://github.com/nodejs/node/issues\n");
+  }
   const entry = new PerformanceResourceTiming(kSkipThrow, requestedUrl, "resource");
   entry[kInitiatorType] = initiatorType;
   entry[kRequestedUrl] = requestedUrl;
   entry[kTimingInfo] = timingInfo;
-  entry[kCacheMode] = cacheMode === undefined ? "" : cacheMode;
+  entry[kCacheMode] = cacheMode;
   entry[kDeliveryType] = deliveryType;
   entry[kResponseStatus] = responseStatus;
   enqueue(entry);

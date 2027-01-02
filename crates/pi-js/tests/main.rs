@@ -44,6 +44,7 @@ mod node_json_parse;
 mod node_legacy_mods;
 mod node_listener_inheritance;
 mod node_net;
+mod node_parity;
 mod node_perf;
 mod node_perf_dns;
 mod node_perf_http;

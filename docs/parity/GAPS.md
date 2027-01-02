@@ -77,6 +77,13 @@ These commits are older than the synced commit, so the report no longer lists th
 
 [Pre-import loaders](../extensions/loaders.md) are a pi-rust addition for user packages. Unclaimed files use the configured runtime.
 
+The [Node compatibility fixtures](../../crates/pi-js/tests/node_parity.rs) compare QuickJS with output from Node 22.22.2. Some differences remain:
+
+- `fileURLToPath` accepts the `windows` option, but `pathToFileURL` always uses the host platform. `util.inspect` does not show proxy targets or handlers.
+- A `Request` shares its input signal instead of creating a dependent one. `Request` and `Response` can accept an explicitly supplied stream that is locked or has already been read.
+- Unlike file-backed Blobs, in-memory Blobs merge parts into one stream chunk, lack BYOB readers, keep a UTF-8 BOM in `text()`, and use typed-array bounds in `slice()`.
+- A numeric `Buffer.fill` uses typed-array offsets instead of Node's range checks.
+
 QuickJS uses Node 22.22.2 (ICU 78.2) list patterns for `Intl.ListFormat`. Other formatters use English rules. `String.prototype.localeCompare` validates locales but compares normalized code points.
 
 QuickJS answers these DNS queries locally, also after an extension calls `setServers()`. Names under `localhost` resolve to loopback. Loopback PTR queries return `localhost`, or the hosts-file aliases when the system checks that file first. The `onion` and `invalid` zones return `ENOTFOUND`. These rules apply after decoding DNS labels. A hostname that fails IDNA conversion returns `EBADNAME`. The root name `.` stays valid.

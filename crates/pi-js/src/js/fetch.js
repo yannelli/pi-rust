@@ -15,8 +15,20 @@ function markTiming(times) {
 }
 
 const kMeta = Symbol("kMeta");
-const METHODS = ["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH"];
+const METHODS = ["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"];
+const FORBIDDEN_METHODS = ["CONNECT", "TRACE", "TRACK"];
+const METHOD_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const REDIRECT_STATUSES = [301, 302, 303, 307, 308];
+const NULL_BODY_STATUSES = [101, 204, 205, 304];
+// RequestInit enum members in WebIDL dictionary order, as undici converts them.
+const REQUEST_ENUMS = [
+  ["cache", ["default", "no-store", "reload", "no-cache", "force-cache", "only-if-cached"]],
+  ["credentials", ["omit", "same-origin", "include"]],
+  ["duplex", ["half"]],
+  ["mode", ["navigate", "same-origin", "no-cors", "cors"]],
+  ["redirect", ["follow", "manual", "error"]],
+];
+let patchWarned = false;
 
 function parseUrl(input) {
   try {
@@ -24,6 +36,30 @@ function parseUrl(input) {
   } catch (cause) {
     throw Object.assign(new TypeError(`Failed to parse URL from ${input}`), { cause });
   }
+}
+
+function requestEnums(init) {
+  const options = {};
+  for (const [key, allowed] of REQUEST_ENUMS) {
+    if (init[key] === undefined) continue;
+    const value = String(init[key]);
+    if (!allowed.includes(value)) throw new TypeError(`Request constructor: ${value} is not an accepted type. Expected one of ${allowed.join(", ")}.`);
+    options[key] = value;
+  }
+  return options;
+}
+
+function requestMethod(value) {
+  const method = String(value);
+  if (!METHOD_TOKEN.test(method)) throw new TypeError(`'${method}' is not a valid HTTP method.`);
+  const upper = method.toUpperCase();
+  if (FORBIDDEN_METHODS.includes(upper)) throw new TypeError(`'${method}' HTTP method is unsupported.`);
+  if (METHODS.includes(upper)) return upper;
+  if (method === "patch" && !patchWarned) {
+    patchWarned = true;
+    process.emitWarning("Using `patch` is highly likely to result in a `405 Method Not Allowed`. `PATCH` is much more likely to succeed.", { code: "UNDICI-FETCH-patch" });
+  }
+  return method;
 }
 
 function attachBody(target, init, headers, duplex) {
@@ -34,33 +70,56 @@ function attachBody(target, init, headers, duplex) {
 }
 
 class Request extends BodyMixin {
-  constructor(input, init = {}) {
+  constructor(input, init) {
     super();
+    init = init ?? {};
+    const options = requestEnums(init);
     const base = input instanceof Request ? input : null;
-    const url = base ? base.url : parseUrl(input).href;
-    let method = init.method === undefined ? (base ? base.method : "GET") : String(init.method);
-    if (METHODS.includes(method.toUpperCase())) method = method.toUpperCase();
+    let url = base && base.url;
+    if (!base) {
+      const parsed = parseUrl(input);
+      if (parsed.username || parsed.password) throw new TypeError(`Request cannot be constructed from a URL that includes credentials: ${input}`);
+      url = parsed.href;
+    }
+    const mode = options.mode ?? (base ? base.mode : "cors");
+    if (mode === "navigate") throw new TypeError("Request constructor: invalid request mode navigate.");
+    const cache = options.cache ?? (base ? base.cache : "default");
+    if (cache === "only-if-cached" && mode !== "same-origin") throw new TypeError("'only-if-cached' can be set only with 'same-origin' mode");
+    const method = init.method === undefined ? (base ? base.method : "GET") : requestMethod(init.method);
+    if (mode === "no-cors" && !["GET", "HEAD", "POST"].includes(method)) throw new TypeError(`'${method} is unsupported in no-cors mode.`);
     const headers = new Headers(init.headers === undefined && base ? base.headers : init.headers);
     this[kMeta] = {
       url,
       method,
       headers,
-      redirect: init.redirect || (base ? base.redirect : "follow"),
+      redirect: options.redirect ?? (base ? base.redirect : "follow"),
       signal: init.signal || (base ? base.signal : new AbortController().signal),
-      credentials: init.credentials || "same-origin",
-      mode: init.mode || "cors",
-      cache: init.cache || "default",
-      keepalive: !!init.keepalive,
-      duplex: init.duplex || "half",
+      credentials: options.credentials ?? (base ? base.credentials : "same-origin"),
+      mode,
+      cache,
+      keepalive: init.keepalive === undefined ? !!(base && base.keepalive) : !!init.keepalive,
+      duplex: "half",
     };
-    let body = init.body;
+    let body = init.body ?? null;
     let duplex = init.duplex;
-    if (body === undefined) [body, duplex] = [base && !base.bodyUsed ? base.body : null, "half"];
-    if (body !== null && body !== undefined && (method === "GET" || method === "HEAD")) {
+    // With no init body, this request reads the input's body through a proxy stream, which locks
+    // the input's stream and marks the input used, as undici does.
+    const moved = body === null && base ? base[kBody].source : null;
+    if ((body !== null || moved) && (method === "GET" || method === "HEAD")) {
       throw new TypeError("Request with GET/HEAD method cannot have body.");
     }
+    if (moved) {
+      if (base.bodyUsed || base.body.locked) {
+        throw new TypeError("Cannot construct a Request with a Request object that has already been used.");
+      }
+      [body, duplex] = [ReadableStream.from(base.body), "half"];
+    }
     attachBody(this, body, headers, duplex);
-    if (base && init.body === undefined && base[kBody].source) this[kBody].source.sized = base[kBody].source.sized;
+    if (moved) {
+      // A body of known length stays sized, so fetch sends it with Content-Length.
+      this[kBody].source.sized = !!(moved.sized || moved.bytes);
+      base[kBody].used = true;
+    }
   }
   get url() {
     return this[kMeta].url;
@@ -115,20 +174,24 @@ function teeInto(owner) {
 }
 
 class Response extends BodyMixin {
-  constructor(body = null, init = {}) {
+  constructor(body = null, init) {
     super();
+    init = init ?? {};
     const status = init.status === undefined ? 200 : Number(init.status);
     if (!Number.isInteger(status) || status < 200 || status > 599) {
       throw new RangeError(`init["status"] must be in the range of 200 to 599, inclusive.`);
     }
     const headers = new Headers(init.headers);
+    if (body !== null && NULL_BODY_STATUSES.includes(status)) throw new TypeError(`Response constructor: Invalid response status code ${status}`);
     this[kMeta] = { status, statusText: init.statusText === undefined ? "" : String(init.statusText), headers, type: "default", url: "", redirected: false };
     attachBody(this, body, headers, "half");
   }
   static json(data, init = {}) {
+    const text = JSON.stringify(data);
+    if (text === undefined) throw new TypeError("Value is not JSON serializable");
     const headers = new Headers(init.headers);
     if (!headers.has("content-type")) headers.set("content-type", "application/json");
-    return new Response(JSON.stringify(data), { ...init, headers });
+    return new Response(text, { ...init, headers });
   }
   static error() {
     const response = new Response(null, { status: 200 });

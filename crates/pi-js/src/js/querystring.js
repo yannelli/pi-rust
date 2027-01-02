@@ -1,45 +1,58 @@
 // node:querystring, also used by URLSearchParams and the legacy url.parse.
-const encoding = native.encoding;
-const UNRESERVED = /[A-Za-z0-9\-_.!~*'()]/;
+const { codeError } = require("internal/errors");
+const NO_ESCAPE = /[A-Za-z0-9\-_.!~*'()]/;
 const FORM_SAFE = /[A-Za-z0-9*\-._]/;
+const ENCODED_BYTE = /%[0-9A-Fa-f]{2}/;
 
-function percentEncode(text, safe, spaceAsPlus) {
+const hex = (byte) => (byte < 16 ? "%0" : "%") + byte.toString(16).toUpperCase();
+
+// Node's encodeStr: UTF-8 percent-encoding that pairs any surrogate with the next code unit.
+function encodeStr(str, safe, spaceAsPlus) {
   let out = "";
-  for (const character of String(text)) {
-    if (safe.test(character)) out += character;
-    else if (spaceAsPlus && character === " ") out += "+";
+  for (let i = 0; i < str.length; i++) {
+    let c = str.charCodeAt(i);
+    if (c < 0x80) out += safe.test(str[i]) ? str[i] : spaceAsPlus && c === 0x20 ? "+" : hex(c);
+    else if (c < 0x800) out += hex(0xc0 | (c >> 6)) + hex(0x80 | (c & 0x3f));
+    else if (c < 0xd800 || c >= 0xe000) out += hex(0xe0 | (c >> 12)) + hex(0x80 | ((c >> 6) & 0x3f)) + hex(0x80 | (c & 0x3f));
     else {
-      for (const byte of encoding.encode(character, "utf8")) out += "%" + byte.toString(16).toUpperCase().padStart(2, "0");
+      if (++i >= str.length) throw codeError(URIError, "ERR_INVALID_URI", "URI malformed");
+      c = 0x10000 + (((c & 0x3ff) << 10) | (str.charCodeAt(i) & 0x3ff));
+      out += hex(0xf0 | (c >> 18)) + hex(0x80 | ((c >> 12) & 0x3f)) + hex(0x80 | ((c >> 6) & 0x3f)) + hex(0x80 | (c & 0x3f));
     }
   }
   return out;
 }
 
-function percentDecode(text, plusAsSpace) {
-  if (plusAsSpace) text = text.replace(/\+/g, " ");
-  if (!text.includes("%")) return text;
-  let latin1 = "";
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    const hex = text.slice(i + 1, i + 3);
-    if (code === 0x25 && /^[0-9a-fA-F]{2}$/.test(hex)) {
-      latin1 += String.fromCharCode(parseInt(hex, 16));
+// Node's unescapeBuffer as a byte string: code units are truncated to bytes.
+function unescapeBytes(s, decodeSpaces) {
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    let c = s.charCodeAt(i);
+    if (c === 0x2b && decodeSpaces) c = 0x20;
+    else if (c === 0x25 && ENCODED_BYTE.test(s.slice(i, i + 3))) {
+      c = parseInt(s.slice(i + 1, i + 3), 16);
       i += 2;
-    } else if (code < 0x80) {
-      latin1 += text[i];
-    } else {
-      latin1 += internal.bytesToLatin1(encoding.encode(text[i], "utf8"));
     }
+    out += String.fromCharCode(c & 0xff);
   }
-  return encoding.decode(latin1, "utf8");
+  return out;
 }
 
-function escape(text) {
-  return percentEncode(text, UNRESERVED, false);
+function escape(str) {
+  if (typeof str !== "string") str = typeof str === "object" ? String(str) : str + "";
+  return encodeStr(str, NO_ESCAPE, false);
 }
 
-function unescape(text) {
-  return percentDecode(String(text), false);
+function unescape(s, decodeSpaces) {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return module.exports.unescapeBuffer(s, decodeSpaces).toString();
+  }
+}
+
+function unescapeBuffer(s, decodeSpaces) {
+  return require("buffer").Buffer.from(unescapeBytes(s, decodeSpaces), "latin1");
 }
 
 function stringifyPrimitive(value) {
@@ -48,8 +61,10 @@ function stringifyPrimitive(value) {
   return "";
 }
 
-function stringify(object, sep = "&", eq = "=", options = {}) {
-  const encode = options.encodeURIComponent || escape;
+function stringify(object, sep, eq, options) {
+  sep ||= "&";
+  eq ||= "=";
+  const encode = typeof options?.encodeURIComponent === "function" ? options.encodeURIComponent : module.exports.escape;
   if (object === null || typeof object !== "object") return "";
   const pairs = [];
   for (const key of Object.keys(object)) {
@@ -64,38 +79,67 @@ function stringify(object, sep = "&", eq = "=", options = {}) {
   return pairs.join(sep);
 }
 
-function parse(text, sep = "&", eq = "=", options = {}) {
+function decodeStr(text, decode) {
+  try {
+    return decode(text);
+  } catch {
+    return module.exports.unescape(text, true);
+  }
+}
+
+function parse(text, sep, eq, options) {
   const result = Object.create(null);
   if (typeof text !== "string" || text.length === 0) return result;
-  const decode = options.decodeURIComponent || unescape;
-  const maxKeys = options.maxKeys === undefined ? 1000 : options.maxKeys;
-  let parts = text.split(sep);
-  if (maxKeys > 0) parts = parts.slice(0, maxKeys);
-  for (const part of parts) {
-    if (part === "") continue;
+  sep = sep ? String(sep) : "&";
+  eq = eq ? String(eq) : "=";
+  let pairs = 1000;
+  if (typeof options?.maxKeys === "number") pairs = options.maxKeys > 0 ? options.maxKeys : -1;
+  const decode = typeof options?.decodeURIComponent === "function" ? options.decodeURIComponent : module.exports.unescape;
+  const custom = decode !== unescape;
+  const plus = custom ? "%20" : " ";
+  const parts = text.split(sep);
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (part === "") {
+      if (i === parts.length - 1 || --pairs === 0) break;
+      continue;
+    }
     const index = part.indexOf(eq);
     const rawKey = index >= 0 ? part.slice(0, index) : part;
     const rawValue = index >= 0 ? part.slice(index + eq.length) : "";
-    const key = decode(rawKey.replace(/\+/g, " "));
-    const value = decode(rawValue.replace(/\+/g, " "));
-    if (!(key in result)) result[key] = value;
-    else if (Array.isArray(result[key])) result[key].push(value);
-    else result[key] = [result[key], value];
+    // Without a custom decoder, Node decodes only parts with a valid %XX. Its value check skips '+'
+    // and also scans the rest of the key after the key's first %XX.
+    const keyMatch = ENCODED_BYTE.exec(rawKey);
+    const valueScan = (keyMatch ? rawKey.slice(keyMatch.index + 3) + "=" : "") + rawValue;
+    let key = rawKey.replace(/\+/g, plus);
+    let value = rawValue.replace(/\+/g, plus);
+    if (key.length > 0 && (custom || keyMatch)) key = decodeStr(key, decode);
+    if (value.length > 0 && (custom || ENCODED_BYTE.test(valueScan.replace(/\+/g, "")))) value = decodeStr(value, decode);
+    const current = result[key];
+    if (current === undefined) result[key] = value;
+    else if (current.pop) current[current.length] = value;
+    else result[key] = [current, value];
+    if (--pairs === 0) break;
   }
   return result;
 }
 
 module.exports = {
-  parse,
-  stringify,
-  decode: parse,
-  encode: stringify,
-  escape,
+  unescapeBuffer,
   unescape,
-  unescapeBuffer: (text) => require("buffer").Buffer.from(unescape(text)),
+  escape,
+  stringify,
+  encode: stringify,
+  parse,
+  decode: parse,
 };
 // application/x-www-form-urlencoded helpers for URLSearchParams.
 internal.form = {
-  encode: (text) => percentEncode(text, FORM_SAFE, true),
-  decode: (text) => percentDecode(text, true),
+  encode: (text) => encodeStr(String(text).toWellFormed(), FORM_SAFE, true),
+  // Like Node's URLSearchParams parser: unescape only text with a valid %XX; '+' does not break one.
+  decode: (text) => {
+    text = String(text);
+    const spaced = text.replace(/\+/g, " ");
+    return ENCODED_BYTE.test(text.replace(/\+/g, "")) ? module.exports.unescape(spaced) : spaced;
+  },
 };

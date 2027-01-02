@@ -55,7 +55,7 @@ function bufferResourceTiming(entry) {
 }
 
 function setResourceTimingBufferSize(maxSize) {
-  resourceTimingBufferSizeLimit = Number(maxSize) >>> 0;
+  resourceTimingBufferSizeLimit = +maxSize >>> 0;
 }
 
 function clearEntriesFromBuffer(type, name) {

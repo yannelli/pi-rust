@@ -78,6 +78,7 @@ function enqueue(entry) {
 }
 
 const markTimings = new Map();
+const reservedMarkNames = new Set(["nodeStart", "v8Start", "environment", "loopStart", "loopExit", "bootstrapComplete"]);
 const cloneDetail = (detail) => (detail !== null && detail !== undefined ? structuredClone(detail) : null);
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -90,6 +91,7 @@ class PerformanceMark extends PerformanceEntry {
   constructor(name, options = undefined) {
     if (arguments.length === 0) throw missingArgs("name");
     name = `${name}`;
+    if (reservedMarkNames.has(name)) throw lazyErrors().invalidArgValue("name", name);
     if (options !== null && options !== undefined && !isObject(options)) lazyErrors().validate.object(options, "options");
     const startTime = options?.startTime ?? now();
     if (typeof startTime !== "number") throw lazyErrors().invalidArgType("startTime", "of type number", startTime);
@@ -154,11 +156,13 @@ class Performance extends EventTarget {
   }
   clearMeasures(name = undefined) {
     brand(this);
-    timeline?.clearEntriesFromBuffer("measure", optionalName(name));
+    name = optionalName(name);
+    timeline?.clearEntriesFromBuffer("measure", name);
   }
   clearResourceTimings(name = undefined) {
     brand(this);
-    loadedTimeline()?.clearEntriesFromBuffer("resource", optionalName(name));
+    name = optionalName(name);
+    loadedTimeline()?.clearEntriesFromBuffer("resource", name);
   }
   getEntries() {
     brand(this);
@@ -167,12 +171,15 @@ class Performance extends EventTarget {
   getEntriesByName(name, type = undefined) {
     brand(this);
     if (arguments.length === 0) throw missingArgs("name");
-    return loadedTimeline()?.filterBufferMapByNameAndType(`${name}`, optionalName(type)) ?? [];
+    name = `${name}`;
+    type = optionalName(type);
+    return loadedTimeline()?.filterBufferMapByNameAndType(name, type) ?? [];
   }
   getEntriesByType(type) {
     brand(this);
     if (arguments.length === 0) throw missingArgs("type");
-    return loadedTimeline()?.filterBufferMapByNameAndType(undefined, `${type}`) ?? [];
+    type = `${type}`;
+    return loadedTimeline()?.filterBufferMapByNameAndType(undefined, type) ?? [];
   }
   mark(name, options = {}) {
     brand(this);

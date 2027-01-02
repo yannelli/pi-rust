@@ -66,6 +66,13 @@ pub const DIFFERENCES: &[&str] = &[
      are accepted (ES2025); Node 22 rejects both",
     "Intl: NumberFormat, DateTimeFormat, PluralRules and Collator use English rules. String.prototype.localeCompare \
      validates locale lists but compares normalized code points rather than using ICU collation",
+    "url: fileURLToPath accepts the windows option, but pathToFileURL always uses the host platform",
+    "util.inspect: showProxy does not expose the proxy's target and handler",
+    "Blob: unlike file-backed Blobs, in-memory Blobs merge their parts into one stream chunk, lack \
+     BYOB readers, keep the UTF-8 BOM in text(), and use typed-array bounds for slice()",
+    "fetch: a Request shares its input AbortSignal instead of creating a dependent signal. Request \
+     and Response can accept a locked or disturbed stream as an explicit body",
+    "buffer: Buffer.fill with a number uses typed-array offset handling rather than Node's range checks",
     "child_process: when the embedder sets an output sink, stdio 'inherit' sends a child's stdout and \
      stderr to the sink instead of the real terminal and gives its stdin no input (with the default \
      output, children inherit the real descriptors)",

@@ -1,24 +1,18 @@
 // internal/fetch_form: Body.formData parsing for multipart/form-data and urlencoded bodies,
 // following undici's formdata-parser.js (the parser Node 22 uses).
 const { Buffer, File } = require("buffer");
+const { MIMEType } = require("internal/mime");
 
 const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
 // A MIME type's essence and parameters, or null when it does not parse.
 function parseMime(text) {
-  const [essence, ...rest] = String(text).split(";");
-  const type = essence.trim().toLowerCase();
-  if (!/^[^/\s]+\/[^/\s]+$/.test(type)) return null;
-  const parameters = new Map();
-  for (const part of rest) {
-    const index = part.indexOf("=");
-    if (index < 0) continue;
-    const name = part.slice(0, index).trim().toLowerCase();
-    let value = part.slice(index + 1).trim();
-    if (value.startsWith('"')) value = value.slice(1, value.lastIndexOf('"') > 0 ? value.lastIndexOf('"') : undefined).replace(/\\(.)/g, "$1");
-    if (name && !parameters.has(name)) parameters.set(name, value);
+  try {
+    return new MIMEType(text);
+  } catch (error) {
+    if (error.code !== "ERR_INVALID_MIME_SYNTAX") throw error;
+    return null;
   }
-  return { essence: type, parameters };
 }
 
 function failure() {
@@ -138,8 +132,8 @@ function parseMultipart(input, boundaryText) {
 function parseFormBody(bytes, contentType) {
   const mime = contentType === null ? null : parseMime(contentType);
   if (mime && mime.essence === "multipart/form-data") {
-    const boundary = mime.parameters.get("boundary");
-    if (boundary === undefined) throw failure();
+    const boundary = mime.params.get("boundary");
+    if (boundary === null) throw failure();
     return parseMultipart(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), boundary);
   }
   if (mime && mime.essence === "application/x-www-form-urlencoded") {

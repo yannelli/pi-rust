@@ -1,5 +1,6 @@
 // node:console: the global console and the Console class.
 const { formatWithOptions, inspect } = require("internal/inspect");
+const { codeError, invalidArgValue, validate } = require("internal/errors");
 
 function nativeStream(name) {
   return {
@@ -13,25 +14,72 @@ function nativeStream(name) {
   };
 }
 
-function cellText(value) {
-  return typeof value === "string" ? inspect(value) : inspect(value, { depth: 1, breakLength: Infinity });
+function writable(stream, name) {
+  if (typeof stream?.write !== "function") {
+    throw codeError(TypeError, "ERR_CONSOLE_WRITABLE_STREAM", `Console expects a writable stream instance for ${name}`);
+  }
+  return stream;
+}
+
+function inspectOptionsFor(logger, stream) {
+  const colors = logger._colorMode === "auto" ? Boolean(stream.isTTY) : logger._colorMode;
+  const options = logger._inspectOptions;
+  if (!options) return { colors };
+  if (options.colors === undefined) options.colors = colors;
+  return options;
+}
+
+function noop() {}
+
+function writeLine(logger, stream, text) {
+  const indent = logger._groupIndent;
+  if (indent) text = indent + text.split("\n").join("\n" + indent);
+  text += "\n";
+  if (!logger._ignoreErrors) return stream.write(text);
+  try {
+    if (stream.listenerCount?.("error") === 0) stream.once("error", noop);
+    stream.write(text, (error) => {
+      // Writable calls back before emitting an asynchronous error.
+      if (error && !stream._writableState?.errorEmitted && stream.listenerCount?.("error") === 0) {
+        stream.once("error", noop);
+      }
+    });
+  } catch (error) {
+    if (error instanceof RangeError && /stack overflow|maximum call stack/i.test(error.message)) throw error;
+  } finally {
+    stream.removeListener?.("error", noop);
+  }
 }
 
 function renderTable(head, rows) {
-  const widths = head.map((title, column) => Math.max(title.length, ...rows.map((row) => (row[column] || "").length)) + 2);
-  const line = (left, middle, right) => left + widths.map((width) => "─".repeat(width)).join(middle) + right;
-  const render = (cells) => "│" + cells.map((cell, column) => ` ${(cell || "").padEnd(widths[column] - 1)}`).join("│") + "│";
+  const { getStringWidth } = require("internal/readline_keys");
+  const widths = head.map(getStringWidth);
+  for (const row of rows) row.forEach((cell, i) => { widths[i] = Math.max(widths[i], getStringWidth(cell)); });
+  const line = (left, middle, right) => left + widths.map((width) => "─".repeat(width + 2)).join(middle) + right;
+  const render = (cells) => "│" + cells.map((cell, i) => ` ${cell}${" ".repeat(widths[i] - getStringWidth(cell) + 1)}`).join("│") + "│";
   return [line("┌", "┬", "┐"), render(head), line("├", "┼", "┤"), ...rows.map(render), line("└", "┴", "┘")].join("\n");
 }
 
 class Console {
-  constructor(stdout, stderr, ignoreErrors) {
-    let options = stdout;
-    if (!stdout || typeof stdout.write === "function") options = { stdout, stderr, ignoreErrors };
-    this._stdout = options.stdout || nativeStream("stdout");
-    this._stderr = options.stderr || options.stdout || nativeStream("stderr");
-    this._colorMode = options.colorMode === undefined ? "auto" : options.colorMode;
-    this._inspectOptions = options.inspectOptions || {};
+  constructor(options, errorStream, ignore) {
+    if (!options || typeof options.write === "function") options = { stdout: options, stderr: errorStream, ignoreErrors: ignore };
+    const { stdout, stderr = stdout, ignoreErrors = true, colorMode = "auto", groupIndentation = 2, inspectOptions } = options;
+    this._stdout = writable(stdout, "stdout");
+    this._stderr = writable(stderr, "stderr");
+    if (colorMode !== "auto" && typeof colorMode !== "boolean") {
+      throw invalidArgValue("colorMode", colorMode, "must be one of: 'auto', true, false");
+    }
+    validate.integer(groupIndentation, "groupIndentation", 0, 1000);
+    if (inspectOptions !== undefined) {
+      validate.object(inspectOptions, "options.inspectOptions");
+      if (inspectOptions.colors !== undefined && options.colorMode !== undefined) {
+        throw codeError(TypeError, "ERR_INCOMPATIBLE_OPTION_PAIR", 'Option "options.inspectOptions.color" cannot be used in combination with option "colorMode"');
+      }
+    }
+    this._ignoreErrors = Boolean(ignoreErrors);
+    this._colorMode = colorMode;
+    this._inspectOptions = inspectOptions;
+    this._groupStep = " ".repeat(groupIndentation);
     this._groupIndent = "";
     this._counts = new Map();
     this._timers = new Map();
@@ -41,10 +89,7 @@ class Console {
   }
   _write(stream, args) {
     const target = stream === "stderr" ? this._stderr : this._stdout;
-    const colors = this._colorMode === "auto" ? Boolean(target.isTTY) : Boolean(this._colorMode);
-    let text = formatWithOptions(Object.assign({ colors }, this._inspectOptions), ...args);
-    if (this._groupIndent) text = this._groupIndent + text.split("\n").join("\n" + this._groupIndent);
-    target.write(text + "\n");
+    writeLine(this, target, formatWithOptions(inspectOptionsFor(this, target), ...args));
   }
   log(...args) {
     this._write("stdout", args);
@@ -67,7 +112,7 @@ class Console {
     this._write("stderr", [`Trace: ${error.message}\n${(error.stack || "").trimEnd()}`]);
   }
   dir(value, options) {
-    this._stdout.write(this._groupIndent + inspect(value, Object.assign({ customInspect: false }, this._inspectOptions, options)) + "\n");
+    writeLine(this, this._stdout, inspect(value, { customInspect: false, ...inspectOptionsFor(this, this._stdout), ...options }));
   }
   dirxml(...args) {
     this.log(...args);
@@ -79,22 +124,23 @@ class Console {
     this.warn(...args);
   }
   count(label = "default") {
+    label = `${label}`;
     const count = (this._counts.get(label) || 0) + 1;
     this._counts.set(label, count);
     this.log(`${label}: ${count}`);
   }
   countReset(label = "default") {
-    this._counts.delete(label);
+    if (!this._counts.delete(label)) process.emitWarning(`Count for '${label}' does not exist`);
   }
   group(...args) {
     if (args.length) this.log(...args);
-    this._groupIndent += "  ";
+    this._groupIndent += this._groupStep;
   }
   groupCollapsed(...args) {
     this.group(...args);
   }
   groupEnd() {
-    this._groupIndent = this._groupIndent.slice(0, -2);
+    this._groupIndent = this._groupIndent.slice(0, -this._groupStep.length);
   }
   time(label = "default") {
     if (this._timers.has(label)) {
@@ -122,30 +168,42 @@ class Console {
     if (elapsed !== undefined) this.log(`${label}: ${elapsed}`, ...data);
   }
   table(data, properties) {
+    if (properties !== undefined) validate.array(properties, "properties");
     if (data === null || typeof data !== "object") {
       this.log(data);
       return;
     }
-    const rowKeys = data instanceof Map ? Array.from(data.keys()) : Object.keys(data);
-    const values = data instanceof Map ? Array.from(data.values()) : rowKeys.map((key) => data[key]);
-    const columns = [];
-    let hasValues = false;
-    for (const value of values) {
-      if (value !== null && typeof value === "object") {
-        for (const key of Object.keys(value)) if (!columns.includes(key)) columns.push(key);
-      } else {
-        hasValues = true;
-      }
+    const options = inspectOptionsFor(this, this._stdout);
+    const cell = (value) => {
+      const depth = value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length > 2 ? -1 : 0;
+      return inspect(value, { depth, maxArrayLength: 3, breakLength: Infinity, ...options });
+    };
+    if (data instanceof Map || data instanceof Set) {
+      const map = data instanceof Map;
+      const head = ["(iteration index)", ...(map ? ["Key"] : []), "Values"];
+      const rows = Array.from(data, (item, i) => map ? [cell(i), cell(item[0]), cell(item[1])] : [cell(i), cell(item)]);
+      return this.log(renderTable(head, rows));
     }
-    const shown = properties || columns;
-    const head = ["(index)", ...shown, ...(hasValues ? ["Values"] : [])];
-    const rows = values.map((value, index) => {
-      const isObject = value !== null && typeof value === "object";
-      const cells = shown.map((key) => (isObject && key in value ? cellText(value[key]) : ""));
-      if (hasValues) cells.push(isObject ? "" : cellText(value));
-      return [String(rowKeys[index]), ...cells];
+    const columns = Object.create(null);
+    let hasValues = false;
+    const entries = Object.keys(data).map((index) => {
+      const value = data[index];
+      const primitive = value === null || (typeof value !== "object" && typeof value !== "function");
+      const cells = Object.create(null);
+      if (!properties && primitive) {
+        hasValues = true;
+        return { index, cells, text: cell(value) };
+      }
+      for (const key of properties || Object.keys(value)) {
+        columns[key] = true;
+        if (!primitive && Object.hasOwn(value, key)) cells[key] = cell(value[key]);
+      }
+      return { index, cells, text: "" };
     });
-    this._stdout.write(renderTable(head, rows) + "\n");
+    const shown = Object.keys(columns);
+    const head = ["(index)", ...shown, ...(hasValues ? ["Values"] : [])];
+    const rows = entries.map(({ index, cells, text }) => [index, ...shown.map((key) => cells[key] ?? ""), ...(hasValues ? [text] : [])]);
+    this.log(renderTable(head, rows));
   }
   clear() {
     if (this._stdout.isTTY) this._stdout.write("\u001b[1;1H\u001b[0J");

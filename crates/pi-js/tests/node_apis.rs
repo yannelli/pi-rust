@@ -134,8 +134,8 @@ async fn path_matches_glob() {
 const path = require("path");
 const cases = [["/a/b/c.js", "/a/**/*.js"], ["/a/c.js", "/a/**/*.js"], ["/a/.b/c.js", "/a/**/*.js"], ["/a/.b", "/a/*"],
   ["/a/.b", "/a/.*"], ["x.ts", "*.{js,ts}"], ["x.md", "*.{js,ts}"], ["f3", "f{1..3}"], ["ab", "a?"], ["abc", "a?"],
-  ["b", "[a-c]"], ["d", "[!a-c]"], ["foo.min.js", "!(*.min).js"], ["foo.js", "!(*.min).js"], ["a/b", "a/**"], ["a", "a/**"],
-  ["x/y.txt", "**/*.txt"], ["y.txt", "**/*.txt"], ["a1", "a+(1|2)"], ["dir/file", "dir/*/"]];
+  ["b", "[a-c]"], ["d", "[!a-c]"], ["foo.min.js", "!(*.min).js"], ["foo.js", "!(*.min).js"], ["a/b", "a/**"], ["a", "a/**"], ["a/", "a/**"],
+  ["x/y.txt", "**/*.txt"], ["y.txt", "**/*.txt"], ["a1", "a+(1|2)"], ["dir/file", "dir/*/"], ["a/", "a"], ["a/", "a/*"], ["", ""]];
 let error;
 try { path.matchesGlob(1, "x"); } catch (e) { error = e.code; }
 return { posix: cases.map(([p, g]) => path.posix.matchesGlob(p, g)), win: [path.win32.matchesGlob("a\\b\\c.js", "a/**/*.js"), path.win32.matchesGlob("a\\b", "a\\*")], error };
@@ -144,8 +144,8 @@ return { posix: cases.map(([p, g]) => path.posix.matchesGlob(p, g)), win: [path.
     assert_eq!(
         actual["posix"],
         json!([
-            true, true, false, false, true, true, false, true, true, false, true, true, false, true, true, true, true,
-            true, true, false
+            true, true, false, false, true, true, false, true, true, false, true, true, false, true, true, false, true,
+            true, true, true, false, true, false, true
         ])
     );
     assert_eq!(actual["win"], json!([true, true]));

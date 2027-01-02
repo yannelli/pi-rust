@@ -160,8 +160,11 @@ OutgoingMessage.prototype._storeHeader = function (firstLine, headers) {
 // Hand bytes to the socket, or queue them until a socket is assigned and active.
 OutgoingMessage.prototype._send = function (data, encoding, callback) {
   if (!this._headerSent && this._header) {
-    data = typeof data === "string" ? this._header + data : Buffer.concat([Buffer.from(this._header, "latin1"), data]);
-    if (typeof data === "string") encoding = encoding || "latin1";
+    // The header is Latin-1 even when the first body chunk uses a different encoding.
+    const header = Buffer.from(this._header, "latin1");
+    const body = typeof data === "string" ? Buffer.from(data, encoding || "utf8") : data;
+    data = body.length ? Buffer.concat([header, body]) : header;
+    encoding = undefined;
     this._headerSent = true;
   }
   const socket = this.socket;

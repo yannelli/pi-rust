@@ -15,7 +15,8 @@ function WritableState(options = {}, stream, isDuplex) {
   this.finished = false;
   this.destroyed = false;
   this.decodeStrings = options.decodeStrings !== false;
-  this.defaultEncoding = options.defaultEncoding || "utf8";
+  this.defaultEncoding = options.defaultEncoding ?? "utf8";
+  if (!Buffer.isEncoding(this.defaultEncoding)) throw errors.unknownEncoding(this.defaultEncoding);
   this.length = 0;
   this.writing = false;
   this.corked = 0;
@@ -47,14 +48,18 @@ function Writable(options) {
     if (typeof options.writev === "function") this._writev = options.writev;
     if (typeof options.destroy === "function") this._destroy = options.destroy;
     if (typeof options.final === "function") this._final = options.final;
+    if (!isDuplex && typeof options.construct === "function") this._construct = options.construct;
     if (options.signal) common.addAbortSignal(options.signal, this);
   }
   Stream.call(this, options);
-  if (options && typeof options.construct === "function" && !isDuplex) common.construct(this, options.construct);
+  if (!isDuplex && typeof this._construct === "function") common.construct(this, this._construct);
 }
 Object.setPrototypeOf(Writable.prototype, Stream.prototype);
 Object.setPrototypeOf(Writable, Stream);
 Writable.WritableState = WritableState;
+Writable.prototype[require("events").captureRejectionSymbol] = function captureRejection(error) {
+  this.destroy(error);
+};
 Object.defineProperty(Writable, Symbol.hasInstance, {
   value(object) {
     if (Function.prototype[Symbol.hasInstance].call(this, object)) return true;
@@ -97,13 +102,14 @@ function writeChunk(stream, chunk, encoding, callback) {
   state.pendingcb++;
   const length = state.objectMode ? 1 : chunk.length;
   state.length += length;
-  const belowMark = state.length < state.highWaterMark;
-  if (!belowMark) state.needDrain = true;
   if (state.writing || state.corked || state.errored || !state.constructed) {
     state.buffered.push({ chunk, encoding, callback });
   } else {
     doWrite(stream, state, false, length, chunk, encoding, callback);
   }
+  // A synchronous _write may already have drained the queue.
+  const belowMark = state.length < state.highWaterMark || state.length === 0;
+  if (!belowMark) state.needDrain = true;
   return belowMark && !state.errored && !state.destroyed;
 }
 
@@ -248,6 +254,9 @@ function finish(stream, state) {
   }
 }
 
+Writable.prototype.pipe = function pipe() {
+  errorOrDestroy(this, errors.cannotPipe());
+};
 Writable.prototype.write = function write(chunk, encoding, callback) {
   return writeChunk(this, chunk, encoding, callback) === true;
 };
@@ -319,7 +328,7 @@ const WRITABLE_GETTERS = {
   writable: (state) => state.writable !== false && !state.destroyed && !state.errored && !state.ending && !state.ended,
   writableFinished: (state) => state.finished,
   writableObjectMode: (state) => state.objectMode,
-  writableBuffer: (state) => state.buffered.map((entry) => entry.chunk),
+  writableBuffer: (state) => state.buffered.slice(),
   writableEnded: (state) => state.ending,
   writableNeedDrain: (state) => !state.destroyed && !state.ending && state.needDrain,
   writableHighWaterMark: (state) => state.highWaterMark,
@@ -367,7 +376,7 @@ function Duplex(options) {
     this._writableState.writable = false;
     this._writableState.ending = this._writableState.ended = this._writableState.finished = true;
   }
-  if (options && typeof options.construct === "function") common.construct(this, options.construct);
+  if (typeof this._construct === "function") common.construct(this, this._construct);
   if (!this.allowHalfOpen) {
     // Like Node's endReadableNT, read allowHalfOpen when the readable side ends.
     this.once("end", () => {
@@ -379,7 +388,7 @@ Object.setPrototypeOf(Duplex.prototype, Readable.prototype);
 Object.setPrototypeOf(Duplex, Readable);
 for (const name of Object.getOwnPropertyNames(Writable.prototype)) {
   if (name === "constructor" || Object.prototype.hasOwnProperty.call(Duplex.prototype, name)) continue;
-  if (name === "destroyed" || name === "errored" || name === "closed") continue;
+  if (name === "pipe" || name === "destroyed" || name === "errored" || name === "closed") continue;
   Object.defineProperty(Duplex.prototype, name, Object.getOwnPropertyDescriptor(Writable.prototype, name));
 }
 Duplex.prototype.destroy = Writable.prototype.destroy;
@@ -397,6 +406,9 @@ Object.defineProperty(Duplex.prototype, "destroyed", {
 const kCallback = Symbol("kCallback");
 function Transform(options) {
   if (!(this instanceof Transform)) return new Transform(options);
+  if (options && getHighWaterMark(options, "readableHighWaterMark", true, false) === 0) {
+    options = { ...options, highWaterMark: null, readableHighWaterMark: 0, writableHighWaterMark: options.writableHighWaterMark || 0 };
+  }
   Duplex.call(this, options);
   this._readableState.sync = false;
   this[kCallback] = null;

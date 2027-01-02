@@ -51,6 +51,28 @@ function duplexPair(options) {
   return [left, right];
 }
 
+function isReadable(stream) {
+  const readable = stream?.[Symbol.for("nodejs.stream.readable")];
+  if (readable != null) return readable;
+  // Web streams load lazily, like their globals.
+  const { ReadableStream, kState } = require("internal/streams_web");
+  if (stream instanceof ReadableStream) return stream[kState].state === "readable";
+  if (typeof stream?.readable !== "boolean") return null;
+  return stream.readable && !stream.destroyed && typeof stream.pipe === "function" && typeof stream.on === "function" &&
+    (!stream._writableState || !!stream._readableState) && !stream._readableState?.endEmitted;
+}
+
+function isWritable(stream) {
+  const writable = stream?.[Symbol.for("nodejs.stream.writable")];
+  if (writable != null) return writable;
+  const { WritableStream } = require("internal/streams_web_writable");
+  const { kState } = require("internal/streams_web");
+  if (stream instanceof WritableStream) return stream[kState].state === "writable" || stream[kState].state === "closing";
+  if (typeof stream?.writable !== "boolean") return null;
+  return stream.writable && !stream.destroyed && typeof stream.write === "function" && typeof stream.on === "function" &&
+    stream.writableEnded !== true && !stream._writableState?.ended;
+}
+
 Object.assign(Stream, {
   Stream,
   Readable,
@@ -65,8 +87,8 @@ Object.assign(Stream, {
   duplexPair,
   getDefaultHighWaterMark: common.getDefaultHighWaterMark,
   setDefaultHighWaterMark: common.setDefaultHighWaterMark,
-  isReadable: (stream) => !!(stream && stream.readable),
-  isWritable: (stream) => !!(stream && stream.writable),
+  isReadable,
+  isWritable,
   isErrored: (stream) => !!(stream && stream.errored),
   isDisturbed: Readable.isDisturbed,
   compose,

@@ -118,10 +118,13 @@ function checkOptionLikeValue(token) {
   throw invalidValue(`Option '${token.rawName}' argument is ambiguous.\nDid you forget to specify the option argument for '${token.rawName}'?\nTo specify an option argument starting with a dash use ${example}.`);
 }
 
-function store(name, value, options, values, allowNegative) {
+function store(token, options, values, allowNegative) {
+  let { name, value } = token;
   if (name === "__proto__") return;
   if (allowNegative && name.startsWith("no-") && value === undefined) {
     name = name.slice(3);
+    // Node renames the returned token too: --no-foo is reported as foo.
+    token.name = name;
     value = false;
   }
   const newValue = value ?? true;
@@ -176,7 +179,7 @@ function parseArgs(config = {}) {
         checkUsage(parseConfig, token);
         checkOptionLikeValue(token);
       }
-      store(token.name, token.value, options, result.values, allowNegative);
+      store(token, options, result.values, allowNegative);
     } else if (token.kind === "positional") {
       if (!allowPositionals) {
         throw codeError(TypeError, "ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL", `Unexpected argument '${token.value}'. This command does not take positional arguments`);

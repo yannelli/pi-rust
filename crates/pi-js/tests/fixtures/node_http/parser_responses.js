@@ -68,6 +68,10 @@ function exchange(lenient) {
     let pending = 1;
     const settle = () => --pending === 0 && resolve({ request: log, response: responseLog });
     const req = http.request({ port: server.address().port, host: "127.0.0.1", agent: false, insecureHTTPParser: lenient });
+    const chunks = [];
+    if (current === cases.headerOverflow) {
+      req.on("socket", (socket) => socket.prependListener("data", (chunk) => chunks.push(chunk)));
+    }
     req.on("response", (res) => {
       pending++;
       log.push(["response", res.statusCode, res.statusMessage, res.httpVersion, res.rawHeaders, res.headers]);
@@ -85,8 +89,15 @@ function exchange(lenient) {
     req.on("information", (info) => log.push(["information", info.statusCode, info.statusMessage, info.rawHeaders]));
     req.on("continue", () => log.push(["continue"]));
     req.on("error", (error) => {
-      const raw = error.rawPacket;
-      log.push(["error", Object.keys(error), error.message, error.code, error.reason, error.bytesParsed, Buffer.isBuffer(raw) ? raw.toString("latin1").slice(0, 80) : raw, raw?.length]);
+      let raw = error.rawPacket;
+      let parsed = error.bytesParsed;
+      // For a split header, verify the last packet before reporting the offset across all reads.
+      if (chunks.length) {
+        if (!Buffer.isBuffer(raw) || !raw.equals(chunks.at(-1))) log.push(["wrong rawPacket"]);
+        raw = Buffer.concat(chunks);
+        parsed += raw.length - chunks.at(-1).length;
+      }
+      log.push(["error", Object.keys(error), error.message, error.code, error.reason, parsed, Buffer.isBuffer(raw) ? raw.toString("latin1").slice(0, 80) : raw, raw?.length]);
     });
     req.on("close", () => {
       log.push(["close"]);

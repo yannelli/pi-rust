@@ -5,8 +5,10 @@ const streamState = require("internal/streams_web").kState;
 
 const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
-function normalizeValue(value) {
-  return String(value).replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, "");
+function normalizeValue(value, method) {
+  const text = String(value).replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, "");
+  if (/[\0\r\n]/.test(text)) throw new TypeError(`Headers.${method}: "${text}" is an invalid header value.`);
+  return text;
 }
 
 class Headers {
@@ -33,9 +35,9 @@ class Headers {
     return text.toLowerCase();
   }
   append(name, value) {
-    const text = normalizeValue(value);
-    if (/[\0\r\n]/.test(text)) throw new TypeError(`Headers.append: "${text}" is an invalid header value.`);
-    this.#list.push([this.#name(name), text]);
+    const key = this.#name(name);
+    const text = normalizeValue(value, "append");
+    this.#list.push([key, text]);
   }
   delete(name) {
     const key = this.#name(name);
@@ -44,7 +46,7 @@ class Headers {
   get(name) {
     const key = this.#name(name);
     const values = this.#list.filter(([existing]) => existing === key).map(([, value]) => value);
-    return values.length ? values.join(", ") : null;
+    return values.length ? values.join(key === "cookie" ? "; " : ", ") : null;
   }
   getSetCookie() {
     return this.#list.filter(([name]) => name === "set-cookie").map(([, value]) => value);
@@ -55,7 +57,7 @@ class Headers {
   }
   set(name, value) {
     const key = this.#name(name);
-    const text = normalizeValue(value);
+    const text = normalizeValue(value, "set");
     const index = this.#list.findIndex(([existing]) => existing === key);
     if (index < 0) {
       this.#list.push([key, text]);
@@ -91,19 +93,21 @@ class Headers {
 
 class FormData {
   #entries = [];
-  #value(value, filename) {
-    if (value instanceof Blob) {
-      if (filename !== undefined || !(value instanceof File)) return new File([value], filename === undefined ? "blob" : String(filename), { type: value.type });
-      return value;
+  #value(value, filenames, method) {
+    if (filenames.length === 1) {
+      if (!(value instanceof Blob)) throw new TypeError(`Failed to execute '${method}' on 'FormData': parameter 2 is not of type 'Blob'`);
+      return new File([value], `${filenames[0]}`, { type: value.type, lastModified: value instanceof File ? value.lastModified : undefined });
     }
+    if (value instanceof File) return value;
+    if (value instanceof Blob) return new File([value], "blob", { type: value.type });
     return String(value);
   }
-  append(name, value, filename) {
-    this.#entries.push([String(name), this.#value(value, filename)]);
+  append(name, value, ...filenames) {
+    this.#entries.push([String(name), this.#value(value, filenames, "append")]);
   }
-  set(name, value, filename) {
+  set(name, value, ...filenames) {
     const key = String(name);
-    const entry = [key, this.#value(value, filename)];
+    const entry = [key, this.#value(value, filenames, "set")];
     const index = this.#entries.findIndex(([existing]) => existing === key);
     this.#entries = this.#entries.filter(([existing]) => existing !== key);
     if (index < 0) this.#entries.push(entry);
@@ -142,6 +146,10 @@ class FormData {
   }
 }
 
+function normalizeLineEndings(text) {
+  return text.replace(/\r\n?|\n/g, "\r\n");
+}
+
 function escapeField(text) {
   return text.replace(/\r/g, "%0D").replace(/\n/g, "%0A").replace(/"/g, "%22");
 }
@@ -149,9 +157,9 @@ function escapeField(text) {
 async function encodeMultipart(form, boundary) {
   const parts = [];
   for (const [name, value] of form) {
-    let head = `--${boundary}\r\nContent-Disposition: form-data; name="${escapeField(name)}"`;
+    let head = `--${boundary}\r\nContent-Disposition: form-data; name="${escapeField(normalizeLineEndings(name))}"`;
     if (typeof value === "string") {
-      parts.push(Buffer.from(`${head}\r\n\r\n${value.replace(/\r(?!\n)|(?<!\r)\n/g, "\r\n")}\r\n`));
+      parts.push(Buffer.from(`${head}\r\n\r\n${normalizeLineEndings(value)}\r\n`));
       continue;
     }
     head += `; filename="${escapeField(value.name)}"\r\nContent-Type: ${value.type || "application/octet-stream"}\r\n\r\n`;
@@ -221,9 +229,10 @@ class BodyMixin {
   }
   async bytes() {
     const body = this[kBody];
-    if (this.bodyUsed) throw new TypeError("Body is unusable: Body has already been read");
-    body.used = true;
     if (!body.source) return new Uint8Array(0);
+    const stream = body.stream || body.source.stream;
+    if (this.bodyUsed || stream?.locked) throw new TypeError("Body is unusable: Body has already been read");
+    body.used = true;
     if (body.source.bytes && !body.stream) return body.source.bytes;
     const chunks = [];
     for await (const chunk of this.body) {

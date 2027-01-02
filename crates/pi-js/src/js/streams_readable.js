@@ -47,10 +47,11 @@ function Readable(options) {
   if (options) {
     if (typeof options.read === "function") this._read = options.read;
     if (typeof options.destroy === "function") this._destroy = options.destroy;
+    if (typeof options.construct === "function") this._construct = options.construct;
     if (options.signal) common.addAbortSignal(options.signal, this);
   }
   Stream.call(this, options);
-  if (!isDuplex && options && typeof options.construct === "function") common.construct(this, options.construct);
+  if (!isDuplex && typeof this._construct === "function") common.construct(this, this._construct);
 }
 Object.setPrototypeOf(Readable.prototype, Stream.prototype);
 Object.setPrototypeOf(Readable, Stream);
@@ -62,12 +63,17 @@ Readable.prototype._undestroy = nop;
 Readable.prototype._destroy = function _destroy(error, callback) {
   callback(error);
 };
+Readable.prototype[require("events").captureRejectionSymbol] = function captureRejection(error) {
+  this.destroy(error);
+};
 Readable.prototype[Symbol.asyncDispose] = function asyncDispose() {
+  let abort;
+  if (!this.destroyed) {
+    abort = this.readableEnded ? null : errors.abort();
+    this.destroy(abort);
+  }
   return new Promise((resolve, reject) => {
-    eos(this.destroy(), (error) => {
-      if (error && error.code !== "ERR_STREAM_PREMATURE_CLOSE") reject(error);
-      else resolve();
-    });
+    eos(this, (error) => (error && error !== abort ? reject(error) : resolve()));
   });
 };
 Readable.prototype._read = function _read() {
@@ -94,10 +100,21 @@ function addChunk(stream, chunk, encoding, toFront) {
       if (state.encoding !== encoding) chunk = Buffer.from(chunk, encoding);
     } else if (ArrayBuffer.isView(chunk) && !Buffer.isBuffer(chunk)) {
       chunk = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-    } else if (!Buffer.isBuffer(chunk)) {
+    } else if (chunk !== undefined && !Buffer.isBuffer(chunk)) {
       errorOrDestroy(stream, errors.invalidArg("chunk", "of type string or an instance of Buffer, TypedArray, or DataView", chunk));
       return false;
     }
+    if (!chunk || chunk.length === 0) {
+      if (!toFront) {
+        state.reading = false;
+        maybeReadMore(stream, state);
+      }
+      return canPushMore(state);
+    }
+  }
+  if (toFront && state.endEmitted) {
+    errorOrDestroy(stream, require("internal/errors").codeError(Error, "ERR_STREAM_UNSHIFT_AFTER_END_EVENT", "stream.unshift() after end event"));
+    return canPushMore(state);
   }
   if (state.ended && !toFront) {
     errorOrDestroy(stream, errors.pushAfterEof());
@@ -122,6 +139,10 @@ function addChunk(stream, chunk, encoding, toFront) {
     if (state.needReadable) emitReadable(stream);
   }
   maybeReadMore(stream, state);
+  return canPushMore(state);
+}
+
+function canPushMore(state) {
   return !state.ended && (state.length < state.highWaterMark || state.length === 0);
 }
 
@@ -185,6 +206,14 @@ function howMuchToRead(n, state) {
   return state.ended ? state.length : 0;
 }
 
+// Raise the hwm to the next power of 2, up to 1 GiB.
+function computeNewHighWaterMark(n) {
+  if (n > 0x40000000) throw require("internal/errors").outOfRange("size", "<= 1GiB", n);
+  n--;
+  for (const shift of [1, 2, 4, 8, 16]) n |= n >>> shift;
+  return n + 1;
+}
+
 // Take `n` units from the front of the buffer.
 function takeFromBuffer(n, state) {
   if (state.length === 0) return null;
@@ -217,6 +246,7 @@ Readable.prototype.read = function read(n) {
   const state = this._readableState;
   n = n === undefined ? NaN : Number.parseInt(n, 10);
   const requested = n;
+  if (n > state.highWaterMark) state.highWaterMark = computeNewHighWaterMark(n);
   if (n !== 0) state.emittedReadable = false;
   if (n === 0 && state.needReadable && ((state.highWaterMark !== 0 ? state.length >= state.highWaterMark : state.length > 0) || state.ended)) {
     if (state.length === 0 && state.ended) endReadable(this);
@@ -438,7 +468,7 @@ Object.defineProperty(Readable.prototype, "destroyed", {
 });
 const STATE_GETTERS = {
   readableDidRead: (state) => state.dataEmitted,
-  readableAborted: (state) => !!(state.destroyed || state.errored) && !state.endEmitted,
+  readableAborted: (state) => state.readable !== false && !!(state.destroyed || state.errored) && !state.endEmitted,
   readableHighWaterMark: (state) => state.highWaterMark,
   readableBuffer: (state) => state.buffer,
   readableLength: (state) => state.length,
@@ -466,7 +496,8 @@ Object.defineProperty(Readable.prototype, "readableFlowing", {
 });
 
 Readable.from = (iterable, options) => require("internal/streams_pipe").from(Readable, iterable, options);
-Readable.isDisturbed = (stream) => !!(stream._readableState && (stream._readableState.dataEmitted || stream._readableState.destroyed));
+Readable.isDisturbed = (stream) =>
+  !!(stream && (stream[require("internal/streams_web").kState]?.disturbed ?? (stream.readableDidRead || stream.readableAborted)));
 Readable.fromWeb = (webStream, options) => require("internal/streams_pipe").from(Readable, webStream, options);
 Readable.toWeb = (stream) => require("internal/streams_web").ReadableStream.from(stream);
 

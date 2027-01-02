@@ -126,7 +126,7 @@ function basenameWith(path, suffix, start, isSeparator) {
   let end = -1;
   let matchedSlash = true;
   let begin = start;
-  if (suffix !== undefined && suffix.length > 0 && suffix.length <= path.length - start) {
+  if (suffix !== undefined && suffix.length > 0 && suffix.length <= path.length) {
     if (suffix === path) return "";
     let extIdx = suffix.length - 1;
     let firstNonSlashEnd = -1;

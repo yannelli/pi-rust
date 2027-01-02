@@ -1,5 +1,6 @@
 // internal/readline_bindings: the key bindings of readline's terminal mode (Interface
 // [kTtyWrite]), ported from Node 22's lib/internal/readline/interface.js.
+const { AbortError } = require("internal/errors");
 const { charLengthAt, charLengthLeft } = require("internal/readline_keys");
 
 const lineEnding = /\r?\n|\r(?!\n)/g;
@@ -8,13 +9,10 @@ function callbacks() {
   return require("readline");
 }
 
+// Like Node, keep the question callback and reject the latest promise question.
 function closeQuestion(rl, k, message) {
   rl.close();
-  const reject = rl[k.kQuestionReject];
-  if (!reject) return;
-  rl[k.kQuestionReject] = null;
-  rl[k.kQuestionCallback] = null;
-  reject(Object.assign(new Error(message), { name: "AbortError", code: "ABORT_ERR" }));
+  rl[k.kQuestionReject]?.(new AbortError(message));
 }
 
 const kEmptyObject = Object.freeze({ __proto__: null });

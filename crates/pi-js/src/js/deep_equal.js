@@ -3,6 +3,9 @@ function isPrimitive(value) {
   return value === null || (typeof value !== "object" && typeof value !== "function");
 }
 
+// Node's isURL: WHATWG URLs have href and protocol but not the legacy auth and path fields.
+const isUrl = (value) => Boolean(value?.href && value.protocol && value.auth === undefined && value.path === undefined);
+
 function looseEqual(a, b) {
   // eslint-disable-next-line eqeqeq
   return a == b || (Number.isNaN(a) && Number.isNaN(b));
@@ -11,16 +14,16 @@ function looseEqual(a, b) {
 function deepEqual(a, b, strict, memo) {
   if (strict ? Object.is(a, b) : a === b) return true;
   if (isPrimitive(a) || isPrimitive(b)) return !strict && isPrimitive(a) && isPrimitive(b) && looseEqual(a, b);
+  if (typeof a === "function" || typeof b === "function") return false;
   if (strict && Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
   const tagA = Object.prototype.toString.call(a);
   if (tagA !== Object.prototype.toString.call(b)) return false;
-  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a) !== Array.isArray(b) || (Array.isArray(a) && a.length !== b.length)) return false;
+  if (a instanceof WeakMap || a instanceof WeakSet) return false;
   if (a instanceof Date) {
     if (a.getTime() !== b.getTime()) return false;
   } else if (a instanceof RegExp) {
     if (a.source !== b.source || a.flags !== b.flags || a.lastIndex !== b.lastIndex) return false;
-  } else if (a instanceof Error) {
-    if (a.message !== b.message || a.name !== b.name) return false;
   } else if (ArrayBuffer.isView(a) && !(a instanceof DataView)) {
     if (a.length !== b.length) return false;
     for (let i = 0; i < a.length; i++) {
@@ -30,8 +33,11 @@ function deepEqual(a, b, strict, memo) {
     const viewA = new Uint8Array(a instanceof DataView ? a.buffer.slice(a.byteOffset, a.byteOffset + a.byteLength) : a);
     const viewB = new Uint8Array(b instanceof DataView ? b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) : b);
     if (viewA.length !== viewB.length || viewA.some((byte, i) => byte !== viewB[i])) return false;
-  } else if (a instanceof Number || a instanceof String || a instanceof Boolean) {
+  } else if (a instanceof Number || a instanceof String || a instanceof Boolean || a instanceof BigInt || a instanceof Symbol) {
     if (!Object.is(a.valueOf(), b.valueOf())) return false;
+  } else if (tagA !== "[object Object]" && isUrl(a)) {
+    // URL state is private, so Node compares the href.
+    if (!isUrl(b) || a.href !== b.href) return false;
   }
   memo = memo || { a: [], b: [] };
   const seen = memo.a.indexOf(a);
@@ -39,7 +45,12 @@ function deepEqual(a, b, strict, memo) {
   memo.a.push(a);
   memo.b.push(b);
   try {
-    if (a instanceof Map) {
+    if (a instanceof Error) {
+      if (!(b instanceof Error) || Object.hasOwn(a, "cause") !== Object.hasOwn(b, "cause")) return false;
+      for (const key of ["message", "name", "cause", "errors"]) {
+        if (!Object.prototype.propertyIsEnumerable.call(b, key) && !deepEqual(a[key], b[key], strict, memo)) return false;
+      }
+    } else if (a instanceof Map) {
       if (a.size !== b.size) return false;
       for (const [key, value] of a) {
         if (b.has(key)) {
