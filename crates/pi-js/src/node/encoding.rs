@@ -192,17 +192,6 @@ pub(crate) fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     })?;
     set_fn(&object, "domainToASCII", |domain: String| url::quirks::domain_to_ascii(&domain))?;
     set_fn(&object, "domainToUnicode", |domain: String| url::quirks::domain_to_unicode(&domain))?;
-    set_fn(&object, "fileUrlToPath", |ctx: Ctx<'js>, href: String| {
-        let invalid =
-            || throw(&ctx, &JsError::type_error("The URL must be of scheme file").with_code("ERR_INVALID_URL_SCHEME"));
-        let url = Url::parse(&href).map_err(|_| invalid())?;
-        if url.scheme() != "file" {
-            return Err(invalid());
-        }
-        url.to_file_path().map(|path| path.display().to_string()).map_err(|_| {
-            throw(&ctx, &JsError::type_error("File URL path must be absolute").with_code("ERR_INVALID_FILE_URL_PATH"))
-        })
-    })?;
     set_fn(&object, "pathToFileUrl", |ctx: Ctx<'js>, path: String| {
         let absolute =
             crate::resolve::normalize(&std::path::Path::new(&crate::runtime::state::state().cwd().clone()).join(&path));

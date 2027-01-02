@@ -1,14 +1,24 @@
 // node:stream/consumers: collect a Node, web, or async-iterable stream.
 const { Buffer } = require("buffer");
 
-async function buffer(stream) {
+// Like Node, collect chunks into a Blob, so any Blob part (ArrayBuffer, string, object) works.
+async function blob(stream) {
   const chunks = [];
   const resume = internal.captureForAwait();
   for await (const chunk of stream) {
     resume?.();
-    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength));
+    chunks.push(chunk);
   }
-  return Buffer.concat(chunks);
+  return new Blob(chunks);
+}
+
+async function arrayBuffer(stream) {
+  const result = await blob(stream);
+  return result.arrayBuffer();
+}
+
+async function buffer(stream) {
+  return Buffer.from(await arrayBuffer(stream));
 }
 
 async function text(stream) {
@@ -23,12 +33,9 @@ async function text(stream) {
 }
 
 module.exports = {
+  arrayBuffer,
+  blob,
   buffer,
   text,
-  arrayBuffer: async (stream) => {
-    const bytes = await buffer(stream);
-    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-  },
   json: async (stream) => JSON.parse(await text(stream)),
-  blob: async (stream) => new Blob([await buffer(stream)]),
 };

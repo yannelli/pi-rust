@@ -10,13 +10,14 @@ const errors = {
   invalidArg: (name, expected, value) =>
     codedError(TypeError, "ERR_INVALID_ARG_TYPE", `The "${name}" argument must be ${expected}. Received ${value === null ? "null" : typeof value}`),
   nullValues: () => codedError(TypeError, "ERR_STREAM_NULL_VALUES", "May not write null values to stream"),
+  cannotPipe: () => codedError(Error, "ERR_STREAM_CANNOT_PIPE", "Cannot pipe, not readable"),
   pushAfterEof: () => codedError(Error, "ERR_STREAM_PUSH_AFTER_EOF", "stream.push() after EOF"),
   writeAfterEnd: () => codedError(Error, "ERR_STREAM_WRITE_AFTER_END", "write after end"),
   destroyed: (method) => codedError(Error, "ERR_STREAM_DESTROYED", `Cannot call ${method} after a stream was destroyed`),
   alreadyFinished: (method) => codedError(Error, "ERR_STREAM_ALREADY_FINISHED", `Cannot call ${method} after a stream was finished`),
   multipleCallback: () => codedError(Error, "ERR_MULTIPLE_CALLBACK", "Callback called multiple times"),
   prematureClose: () => codedError(Error, "ERR_STREAM_PREMATURE_CLOSE", "Premature close"),
-  unknownEncoding: (name) => codedError(TypeError, "ERR_UNKNOWN_ENCODING", `Unknown encoding: ${name}`),
+  unknownEncoding: (name) => codedError(TypeError, "ERR_UNKNOWN_ENCODING", `Unknown encoding: ${typeof name === "string" ? name : require("util").inspect(name)}`),
   missingArgs: (name) => codedError(TypeError, "ERR_MISSING_ARGS", `The "${name}" argument must be specified`),
   notImplemented: (method) => codedError(Error, "ERR_METHOD_NOT_IMPLEMENTED", `The ${method} method is not implemented`),
   abort: (cause) => Object.assign(new Error("The operation was aborted"), { name: "AbortError", code: "ABORT_ERR", cause }),
@@ -45,6 +46,7 @@ function getHighWaterMark(options, duplexKey, isDuplex, objectMode) {
   return value;
 }
 function setDefaultHighWaterMark(objectMode, value) {
+  require("internal/errors").validate.integer(value, "value", 0);
   if (objectMode) defaultObjectHighWaterMark = value;
   else defaultHighWaterMark = value;
 }
@@ -165,7 +167,12 @@ function eos(stream, options, callback) {
     options = {};
   }
   options = options || {};
-  callback = once(callback);
+  const signal = options.signal;
+  const done = callback;
+  callback = once(function (...args) {
+    if (signal) signal.removeEventListener("abort", onabort);
+    return Reflect.apply(done, this, args);
+  });
   const readable = options.readable ?? isReadableStream(stream);
   const writable = options.writable ?? isWritableStream(stream);
   const readState = stream._readableState;
@@ -197,19 +204,21 @@ function eos(stream, options, callback) {
   else if ((writeState && writeState.closeEmitted) || (readState && readState.closeEmitted)) process.nextTick(onclose);
   else if (readableDone && writableDone && (readState || writeState)) process.nextTick(() => callback.call(stream));
   const cleanup = () => {
+    if (signal) signal.removeEventListener("abort", onabort);
     callback = nop;
     stream.removeListener("end", onend);
     stream.removeListener("finish", onfinish);
     stream.removeListener("error", onerror);
     stream.removeListener("close", onclose);
   };
-  if (options.signal) {
-    const onabort = () => {
-      cleanup();
-      callback.call(stream, errors.abort(options.signal.reason));
-    };
-    if (options.signal.aborted) process.nextTick(onabort);
-    else options.signal.addEventListener("abort", onabort, { once: true });
+  function onabort() {
+    const notify = callback;
+    cleanup();
+    notify.call(stream, errors.abort(signal.reason));
+  }
+  if (signal) {
+    if (signal.aborted) process.nextTick(onabort);
+    else signal.addEventListener("abort", onabort, { once: true });
   }
   return cleanup;
 }

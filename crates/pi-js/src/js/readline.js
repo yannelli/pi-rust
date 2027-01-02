@@ -1,7 +1,7 @@
 // node:readline: the legacy Interface with callback question() and completers, the cursor
 // helpers, and emitKeypressEvents, ported from Node 22's lib/readline.js and
 // lib/internal/readline/callbacks.js. The Interface itself is in internal/readline_interface.
-const { codeError, invalidArgType, invalidArgValue } = require("internal/errors");
+const { AbortError, codeError, invalidArgType, invalidArgValue } = require("internal/errors");
 const { inspect, promisify } = require("util");
 const { addAbortListener } = require("events");
 const { emitKeypressEvents } = require("internal/readline_keys");
@@ -14,11 +14,6 @@ const kEmptyObject = Object.freeze({ __proto__: null });
 
 function validateFunction(value, name) {
   if (typeof value !== "function") throw invalidArgType(name, "of type function", value);
-}
-
-function abortError(cause) {
-  const error = new Error("The operation was aborted", cause === undefined ? undefined : { cause });
-  return Object.assign(error, { name: "AbortError", code: "ABORT_ERR" });
 }
 
 function Interface(input, output, completer, terminal) {
@@ -56,11 +51,13 @@ Interface.prototype.question = function question(query, options, cb) {
 };
 Interface.prototype.question[promisify.custom] = function question(query, options) {
   if (options === null || typeof options !== "object") options = kEmptyObject;
-  if (options.signal?.aborted) return Promise.reject(abortError(options.signal.reason));
+  if (options.signal?.aborted) return Promise.reject(new AbortError(undefined, { cause: options.signal.reason }));
   return new Promise((resolve, reject) => {
     let cb = resolve;
     if (options.signal) {
-      const disposable = addAbortListener(options.signal, () => reject(abortError(options.signal.reason)));
+      const disposable = addAbortListener(options.signal, () => {
+        reject(new AbortError(undefined, { cause: options.signal.reason }));
+      });
       cb = (answer) => {
         disposable[kDispose]();
         resolve(answer);

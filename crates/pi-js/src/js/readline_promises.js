@@ -1,38 +1,37 @@
 // node:readline/promises: the Interface with promise-returning question() and async completers,
 // and Readline, ported from Node 22's lib/readline/promises.js and internal/readline/promises.js.
 const { addAbortListener } = require("events");
-const { invalidArgType, validate } = require("internal/errors");
-const { Interface: _Interface, kQuestion, kQuestionCancel } = require("internal/readline_interface");
+const { AbortError, invalidArgType, validate } = require("internal/errors");
+const { Interface: _Interface, kQuestion, kQuestionCancel, kQuestionReject } = require("internal/readline_interface");
 
 const kDispose = Symbol.dispose || Symbol.for("Symbol.dispose");
-
-function abortError(cause) {
-  const error = new Error("The operation was aborted", cause === undefined ? undefined : { cause });
-  return Object.assign(error, { name: "AbortError", code: "ABORT_ERR" });
-}
 
 class Interface extends _Interface {
   question(query, options = {}) {
     return new Promise((resolve, reject) => {
+      let cb = resolve;
       let disposable;
       if (options?.signal) {
         const { signal } = options;
         if (typeof signal !== "object" || !("aborted" in signal)) {
           throw invalidArgType("options.signal", "an instance of AbortSignal", signal);
         }
-        if (signal.aborted) return reject(abortError(signal.reason));
+        if (signal.aborted) return reject(new AbortError(undefined, { cause: signal.reason }));
         disposable = addAbortListener(signal, () => {
           this[kQuestionCancel]();
-          reject(abortError(signal.reason));
+          reject(new AbortError(undefined, { cause: signal.reason }));
         });
+        cb = (answer) => {
+          disposable[kDispose]();
+          resolve(answer);
+        };
       }
-      const settle = callback => value => {
-        disposable?.[kDispose]();
-        callback(value);
-      };
+      // Ctrl+C and Ctrl+D reject the latest question, as in Node.
+      this[kQuestionReject] = reject;
       try {
-        this[kQuestion](query, settle(resolve), settle(reject));
+        this[kQuestion](query, cb);
       } catch (error) {
+        // A closed interface rejects; do not leave the abort listener on the signal.
         disposable?.[kDispose]();
         throw error;
       }

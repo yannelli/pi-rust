@@ -46,16 +46,28 @@ function normalizeEncoding(value) {
   return lower;
 }
 
+function isUtf16(name) {
+  return name === "utf16le" || name === "utf-16le" || name === "ucs2" || name === "ucs-2";
+}
+
+function isArrayBuffer(value) {
+  return value instanceof ArrayBuffer || (typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer);
+}
+
 function fromString(string, enc) {
   return wrap(encoding.encode(string, normalizeEncoding(enc)));
 }
 
 Buffer.from = function from(value, encodingOrOffset, length) {
   if (typeof value === "string") return fromString(value, encodingOrOffset);
-  if (value instanceof ArrayBuffer || (typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer)) {
-    const offset = encodingOrOffset === undefined ? 0 : Number(encodingOrOffset);
-    const size = length === undefined ? value.byteLength - offset : Number(length);
-    if (offset > value.byteLength) throw outOfRange("offset", `<= ${value.byteLength}`, offset);
+  if (isArrayBuffer(value)) {
+    const offset = +encodingOrOffset || 0;
+    const remaining = value.byteLength - offset;
+    const size = length === undefined ? undefined : Math.max(0, +length || 0);
+    if (remaining < 0 || size > remaining) {
+      const name = remaining < 0 ? "offset" : "length";
+      throw Object.assign(new RangeError(`"${name}" is outside of buffer bounds`), { code: "ERR_BUFFER_OUT_OF_BOUNDS" });
+    }
     return new FastBuffer(value, offset, size);
   }
   if (value instanceof Uint8Array) {
@@ -64,21 +76,22 @@ Buffer.from = function from(value, encodingOrOffset, length) {
     return copy;
   }
   if (value === null || value === undefined) throw invalidArg("first", "of type string or an instance of Buffer, ArrayBuffer, or Array", value);
+  const valueOf = value.valueOf && value.valueOf();
+  if (valueOf != null && valueOf !== value && (typeof valueOf === "string" || typeof valueOf === "object")) {
+    return Buffer.from(valueOf, encodingOrOffset, length);
+  }
+  if (typeof value === "object" && (value.length !== undefined || isArrayBuffer(value.buffer))) return fromArrayLike(value);
+  if (value.type === "Buffer" && Array.isArray(value.data)) return fromArrayLike(value.data);
   if (typeof value[Symbol.toPrimitive] === "function") {
     const primitive = value[Symbol.toPrimitive]("string");
     if (typeof primitive === "string") return fromString(primitive, encodingOrOffset);
   }
-  const valueOf = value.valueOf && value.valueOf();
-  if (valueOf !== undefined && valueOf !== value && (typeof valueOf === "string" || typeof valueOf === "object")) {
-    return Buffer.from(valueOf, encodingOrOffset, length);
-  }
-  if (value.type === "Buffer" && Array.isArray(value.data)) return fromArrayLike(value.data);
-  if (typeof value.length === "number" || Array.isArray(value)) return fromArrayLike(value);
   throw invalidArg("first", "of type string or an instance of Buffer, ArrayBuffer, or Array", value);
 };
 
 function fromArrayLike(list) {
-  const buffer = new FastBuffer(list.length >>> 0);
+  const length = list.length;
+  const buffer = new FastBuffer(typeof length === "number" && length > 0 ? length : 0);
   for (let i = 0; i < buffer.length; i++) buffer[i] = list[i] & 255;
   return buffer;
 }
@@ -99,10 +112,19 @@ Buffer.isBuffer = (value) => value instanceof Buffer;
 Buffer.isEncoding = (value) => typeof value === "string" && value !== "" && ENCODINGS.includes(value.toLowerCase());
 Buffer.byteLength = function byteLength(value, enc) {
   if (typeof value !== "string") {
-    if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return value.byteLength;
+    if (ArrayBuffer.isView(value) || isArrayBuffer(value)) return value.byteLength;
     throw invalidArg("string", "of type string or an instance of Buffer or ArrayBuffer", value);
   }
-  return encoding.encode(value, normalizeEncoding(enc)).length;
+  const name = `${enc}`.toLowerCase();
+  if (name === "ascii" || name === "latin1" || name === "binary") return value.length;
+  if (isUtf16(name)) return value.length * 2;
+  // Node estimates decoded length without validating the input.
+  if (name === "hex") return Math.floor(value.length / 2);
+  if (name === "base64" || name === "base64url") {
+    const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
+    return Math.floor((value.length - padding) * 3 / 4);
+  }
+  return encoding.encode(value, "utf8").length;
 };
 Buffer.compare = function compare(a, b) {
   if (!(a instanceof Uint8Array)) throw invalidArg("buf1", "an instance of Buffer or Uint8Array", a);
@@ -176,6 +198,7 @@ proto.write = function write(string, offset, length, enc) {
   const bytes = encoding.encode(String(string), name);
   const room = Math.min(this.length - offset, length === undefined ? Infinity : length);
   let count = Math.min(bytes.length, room);
+  if (isUtf16(name)) count -= count % 2;
   // Do not split a UTF-8 sequence: back up to the start of the cut character.
   if ((name === "utf8" || name === "utf-8") && count < bytes.length) {
     while (count > 0 && (bytes[count] & 0xc0) === 0x80) count--;
@@ -186,16 +209,19 @@ proto.write = function write(string, offset, length, enc) {
 proto.fill = function fill(value, offset = 0, end = this.length, enc) {
   if (typeof offset === "string") [enc, offset, end] = [offset, 0, this.length];
   else if (typeof end === "string") [enc, end] = [end, this.length];
-  if (typeof value === "number" || typeof value === "boolean") {
-    Uint8Array.prototype.fill.call(this, Number(value) & 255, offset, end);
-    return this;
+  if (typeof value !== "string" && !ArrayBuffer.isView(value)) {
+    return Uint8Array.prototype.fill.call(this, value, offset, end);
   }
-  const pattern = typeof value === "string" ? encoding.encode(value, normalizeEncoding(enc)) : value;
-  if (pattern.length === 0) {
-    if (typeof value === "string" && value.length > 0) throw Object.assign(new TypeError("The argument 'value' is invalid."), { code: "ERR_INVALID_ARG_VALUE" });
-    Uint8Array.prototype.fill.call(this, 0, offset, end);
-    return this;
-  }
+  const { validate, invalidArgValue } = require("internal/errors");
+  validate.integer(offset, "offset", 0);
+  validate.integer(end, "end", 0, this.length);
+  let pattern = typeof value === "string"
+    ? encoding.encode(value, normalizeEncoding(enc))
+    : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  if (end <= offset) return this;
+  if (value === "") return Uint8Array.prototype.fill.call(this, 0, offset, end);
+  if (!pattern.length) throw invalidArgValue("value", value);
+  if (pattern.buffer === this.buffer) pattern = pattern.slice(0, end - offset);
   for (let i = offset, j = 0; i < end; i++, j = (j + 1) % pattern.length) this[i] = pattern[j];
   return this;
 };
@@ -211,9 +237,10 @@ function search(buffer, value, byteOffset, enc, last) {
   if (typeof byteOffset === "string") [enc, byteOffset] = [byteOffset, undefined];
   const target = needle(value, enc);
   const length = buffer.length;
-  let start = byteOffset === undefined ? (last ? length : 0) : Number(byteOffset) || 0;
+  const offset = +byteOffset;
+  let start = Number.isNaN(offset) ? (last ? length : 0) : Math.trunc(offset) || 0;
   if (start < 0) start = Math.max(length + start, last ? -1 : 0);
-  if (target.length === 0) return Math.min(start, length);
+  if (target.length === 0) return Math.max(0, Math.min(start, length));
   const matches = (at) => {
     for (let j = 0; j < target.length; j++) if (buffer[at + j] !== target[j]) return false;
     return true;

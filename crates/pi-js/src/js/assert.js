@@ -1,5 +1,6 @@
 // node:assert and the strict variant.
 const { inspect } = require("internal/inspect");
+const { invalidArgType, invalidArgValue } = require("internal/errors");
 const { isDeepEqual, isDeepStrictEqual } = require("internal/deep_equal");
 
 class AssertionError extends Error {
@@ -77,24 +78,53 @@ const notDeepEqual = comparison("notDeepEqual", "notDeepEqual", (a, b) => !isDee
 const deepStrictEqual = comparison("deepStrictEqual", "deepStrictEqual", isDeepStrictEqual);
 const notDeepStrictEqual = comparison("notDeepStrictEqual", "notDeepStrictEqual", (a, b) => !isDeepStrictEqual(a, b));
 
+function matchesFunction(actual, expected) {
+  if (expected.prototype !== undefined && actual instanceof expected) return true;
+  return !Error.isPrototypeOf(expected) && Reflect.apply(expected, {}, [actual]) === true;
+}
+
 // Does `actual` (a thrown value) satisfy `expected` (a class, RegExp, validator, or object)?
 function matchesExpected(actual, expected, operator, message, stackStartFn) {
-  if (expected === undefined) return;
+  if (expected === undefined || expected === null) return;
   if (typeof expected === "function") {
     if (expected.prototype !== undefined && actual instanceof expected) return;
-    if (Error.isPrototypeOf(expected) || expected === Error) throw actual;
-    if (expected.call({}, actual) === true) return;
-    throw new AssertionError({ message: message || `The ${operator === "rejects" ? "validation" : "error validation"} function is expected to return "true". Received false`, actual, expected, operator, stackStartFn });
+    let text;
+    if (Error.isPrototypeOf(expected)) {
+      text = `The error is expected to be an instance of "${expected.name}". Received `;
+      if (actual instanceof Error) {
+        const name = actual.constructor?.name || actual.name;
+        text += name === expected.name ? "an error with identical name but a different prototype." : `"${name}"`;
+        if (actual.message) text += `\n\nError message:\n\n${actual.message}`;
+      } else text += `"${inspect(actual, { depth: -1 })}"`;
+    } else {
+      const result = Reflect.apply(expected, {}, [actual]);
+      if (result === true) return;
+      text = `The ${expected.name ? `"${expected.name}" ` : ""}validation function is expected to return "true". Received ${inspect(result)}`;
+      if (actual instanceof Error) text += `\n\nCaught error:\n\n${actual}`;
+    }
+    const error = new AssertionError({ message: message || text, actual, expected, operator, stackStartFn });
+    error.generatedMessage = !message;
+    throw error;
   }
   if (expected instanceof RegExp) {
-    if (expected.test(String(actual))) return;
+    if (RegExp.prototype.exec.call(expected, String(actual)) !== null) return;
     throw new AssertionError({ message: message || `The input did not match the regular expression ${expected}. Input:\n\n${inspect(String(actual))}\n`, actual, expected, operator, stackStartFn });
   }
-  for (const key of Object.keys(expected)) {
+  if (typeof expected !== "object") throw invalidArgType("error", "of type function or an instance of Error, RegExp, or Object", expected);
+  if (typeof actual !== "object" || actual === null) {
+    const text = message ?? generatedMessage(actual, expected, "deepStrictEqual");
+    const error = new AssertionError({ message: text, actual, expected, operator, stackStartFn });
+    error.generatedMessage = message === undefined;
+    throw error;
+  }
+  const keys = Object.keys(expected);
+  if (expected instanceof Error) keys.push("name", "message");
+  else if (keys.length === 0) throw invalidArgValue("error", expected, "may not be an empty object");
+  for (const key of keys) {
     const want = expected[key];
-    const got = actual === null || actual === undefined ? undefined : actual[key];
-    const same = want instanceof RegExp && typeof got === "string" ? want.test(got) : isDeepStrictEqual(got, want);
-    if (!same) {
+    const got = actual[key];
+    const same = want instanceof RegExp && typeof got === "string" ? RegExp.prototype.exec.call(want, got) !== null : isDeepStrictEqual(got, want);
+    if (!(key in actual) || !same) {
       throw new AssertionError({ message: message || `Expected values to be strictly deep-equal:\n+ actual - expected\n\n  ${key}: ${inspect(got)} !== ${inspect(want)}`, actual, expected, operator, stackStartFn });
     }
   }
@@ -120,14 +150,25 @@ function throws(fn, expected, message) {
   matchesExpected(actual, expected, "throws", message, throws);
 }
 
-function doesNotThrow(fn, expected, message) {
-  if (typeof expected === "string") [message, expected] = [expected, undefined];
-  const actual = caught(fn);
+function expectsNoError(actual, expected, message, stackStartFn) {
   if (actual === NO_EXCEPTION) return;
-  if (expected === undefined || (typeof expected === "function" && actual instanceof expected)) {
-    fail(actual, expected, `Got unwanted exception${message ? `: ${message}` : "."}\nActual message: "${actual && actual.message}"`, "doesNotThrow", doesNotThrow);
+  if (typeof expected === "string") [message, expected] = [expected, undefined];
+  if (expected) {
+    if (typeof expected === "function") {
+      if (!matchesFunction(actual, expected)) throw actual;
+    } else if (expected instanceof RegExp) {
+      if (RegExp.prototype.exec.call(expected, String(actual)) === null) throw actual;
+    } else {
+      throw invalidArgType("expected", "of type function or an instance of RegExp", expected);
+    }
   }
-  throw actual;
+  const kind = stackStartFn === doesNotReject ? "rejection" : "exception";
+  const text = `Got unwanted ${kind}${message ? `: ${message}` : "."}\nActual message: "${actual?.message}"`;
+  fail(actual, expected, text, stackStartFn.name, stackStartFn);
+}
+
+function doesNotThrow(fn, expected, message) {
+  expectsNoError(caught(fn), expected, message, doesNotThrow);
 }
 
 async function settle(promiseOrFn) {
@@ -151,10 +192,7 @@ async function rejects(promiseOrFn, expected, message) {
 }
 
 async function doesNotReject(promiseOrFn, expected, message) {
-  if (typeof expected === "string") [message, expected] = [expected, undefined];
-  const actual = await settle(promiseOrFn);
-  if (actual === NO_EXCEPTION) return;
-  fail(actual, expected, `Got unwanted rejection${message ? `: ${message}` : "."}\nActual message: "${actual && actual.message}"`, "doesNotReject", doesNotReject);
+  expectsNoError(await settle(promiseOrFn), expected, message, doesNotReject);
 }
 
 function match(string, regexp, message) {

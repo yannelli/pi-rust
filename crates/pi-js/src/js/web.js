@@ -1,6 +1,7 @@
 // Web globals: DOMException, Event, EventTarget, AbortController, TextEncoder, structuredClone.
 const encoding = native.encoding;
-const { EventTarget, kStop } = require("internal/event_target");
+const { EventTarget, kStop, kPassive, kNewListener, kRemoveListener } = require("internal/event_target");
+const { codeError, invalidArgType, missingArgs } = require("internal/errors");
 const LEGACY_CODES = {
   IndexSizeError: 1, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5, NoModificationAllowedError: 7,
   NotFoundError: 8, NotSupportedError: 9, InvalidStateError: 11, SyntaxError: 12, InvalidModificationError: 13,
@@ -39,7 +40,9 @@ class Event {
   #phase = 0;
   #dispatching = false;
   constructor(type, options = {}) {
-    if (arguments.length === 0) throw new TypeError('The "type" argument must be specified');
+    if (arguments.length === 0) throw missingArgs("type");
+    if (options !== null && (typeof options !== "object" || Array.isArray(options))) throw invalidArgType("options", "of type object", options);
+    options ??= {};
     this.#type = String(type);
     this.#options = { bubbles: !!options.bubbles, cancelable: !!options.cancelable, composed: !!options.composed };
     this.timeStamp = globalThis.performance ? performance.now() : Date.now();
@@ -88,7 +91,7 @@ class Event {
     return this.#dispatching ? [this.#current] : [];
   }
   preventDefault() {
-    this.#canceled = true;
+    if (!this[kPassive]) this.#canceled = true;
   }
   stopPropagation() {
     this[kStop] = Math.max(this[kStop], 1);
@@ -97,7 +100,7 @@ class Event {
     this[kStop] = 2;
   }
   static begin(event, target) {
-    if (event.#dispatching) throw new DOMException("The event is already being dispatched", "InvalidStateError");
+    if (event.#dispatching) throw codeError(Error, "ERR_EVENT_RECURSION", `The event "${event.#type}" is already being dispatched`);
     event.#dispatching = true;
     event.#target = target;
     event.#current = target;
@@ -118,12 +121,15 @@ class CustomEvent extends Event {
   #detail;
   constructor(type, options = {}) {
     super(type, options);
-    this.#detail = options.detail ?? null;
+    this.#detail = options?.detail ?? null;
   }
   get detail() {
     return this.#detail;
   }
 }
+
+// Forgets a collected composite signal in the dependents of its sources.
+const forgetDependent = new FinalizationRegistry(({ dependents, ref }) => dependents.delete(ref));
 
 function abortReason(reason) {
   return reason === undefined ? new DOMException("This operation was aborted", "AbortError") : reason;
@@ -134,6 +140,11 @@ class AbortSignal extends EventTarget {
   #reason = undefined;
   #onabort = null;
   #onabortListener = null;
+  // A composite signal holds its sources. A source refers weakly to its composite signals, and
+  // keeps those with abort listeners alive, as Node does, until it aborts or they stop listening.
+  #sources = null;
+  #dependents = null;
+  #retained = null;
   constructor(key) {
     super();
     if (key !== kStop) throw new TypeError("Illegal constructor");
@@ -174,22 +185,63 @@ class AbortSignal extends EventTarget {
     if (timer && typeof timer.unref === "function") timer.unref();
     return signal;
   }
+  // A composite signal follows the original sources of its inputs; they abort it, as in the
+  // spec, right after themselves, before any abort event runs.
   static any(signals) {
+    if (signals === null || typeof signals !== "object" || typeof signals[Symbol.iterator] !== "function") {
+      throw codeError(TypeError, "ERR_INVALID_ARG_TYPE", "Value can not be converted to sequence.");
+    }
+    const list = [...signals];
+    list.forEach((source, index) => {
+      if (!(source instanceof AbortSignal)) throw invalidArgType(`signals[${index}]`, "an instance of AbortSignal", source);
+    });
     const signal = new AbortSignal(kStop);
-    for (const source of signals) {
-      if (source.aborted) {
-        AbortSignal.fire(signal, source.reason);
-        return signal;
+    signal.#sources = [];
+    const aborted = list.find((source) => source.#aborted);
+    if (aborted) {
+      signal.#aborted = true;
+      signal.#reason = aborted.#reason;
+      return signal;
+    }
+    const ref = new WeakRef(signal);
+    for (const source of list) {
+      for (const origin of source.#sources || [source]) {
+        if (signal.#sources.includes(origin)) continue;
+        signal.#sources.push(origin);
+        const dependents = (origin.#dependents ??= new Set());
+        dependents.add(ref);
+        forgetDependent.register(signal, { dependents, ref });
       }
     }
-    for (const source of signals) source.addEventListener("abort", () => AbortSignal.fire(signal, source.reason), { once: true });
     return signal;
+  }
+  [kNewListener](size, type) {
+    if (size !== 1 || type !== "abort" || this.#aborted || !this.#sources) return;
+    for (const origin of this.#sources) (origin.#retained ??= new Set()).add(this);
+  }
+  [kRemoveListener](size, type) {
+    if (size !== 0 || type !== "abort" || !this.#sources) return;
+    for (const origin of this.#sources) origin.#retained?.delete(this);
   }
   static fire(signal, reason) {
     if (signal.#aborted) return;
     signal.#aborted = true;
     signal.#reason = abortReason(reason);
+    const dependents = [];
+    for (const ref of signal.#dependents || []) {
+      const dependent = ref.deref();
+      if (!dependent || dependent.#aborted) continue;
+      dependent.#aborted = true;
+      dependent.#reason = signal.#reason;
+      dependents.push(dependent);
+    }
+    signal.#dependents = signal.#retained = null;
+    for (const dependent of dependents) {
+      for (const origin of dependent.#sources) origin.#retained?.delete(dependent);
+      dependent.#sources = [];
+    }
     signal.dispatchEvent(new Event("abort"));
+    for (const dependent of dependents) dependent.dispatchEvent(new Event("abort"));
   }
   get [Symbol.toStringTag]() {
     return "AbortSignal";
@@ -242,6 +294,24 @@ const DECODER_LABELS = {
   latin1: "windows-1252", "iso-8859-1": "windows-1252", ascii: "windows-1252", "us-ascii": "windows-1252", "windows-1252": "windows-1252",
 };
 
+// windows-1252 differs from latin1 only at 0x80-0x9f.
+const WINDOWS_1252 =
+  "\u20ac\u0081\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\u008d\u017d\u008f" +
+  "\u0090\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\u009d\u017e\u0178";
+
+// False for an odd byte count or an unpaired surrogate in UTF-16LE `bytes`.
+function validUtf16(bytes) {
+  if (bytes.length % 2) return false;
+  for (let i = 0; i < bytes.length; i += 2) {
+    const high = bytes[i + 1] & 0xfc;
+    if (high === 0xdc) return false;
+    if (high !== 0xd8) continue;
+    if (i + 3 >= bytes.length || (bytes[i + 3] & 0xfc) !== 0xdc) return false;
+    i += 2;
+  }
+  return true;
+}
+
 // Bytes at the end of `bytes` that start a UTF-8 sequence not yet complete.
 function incompleteTail(bytes) {
   for (let back = 1; back <= Math.min(3, bytes.length); back++) {
@@ -265,9 +335,10 @@ class TextDecoder {
   constructor(label = "utf-8", options = {}) {
     const name = DECODER_LABELS[String(label).trim().toLowerCase()];
     if (!name) throw Object.assign(new RangeError(`The "${label}" encoding is not supported`), { code: "ERR_ENCODING_NOT_SUPPORTED" });
+    if (options !== null && typeof options !== "object" && typeof options !== "function") throw invalidArgType("options", "of type object", options);
     this.#encoding = name;
-    this.#fatal = !!options.fatal;
-    this.#ignoreBOM = !!options.ignoreBOM;
+    this.#fatal = !!options?.fatal;
+    this.#ignoreBOM = !!options?.ignoreBOM;
   }
   get encoding() {
     return this.#encoding;
@@ -289,15 +360,22 @@ class TextDecoder {
     const stream = !!options.stream;
     let keep = 0;
     if (stream && this.#encoding === "utf-8") keep = incompleteTail(bytes);
-    else if (stream && this.#encoding === "utf-16le") keep = bytes.length % 2;
+    else if (stream && this.#encoding === "utf-16le") {
+      keep = bytes.length % 2;
+      // Hold back a high surrogate whose pair may come in the next chunk.
+      if (bytes.length - keep >= 2 && (bytes[bytes.length - keep - 1] & 0xfc) === 0xd8) keep += 2;
+    }
     this.#pending = bytes.slice(bytes.length - keep);
     bytes = bytes.subarray(0, bytes.length - keep);
     const first = !this.#started;
     this.#started = stream;
     const latin1 = internal.bytesToLatin1(bytes);
     if (this.#encoding === "utf-8") return encoding.utf8Decode(latin1, this.#fatal, this.#ignoreBOM || !first);
-    if (this.#encoding === "windows-1252") return encoding.decode(latin1, "latin1");
-    const text = encoding.decode(latin1, "utf16le");
+    if (this.#encoding === "windows-1252") return latin1.replace(/[\x80-\x9f]/g, (char) => WINDOWS_1252[char.charCodeAt(0) - 0x80]);
+    if (this.#fatal && !validUtf16(bytes)) {
+      throw codeError(TypeError, "ERR_ENCODING_INVALID_ENCODED_DATA", "The encoded data was not valid for encoding utf-16le");
+    }
+    const text = encoding.decode(latin1, "utf16le") + (bytes.length % 2 ? "\ufffd" : "");
     return first && !this.#ignoreBOM && text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   }
   get [Symbol.toStringTag]() {

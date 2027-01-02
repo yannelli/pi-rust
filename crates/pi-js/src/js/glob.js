@@ -42,9 +42,13 @@ function rangeOf(body) {
   const from = numeric ? Number(match[1]) : match[1].charCodeAt(0);
   const to = numeric ? Number(match[2]) : match[2].charCodeAt(0);
   const step = Math.abs(Number(match[3] || 1)) || 1;
+  const padded = numeric && match.slice(1).some((part) => /^-?0\d/.test(part));
+  const width = padded ? Math.max(match[1].length, match[2].length) : 0;
   const values = [];
   for (let value = from; from <= to ? value <= to : value >= to; value += from <= to ? step : -step) {
-    values.push(numeric ? String(value) : String.fromCharCode(value));
+    if (!numeric) values.push(String.fromCharCode(value));
+    else if (value < 0) values.push(`-${String(-value).padStart(width - 1, "0")}`);
+    else values.push(String(value).padStart(width, "0"));
   }
   return values;
 }
@@ -132,12 +136,19 @@ function compileSegment(segment) {
   const { source, magic } = segmentSource(segment);
   if (!magic) return segment;
   const dot = segment.startsWith(".") ? "" : "(?!\\.)";
-  return new RegExp(`^${dot}${source}$`, NOCASE ? "i" : "");
+  // minimatch: a segment of only stars matches a nonempty name.
+  return new RegExp(`^${dot}${/^\*+$/.test(segment) ? "[^/]+" : source}$`, NOCASE ? "i" : "");
+}
+
+function splitSegments(path, windows) {
+  const parts = path.split(/\/+/);
+  if (windows && /^\/\/[^/]/.test(path)) parts.unshift(""); // Preserve UNC roots.
+  return parts;
 }
 
 // Every brace alternative of `pattern` as a list of compiled segments.
-function compile(pattern) {
-  return expandBraces(pattern.replace(/\\/g, "/")).map((alternative) => alternative.split("/").map(compileSegment));
+function compile(pattern, windows = platform === "win32") {
+  return expandBraces(pattern.replace(/\\/g, "/")).map((alternative) => splitSegments(alternative, windows).map(compileSegment));
 }
 
 const isMagic = (segment) => segment === GLOBSTAR || segment instanceof RegExp;
@@ -149,6 +160,8 @@ function matchSegment(segment, part) {
 
 function matchSegments(segments, parts, si = 0, pi = 0) {
   for (; si < segments.length; si++, pi++) {
+    // A trailing /** needs the separator: "a/" matches "a/**", but "a" does not.
+    if (pi >= parts.length) return false;
     const segment = segments[si];
     if (segment === GLOBSTAR) {
       for (let k = pi; k <= parts.length; k++) {
@@ -157,16 +170,18 @@ function matchSegments(segments, parts, si = 0, pi = 0) {
       }
       return false;
     }
-    if (pi >= parts.length || !matchSegment(segment, parts[pi])) return false;
+    if (!matchSegment(segment, parts[pi])) return false;
   }
-  return pi === parts.length;
+  // Like minimatch, a path may keep one trailing separator past the pattern: "a/" matches "a".
+  return pi === parts.length || (pi === parts.length - 1 && parts[pi] === "");
 }
 
 function matchesGlob(path, pattern, windows) {
   errors.validate.string(path, "path");
   errors.validate.string(pattern, "pattern");
-  const parts = (windows ? path.replace(/\\/g, "/") : path).split("/");
-  return compile(pattern).some((segments) => matchSegments(segments, parts));
+  if (pattern === "") return path === "";
+  const parts = splitSegments(windows ? path.replace(/\\/g, "/") : path, windows);
+  return compile(pattern, windows).some((segments) => matchSegments(segments, parts));
 }
 
 // fs.glob: walk from `cwd`, following the compiled segments.
@@ -194,7 +209,9 @@ function globSync(pattern, options = {}) {
   const excluded = (relative, full) => {
     if (typeof exclude === "function") return !!exclude(withFileTypes ? direntOf(full) : relative);
     const parts = relative.split(path.sep);
-    return excludes.some((segments) => matchSegments(segments, parts));
+    if (excludes.some((segments) => matchSegments(segments, parts))) return true;
+    // Like Node, test a directory again with a trailing separator, so "lib/**" excludes "lib".
+    return excludes.length > 0 && isDir(full) && excludes.some((segments) => matchSegments(segments, [...parts, ""]));
   };
   const add = (relative, full) => {
     if (!results.has(relative) && !excluded(relative, full)) results.set(relative, full);
@@ -224,15 +241,19 @@ function globSync(pattern, options = {}) {
     if (segment === GLOBSTAR) {
       walk(segments, index + 1, relative, full);
       for (const entry of entries(full)) {
-        if (entry.name.startsWith(".") || !entry.isDirectory()) continue;
-        walk(segments, index, ...join(entry.name));
+        if (entry.name.startsWith(".")) continue;
+        if (entry.isDirectory()) walk(segments, index, ...join(entry.name));
+        else if (index === segments.length - 1) add(...join(entry.name));
       }
       return;
     }
     if (typeof segment === "string") {
-      const [nextRelative, nextFull] = join(segment);
       const last = index === segments.length - 1;
-      if (segment === "" && last) return;
+      if (segment === "" && last) {
+        if (index > 0 && (relative !== "." || segments[index - 1] === GLOBSTAR)) add(relative || ".", full);
+        return;
+      }
+      const [nextRelative, nextFull] = join(segment);
       if (last ? fs.existsSync(nextFull) || isLink(fs, nextFull) : isDir(nextFull)) walk(segments, index + 1, nextRelative, nextFull);
       return;
     }

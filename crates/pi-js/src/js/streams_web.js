@@ -2,9 +2,41 @@
 // Byte stream controllers and BYOB readers are in internal/streams_web_bytes.
 const kState = Symbol("kState");
 const bytes = () => require("internal/streams_web_bytes");
+const errors = require("internal/errors");
 
-function typeError(message, code = "ERR_INVALID_STATE") {
-  return Object.assign(new TypeError(message), { code });
+function typeError(message) {
+  return errors.codeError(TypeError, "ERR_INVALID_STATE", `Invalid state: ${message}`);
+}
+
+function rangeValue(name, value) {
+  return errors.codeError(RangeError, "ERR_INVALID_ARG_VALUE", errors.invalidArgValue(name, value).message);
+}
+
+// Node's validateObject for sources, sinks, transformers, and strategies: functions and arrays pass.
+function validateDict(value, name, allowNull = false) {
+  if (value === null ? !allowNull : typeof value !== "object" && typeof value !== "function") {
+    throw errors.invalidArgType(name, "of type object", value);
+  }
+}
+
+function validateCallbacks(object, prefix, names) {
+  for (const name of names) {
+    const callback = object[name];
+    if (callback && typeof callback !== "function") throw errors.invalidArgType(`${prefix}.${name}`, "of type function", callback);
+  }
+}
+
+function extractHighWaterMark(value, fallback) {
+  if (value === undefined) return fallback;
+  value = +value;
+  if (Number.isNaN(value) || value < 0) throw rangeValue("strategy.highWaterMark", value);
+  return value;
+}
+
+function extractSize(size) {
+  if (size === undefined) return () => 1;
+  errors.validate.function(size, "strategy.size");
+  return (chunk) => Reflect.apply(size, undefined, [chunk]);
 }
 
 function deferred() {
@@ -15,10 +47,6 @@ function deferred() {
     reject = fail;
   });
   return { promise, resolve, reject };
-}
-
-function sizeOf(strategy) {
-  return typeof strategy.size === "function" ? (chunk) => strategy.size(chunk) : () => 1;
 }
 
 class ReadableStreamDefaultController {
@@ -122,14 +150,16 @@ function pullIfNeeded(stream) {
     );
 }
 
-function defaultHighWaterMark(source, strategy) {
-  if (strategy.highWaterMark !== undefined) return strategy.highWaterMark;
-  return source.type === "bytes" ? 0 : 1;
-}
-
 class ReadableStream {
   constructor(source = {}, strategy = {}) {
-    if (source === null) throw new TypeError("The underlying source must be an object");
+    validateDict(source, "source");
+    validateDict(strategy, "strategy", true);
+    const isBytes = source.type !== undefined && `${source.type}` === "bytes";
+    if (source.type !== undefined && !isBytes) throw errors.invalidArgValue("source.type", source.type);
+    if (isBytes && strategy?.size !== undefined) throw rangeValue("strategy.size", strategy.size);
+    const highWaterMark = extractHighWaterMark(strategy?.highWaterMark, isBytes ? 0 : 1);
+    const size = isBytes ? () => 1 : extractSize(strategy?.size);
+    validateCallbacks(source, "source", ["pull", "cancel"]);
     this[kState] = {
       state: "readable",
       queue: [],
@@ -142,9 +172,9 @@ class ReadableStream {
       closeRequested: false,
       disturbed: false,
       storedError: undefined,
-      highWaterMark: defaultHighWaterMark(source, strategy),
-      size: sizeOf(strategy),
-      bytes: source.type === "bytes",
+      highWaterMark,
+      size,
+      bytes: isBytes,
     };
     const controller = this[kState].bytes ? bytes().hooks.create(this, source) : new ReadableStreamDefaultController(this);
     this[kState].controller = controller;
@@ -174,9 +204,10 @@ class ReadableStream {
     return this[kState].reader !== null;
   }
   getReader(options = {}) {
-    if (options.mode === undefined) return new ReadableStreamDefaultReader(this);
+    validateDict(options, "options", true);
+    if (options?.mode === undefined) return new ReadableStreamDefaultReader(this);
     if (`${options.mode}` === "byob") return new (bytes().ReadableStreamBYOBReader)(this);
-    throw require("internal/errors").invalidArgValue("options.mode", options.mode);
+    throw errors.invalidArgValue("options.mode", options.mode);
   }
   cancel(reason) {
     if (this.locked) return Promise.reject(typeError("ReadableStream is locked"));
@@ -306,6 +337,7 @@ function cancelStream(stream, reason) {
 
 class ReadableStreamDefaultReader {
   constructor(stream) {
+    if (!(stream instanceof ReadableStream)) throw errors.invalidArgType("stream", "an instance of ReadableStream", stream);
     if (stream.locked) throw typeError("ReadableStream is locked");
     this[kState] = { stream, requests: [], closed: deferred() };
     stream[kState].reader = this;
@@ -344,7 +376,7 @@ class ReadableStreamDefaultReader {
   releaseLock() {
     const stream = this[kState].stream;
     if (!stream) return;
-    const error = typeError("Reader was released");
+    const error = typeError("Releasing reader");
     for (const request of this[kState].requests.splice(0)) request.reject(error);
     if (stream[kState].bytes) bytes().hooks.release(stream[kState].controller);
     stream[kState].reader = null;
@@ -359,6 +391,11 @@ module.exports = {
   kState,
   deferred,
   typeError,
+  rangeValue,
+  validateDict,
+  validateCallbacks,
+  extractHighWaterMark,
+  extractSize,
   finishClose,
   errorStream,
   pullIfNeeded,

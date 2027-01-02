@@ -53,8 +53,8 @@ const gotFirst = new Promise((resolve) => (firstChunk = resolve));
 const server = http.createServer((req, res) => {
   const chunks = [];
   out.headers = [req.headers["transfer-encoding"], req.headers["content-length"], req.headers["content-type"]];
-  req.on("data", (chunk) => { chunks.push(chunk.toString()); firstChunk(); });
-  req.on("end", () => res.end(JSON.stringify(chunks.join(""))));
+  req.on("data", (chunk) => { chunks.push(chunk); firstChunk(); });
+  req.on("end", () => res.end(JSON.stringify(Buffer.concat(chunks).toString())));
   req.on("error", () => {});
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -74,6 +74,10 @@ await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   out.iterable = await (await fetch(url, { method: "PUT", body: gen(), duplex: "half" })).json();
   out.blob = await (await fetch(url, { method: "POST", body: new Blob(["blob!"]) })).json();
   out.blobHeaders = out.headers;
+  require("node:fs").writeFileSync("stage", "transfer sized request");
+  const sized = new Request(url, { method: "POST", body: "café" });
+  out.sizedRequest = [await (await fetch(sized)).json(), sized.bodyUsed, out.headers];
+  require("node:fs").writeFileSync("stage", "streamed requests");
   try { await fetch(url, { method: "POST", body: new ReadableStream({ pull(c) { c.error(new Error("boom")); } }), duplex: "half" }); } catch (e) { out.errored = [e.name, e.message, e.cause && e.cause.message]; }
   try { new Request(url, { method: "POST", body: new ReadableStream() }); } catch (e) { out.noDuplex = [e.name, e.message]; }
   const used = new Request(url, { method: "POST", body: new ReadableStream({ start(c) { c.enqueue(new Uint8Array([104, 105])); c.close(); } }), duplex: "half" });
@@ -83,7 +87,7 @@ await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   return out;
 "##;
 
-const STREAM_EXPECTED: &str = r##"{"headers":["chunked",null,null],"echo":"first,second","iterable":"ab","blob":"blob!","blobHeaders":[null,"5",null],"errored":["TypeError","fetch failed","boom"],"noDuplex":["TypeError","RequestInit: duplex option is required when sending a body."],"echoRequest":"hi","bodyUsed":true}"##;
+const STREAM_EXPECTED: &str = r##"{"headers":["chunked",null,null],"echo":"first,second","iterable":"ab","blob":"blob!","blobHeaders":[null,"5",null],"sizedRequest":["café",true,[null,"5","text/plain;charset=UTF-8"]],"errored":["TypeError","fetch failed","boom"],"noDuplex":["TypeError","RequestInit: duplex option is required when sending a body."],"echoRequest":"hi","bodyUsed":true}"##;
 
 #[tokio::test]
 async fn fetch_streams_request_bodies_like_node() {

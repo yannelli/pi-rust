@@ -1,6 +1,7 @@
 // node:url: WHATWG URL and URLSearchParams on the Rust url parser, plus the legacy API.
 const encoding = native.encoding;
 const querystring = require("querystring");
+const { codeError, invalidArgType, missingArgs, validate } = require("internal/errors");
 const customInspect = Symbol.for("nodejs.util.inspect.custom");
 const FIELDS = ["href", "origin", "protocol", "username", "password", "host", "hostname", "port", "pathname", "search", "hash"];
 const SLASHED = new Set(["http:", "https:", "ftp:", "gopher:", "file:", "ws:", "wss:"]);
@@ -18,21 +19,63 @@ function compareCodeUnits(a, b) {
   return 0;
 }
 
+const usv = (value) => `${value}`.toWellFormed();
+const invalidTuple = () => codeError(TypeError, "ERR_INVALID_TUPLE", "Each query pair must be an iterable [name, value] tuple");
+function requireArgs(count, names) {
+  if (count < names.length) throw missingArgs(...names);
+}
+let pairsOf;
+
+class URLSearchParamsIterator {
+  #target;
+  #kind;
+  #index = 0;
+  constructor(target, kind) {
+    this.#target = target;
+    this.#kind = kind;
+  }
+  next() {
+    const pair = pairsOf(this.#target)[this.#index];
+    if (!pair) return { value: undefined, done: true };
+    this.#index++;
+    return { value: this.#kind === "key" ? pair[0] : this.#kind === "value" ? pair[1] : [pair[0], pair[1]], done: false };
+  }
+  static {
+    Object.setPrototypeOf(this.prototype, Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())));
+    Object.defineProperty(this.prototype, Symbol.toStringTag, { value: "URLSearchParams Iterator", configurable: true });
+  }
+}
+
 class URLSearchParams {
   #pairs = [];
   #onChange = null;
-  constructor(init = "") {
+  static {
+    pairsOf = (params) => params.#pairs;
+  }
+  constructor(init = undefined) {
+    if (init == null) return;
+    if (typeof init !== "object" && typeof init !== "function") {
+      this.#parse(usv(init));
+      return;
+    }
+    const method = init[Symbol.iterator];
     if (init instanceof URLSearchParams) this.#pairs = init.#pairs.map((pair) => pair.slice());
-    else if (init !== null && typeof init === "object" && typeof init[Symbol.iterator] === "function") {
+    else if (method != null) {
+      if (typeof method !== "function") throw codeError(TypeError, "ERR_ARG_NOT_ITERABLE", "Query pairs must be iterable");
       for (const pair of init) {
+        if (pair == null || (typeof pair !== "object" && typeof pair !== "function") || typeof pair[Symbol.iterator] !== "function") throw invalidTuple();
         const items = Array.from(pair);
-        if (items.length !== 2) throw Object.assign(new TypeError("Each query pair must be an iterable [name, value] tuple"), { code: "ERR_INVALID_TUPLE" });
-        this.#pairs.push([String(items[0]), String(items[1])]);
+        if (items.length !== 2) throw invalidTuple();
+        this.#pairs.push([usv(items[0]), usv(items[1])]);
       }
-    } else if (init !== null && typeof init === "object") {
-      for (const key of Object.keys(init)) this.#pairs.push([key, String(init[key])]);
     } else {
-      this.#parse(String(init));
+      const seen = new Map();
+      for (const key of Object.keys(init)) {
+        const name = usv(key);
+        const value = usv(init[key]);
+        if (seen.has(name)) seen.get(name)[1] = value;
+        else seen.set(name, this.#pairs[this.#pairs.push([name, value]) - 1]);
+      }
     }
   }
   #parse(text) {
@@ -60,31 +103,47 @@ class URLSearchParams {
     return this.#pairs.length;
   }
   append(name, value) {
-    this.#pairs.push([String(name), String(value)]);
+    requireArgs(arguments.length, ["name", "value"]);
+    this.#pairs.push([usv(name), usv(value)]);
     this.#update();
   }
-  delete(name, value) {
-    name = String(name);
-    this.#pairs = this.#pairs.filter(([key, item]) => key !== name || (value !== undefined && item !== String(value)));
+  #remove(keep) {
+    const pairs = this.#pairs;
+    for (let i = pairs.length - 1; i >= 0; i--) if (!keep(pairs[i], i)) pairs.splice(i, 1);
+  }
+  delete(name, value = undefined) {
+    requireArgs(arguments.length, ["name"]);
+    name = usv(name);
+    if (value !== undefined) value = usv(value);
+    this.#remove(([key, item]) => key !== name || (value !== undefined && item !== value));
     this.#update();
   }
   get(name) {
-    const pair = this.#pairs.find(([key]) => key === String(name));
+    requireArgs(arguments.length, ["name"]);
+    name = usv(name);
+    const pair = this.#pairs.find(([key]) => key === name);
     return pair ? pair[1] : null;
   }
   getAll(name) {
-    return this.#pairs.filter(([key]) => key === String(name)).map(([, value]) => value);
+    requireArgs(arguments.length, ["name"]);
+    name = usv(name);
+    return this.#pairs.filter(([key]) => key === name).map(([, value]) => value);
   }
-  has(name, value) {
-    return this.#pairs.some(([key, item]) => key === String(name) && (value === undefined || item === String(value)));
+  has(name, value = undefined) {
+    requireArgs(arguments.length, ["name"]);
+    name = usv(name);
+    if (value !== undefined) value = usv(value);
+    return this.#pairs.some(([key, item]) => key === name && (value === undefined || item === value));
   }
   set(name, value) {
-    name = String(name);
+    requireArgs(arguments.length, ["name", "value"]);
+    name = usv(name);
+    value = usv(value);
     const index = this.#pairs.findIndex(([key]) => key === name);
-    if (index < 0) this.#pairs.push([name, String(value)]);
+    if (index < 0) this.#pairs.push([name, value]);
     else {
-      this.#pairs[index][1] = String(value);
-      this.#pairs = this.#pairs.filter(([key], position) => key !== name || position === index);
+      this.#pairs[index][1] = value;
+      this.#remove(([key], position) => key !== name || position === index);
     }
     this.#update();
   }
@@ -92,17 +151,21 @@ class URLSearchParams {
     this.#pairs.sort(([a], [b]) => compareCodeUnits(a, b));
     this.#update();
   }
-  forEach(callback, thisArg) {
-    for (const [key, value] of this.#pairs) callback.call(thisArg, value, key, this);
+  forEach(callback, thisArg = undefined) {
+    validate.function(callback, "callback");
+    for (let i = 0; i < this.#pairs.length; i++) {
+      const [key, value] = this.#pairs[i];
+      callback.call(thisArg, value, key, this);
+    }
   }
-  *entries() {
-    for (const [key, value] of this.#pairs) yield [key, value];
+  entries() {
+    return new URLSearchParamsIterator(this, "key+value");
   }
-  *keys() {
-    for (const [key] of this.#pairs) yield key;
+  keys() {
+    return new URLSearchParamsIterator(this, "key");
   }
-  *values() {
-    for (const [, value] of this.#pairs) yield value;
+  values() {
+    return new URLSearchParamsIterator(this, "value");
   }
   [Symbol.iterator]() {
     return this.entries();
@@ -204,20 +267,38 @@ class URL {
   }
 }
 
-function fileURLToPath(value) {
-  const href = typeof value === "string" ? value : value instanceof URL ? value.href : null;
-  if (href === null) throw Object.assign(new TypeError('The "path" argument must be of type string or an instance of URL'), { code: "ERR_INVALID_ARG_TYPE" });
-  return encoding.fileUrlToPath(href);
+const isUrlLike = (value) => Boolean(value?.href && value.protocol && value.auth === undefined && value.path === undefined);
+const invalidFilePath = (reason) => codeError(TypeError, "ERR_INVALID_FILE_URL_PATH", `File URL path ${reason}`);
+
+function fileURLToPath(value, options = undefined) {
+  if (typeof value === "string") value = new URL(value);
+  else if (!isUrlLike(value)) throw invalidArgType("path", "of type string or an instance of URL", value);
+  if (value.protocol !== "file:") throw codeError(TypeError, "ERR_INVALID_URL_SCHEME", "The URL must be of scheme file");
+  const { hostname, pathname } = value;
+  if (!(options?.windows ?? internal.config.platform === "win32")) {
+    if (hostname !== "") throw codeError(TypeError, "ERR_INVALID_FILE_URL_HOST", `File URL host must be "localhost" or empty on ${internal.config.platform}`);
+    if (/%2f/i.test(pathname)) throw invalidFilePath("must not include encoded / characters");
+    return decodeURIComponent(pathname);
+  }
+  if (/%(2f|5c)/i.test(pathname)) throw invalidFilePath("must not include encoded \\ or / characters");
+  const path = decodeURIComponent(pathname.replace(/\//g, "\\"));
+  if (hostname !== "") return `\\\\${encoding.domainToUnicode(hostname)}${path}`;
+  if (!/^\\[a-z]:/i.test(path)) throw invalidFilePath("must be absolute");
+  return path.slice(1);
 }
 
 function pathToFileURL(path) {
-  return new URL(encoding.pathToFileUrl(String(path)));
+  validate.string(path, "path");
+  return new URL(encoding.pathToFileUrl(path));
 }
 
 function urlToHttpOptions(url) {
+  if (url === null || (typeof url !== "object" && typeof url !== "function")) throw invalidArgType("url", "of type object", url);
   const options = {
+    __proto__: null,
+    ...url,
     protocol: url.protocol,
-    hostname: url.hostname.startsWith("[") ? url.hostname.slice(1, -1) : url.hostname,
+    hostname: url.hostname && url.hostname[0] === "[" ? url.hostname.slice(1, -1) : url.hostname,
     hash: url.hash,
     search: url.search,
     pathname: url.pathname,
@@ -289,7 +370,13 @@ function urlParse(input, parseQueryString = false, slashesDenoteHost = false) {
 
 function urlFormat(object, options) {
   if (typeof object === "string") object = urlParse(object);
-  if (object instanceof URL) return formatWhatwg(object, options || {});
+  else if (object === null || typeof object !== "object") throw invalidArgType("urlObject", "one of type object or string", object);
+  else if (object instanceof URL) {
+    if (options) validate.object(options, "options");
+    const flags = {};
+    for (const key of ["auth", "fragment", "search", "unicode"]) if (options?.[key] != null) flags[key] = Boolean(options[key]);
+    return formatWhatwg(object, flags);
+  }
   let protocol = object.protocol || "";
   if (protocol && !protocol.endsWith(":")) protocol += ":";
   const auth = object.auth ? `${encodeURIComponent(object.auth).replace(/%3A/i, ":")}@` : "";

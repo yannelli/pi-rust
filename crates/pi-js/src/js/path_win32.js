@@ -8,6 +8,7 @@ module.exports = function createWin32({ normalizeString, format, scanSegment, ba
   const isSep = (code) => code === SLASH || code === BACKSLASH;
   const isDeviceRoot = (code) => (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
   const hasDrive = (path) => path.length >= 2 && isDeviceRoot(path.charCodeAt(0)) && path.charCodeAt(1) === COLON;
+  const RESERVED_DEVICE = /^(?:CON|PRN|AUX|NUL|(?:COM|LPT)[1-9¹²³]):/i;
 
   // UNC root `\\server\share`: returns { end, device, complete } or null.
   function uncRoot(path) {
@@ -34,6 +35,10 @@ module.exports = function createWin32({ normalizeString, format, scanSegment, ba
     if (isSep(code)) {
       if (isSep(path.charCodeAt(1))) {
         const unc = uncRoot(path);
+        if (unc && (path[2] === "." || path[2] === "?") && isSep(path.charCodeAt(3))) {
+          // Resolve device paths from the namespace prefix, but keep the full root for parse/dirname.
+          return { device: `\\\\${path[2]}`, rootEnd: 4, isAbsolute: true, unc, namespace: true };
+        }
         if (unc) return { device: unc.device, rootEnd: unc.end, isAbsolute: true, unc };
         return { device: "", rootEnd: 0, isAbsolute: true };
       }
@@ -92,7 +97,13 @@ module.exports = function createWin32({ normalizeString, format, scanSegment, ba
       if (len === 0) return ".";
       if (len === 1) return path.charCodeAt(0) === SLASH ? "\\" : path;
       const parsed = root(path);
-      if (parsed.unc && parsed.unc.complete) return `${parsed.device}\\`;
+      if (parsed.namespace) {
+        const reserved = RESERVED_DEVICE.exec(path.slice(parsed.rootEnd));
+        if (reserved) {
+          parsed.device = `\\\\?\\${reserved[0]}`;
+          parsed.rootEnd += reserved[0].length;
+        }
+      } else if (parsed.unc && parsed.unc.complete) return `${parsed.device}\\`;
       let tail = parsed.rootEnd < len ? normalizeString(path.slice(parsed.rootEnd), !parsed.isAbsolute, "\\", isSep) : "";
       if (tail.length === 0 && !parsed.isAbsolute) tail = ".";
       if (tail.length > 0 && isSep(path.charCodeAt(len - 1))) tail += "\\";
@@ -134,6 +145,8 @@ module.exports = function createWin32({ normalizeString, format, scanSegment, ba
         while (slashCount < joined.length && isSep(joined.charCodeAt(slashCount))) slashCount++;
         if (slashCount >= 2) joined = `\\${joined.slice(slashCount)}`;
       }
+      // Node skips normalization when a component names a reserved device such as CON:.
+      if (joined.split("\\").some((part) => RESERVED_DEVICE.test(part))) return joined.replace(/\//g, "\\");
       return win32.normalize(joined);
     },
     relative(from, to) {
@@ -146,6 +159,15 @@ module.exports = function createWin32({ normalizeString, format, scanSegment, ba
       from = fromOrig.toLowerCase();
       to = toOrig.toLowerCase();
       if (from === to) return "";
+      // Lowercasing can expand a character, so offsets may not index the original strings.
+      if (from.length !== fromOrig.length || to.length !== toOrig.length) {
+        const source = fromOrig.replace(/\\$/, "").split("\\");
+        const target = toOrig.replace(/\\$/, "").split("\\");
+        let common = 0;
+        while (common < source.length && common < target.length && source[common].toLowerCase() === target[common].toLowerCase()) common++;
+        if (common === 0) return toOrig;
+        return Array(source.length - common).fill("..").concat(target.slice(common)).join("\\");
+      }
       let fromStart = 0;
       while (fromStart < from.length && from.charCodeAt(fromStart) === BACKSLASH) fromStart++;
       let fromEnd = from.length;
@@ -198,7 +220,7 @@ module.exports = function createWin32({ normalizeString, format, scanSegment, ba
       } else if (hasDrive(resolvedPath) && resolvedPath.charCodeAt(2) === BACKSLASH) {
         return `\\\\?\\${resolvedPath}`;
       }
-      return path;
+      return resolvedPath;
     },
     dirname(path) {
       validateString(path, "path");

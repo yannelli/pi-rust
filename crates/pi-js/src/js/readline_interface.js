@@ -22,7 +22,7 @@ const symbols = { kSawKeyPress, kSubstringSearch, kQuestion: Symbol("kQuestion")
   kQuestionCancel: Symbol("kQuestionCancel"), kLineObjectStream: Symbol("line object stream") };
 for (const name of names) symbols[`k${name[1].toUpperCase()}${name.slice(2)}`] = Symbol(name);
 const { kDecoder, kLine_buffer, kLineObjectStream, kNormalWrite, kOldPrompt, kOnLine, kPreviousKey, kPrompt,
-  kQuestion, kQuestionCallback, kQuestionReject, kRefreshLine, kSawReturnAt, kSetRawMode, kTtyWrite, kWriteToOutput,
+  kQuestion, kQuestionCallback, kRefreshLine, kSawReturnAt, kSetRawMode, kTtyWrite, kWriteToOutput,
   kAddHistory, kQuestionCancel, kPushToUndoStack, kBeforeEdit, kUndoStack, kRedoStack, kKillRing,
   kKillRingCursor } = symbols;
 
@@ -187,7 +187,7 @@ class Interface extends InterfaceConstructor {
       this[kWriteToOutput](this[kPrompt]);
     }
   }
-  [kQuestion](query, cb, reject) {
+  [kQuestion](query, cb) {
     if (this.closed) throw codeError(Error, "ERR_USE_AFTER_CLOSE", "readline was closed");
     if (this[kQuestionCallback]) {
       this.prompt();
@@ -195,7 +195,6 @@ class Interface extends InterfaceConstructor {
       this[kOldPrompt] = this[kPrompt];
       this.setPrompt(query);
       this[kQuestionCallback] = cb;
-      this[kQuestionReject] = reject;
       this.prompt();
     }
   }
@@ -203,7 +202,6 @@ class Interface extends InterfaceConstructor {
     if (this[kQuestionCallback]) {
       const cb = this[kQuestionCallback];
       this[kQuestionCallback] = null;
-      this[kQuestionReject] = null;
       this.setPrompt(this[kOldPrompt]);
       cb(line);
     } else {
@@ -216,7 +214,6 @@ class Interface extends InterfaceConstructor {
   [kQuestionCancel]() {
     if (this[kQuestionCallback]) {
       this[kQuestionCallback] = null;
-      this[kQuestionReject] = null;
       this.setPrompt(this[kOldPrompt]);
       this.clearLine();
     }
@@ -305,6 +302,9 @@ Interface.prototype[Symbol.dispose || Symbol.for("Symbol.dispose")] = function (
 };
 editor.install(Interface, symbols);
 
+const AsyncIteratorPrototype = Object.getPrototypeOf(Object.getPrototypeOf(async function* () {}).prototype);
+const kWatermarkData = Symbol.for("nodejs.watermarkData");
+
 // Node's events.on(rl, 'line', { close: ['close'], highWaterMark }) for the async iterator.
 function lineIterator(emitter, highWaterMark) {
   const events = [];
@@ -340,7 +340,7 @@ function lineIterator(emitter, highWaterMark) {
   emitter.on("line", onLine);
   emitter.on("error", onError);
   emitter.on("close", closeHandler);
-  return {
+  return Object.setPrototypeOf({
     next() {
       if (events.length) {
         const value = events.shift();
@@ -366,7 +366,21 @@ function lineIterator(emitter, highWaterMark) {
     [Symbol.asyncIterator]() {
       return this;
     },
-  };
+    [kWatermarkData]: {
+      get size() {
+        return events.length;
+      },
+      get low() {
+        return 1;
+      },
+      get high() {
+        return highWaterMark;
+      },
+      get isPaused() {
+        return paused;
+      },
+    },
+  }, AsyncIteratorPrototype);
 }
 
 module.exports = { Interface, InterfaceConstructor, ...symbols };

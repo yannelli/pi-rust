@@ -9,7 +9,9 @@ let nextAsyncId = 1;
 let executionId = 1;
 let triggerId = 0;
 let currentResource = {};
-const hooks = new Set();
+let hooks = new Set();
+let pendingHooks;
+let hookDepth = 0;
 
 function withValue(frame, storage, value) {
   const next = new Map(frame);
@@ -24,10 +26,24 @@ function withoutValue(frame, storage) {
   return next.size === 0 ? undefined : next;
 }
 
+// Nested events see the same hooks until the outermost dispatch completes.
+function mutableHooks() {
+  if (!hookDepth) return hooks;
+  return pendingHooks ??= new Set(hooks);
+}
+
 function emitHook(name, ...args) {
-  for (const hook of hooks) {
-    const fn = hook[name];
-    if (typeof fn === "function") fn.apply(hook, args);
+  hookDepth++;
+  try {
+    for (const hook of hooks) {
+      const fn = hook[name];
+      if (typeof fn === "function") fn.apply(hook, args);
+    }
+  } finally {
+    if (--hookDepth === 0 && pendingHooks) {
+      hooks = pendingHooks;
+      pendingHooks = undefined;
+    }
   }
 }
 
@@ -47,10 +63,7 @@ class AsyncLocalStorage {
     return AsyncResource.bind(fn);
   }
   static snapshot() {
-    const frame = context.get();
-    return function runInAsyncScope(fn, ...args) {
-      return runInFrame(frame, fn, this, args);
-    };
+    return AsyncLocalStorage.bind((fn, ...args) => fn(...args));
   }
   disable() {
     if (!this.#enabled) return;
@@ -90,6 +103,9 @@ class AsyncResource {
     this.#frame = context.get();
     this.#asyncId = ++nextAsyncId;
     this.#triggerAsyncId = trigger;
+    if (type === "" && [...hooks].some((hook) => hook.init)) {
+      throw codeError(TypeError, "ERR_ASYNC_TYPE", 'Invalid name for async "type": ');
+    }
     if (hooks.size > 0) emitHook("init", this.#asyncId, type, trigger, this);
   }
   runInAsyncScope(fn, thisArg, ...args) {
@@ -97,11 +113,16 @@ class AsyncResource {
     executionId = this.#asyncId;
     triggerId = this.#triggerAsyncId;
     currentResource = this;
-    if (hooks.size > 0) emitHook("before", this.#asyncId);
     try {
-      return runInFrame(this.#frame, fn, thisArg, args);
+      return runInFrame(this.#frame, () => {
+        if (hooks.size > 0) emitHook("before", this.#asyncId);
+        try {
+          return Reflect.apply(fn, thisArg, args);
+        } finally {
+          if (hooks.size > 0) emitHook("after", this.#asyncId);
+        }
+      }, undefined, []);
     } finally {
-      if (hooks.size > 0) emitHook("after", this.#asyncId);
       [executionId, triggerId, currentResource] = saved;
     }
   }
@@ -145,11 +166,11 @@ class AsyncHook {
     }
   }
   enable() {
-    hooks.add(this);
+    mutableHooks().add(this);
     return this;
   }
   disable() {
-    hooks.delete(this);
+    mutableHooks().delete(this);
     return this;
   }
 }

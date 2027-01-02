@@ -240,7 +240,7 @@ const hooks = {
   create(stream, source) {
     const size = source.autoAllocateChunkSize;
     if (size !== undefined && (!Number.isInteger(size) || size <= 0)) {
-      throw errors.codeError(TypeError, "ERR_INVALID_ARG_VALUE", "The property 'source.autoAllocateChunkSize' must be a positive integer");
+      throw errors.invalidArgValue("source.autoAllocateChunkSize", size);
     }
     return new ReadableByteStreamController(kState, stream, size);
   },

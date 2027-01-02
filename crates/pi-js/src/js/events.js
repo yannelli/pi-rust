@@ -1,14 +1,17 @@
 // node:events: EventEmitter with Node's listener, once, error, and async helper semantics.
+const { AbortError, invalidArgType, outOfRange, validate } = require("internal/errors");
 const kCapture = Symbol("kCapture");
+const captureRejectionSymbol = Symbol.for("nodejs.rejection");
 const errorMonitor = Symbol("events.errorMonitor");
 let defaultMaxListeners = 10;
 
 function checkListener(listener) {
-  if (typeof listener !== "function") {
-    const error = new TypeError(`The "listener" argument must be of type function. Received ${listener === null ? "null" : typeof listener}`);
-    error.code = "ERR_INVALID_ARG_TYPE";
-    throw error;
-  }
+  validate.function(listener, "listener");
+}
+
+function checkMaxListeners(value, name) {
+  if (typeof value !== "number") throw invalidArgType(name, "of type number", value);
+  if (value < 0 || Number.isNaN(value)) throw outOfRange(name, ">= 0", value);
 }
 
 function EventEmitter(options) {
@@ -21,15 +24,26 @@ EventEmitter.init = function init(options) {
     this._eventsCount = 0;
   }
   this._maxListeners = this._maxListeners || undefined;
-  if (options && options.captureRejections) this[kCapture] = true;
+  const capture = options?.captureRejections;
+  if (capture) validate.boolean(capture, "options.captureRejections");
+  this[kCapture] = capture || EventEmitter.prototype[kCapture];
 };
 
 EventEmitter.prototype._events = undefined;
 EventEmitter.prototype._eventsCount = 0;
 EventEmitter.prototype._maxListeners = undefined;
+Object.defineProperty(EventEmitter.prototype, kCapture, { value: false, writable: true });
+Object.defineProperty(EventEmitter, "captureRejections", {
+  enumerable: true,
+  get: () => EventEmitter.prototype[kCapture],
+  set(value) {
+    validate.boolean(value, "EventEmitter.captureRejections");
+    EventEmitter.prototype[kCapture] = value;
+  },
+});
 
 EventEmitter.prototype.setMaxListeners = function setMaxListeners(n) {
-  if (typeof n !== "number" || n < 0 || Number.isNaN(n)) throw new RangeError(`The value of "n" is out of range. Received ${n}`);
+  checkMaxListeners(n, "setMaxListeners");
   this._maxListeners = n;
   return this;
 };
@@ -56,17 +70,38 @@ EventEmitter.prototype.emit = function emit(type, ...args) {
     return false;
   }
   if (typeof handler === "function") {
-    callListener(this, handler, args);
+    callListener(this, handler, type, args);
   } else {
-    for (const listener of handler.slice()) callListener(this, listener, args);
+    for (const listener of handler.slice()) callListener(this, listener, type, args);
   }
   return true;
 };
 
-function callListener(emitter, listener, args) {
+function callListener(emitter, listener, type, args) {
   const result = Reflect.apply(listener, emitter, args);
-  if (emitter[kCapture] && result && typeof result.then === "function") {
-    result.then(undefined, (error) => process.nextTick(() => emitter.emit("error", error)));
+  if (result == null || !emitter[kCapture]) return;
+  try {
+    const then = result.then;
+    if (typeof then === "function") {
+      Reflect.apply(then, result, [undefined, (error) => process.nextTick(emitRejection, emitter, error, type, args)]);
+    }
+  } catch (error) {
+    emitter.emit("error", error);
+  }
+}
+
+function emitRejection(emitter, error, type, args) {
+  if (typeof emitter[captureRejectionSymbol] === "function") {
+    emitter[captureRejectionSymbol](error, type, ...args);
+    return;
+  }
+  // Avoid capturing another rejection from the error handler itself.
+  const capture = emitter[kCapture];
+  emitter[kCapture] = false;
+  try {
+    emitter.emit("error", error);
+  } finally {
+    emitter[kCapture] = capture;
   }
 }
 
@@ -218,17 +253,29 @@ EventEmitter.prototype.eventNames = function eventNames() {
   return this._eventsCount > 0 ? Reflect.ownKeys(this._events) : [];
 };
 
-function abortError(signal) {
-  const error = new Error("The operation was aborted");
-  error.name = "AbortError";
-  error.code = "ABORT_ERR";
-  if (signal && signal.reason !== undefined) error.cause = signal.reason;
-  return error;
+const abortError = (signal) => new AbortError(undefined, { cause: signal.reason });
+// Options of a once listener that stopImmediatePropagation() does not skip, as in Node.
+const resistOnce = () => require("internal/event_target").resistOnce;
+
+function checkSignal(signal, name) {
+  if (signal === null || typeof signal !== "object" || !("aborted" in signal)) {
+    throw invalidArgType(name, "an instance of AbortSignal", signal);
+  }
 }
 
-function once(emitter, name, options = {}) {
+function eventSignal(options) {
+  validate.object(options, "options");
   const signal = options.signal;
-  if (signal && signal.aborted) return Promise.reject(abortError(signal));
+  if (signal !== undefined) {
+    checkSignal(signal, "options.signal");
+    if (signal.aborted) throw abortError(signal);
+  }
+  return signal;
+}
+
+async function once(emitter, name, options = {}) {
+  const signal = eventSignal(options);
+  const listenForError = name !== "error" && typeof emitter.once === "function";
   return new Promise((resolve, reject) => {
     const listener = (...args) => {
       cleanup();
@@ -244,12 +291,12 @@ function once(emitter, name, options = {}) {
     };
     function cleanup() {
       remove(emitter, name, listener);
-      if (name !== "error") remove(emitter, "error", onError);
+      if (listenForError) remove(emitter, "error", onError);
       if (signal) signal.removeEventListener("abort", onAbort);
     }
     add(emitter, name, listener, true);
-    if (name !== "error") add(emitter, "error", onError, true);
-    if (signal) signal.addEventListener("abort", onAbort, { once: true });
+    if (listenForError) emitter.once("error", onError);
+    if (signal) signal.addEventListener("abort", onAbort, resistOnce());
   });
 }
 
@@ -258,9 +305,9 @@ function add(emitter, name, listener, onceOnly) {
     if (onceOnly) emitter.once(name, listener);
     else emitter.on(name, listener);
   } else if (typeof emitter.addEventListener === "function") {
-    emitter.addEventListener(name, listener, { once: onceOnly });
+    emitter.addEventListener(name, listener, onceOnly ? resistOnce() : undefined);
   } else {
-    throw new TypeError('The "emitter" argument must be an EventEmitter or EventTarget');
+    throw invalidArgType("emitter", "an instance of EventEmitter", emitter);
   }
 }
 
@@ -270,30 +317,57 @@ function remove(emitter, name, listener) {
 }
 
 function on(emitter, event, options = {}) {
-  const signal = options.signal;
+  const signal = eventSignal(options);
+  const high = options.highWaterMark ?? options.highWatermark ?? Number.MAX_SAFE_INTEGER;
+  const low = options.lowWaterMark ?? options.lowWatermark ?? 1;
+  validate.integer(high, "options.highWaterMark", 1);
+  validate.integer(low, "options.lowWaterMark", 1);
+  const listenForError = event !== "error" && typeof emitter.on === "function";
+  const closeEvents = Array.prototype.slice.call(options.close ?? []);
   const queue = [];
   const waiting = [];
   let error = null;
   let finished = false;
+  let paused = false;
   const listener = (...args) => {
     const next = waiting.shift();
-    if (next) next.resolve({ value: args, done: false });
-    else queue.push(args);
+    if (next) return next.resolve({ value: args, done: false });
+    queue.push(args);
+    if (!paused && queue.length > high) {
+      paused = true;
+      emitter.pause();
+    }
   };
   const onError = (err) => {
-    finished = true;
     const next = waiting.shift();
     if (next) next.reject(err);
     else error = err;
-    iterator.return();
+    close();
   };
   const onAbort = () => onError(abortError(signal));
+  function close() {
+    remove(emitter, event, listener);
+    if (listenForError) remove(emitter, "error", onError);
+    for (const name of closeEvents) remove(emitter, name, close);
+    if (signal) signal.removeEventListener("abort", onAbort);
+    finished = true;
+    for (const next of waiting.splice(0)) next.resolve({ value: undefined, done: true });
+    return Promise.resolve({ value: undefined, done: true });
+  }
   add(emitter, event, listener, false);
-  if (event !== "error") add(emitter, "error", onError, false);
-  if (signal) signal.addEventListener("abort", onAbort, { once: true });
-  const iterator = {
+  if (listenForError) add(emitter, "error", onError, false);
+  for (const name of closeEvents) add(emitter, name, close, false);
+  if (signal) signal.addEventListener("abort", onAbort, resistOnce());
+  return {
     next() {
-      if (queue.length) return Promise.resolve({ value: queue.shift(), done: false });
+      if (queue.length) {
+        const value = queue.shift();
+        if (paused && queue.length < low) {
+          emitter.resume();
+          paused = false;
+        }
+        return Promise.resolve({ value, done: false });
+      }
       if (error) {
         const pending = Promise.reject(error);
         error = null;
@@ -302,49 +376,48 @@ function on(emitter, event, options = {}) {
       if (finished) return Promise.resolve({ value: undefined, done: true });
       return new Promise((resolve, reject) => waiting.push({ resolve, reject }));
     },
-    return() {
-      remove(emitter, event, listener);
-      remove(emitter, "error", onError);
-      if (signal) signal.removeEventListener("abort", onAbort);
-      finished = true;
-      for (const next of waiting.splice(0)) next.resolve({ value: undefined, done: true });
-      return Promise.resolve({ value: undefined, done: true });
-    },
+    return: close,
     throw(err) {
-      error = err;
-      remove(emitter, event, listener);
-      remove(emitter, "error", onError);
-      return Promise.reject(err);
+      if (!(err instanceof Error)) throw invalidArgType("EventEmitter.AsyncIterator", "an instance of Error", err);
+      onError(err);
     },
     [Symbol.asyncIterator]() {
       return this;
     },
   };
-  return iterator;
 }
 
 Object.defineProperty(EventEmitter, "defaultMaxListeners", {
   enumerable: true,
   get: () => defaultMaxListeners,
   set: (value) => {
+    checkMaxListeners(value, "defaultMaxListeners");
     defaultMaxListeners = value;
   },
 });
 EventEmitter.EventEmitter = EventEmitter;
 EventEmitter.errorMonitor = errorMonitor;
-EventEmitter.captureRejectionSymbol = Symbol.for("nodejs.rejection");
+EventEmitter.captureRejectionSymbol = captureRejectionSymbol;
 EventEmitter.once = once;
 EventEmitter.on = on;
 EventEmitter.listenerCount = (emitter, type) => emitter.listenerCount(type);
 EventEmitter.getEventListeners = (emitter, type) =>
   typeof emitter.listeners === "function" ? emitter.listeners(type) : [];
 EventEmitter.setMaxListeners = (n = defaultMaxListeners, ...targets) => {
+  checkMaxListeners(n, "setMaxListeners");
   if (targets.length === 0) defaultMaxListeners = n;
   for (const target of targets) if (typeof target.setMaxListeners === "function") target.setMaxListeners(n);
 };
 EventEmitter.addAbortListener = (signal, listener) => {
-  signal.addEventListener("abort", listener, { once: true });
-  return { [Symbol.dispose || Symbol.for("Symbol.dispose")]: () => signal.removeEventListener("abort", listener) };
+  checkSignal(signal, "signal");
+  checkListener(listener);
+  let dispose;
+  if (signal.aborted) queueMicrotask(() => listener());
+  else {
+    signal.addEventListener("abort", listener, resistOnce());
+    dispose = () => signal.removeEventListener("abort", listener);
+  }
+  return { __proto__: null, [Symbol.dispose || Symbol.for("Symbol.dispose")]() { dispose?.(); } };
 };
 // Built on first use, as async_hooks loads after events.
 let asyncResourceClass;

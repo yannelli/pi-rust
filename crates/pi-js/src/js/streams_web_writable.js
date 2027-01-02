@@ -1,5 +1,8 @@
 // internal/streams_web_writable: WritableStream, TransformStream, strategies, and text streams.
-const { ReadableStream, kState, deferred, typeError } = require("internal/streams_web");
+const web = require("internal/streams_web");
+const errors = require("internal/errors");
+const { ReadableStream, kState, deferred, typeError } = web;
+const detached = () => Promise.reject(typeError("Writer is not bound to a WritableStream"));
 
 function callSink(sink, method, ...args) {
   if (typeof sink[method] === "function") return sink[method].call(sink, ...args);
@@ -100,6 +103,12 @@ function processQueue(stream) {
 
 class WritableStream {
   constructor(sink = {}, strategy = {}) {
+    web.validateDict(sink, "sink");
+    web.validateDict(strategy, "strategy", true);
+    if (sink.type !== undefined) throw web.rangeValue("type", sink.type);
+    const size = web.extractSize(strategy?.size);
+    const highWaterMark = web.extractHighWaterMark(strategy?.highWaterMark, 1);
+    web.validateCallbacks(sink, "sink", ["write", "close", "abort"]);
     this[kState] = {
       state: "writable",
       sink,
@@ -110,8 +119,8 @@ class WritableStream {
       writer: null,
       closeRequest: null,
       storedError: undefined,
-      highWaterMark: strategy.highWaterMark === undefined ? 1 : strategy.highWaterMark,
-      size: typeof strategy.size === "function" ? (chunk) => strategy.size(chunk) : () => 1,
+      highWaterMark,
+      size,
     };
     this[kState].controller = new WritableStreamDefaultController(this);
     Promise.resolve()
@@ -136,7 +145,7 @@ class WritableStream {
   }
   close() {
     if (this.locked) return Promise.reject(typeError("WritableStream is locked"));
-    return closeWritable(this);
+    return closeWritable(this, "Failure closing WritableStream");
   }
   get [Symbol.toStringTag]() {
     return "WritableStream";
@@ -151,9 +160,10 @@ function abortWritable(stream, reason) {
   return Promise.resolve(callSink(state.sink, "abort", reason)).then(() => undefined);
 }
 
-function closeWritable(stream) {
+function closeWritable(stream, closingMessage) {
   const state = stream[kState];
-  if (state.state !== "writable") return Promise.reject(typeError("WritableStream is closed or closing"));
+  if (state.state === "closing") return Promise.reject(typeError(closingMessage));
+  if (state.state !== "writable") return Promise.reject(typeError("WritableStream is closed"));
   state.state = "closing";
   state.closeRequest = deferred();
   updateReady(stream);
@@ -163,6 +173,7 @@ function closeWritable(stream) {
 
 class WritableStreamDefaultWriter {
   constructor(stream) {
+    if (!(stream instanceof WritableStream)) throw errors.invalidArgType("stream", "an instance of WritableStream", stream);
     if (stream.locked) throw typeError("WritableStream is locked");
     this[kState] = { stream, closed: deferred(), ready: deferred(), readyPending: true };
     stream[kState].writer = this;
@@ -180,10 +191,10 @@ class WritableStreamDefaultWriter {
   }
   write(chunk) {
     const stream = this[kState].stream;
-    if (!stream) return Promise.reject(typeError("The writer is not attached to a stream"));
+    if (!stream) return detached();
     const state = stream[kState];
     if (state.state === "errored") return Promise.reject(state.storedError);
-    if (state.state !== "writable") return Promise.reject(typeError("WritableStream is closed or closing"));
+    if (state.state !== "writable") return Promise.reject(typeError("WritableStream is closed"));
     const size = state.size(chunk);
     const done = deferred();
     state.queue.push({ chunk, size, done });
@@ -194,11 +205,11 @@ class WritableStreamDefaultWriter {
   }
   close() {
     const stream = this[kState].stream;
-    return stream ? closeWritable(stream) : Promise.reject(typeError("The writer is not attached to a stream"));
+    return stream ? closeWritable(stream, "Failure to close WritableStream") : detached();
   }
   abort(reason) {
     const stream = this[kState].stream;
-    return stream ? abortWritable(stream, reason) : Promise.reject(typeError("The writer is not attached to a stream"));
+    return stream ? abortWritable(stream, reason) : detached();
   }
   releaseLock() {
     const stream = this[kState].stream;
@@ -230,7 +241,18 @@ class TransformStreamDefaultController {
 }
 
 class TransformStream {
-  constructor(transformer = {}, writableStrategy = {}, readableStrategy = { highWaterMark: 0 }) {
+  constructor(transformer = {}, writableStrategy = {}, readableStrategy = {}) {
+    web.validateDict(transformer, "transformer");
+    web.validateDict(writableStrategy, "writableStrategy", true);
+    web.validateDict(readableStrategy, "readableStrategy", true);
+    for (const name of ["readableType", "writableType"]) {
+      if (transformer[name] !== undefined) throw web.rangeValue(`transformer.${name}`, transformer[name]);
+    }
+    const readableHighWaterMark = web.extractHighWaterMark(readableStrategy?.highWaterMark, 0);
+    web.extractSize(readableStrategy?.size);
+    const writableHighWaterMark = web.extractHighWaterMark(writableStrategy?.highWaterMark, 1);
+    web.extractSize(writableStrategy?.size);
+    web.validateCallbacks(transformer, "transformer", ["transform", "flush", "cancel"]);
     const self = this;
     let readableController;
     let pulled = deferred();
@@ -252,7 +274,7 @@ class TransformStream {
         errorWritable(self.writable, reason);
         return callSink(transformer, "cancel", reason);
       },
-    }, readableStrategy);
+    }, { highWaterMark: readableHighWaterMark, size: readableStrategy?.size });
     this.writable = new WritableStream({
       start: () => callSink(transformer, "start", controller),
       write: async (chunk) => {
@@ -267,28 +289,46 @@ class TransformStream {
         if (readableController.desiredSize !== null) readableController.close();
       },
       abort: (reason) => readableController.error(reason),
-    }, writableStrategy);
+    }, { highWaterMark: writableHighWaterMark, size: writableStrategy?.size });
   }
   get [Symbol.toStringTag]() {
     return "TransformStream";
   }
 }
 
+function strategyInit(init) {
+  errors.validate.object(init, "init");
+  if (init.highWaterMark === undefined) throw errors.codeError(TypeError, "ERR_MISSING_OPTION", "init.highWaterMark is required");
+  return +init.highWaterMark;
+}
+
+// As in Node, size is one shared function per class, exposed through a getter.
+const byteLengthSize = { size: (chunk) => chunk.byteLength }.size;
+const countSize = { size: () => 1 }.size;
+
 class ByteLengthQueuingStrategy {
-  constructor({ highWaterMark }) {
-    this.highWaterMark = highWaterMark;
+  #highWaterMark;
+  constructor(init) {
+    this.#highWaterMark = strategyInit(init);
   }
-  size(chunk) {
-    return chunk.byteLength;
+  get highWaterMark() {
+    return this.#highWaterMark;
+  }
+  get size() {
+    return byteLengthSize;
   }
 }
 
 class CountQueuingStrategy {
-  constructor({ highWaterMark }) {
-    this.highWaterMark = highWaterMark;
+  #highWaterMark;
+  constructor(init) {
+    this.#highWaterMark = strategyInit(init);
   }
-  size() {
-    return 1;
+  get highWaterMark() {
+    return this.#highWaterMark;
+  }
+  get size() {
+    return countSize;
   }
 }
 

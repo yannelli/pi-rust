@@ -1,22 +1,47 @@
 // util.format and the value formatter behind console output, following Node's layout.
 const customInspect = Symbol.for("nodejs.util.inspect.custom");
-const defaultOptions = {
+const defaultOptions = Object.seal({
   showHidden: false,
   depth: 2,
   colors: false,
   customInspect: true,
+  showProxy: false,
   maxArrayLength: 100,
   maxStringLength: 10000,
   breakLength: 80,
   compact: 3,
   sorted: false,
   getters: false,
-};
+  numericSeparator: false,
+});
 const colors = {
-  bold: [1, 22], italic: [3, 23], underline: [4, 24], inverse: [7, 27], white: [37, 39], grey: [90, 39],
-  black: [30, 39], blue: [34, 39], cyan: [36, 39], green: [32, 39], magenta: [35, 39], red: [31, 39], yellow: [33, 39],
+  __proto__: null, reset: [0, 0], bold: [1, 22], dim: [2, 22], italic: [3, 23], underline: [4, 24], blink: [5, 25],
+  inverse: [7, 27], hidden: [8, 28], strikethrough: [9, 29], doubleunderline: [21, 24],
 };
-colors.gray = colors.grey;
+// Node's table order: foreground, background, framed and overlined, then the bright variants.
+const HUES = ["Black", "Red", "Green", "Yellow", "Blue", "Magenta", "Cyan", "White"];
+HUES.forEach((hue, i) => { colors[hue.toLowerCase()] = [30 + i, 39]; });
+HUES.forEach((hue, i) => { colors[`bg${hue}`] = [40 + i, 49]; });
+Object.assign(colors, { framed: [51, 54], overlined: [53, 55], gray: [90, 39] });
+HUES.slice(1).forEach((hue, i) => { colors[`${hue.toLowerCase()}Bright`] = [91 + i, 39]; });
+colors.bgGray = [100, 49];
+HUES.slice(1).forEach((hue, i) => { colors[`bg${hue}Bright`] = [101 + i, 49]; });
+const COLOR_ALIASES = {
+  grey: "gray", blackBright: "gray", bgGrey: "bgGray", bgBlackBright: "bgGray", faint: "dim", crossedout: "strikethrough",
+  strikeThrough: "strikethrough", crossedOut: "strikethrough", conceal: "hidden", swapColors: "inverse", swapcolors: "inverse",
+  doubleUnderline: "doubleunderline",
+};
+for (const [alias, target] of Object.entries(COLOR_ALIASES)) {
+  Object.defineProperty(colors, alias, {
+    get() {
+      return this[target];
+    },
+    set(value) {
+      this[target] = value;
+    },
+    configurable: true,
+  });
+}
 const styles = {
   special: "cyan", number: "yellow", bigint: "yellow", boolean: "yellow", undefined: "grey", null: "bold",
   string: "green", symbol: "green", date: "magenta", regexp: "red", module: "underline",
@@ -30,7 +55,7 @@ function stylize(ctx, text, type) {
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 const INDEX = /^(0|[1-9]\d*)$/;
-const ESCAPES = { "\n": "\\n", "\t": "\\t", "\r": "\\r", "\b": "\\b", "\f": "\\f", "\v": "\\v", "\\": "\\\\" };
+const ESCAPES = { "\n": "\\n", "\t": "\\t", "\r": "\\r", "\b": "\\b", "\f": "\\f", "\\": "\\\\" };
 
 function pickQuote(text) {
   if (!text.includes("'")) return "'";
@@ -45,7 +70,8 @@ function quote(text) {
   for (const char of text) {
     if (char === quoteChar) out += "\\" + char;
     else if (ESCAPES[char]) out += ESCAPES[char];
-    else if (char < " " || char === "\x7f") out += "\\x" + char.charCodeAt(0).toString(16).padStart(2, "0");
+    // Node's meta table: other C0 controls, DEL and C1 controls as uppercase \xHH.
+    else if (char < " " || (char >= "\x7f" && char <= "\x9f")) out += "\\x" + char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0");
     else out += char;
   }
   return quoteChar + out + quoteChar;
@@ -53,6 +79,22 @@ function quote(text) {
 
 function plural(count, word) {
   return `${count} ${word}${count > 1 ? "s" : ""}`;
+}
+
+function formatNumeric(value, separator) {
+  const text = String(value);
+  const suffix = typeof value === "bigint" ? "n" : "";
+  if (!separator) return Object.is(value, -0) ? "-0" : text + suffix;
+  const integer = suffix !== "" || Number.isInteger(value);
+  if (!suffix && (!Number.isFinite(value) || (integer && text.includes("e")))) return text;
+  const point = integer ? text.length : text.indexOf(".");
+  const whole = text.slice(0, point);
+  const sign = whole.startsWith("-") ? 1 : 0;
+  const first = sign + ((whole.length - sign) % 3 || 3);
+  let grouped = whole.slice(0, first);
+  for (let i = first; i < whole.length; i += 3) grouped += "_" + whole.slice(i, i + 3);
+  if (integer) return grouped + suffix;
+  return `${grouped}.${text.slice(point + 1).replace(/.{3}(?=.)/g, "$&_")}`;
 }
 
 function formatPrimitive(ctx, value) {
@@ -63,9 +105,8 @@ function formatPrimitive(ctx, value) {
       return stylize(ctx, quote(value.slice(0, ctx.maxStringLength)), "string") + `... ${plural(rest, "more character")}`;
     }
     case "number":
-      return stylize(ctx, Object.is(value, -0) ? "-0" : String(value), "number");
     case "bigint":
-      return stylize(ctx, `${value}n`, "bigint");
+      return stylize(ctx, formatNumeric(value, ctx.numericSeparator), typeof value);
     case "boolean":
       return stylize(ctx, String(value), "boolean");
     case "undefined":
@@ -148,29 +189,34 @@ function nested(ctx, format) {
   }
 }
 
+function formatDescriptor(ctx, value, descriptor, recurseTimes) {
+  if ("value" in descriptor) return nested(ctx, () => formatValue(ctx, descriptor.value, recurseTimes));
+  const special = (text) => stylize(ctx, text, "special");
+  if (!descriptor.get) return descriptor.set ? special("[Setter]") : formatPrimitive(ctx, undefined);
+  const label = descriptor.set ? "Getter/Setter" : "Getter";
+  if (ctx.getters !== true && ctx.getters !== (descriptor.set ? "set" : "get")) return special(`[${label}]`);
+  let result;
+  try {
+    const item = Reflect.apply(descriptor.get, value, []);
+    result = nested(ctx, () => formatValue(ctx, item, recurseTimes));
+    if (item !== null && typeof item === "object") return `${special(`[${label}]`)} ${result}`;
+  } catch (error) {
+    result = `<Inspection threw (${error.message})>`;
+  }
+  return `${special(`[${label}:`)} ${result}${special("]")}`;
+}
+
 function formatProperty(ctx, value, key, recurseTimes) {
   const descriptor = Object.getOwnPropertyDescriptor(value, key) || { value: value[key], enumerable: true };
-  let formatted;
-  if (descriptor.value !== undefined || !("get" in descriptor)) {
-    formatted = nested(ctx, () => formatValue(ctx, descriptor.value, recurseTimes));
-  } else if (descriptor.get !== undefined) {
-    formatted = stylize(ctx, descriptor.set !== undefined ? "[Getter/Setter]" : "[Getter]", "special");
-  } else if (descriptor.set !== undefined) {
-    formatted = stylize(ctx, "[Setter]", "special");
-  } else {
-    formatted = stylize(ctx, "undefined", "undefined");
-  }
   const name = descriptor.enumerable === false ? `[${formatKey(ctx, key)}]` : formatKey(ctx, key);
-  return `${name}: ${formatted}`;
+  return `${name}: ${formatDescriptor(ctx, value, descriptor, recurseTimes)}`;
 }
 
 function ownKeys(ctx, value) {
   const names = ctx.showHidden ? Object.getOwnPropertyNames(value) : Object.keys(value);
   const symbols = Object.getOwnPropertySymbols(value).filter((symbol) =>
     ctx.showHidden || Object.prototype.propertyIsEnumerable.call(value, symbol));
-  const keys = names.concat(symbols);
-  if (ctx.sorted) keys.sort(typeof ctx.sorted === "function" ? ctx.sorted : undefined);
-  return keys;
+  return names.concat(symbols);
 }
 
 function formatValue(ctx, value, recurseTimes) {
@@ -179,8 +225,9 @@ function formatValue(ctx, value, recurseTimes) {
     const custom = value[customInspect];
     if (typeof custom === "function" && custom !== inspect) {
       const depth = ctx.depth === null ? null : ctx.depth - recurseTimes;
-      const options = Object.assign({}, ctx, { stylize: (text, type) => stylize(ctx, text, type) });
-      const result = custom.call(value, depth, options, inspect);
+      const options = { stylize: (text, type) => stylize(ctx, text, type) };
+      for (const key of Object.keys(defaultOptions)) options[key] = ctx[key];
+      const result = custom.call(value, depth, { ...options, ...ctx.userOptions }, inspect);
       if (result !== value) return typeof result === "string" ? result : formatValue(ctx, result, recurseTimes);
     }
   }
@@ -211,12 +258,20 @@ function describe(ctx, value, name, prefix, keys) {
     const hidden = ["length", "name", "prototype", "arguments", "caller"];
     return { base: functionBase(value), keys: keys.filter((key) => !hidden.includes(key)), alone: true, type: "special" };
   }
-  if (value instanceof Map) {
-    const entries = (level) => Array.from(value, ([k, v]) => `${formatValue(ctx, k, level)} => ${formatValue(ctx, v, level)}`);
-    return { braces: [`${name || "Map"}(${value.size}) {`, "}"], keys, entries };
-  }
-  if (value instanceof Set) {
-    return { braces: [`${name || "Set"}(${value.size}) {`, "}"], keys, entries: (level) => Array.from(value, (item) => formatValue(ctx, item, level)) };
+  if (value instanceof Map || value instanceof Set) {
+    const map = value instanceof Map;
+    const size = value.size;
+    const entries = (level) => nested(ctx, () => {
+      const output = [];
+      const limit = Math.min(Math.max(0, ctx.maxArrayLength), size);
+      for (const item of value) {
+        if (output.length >= limit) break;
+        output.push(map ? `${formatValue(ctx, item[0], level)} => ${formatValue(ctx, item[1], level)}` : formatValue(ctx, item, level));
+      }
+      if (size > limit) output.push(`... ${plural(size - limit, "more item")}`);
+      return output;
+    });
+    return { braces: [`${name || (map ? "Map" : "Set")}(${size}) {`, "}"], keys, entries };
   }
   if (ArrayBuffer.isView(value) && !(value instanceof DataView)) {
     return { braces: [`${name}(${value.length}) [`, "]"], keys: withoutIndexes(), entries: (level) => formatList(ctx, value, level) };
@@ -273,8 +328,12 @@ function formatRaw(ctx, value, recurseTimes) {
   if (ctx.depth !== null && recurseTimes > ctx.depth) return stylize(ctx, `[${name || tag || "Object"}]`, "special");
   ctx.seen.push(value);
   const output = shape.entries ? shape.entries(recurseTimes + 1) : [];
-  for (const key of shape.keys) output.push(formatProperty(ctx, value, key, recurseTimes + 1));
+  const sortExtras = ctx.sorted && (Array.isArray(value) || ArrayBuffer.isView(value));
+  const properties = sortExtras ? [] : output;
+  for (const key of shape.keys) properties.push(formatProperty(ctx, value, key, recurseTimes + 1));
   ctx.seen.pop();
+  if (ctx.sorted) properties.sort(ctx.sorted === true ? undefined : ctx.sorted);
+  if (sortExtras) for (const property of properties) output.push(property);
   let result = reduceToSingleString(ctx, output, shape.base || "", shape.braces || ["{", "}"], recurseTimes);
   const index = ctx.circular.get(value);
   if (index !== undefined) result = `${stylize(ctx, `<ref *${index}>`, "special")} ${result}`;
@@ -283,32 +342,39 @@ function formatRaw(ctx, value, recurseTimes) {
 
 function formatList(ctx, value, recurseTimes) {
   const output = [];
-  const limit = Math.min(ctx.maxArrayLength, value.length);
-  let holes = 0;
-  const flushHoles = () => {
-    if (holes) output.push(stylize(ctx, `<${plural(holes, "empty item")}>`, "undefined"));
-    holes = 0;
-  };
-  for (let i = 0; i < limit; i++) {
-    if (!Object.prototype.hasOwnProperty.call(value, i)) {
-      holes++;
-      continue;
+  const limit = Math.min(Math.max(0, ctx.maxArrayLength), value.length);
+  let index = 0;
+  let keys;
+  let cursor = 0;
+  while (output.length < limit && index < value.length) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, index);
+    if (descriptor) {
+      output.push(formatDescriptor(ctx, value, descriptor, recurseTimes));
+      index++;
+    } else {
+      // A run of holes uses one display slot, even in a very large sparse array.
+      keys ??= Object.keys(value);
+      while (cursor < keys.length && Number(keys[cursor]) <= index) cursor++;
+      const next = INDEX.test(keys[cursor]) ? Math.min(Number(keys[cursor]), value.length) : value.length;
+      output.push(stylize(ctx, `<${plural(next - index, "empty item")}>`, "undefined"));
+      index = next;
     }
-    flushHoles();
-    output.push(nested(ctx, () => formatValue(ctx, value[i], recurseTimes)));
   }
-  flushHoles();
-  if (value.length > limit) output.push(`... ${plural(value.length - limit, "more item")}`);
+  if (value.length > index) output.push(`... ${plural(value.length - index, "more item")}`);
   return output;
 }
 
 function inspect(value, options) {
-  const ctx = Object.assign({}, defaultOptions, inspect.defaultOptions, { seen: [], circular: new Map(), indentationLvl: 0 });
-  if (typeof options === "boolean") ctx.showHidden = options;
-  else if (options) Object.assign(ctx, options);
+  const ctx = { ...defaultOptions, seen: [], circular: new Map(), indentationLvl: 0 };
   if (arguments.length > 2 && arguments[2] !== undefined) ctx.depth = arguments[2];
   if (arguments.length > 3 && arguments[3] !== undefined) ctx.colors = arguments[3];
-  if (ctx.depth === Infinity) ctx.depth = null;
+  if (typeof options === "boolean") ctx.showHidden = options;
+  else if (options) {
+    for (const key of Object.keys(options)) {
+      if (Object.hasOwn(defaultOptions, key)) ctx[key] = options[key];
+      else ctx.userOptions = options;
+    }
+  }
   if (ctx.maxArrayLength === null) ctx.maxArrayLength = Infinity;
   if (ctx.maxStringLength === null) ctx.maxStringLength = Infinity;
   return formatValue(ctx, value, 0);
@@ -316,23 +382,28 @@ function inspect(value, options) {
 inspect.custom = customInspect;
 inspect.colors = colors;
 inspect.styles = styles;
-inspect.defaultOptions = {};
+Object.defineProperty(inspect, "defaultOptions", {
+  get: () => defaultOptions,
+  set(options) {
+    require("internal/errors").validate.object(options, "options");
+    Object.assign(defaultOptions, options);
+  },
+});
 
 function formatArgument(code, arg, options) {
+  const numeric = (value) => formatNumeric(value, options?.numericSeparator ?? defaultOptions.numericSeparator);
   switch (code) {
     case "s":
-      if (typeof arg === "bigint") return `${arg}n`;
+      if (typeof arg === "number" || typeof arg === "bigint") return numeric(arg);
       if (typeof arg === "symbol") return arg.toString();
       if (arg !== null && typeof arg === "object") return inspect(arg, Object.assign({}, options, { depth: 0 }));
       return String(arg);
     case "d":
-      if (typeof arg === "bigint") return `${arg}n`;
-      return typeof arg === "symbol" ? "NaN" : formatPrimitive({ colors: false }, Number(arg));
+      return typeof arg === "symbol" ? "NaN" : numeric(typeof arg === "bigint" ? arg : Number(arg));
     case "i":
-      if (typeof arg === "bigint") return `${arg}n`;
-      return typeof arg === "symbol" ? "NaN" : String(parseInt(arg, 10));
+      return typeof arg === "symbol" ? "NaN" : numeric(typeof arg === "bigint" ? arg : parseInt(arg));
     case "f":
-      return typeof arg === "symbol" ? "NaN" : String(parseFloat(arg));
+      return typeof arg === "symbol" ? "NaN" : numeric(parseFloat(arg));
     case "j":
       try {
         return JSON.stringify(arg);

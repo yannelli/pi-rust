@@ -1,7 +1,7 @@
 // File-backed Blob parts for fs.openAsBlob. As in Node, the file is read when the Blob is read,
 // 64 KiB at a time, and the read fails with NotReadableError when the file's size or the
 // nanoseconds of its modification time changed since openAsBlob (Node's FdEntry::CheckModified).
-const { Blob, Buffer } = require("buffer");
+const { Blob } = require("buffer");
 
 const CHUNK = 65536;
 
@@ -40,7 +40,8 @@ function sliceParts(parts, start, end) {
   return result;
 }
 
-// One file part, chunk by chunk, checking before each read that the file is unchanged.
+// One file part, chunk by chunk, checking before each read (and once for an empty part) that the
+// file is unchanged.
 async function* readFile(part) {
   let handle;
   try {
@@ -50,7 +51,7 @@ async function* readFile(part) {
   }
   try {
     let position = part.start;
-    while (position < part.end) {
+    do {
       let stat;
       try {
         stat = await handle.stat({ bigint: true });
@@ -58,6 +59,7 @@ async function* readFile(part) {
         throw notReadable();
       }
       if (Number(stat.size) !== part.size || nsec(stat) !== part.mtimeNsec) throw notReadable();
+      if (position >= part.end) return;
       const chunk = new Uint8Array(Math.min(CHUNK, part.end - position));
       let read;
       try {
@@ -68,7 +70,7 @@ async function* readFile(part) {
       if (read === 0) return;
       position += read;
       yield read === chunk.length ? chunk : chunk.subarray(0, read);
-    }
+    } while (position < part.end);
   } finally {
     await handle.close();
   }
@@ -97,16 +99,18 @@ async function readAll(parts) {
   return bytes;
 }
 
-// A pull stream with no buffer ahead, so nothing is read until the consumer asks (as in Node).
+// A byte stream with no buffer ahead, so nothing is read until the consumer asks (as in Node).
 function stream(parts) {
   let iterator = null;
   return new ReadableStream(
     {
+      type: "bytes",
       async pull(controller) {
         iterator ??= chunks(parts);
         const { done, value } = await iterator.next();
-        if (done) controller.close();
-        else controller.enqueue(new Uint8Array(value));
+        if (!done) return controller.enqueue(new Uint8Array(value));
+        controller.close();
+        controller.byobRequest?.respond(0);
       },
       cancel() {
         if (iterator) return iterator.return();
@@ -116,25 +120,20 @@ function stream(parts) {
   );
 }
 
-/** Join memory parts and BlobFiles' parts, merging neighboring memory parts. */
+/** Join copies of memory parts and BlobFiles' parts, each its own part (a stream chunk) as in Node. */
 function compose(list) {
-  const result = [];
-  let pending = [];
-  const flush = () => {
-    if (pending.length === 1) result.push(pending[0].slice());
-    else if (pending.length > 1) result.push(new Uint8Array(Buffer.concat(pending)));
-    pending = [];
-  };
-  for (const part of list.flatMap((chunk) => (chunk instanceof BlobFile ? chunk.parts : [chunk]))) {
-    if (part instanceof FilePart) {
-      flush();
-      result.push(part);
-    } else if (part.length > 0) {
-      pending.push(part);
-    }
-  }
-  flush();
-  return result;
+  return list
+    .flatMap((chunk) => (chunk instanceof BlobFile ? chunk.parts : [chunk]))
+    .filter((part) => part instanceof FilePart || part.length > 0)
+    .map((part) => (part instanceof FilePart ? part : part.slice()));
+}
+
+// WebIDL long long as Node's convertToInt: ToNumber (so a BigInt throws), 0 when not finite, else
+// the integer part modulo 2^64.
+function toInt64(value) {
+  const number = Math.trunc(+value) % 2 ** 64;
+  if (!Number.isFinite(number)) return 0;
+  return number >= 2 ** 63 ? number - 2 ** 64 : number || 0;
 }
 
 // What a Blob holds in place of its bytes (see node:buffer): the parts, their total length, and
@@ -149,7 +148,7 @@ class BlobFile {
   blobSlice(start, end, type) {
     const size = this.length;
     const clamp = (value, fallback) => {
-      const number = value === undefined ? fallback : Math.trunc(Number(value)) || 0;
+      const number = value === undefined ? fallback : toInt64(value);
       return number < 0 ? Math.max(size + number, 0) : Math.min(number, size);
     };
     const from = clamp(start, 0);
@@ -164,7 +163,7 @@ class BlobFile {
     return readAll(this.parts).then((bytes) => bytes.buffer);
   }
   text() {
-    return readAll(this.parts).then((bytes) => new Blob([bytes]).text());
+    return readAll(this.parts).then((bytes) => new TextDecoder().decode(bytes));
   }
   stream() {
     return stream(this.parts);

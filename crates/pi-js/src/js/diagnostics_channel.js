@@ -23,6 +23,7 @@ class Channel {
   #stores = new Map();
   constructor(name) {
     this.name = name;
+    channels.set(name, this);
   }
   get hasSubscribers() {
     return this.#subscribers.length > 0 || this.#stores.size > 0;
@@ -66,29 +67,24 @@ class Channel {
 }
 
 function channel(name) {
+  const existing = channels.get(name);
+  if (existing) return existing;
   if (typeof name !== "string" && typeof name !== "symbol") throw invalidArgType("channel", "of type string or symbol", name);
-  let existing = channels.get(name);
-  if (!existing) {
-    existing = new Channel(name);
-    channels.set(name, existing);
-  }
-  return existing;
+  return new Channel(name);
 }
 
 const TRACE_EVENTS = ["start", "end", "asyncStart", "asyncEnd", "error"];
 
 class TracingChannel {
   constructor(nameOrChannels) {
-    if (typeof nameOrChannels === "string") {
-      for (const event of TRACE_EVENTS) this[event] = channel(`tracing:${nameOrChannels}:${event}`);
-    } else if (nameOrChannels !== null && typeof nameOrChannels === "object") {
-      for (const event of TRACE_EVENTS) {
-        const value = nameOrChannels[event];
-        if (!(value instanceof Channel)) throw invalidArgType(`nameOrChannels.${event}`, "an instance of Channel", value);
-        this[event] = value;
-      }
-    } else {
+    const named = typeof nameOrChannels === "string";
+    if (!named && (nameOrChannels === null || typeof nameOrChannels !== "object")) {
       throw invalidArgType("nameOrChannels", "of type string or an instance of TracingChannel or Object", nameOrChannels);
+    }
+    for (const event of TRACE_EVENTS) {
+      const value = named ? channel(`tracing:${nameOrChannels}:${event}`) : nameOrChannels[event];
+      if (!(value instanceof Channel)) throw invalidArgType(`nameOrChannels.${event}`, "an instance of Channel", value);
+      Object.defineProperty(this, event, { value });
     }
   }
   get hasSubscribers() {
@@ -139,7 +135,7 @@ class TracingChannel {
       try {
         let promise = Reflect.apply(fn, thisArg, args);
         if (!(promise instanceof Promise)) promise = Promise.resolve(promise);
-        return promise.then(resolve, reject);
+        return internal.promiseThen.call(promise, resolve, reject);
       } catch (err) {
         context.error = err;
         error.publish(context);
@@ -161,7 +157,7 @@ class TracingChannel {
       } else {
         context.result = res;
       }
-      return asyncStart.runStores(context, () => {
+      asyncStart.runStores(context, () => {
         try {
           return Reflect.apply(callback, this, arguments);
         } finally {

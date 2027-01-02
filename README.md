@@ -151,6 +151,8 @@ pi-rust ports the upstream `pi` CLI and its libraries. These are the differences
 
   Unsupported APIs throw `ERR_PI_UNSUPPORTED`, for example rare `crypto` ciphers such as Camellia and structured cloning of a `CryptoKey`. `crates/pi-js/src/unsupported.rs` lists them all. Native npm addons cannot load on QuickJS. Packages that need one, such as pi-deltabox, @ff-labs/pi-fff, and @onkernel/browser-loop (`sharp`), run with `--extension-runtime auto` or `node`.
 
+  Some supported APIs also differ from Node. For example, `pathToFileURL` uses the host platform even with the `windows` option, and only file-backed Blobs support bring-your-own-buffer readers. See [Extension runtime differences](docs/parity/GAPS.md#extension-runtime-pi-js).
+
   To run extensions on Node 22 or later, set `extensionRuntime` to `"node"` or `"auto"`, or use `--extension-runtime` or `PI_EXTENSION_RUNTIME`. On Node, native addons, `child_process.fork`, and V8-only modules work. If Node is missing, pi uses QuickJS. See [Node backend](docs/agents/node-compat.md#node-backend).
   The [extension package audit](docs/parity/extension-packages.md) compares the 70 most downloaded npm extension packages with upstream pi and lists the engine each one needs.
 - QuickJS child processes need `--input-type` for ES modules or TypeScript passed through `--eval` or stdin. `fork()` drops inherited eval and print options to run the child file. See [Extension runtime](docs/parity/GAPS.md#extension-runtime-pi-js).
