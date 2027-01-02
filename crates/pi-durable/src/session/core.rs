@@ -311,6 +311,11 @@ impl SessionCore {
 }
 
 impl Session {
+    /// Whether `tx` is the transaction of one of this Session's commits.
+    pub(crate) fn owns_transaction(&self, tx: &Tx) -> bool {
+        tx.is_owned_by(&self.0)
+    }
+
     pub(crate) fn open(
         storage: Arc<dyn Storage>,
         hooks: Arc<dyn SessionHooks>,

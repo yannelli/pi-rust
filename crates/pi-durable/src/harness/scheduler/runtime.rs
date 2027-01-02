@@ -22,11 +22,11 @@ use crate::harness::conversation::EntryRange;
 use crate::harness::define::ExtensionHooks;
 use crate::harness::registry::RegistrySnapshot;
 use crate::harness::settings::Settings;
-use crate::harness::submissions::Submission;
+use crate::harness::submissions::{Submission, Submissions};
 use crate::harness::task::{NextTaskState, phase_of};
 use crate::harness::types::{AbortTaskResult, Agent, ContextView, SubmissionDraft};
 use crate::harness::util::{cancellation, conversation_entries, lock, with_context};
-use crate::ids::{ConversationId, EntryId, TaskId};
+use crate::ids::{ConversationId, EntryId, SubmissionId, TaskId};
 use crate::models::Models;
 use crate::session::{DocumentWatch, TransactionScope, Tx};
 use crate::timers::Disarm;
@@ -612,11 +612,23 @@ impl ConversationHandle {
     /// returned submission's operations are bound to the invocation too.
     pub async fn submit(&self, draft: SubmissionDraft, context: &Context) -> DurableResult<Submission> {
         let bound = self.bind(context)?;
-        let submissions = self.scheduler.submissions.get().and_then(std::sync::Weak::upgrade);
-        let submissions =
-            submissions.ok_or_else(|| crate::harness::util::closed_error(&self.scheduler.core.session))?;
-        let submission = submissions.submit(self.id, draft, &bound).await?;
+        let submission = self.submissions()?.submit(self.id, draft, &bound).await?;
         Ok(submission.bound(self.invocation.clone()))
+    }
+
+    /// Admit inside the invocation's commit (`runtime.commit()`, a tool's `api.commit()`), as
+    /// [`Conversation::submit_in`](crate::harness::Conversation::submit_in); appended entries carry the task's
+    /// `by_task_id`. Fails once the invocation is aborted or ended.
+    pub async fn submit_in(&self, tx: &Tx, draft: SubmissionDraft) -> DurableResult<SubmissionId> {
+        self.invocation.check()?;
+        // The caller's commit carries its own context, so the invocation's abort is checked here.
+        self.invocation.controller.signal().throw_if_aborted().map_err(DurableError::from)?;
+        self.submissions()?.admit(tx, self.id, draft).await
+    }
+
+    fn submissions(&self) -> DurableResult<Arc<Submissions>> {
+        let submissions = self.scheduler.submissions.get().and_then(std::sync::Weak::upgrade);
+        submissions.ok_or_else(|| crate::harness::util::closed_error(&self.scheduler.core.session))
     }
 
     /// Withdraw queued inputs, abort the ordinary ownership scope, and wait until it is idle.

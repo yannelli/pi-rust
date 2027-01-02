@@ -1,5 +1,6 @@
 //! Admission, waits, and withdrawal of durable submissions (upstream `harness/submissions.ts`, spec section 6).
 
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
@@ -81,39 +82,82 @@ impl Submissions {
         draft: SubmissionDraft,
         context: &Context,
     ) -> DurableResult<Submission> {
-        self.scheduler.resume()?;
         let core = self.scheduler.core.clone();
         let kind = submission_type(&draft);
-        // Inputs and continues start runs: root traces linked to their callers. A write is a child of its caller.
-        let starts_run = kind != SubmissionType::Write;
-        let parent: Arc<dyn TelemetryContext> =
-            if starts_run { core.telemetry.root.clone() } else { context.telemetry() };
-        let attributes =
-            SpanAttributes::new().with("submission.type", kind.as_str()).with("conversation.id", conversation_id.get());
-        let options = SpanOptions::new("pi.durable.submit").with_attributes(attributes);
-        let admitted = parent.start_infallible_span(options, |span| async move {
-            if starts_run {
-                span.add_link(SpanLink::new(context.telemetry()));
-            }
+        let admitted = self.traced(conversation_id, kind, context, |span| async move {
             let admitting = span.clone();
             let admit = move |tx: Tx| async move {
                 admit_submission(&tx, conversation_id, draft, core.now(), &core.settings(), Some(&admitting)).await
             };
-            let admitted =
-                self.session.commit_with(admit, &with_telemetry(span.clone(), context), TransactionScope::default());
-            let admitted = admitted.await;
-            match &admitted {
-                Ok(admission) => span.set_attributes(
-                    SpanAttributes::new()
-                        .with("submission.id", admission.id.get())
-                        .with("result", admission.status.as_str()),
-                ),
-                // Error text may contain caller content: only the status is recorded.
-                Err(_) => span.set_status(SpanStatus::Error { error: None }),
-            }
-            admitted
+            self.session.commit_with(admit, &with_telemetry(span, context), TransactionScope::default()).await
         });
         self.handle(admitted.await?.id)
+    }
+
+    /// Admit a submission inside the caller's commit `tx`, with the rules of [`Submissions::submit`]. The admission is
+    /// stored or lost with that commit. It must come before the commit's first table write, another admission's
+    /// included.
+    pub async fn admit(
+        &self,
+        tx: &Tx,
+        conversation_id: ConversationId,
+        draft: SubmissionDraft,
+    ) -> DurableResult<SubmissionId> {
+        if !self.session.owns_transaction(tx) {
+            return Err(DurableError::error("The transaction belongs to another Session"));
+        }
+        let submissions = self.weak.upgrade().ok_or_else(|| closed_error(&self.session))?;
+        let context = tx.context().clone();
+        // Enforced on every path: admission reads tables only on some (request IDs, an idle boundary, a steer's trace).
+        let admitted = tx.admission("submit(tx, draft)", |staging| async move {
+            let core = submissions.scheduler.core.clone();
+            let kind = submission_type(&draft);
+            let admitted = submissions.traced(conversation_id, kind, &context, |span| async move {
+                admit_submission(&staging, conversation_id, draft, core.now(), &core.settings(), Some(&span)).await
+            });
+            Ok(admitted.await?.id)
+        });
+        admitted.await
+    }
+
+    /// Run one admission in its `pi.durable.submit` span, asking for progress first, as the run it starts needs it.
+    async fn traced<F, Fut>(
+        &self,
+        conversation_id: ConversationId,
+        kind: SubmissionType,
+        context: &Context,
+        admit: F,
+    ) -> DurableResult<Admission>
+    where
+        F: FnOnce(Arc<dyn TelemetrySpan>) -> Fut,
+        Fut: Future<Output = DurableResult<Admission>>,
+    {
+        self.scheduler.resume()?;
+        // Inputs and continues start runs: root traces linked to their callers. A write is a child of its caller.
+        let starts_run = kind != SubmissionType::Write;
+        let parent: Arc<dyn TelemetryContext> =
+            if starts_run { self.scheduler.core.telemetry.root.clone() } else { context.telemetry() };
+        let attributes =
+            SpanAttributes::new().with("submission.type", kind.as_str()).with("conversation.id", conversation_id.get());
+        let options = SpanOptions::new("pi.durable.submit").with_attributes(attributes);
+        parent
+            .start_infallible_span(options, |span| async move {
+                if starts_run {
+                    span.add_link(SpanLink::new(context.telemetry()));
+                }
+                let admitted = admit(span.clone()).await;
+                match &admitted {
+                    Ok(admission) => span.set_attributes(
+                        SpanAttributes::new()
+                            .with("submission.id", admission.id.get())
+                            .with("result", admission.status.as_str()),
+                    ),
+                    // Error text may contain caller content: only the status is recorded.
+                    Err(_) => span.set_status(SpanStatus::Error { error: None }),
+                }
+                admitted
+            })
+            .await
     }
 
     /// Handle for an existing submission, or `None`.

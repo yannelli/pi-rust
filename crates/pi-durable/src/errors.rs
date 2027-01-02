@@ -22,8 +22,9 @@ pub enum DurableError {
     /// A Storage backend failure: I/O, SQLite, or corrupt data. It fails the Session.
     #[error("{0}")]
     Storage(String),
-    /// A transaction read a table after its first table write.
-    #[error("Tx.{0}() cannot read tables after the first table write")]
+    /// A transaction read a table after its first table write, or admitted a submission (`submit_in`) after it. The
+    /// value names the call, such as `Tx.task()`.
+    #[error("{0} cannot read tables after the first table write")]
     ReadAfterWrite(String),
     /// The Session failed, so nothing runs or commits any more; the cause is the first error.
     #[error("Session failed after a storage error; close and reopen it")]

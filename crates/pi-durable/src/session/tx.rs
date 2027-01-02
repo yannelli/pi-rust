@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use pi_chord::Context;
@@ -88,6 +89,10 @@ impl DocumentEntry {
 pub(crate) struct TxState {
     pub sealed: bool,
     pub has_table_write: bool,
+    /// An in-commit admission (`submit_in`) is running; a second one fails like a table read after a write.
+    pub admitting: bool,
+    /// An in-commit admission that failed after a table write: the commit fails with it, as the batch holds part of it.
+    pub failed_admission: Option<DurableError>,
     /// Atomic batch; conversation and entry writes stage eagerly, task and document writes assemble later.
     pub writes: Vec<StorageWrite>,
     pub created_conversation_ids: HashSet<ConversationId>,
@@ -185,11 +190,14 @@ impl TxInner {
 
 /// Transaction of one Session commit callback; a cheap handle. Every operation fails once the callback settles.
 #[derive(Clone)]
-pub struct Tx(pub(crate) Arc<TxInner>);
+pub struct Tx(pub(crate) Arc<TxInner>, AdmissionWrites);
+
+/// Set by the table writes of an in-commit admission's handle, so a failure is told apart from the caller's writes.
+type AdmissionWrites = Option<Arc<AtomicBool>>;
 
 impl Tx {
     pub(crate) fn new(core: Arc<SessionCore>, context: Context, scope: TransactionScope) -> Self {
-        Self(Arc::new(TxInner { core, context, scope, pending: Arc::default(), state: Mutex::default() }))
+        Self(Arc::new(TxInner { core, context, scope, pending: Arc::default(), state: Mutex::default() }), None)
     }
 
     pub fn context(&self) -> &Context {
@@ -198,6 +206,48 @@ impl Tx {
 
     pub fn scope(&self) -> TransactionScope {
         self.0.scope
+    }
+
+    /// Run an in-commit admission on its own handle of this transaction as one tracked operation, so it completes even
+    /// when its caller stops awaiting it and a callback that settles first fails the commit instead of storing half an
+    /// admission. An admission that fails after its own first table write fails the commit too, also when the callback
+    /// handles the error. It fails with `ReadAfterWrite` naming `operation` after the commit's first table write or
+    /// while another admission runs.
+    pub(crate) fn admission<T, F, Fut>(&self, operation: &str, admission: F) -> TxFuture<T>
+    where
+        T: Clone + Send + Sync + 'static,
+        F: FnOnce(Tx) -> Fut,
+        Fut: Future<Output = DurableResult<T>> + Send + 'static,
+    {
+        {
+            let mut state = lock(&self.0.state);
+            if state.sealed {
+                return ready_shared(Err(settled()));
+            }
+            if state.has_table_write || state.admitting {
+                return ready_shared(Err(DurableError::ReadAfterWrite(operation.to_owned())));
+            }
+            state.admitting = true;
+        }
+        let wrote = Arc::new(AtomicBool::new(false));
+        let admission = admission(Self(self.0.clone(), Some(wrote.clone())));
+        let inner = self.0.clone();
+        self.track(async move {
+            let result = admission.await;
+            let mut state = lock(&inner.state);
+            state.admitting = false;
+            if let Err(error) = &result
+                && wrote.load(Ordering::SeqCst)
+            {
+                state.failed_admission.get_or_insert_with(|| error.clone());
+            }
+            result
+        })
+    }
+
+    /// Whether this is the transaction of a commit of the Session behind `core`.
+    pub(crate) fn is_owned_by(&self, core: &Arc<SessionCore>) -> bool {
+        Arc::ptr_eq(&self.0.core, core)
     }
 
     /// Register an operation so callback settlement can reject and drain it.
@@ -225,7 +275,7 @@ impl Tx {
                 return ready_shared(Err(settled()));
             }
             if state.has_table_write {
-                return ready_shared(Err(DurableError::ReadAfterWrite(method.to_owned())));
+                return ready_shared(Err(DurableError::ReadAfterWrite(format!("Tx.{method}()"))));
             }
         }
         self.track(read(self.0.clone()))
@@ -243,6 +293,7 @@ impl Tx {
             }
             state.has_table_write = true;
         }
+        self.mark_admission_write();
         self.track(write(self.0.clone()))
     }
 
@@ -250,7 +301,14 @@ impl Tx {
     pub(crate) fn write_now(&self) -> DurableResult<MutexGuard<'_, TxState>> {
         let mut state = self.0.open_state()?;
         state.has_table_write = true;
+        self.mark_admission_write();
         Ok(state)
+    }
+
+    fn mark_admission_write(&self) {
+        if let Some(wrote) = &self.1 {
+            wrote.store(true, Ordering::SeqCst);
+        }
     }
 
     pub fn conversation(&self, id: ConversationId) -> TxFuture<Option<ConversationRecord>> {
